@@ -249,7 +249,7 @@ function Workspace({ countId, view, productParam, simulationHint, syncUnknown, a
         <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} initialProductId={productParam}
           canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
-      {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} canWrite={access.count} />}
+      {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} canWrite={access.count} canExport={access.report} />}
       {view === "review" && (
         <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reload}
           onRecount={(pid) => navigate({ count: countId, view: "count", product: pid })}
