@@ -87,6 +87,7 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
                 נפתחה {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""}{c.note ? ` · ${c.note}` : ""}
               </div>
               <button type="button" onClick={() => onOpen(c.id)} style={bigBtn(false)}>{canOpen ? "המשך ספירה" : "צפייה בספירה"}</button>
+              {canExport && <ExportButton kind="count" countId={c.id} label="ייצוא הספירה הזאת לאקסל (רק מה שנספר)" />}
             </div>
           ))}
         </section>
@@ -133,8 +134,19 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
       {canExport && (
         <section aria-label="ייצוא מלאי" style={{ ...card, display: "grid", gap: "0.5rem" }}>
           <h2 style={h2}>ייצוא לאקסל</h2>
-          <p style={note}>כל המוצרים מרווחית, לפי קטגוריה, עם סיכום לכל קטגוריה.</p>
-          <ExportButton kind="stock" />
+          <p style={note}>
+            אקסל של <strong>מה שספרתם</strong> בלבד: {active.length > 0 ? "בכפתור „ייצוא הספירה הזאת” בספירה הפתוחה למעלה, " : "פותחים ספירה, מכניסים פריטים, ואז "}
+            או בתוך הספירה (מסך „רשימה” או „סיכום”). לספירה קודמת — פותחים אותה מהרשימה למטה.
+          </p>
+          <details>
+            <summary data-testid="inv-export-stock-toggle" style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontFamily: tokens.assistant, color: tokens.body }}>
+              דוח כל המלאי מרווחית (כל המוצרים, לא קשור לספירה)
+            </summary>
+            <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.4rem" }}>
+              <p style={note}>זה דוח של כל המוצרים שיש ברווחית (אלפי שורות), לפי קטגוריה — לא רק מה שספרתם.</p>
+              <ExportButton kind="stock" label="ייצוא כל המלאי מרווחית (כל המוצרים)" />
+            </div>
+          </details>
         </section>
       )}
 

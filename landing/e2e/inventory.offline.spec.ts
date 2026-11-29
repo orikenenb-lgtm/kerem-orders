@@ -626,6 +626,22 @@ test.describe("categories, hidden products and Excel export", () => {
     await context.close();
   });
 
+  test("an open count with nothing entered yet: its export says so and downloads nothing", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    seedDraftCount(s, []);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    let downloads = 0;
+    page.on("download", () => { downloads++; });
+    await page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "ייצוא הספירה הזאת לאקסל (רק מה שנספר)" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "עוד לא הוכנסו פריטים" })).toBeVisible();
+    expect(callsOf(s, "inv_export_count")).toHaveLength(1);
+    expect(callsOf(s, "inv_export_stock")).toHaveLength(0);
+    expect(downloads).toBe(0);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("ייצוא הספירה לאקסל downloads an .xlsx by category; the stock export too; a refusal is a Hebrew message", async ({ browser, baseURL }) => {
     const s = newInvState();
     const id = seedDraftCount(s, [["6928810168960", 42], ["6928817371677", 100], [HIDDEN_PRODUCT.sku, 1]]);
@@ -672,6 +688,12 @@ test.describe("categories, hidden products and Excel export", () => {
     // The whole stock from the start screen.
     await page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
     s.exportWithCost = true;
+    // The open count has its own "only what was counted" export on the start screen.
+    await expect(page.getByRole("button", { name: "ייצוא הספירה הזאת לאקסל (רק מה שנספר)" })).toBeVisible();
+    // The whole-stock report is tucked away and clearly labelled.
+    await expect(page.getByTestId("inv-export-stock")).toBeHidden();
+    await page.getByTestId("inv-export-stock-toggle").click();
+    await expect(page.getByTestId("inv-export-stock")).toHaveText("ייצוא כל המלאי מרווחית (כל המוצרים)");
     const [dl2] = await Promise.all([page.waitForEvent("download"), page.getByTestId("inv-export-stock").click()]);
     expect(await lastName()).toMatch(/^מלאי-מלא-\d{4}-\d{2}-\d{2}\.xlsx$/);
     const wb2 = new ExcelJS.Workbook();
