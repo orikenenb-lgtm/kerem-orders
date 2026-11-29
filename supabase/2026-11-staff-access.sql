@@ -34,13 +34,17 @@
 --   re-apply supabase/2026-11-inventory-count.sql (restores the 8 inv_* functions
 --     and is_active filters) and the previous protect_privileged_profile_cols
 --     (see supabase/2026-11-staff-access.prev-protect.sql);
+--   drop policy if exists inventory_settings_staff_read on public.inventory_settings;
+--   drop policy if exists inventory_counts_staff_read on public.inventory_counts;
+--   drop policy if exists inventory_count_lines_staff_read on public.inventory_count_lines;
+--   drop policy if exists inventory_events_staff_read on public.inventory_events;
+--   grant select on public.product_edit_requests to authenticated;
 --   drop function if exists public.inv_export_stock(), public.inv_export_count(uuid),
 --     public.inv_item_cost(uuid), public.refresh_product_costs(), public.team_list(),
 --     public.set_staff_level(uuid, text), public.my_staff_access(),
 --     public.staff_level_for(uuid), public.inv_can(text), public.can_see_cost(),
 --     public.is_owner(), public.staff_level();
---   drop table if exists public.product_costs, public.staff_access;
---   drop policy if exists ... "_staff_read" policies (5, listed below).
+--   drop table if exists public.product_costs, public.staff_access;  (drops their 2 policies)
 
 -- ---------------------------------------------------------------- tables --
 
@@ -146,27 +150,36 @@ grant execute on function public.my_staff_access() to authenticated;
 -- RLS: each user sees their own row; owners see all. Writes: set_staff_level only.
 drop policy if exists staff_access_read on public.staff_access;
 create policy staff_access_read on public.staff_access
-  for select to authenticated using (user_id = auth.uid() or public.is_owner());
+  for select to authenticated using (user_id = (select auth.uid()) or (select public.is_owner()));
 grant select on public.staff_access to authenticated;
 
 drop policy if exists product_costs_read on public.product_costs;
 create policy product_costs_read on public.product_costs
-  for select to authenticated using (public.can_see_cost());
+  for select to authenticated using ((select public.can_see_cost()));
 grant select on public.product_costs to authenticated;
 
 -- Stock-count tables: staff with 'view' may read (managers already can).
 drop policy if exists inventory_settings_staff_read on public.inventory_settings;
 create policy inventory_settings_staff_read on public.inventory_settings
-  for select to authenticated using (public.inv_can('view'));
+  for select to authenticated using ((select public.inv_can('view')));
 drop policy if exists inventory_counts_staff_read on public.inventory_counts;
 create policy inventory_counts_staff_read on public.inventory_counts
-  for select to authenticated using (public.inv_can('view'));
+  for select to authenticated using ((select public.inv_can('view')));
 drop policy if exists inventory_count_lines_staff_read on public.inventory_count_lines;
 create policy inventory_count_lines_staff_read on public.inventory_count_lines
-  for select to authenticated using (public.inv_can('view'));
+  for select to authenticated using ((select public.inv_can('view')));
 drop policy if exists inventory_events_staff_read on public.inventory_events;
 create policy inventory_events_staff_read on public.inventory_events
-  for select to authenticated using (public.inv_can('view'));
+  for select to authenticated using ((select public.inv_can('view')) and kind <> 'access_changed');
+
+-- product_edit_requests.rivhit_before is the full Rivhit item record the sync
+-- snapshots (it includes cost_nis). Readable by the server only: logged-in
+-- users get every other column (the site reads id/status/last_error/finished_at).
+revoke select on public.product_edit_requests from authenticated;
+grant select (id, product_id, rivhit_id, old_name, new_name, old_barcode, new_barcode,
+              old_sku, new_sku, old_price, new_price, old_description, new_description,
+              status, requested_by, requested_at, finished_at, attempts, last_error)
+  on public.product_edit_requests to authenticated;
 
 -- ------------------------------------------------- owners manage access --
 
@@ -239,7 +252,11 @@ begin
     v_role := 'customer';
   end if;
   if v_role is distinct from v_prof.role then
+    -- The only path allowed to move a profile into/out of 'manager'
+    -- (protect_privileged_profile_cols checks this transaction-local flag).
+    perform set_config('app.staff_rpc', '1', true);
     update public.profiles p set role = v_role where p.id = p_user_id;
+    perform set_config('app.staff_rpc', '', true);
   end if;
 
   perform public.inv_log(null, null, 'access_changed', jsonb_build_object(
@@ -292,10 +309,12 @@ begin
   end if;
 
   insert into public.product_costs as c (product_id, rivhit_id, cost_nis, updated_at)
-  select p.id, p.rivhit_id, round((it->>'cost_nis')::numeric, 2), now()
+  select distinct on (p.id) p.id, p.rivhit_id, round((it->>'cost_nis')::numeric, 2), now()
   from jsonb_array_elements(v_body->'data'->'item_list') it
   join public.products p on p.rivhit_id = (it->>'item_id')::int
-  where (it->>'cost_nis') ~ '^-?[0-9]+(\.[0-9]+)?$'
+  where (it->>'item_id') ~ '^[0-9]{1,9}$'
+    and (it->>'cost_nis') ~ '^-?[0-9]{1,9}(\.[0-9]+)?$'
+  order by p.id
   on conflict (product_id) do update
     set cost_nis = excluded.cost_nis, rivhit_id = excluded.rivhit_id, updated_at = excluded.updated_at
     where c.cost_nis is distinct from excluded.cost_nis or c.rivhit_id <> excluded.rivhit_id;
@@ -795,11 +814,14 @@ begin
     -- 2026-11 staff access: only an OWNER moves a profile into or out of
     -- 'manager' (set_staff_level). Regular managers keep every other right,
     -- including customer <-> agent.
-    if not public.is_owner() and (
+    -- 2026-11 staff access: a profile moves into or out of 'manager' ONLY
+    -- through set_staff_level() (owners only; keeps the last owner and the
+    -- staff_access row consistent), which raises this transaction-local flag.
+    if coalesce(current_setting('app.staff_rpc', true), '') <> '1' and (
          (tg_op = 'INSERT' and new.role = 'manager')
       or (tg_op = 'UPDATE' and new.role is distinct from old.role
           and (old.role = 'manager' or new.role = 'manager'))) then
-      raise exception 'לבעלים בלבד: רק הבעלים יכולים לתת או להסיר הרשאת מנהל';
+      raise exception 'לבעלים בלבד: הרשאת מנהל ניתנת או מוסרת רק במסך ניהול הרשאות';
     end if;
     return new; -- managers may set these
   end if;

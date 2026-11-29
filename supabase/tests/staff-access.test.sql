@@ -250,4 +250,70 @@ do $$ begin
   if has_function_privilege('authenticated', 'public.staff_level_for(uuid)', 'execute') then raise exception 'FAIL: level_for exposed'; end if;
 end $$;
 
+-- review fixes ------------------------------------------------------------
+-- (1) even the OWNER cannot change a role into/out of manager directly
+begin;
+select pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
+do $$
+declare ok boolean := false;
+begin
+  begin update public.profiles set role = 'customer' where id = 'aaaaaaaa-0000-0000-0000-000000000001';
+  exception when others then ok := sqlerrm like 'לבעלים בלבד%'; end;
+  if not ok then raise exception 'FAIL: owner demoted self directly (lockout)'; end if;
+  ok := false;
+  begin update public.profiles set role = 'manager' where id = 'bbbbbbbb-0000-0000-0000-000000000003';
+  exception when others then ok := sqlerrm like 'לבעלים בלבד%'; end;
+  if not ok then raise exception 'FAIL: owner promoted directly, bypassing set_staff_level'; end if;
+end $$;
+rollback;
+
+-- (3) with a second owner, an owner CAN remove their own access; last owner still protected
+begin;
+select pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
+do $$
+declare ok boolean := false;
+begin
+  if public.set_staff_level('aaaaaaaa-0000-0000-0000-000000000002', 'owner') <> 'owner' then raise exception 'FAIL: second owner'; end if;
+  if public.set_staff_level('aaaaaaaa-0000-0000-0000-000000000001', 'none') is not null then raise exception 'FAIL: owner self-removal'; end if;
+  if (select role from public.profiles where id = 'aaaaaaaa-0000-0000-0000-000000000001') <> 'customer' then raise exception 'FAIL: self role'; end if;
+end $$;
+select pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000002');
+do $$
+declare ok boolean := false;
+begin
+  begin perform public.set_staff_level('aaaaaaaa-0000-0000-0000-000000000002', 'viewer');
+  exception when others then ok := sqlerrm = 'STAFF_LAST_OWNER'; end;
+  if not ok then raise exception 'FAIL: last owner after self-removal'; end if;
+end $$;
+rollback;
+
+-- (2) rivhit_before (holds cost) is not readable by logged-in users; other columns are
+insert into public.product_edit_requests (product_id, rivhit_id, old_name, new_name, requested_by, status, rivhit_before)
+values ('11111111-0000-0000-0000-000000000001', 101, 'Ball', 'Ball 2', 'aaaaaaaa-0000-0000-0000-000000000001', 'done', '{"cost_nis": 5.1}');
+begin;
+select pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000002');
+do $$
+declare ok boolean := false; n int;
+begin
+  select count(*) into n from (select id, status, last_error, finished_at from public.product_edit_requests) x;
+  if n <> 1 then raise exception 'FAIL: manager reads edit requests %', n; end if;
+  begin perform (select rivhit_before from public.product_edit_requests limit 1);
+  exception when insufficient_privilege then ok := true; end;
+  if not ok then raise exception 'FAIL: rivhit_before readable'; end if;
+end $$;
+rollback;
+
+-- (8) staff below manager do not see access_changed events
+begin;
+select pg_temp.as_user('bbbbbbbb-0000-0000-0000-000000000003');
+do $$ begin
+  if exists (select 1 from public.inventory_events where kind = 'access_changed') then raise exception 'FAIL: viewer sees access log'; end if;
+  if not exists (select 1 from public.inventory_events) then raise exception 'FAIL: viewer sees count history'; end if;
+end $$;
+select pg_temp.as_user('aaaaaaaa-0000-0000-0000-000000000001');
+do $$ begin
+  if not exists (select 1 from public.inventory_events where kind = 'access_changed') then raise exception 'FAIL: owner sees access log'; end if;
+end $$;
+rollback;
+
 select 'ALL STAFF-ACCESS CHECKS PASSED' as result;
