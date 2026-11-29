@@ -834,8 +834,13 @@ end
 $function$;
 
 -- ------------------------------------------------ hourly cost refresh --
+-- (skipped where pg_cron is not installed, e.g. the staging project)
 do $$
 begin
+  if to_regnamespace('cron') is null then
+    raise notice 'pg_cron not installed: refresh-product-costs not scheduled';
+    return;
+  end if;
   if exists (select 1 from cron.job where jobname = 'refresh-product-costs') then
     perform cron.unschedule('refresh-product-costs');
   end if;
