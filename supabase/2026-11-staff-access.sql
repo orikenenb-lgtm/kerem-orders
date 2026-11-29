@@ -173,6 +173,7 @@ create policy inventory_events_staff_read on public.inventory_events
 -- Seed: every current manager becomes an owner (today: exactly one).
 insert into public.staff_access (user_id, level, granted_by)
 select p.id, 'owner', null from public.profiles p
+join auth.users u on u.id = p.id
 where p.role = 'manager'
 on conflict (user_id) do nothing;
 
