@@ -2,9 +2,14 @@
 // item-detail edits to Rivhit. Spec: docs/inventory/CONTRACT.md.
 // Runbook (env, modes, first live test, rollback): ./README.md.
 //
-// Who may call it: a logged-in MANAGER only. The JWT proves who; the role is
-// then read server-side from profiles with the service client (as
-// create-agent does). Anyone else gets 401/403 before any work.
+// Who may call it: logged-in staff (supabase/2026-11-staff-access.sql). The
+// JWT proves who; the access level is read server-side (staff_level_for, via
+// the service client). Per action:
+//   status            any staff level
+//   capture_baseline  count   (owner, manager_full, manager, count_approve, count_only)
+//   sync_count        approve (owner, manager_full, manager, count_approve) — check_only too
+//   apply_item_edit   manage  (owner, manager_full, manager)
+// Anyone else gets 401/403 before any work.
 //
 // Mode (decided here, per request, never by the client):
 //   live        only if inventory_settings.rivhit_writes_enabled AND
@@ -29,6 +34,7 @@ import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { type Mode, type Rivhit, applyItemEdit, captureBaseline, checkCount, syncCount } from './engine.ts'
 import { fetchRivhitToken, liveRivhit, simulatedRivhit } from './rivhit.ts'
 import { loadSimItem, loadSimSeedForCount, supabaseDb } from './db.ts'
+import { allowed } from './access.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -75,12 +81,14 @@ Deno.serve(async (req) => {
   const { data: who } = await admin.auth.getUser(jwt)
   const callerId = who?.user?.id
   if (!callerId) return json({ ok: false, error: 'AUTH', message: 'לא מחוברים למערכת' }, 401)
-  const { data: caller } = await admin.from('profiles').select('role').eq('id', callerId).maybeSingle()
-  if (caller?.role !== 'manager') return json({ ok: false, error: 'FORBIDDEN', message: 'להנהלה בלבד' }, 403)
+  const { data: levelData } = await admin.rpc('staff_level_for', { p_uid: callerId })
+  const level = typeof levelData === 'string' ? levelData : null
+  if (!level) return json({ ok: false, error: 'FORBIDDEN', message: 'להנהלה בלבד' }, 403)
 
   let body: Record<string, unknown> = {}
   try { body = await req.json() } catch { return errorResponse('INV_BAD_REQUEST') }
   const action = String(body.action ?? '')
+  if (!allowed(level, action)) return json({ ok: false, error: 'FORBIDDEN', message: 'אין לך הרשאה לפעולה הזאת' }, 403)
 
   const db = supabaseDb(admin, callerId)
   let mode: Mode = 'simulation'

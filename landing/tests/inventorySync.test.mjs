@@ -12,7 +12,7 @@ import ts from "../node_modules/typescript/lib/typescript.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const fnDir = join(here, "..", "..", "supabase", "functions", "inventory-sync");
 const tmp = mkdtempSync(join(tmpdir(), "invsync-"));
-for (const name of ["engine", "rivhit"]) {
+for (const name of ["engine", "rivhit", "access"]) {
   const src = readFileSync(join(fnDir, `${name}.ts`), "utf8");
   let js = ts.transpileModule(src, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -22,6 +22,7 @@ for (const name of ["engine", "rivhit"]) {
 }
 const E = await import(pathToFileURL(join(tmp, "engine.mjs")).href);
 const R = await import(pathToFileURL(join(tmp, "rivhit.mjs")).href);
+const A = await import(pathToFileURL(join(tmp, "access.mjs")).href);
 const { syncCount, applyItemEdit, checkCount, captureBaseline, classifyRivhitResponse, buildDocPayload, rollupStatus, byteLength, MAX_PAYLOAD_BYTES } = E;
 const { liveRivhit, simulatedRivhit } = R;
 
@@ -1005,6 +1006,19 @@ t("global invariant: every document any test produced had a positive integer qua
     for (const it of d.items) assert.ok(Number.isInteger(it.quantity) && it.quantity > 0, JSON.stringify(it));
     assert.equal(d.send_mail, false); assert.equal(d.prevent_duplicates, true);
     assert.ok([10, 11].includes(d.document_type));
+  }
+});
+
+t("staff access per action mirrors inv_can (count_only cannot send to Rivhit; only managers edit items)", () => {
+  const { allowed } = A;
+  const lv = ["owner", "manager_full", "manager", "count_approve", "count_only", "viewer"];
+  const m = (action) => lv.filter((l) => allowed(l, action));
+  assert.deepEqual(m("capture_baseline"), ["owner", "manager_full", "manager", "count_approve", "count_only"]);
+  assert.deepEqual(m("sync_count"), ["owner", "manager_full", "manager", "count_approve"]);
+  assert.deepEqual(m("apply_item_edit"), ["owner", "manager_full", "manager"]);
+  assert.deepEqual(m("status"), lv);
+  for (const a of ["status", "sync_count", "capture_baseline", "apply_item_edit"]) {
+    assert.equal(allowed("customer", a), false); assert.equal(allowed("", a), false);
   }
 });
 
