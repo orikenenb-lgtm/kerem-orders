@@ -17,7 +17,7 @@ import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, W
 const POLL_MS = 4000;
 const POLL_MAX = 30;
 
-export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled }: {
+export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, canApprove = true, canCount = true }: {
   count: Count;
   lines: Line[];
   settings: Settings;
@@ -25,6 +25,12 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   onReload: () => Promise<unknown>;
   onRecount: (productId: string) => void;
   onCancelled: () => void;
+  /** staff.approve — approve / cancel / skip / continue the Rivhit update. */
+  canApprove?: boolean;
+  /** staff.count — "ספור מחדש". */
+  canCount?: boolean;
+  /** staff.report — Excel exports. */
+  canExport?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; retry?: boolean } | null>(null);
@@ -194,7 +200,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
       {msg && (
         <div role={msg.ok ? "status" : "alert"} style={{ ...msgStyle(msg.ok), display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ flex: 1, minWidth: 180 }}>{msg.text}</span>
-          {msg.retry && canSync && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>}
+          {msg.retry && canSync && canApprove && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>}
         </div>
       )}
 
@@ -236,13 +242,13 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                       {att && (
                         <div style={{ marginTop: "0.35rem", display: "grid", gap: "0.3rem" }}>
                           <span style={{ fontSize: "0.82rem", color: ERR }}>{att.reason}</span>
-                          {att.action === "recount" && count.status === "needs_attention" && (
+                          {canCount && att.action === "recount" && count.status === "needs_attention" && (
                             <button type="button" onClick={() => onRecount(l.product_id)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start" }}>ספור מחדש</button>
                           )}
-                          {att.action === "recheck" && (
+                          {canApprove && att.action === "recheck" && (
                             <button type="button" onClick={recheck} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start" }}>בדיקה חוזרת</button>
                           )}
-                          {canSkipLine(l.sync_status, count.status) && skip?.lineId !== l.id && (
+                          {canApprove && canSkipLine(l.sync_status, count.status) && skip?.lineId !== l.id && (
                             <button type="button" onClick={() => { setSkip({ lineId: l.id, note: "" }); setMsg(null); }} disabled={busy}
                               style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start", color: tokens.body }}>דלג על הפריט</button>
                           )}
@@ -290,7 +296,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
         </div>
       )}
 
-      {draft && (
+      {draft && canApprove && (
         <div style={{ display: "grid", gap: "0.5rem" }}>
           <button type="button" data-testid="inv-approve" onClick={() => void approve()} disabled={busy || lines.length === 0} style={bigBtn(busy || lines.length === 0)}>
             {busy ? "מאשר…" : "אישור הספירה"}
@@ -302,7 +308,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
         </div>
       )}
 
-      {canSync && (open || hasUnknown || hasFailed) && (
+      {canApprove && canSync && (open || hasUnknown || hasFailed) && (
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           {open && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...bigBtn(busy), width: "auto", flex: 1 }}>{busy ? "מעדכן…" : "המשך עדכון"}</button>}
           {hasUnknown && <button type="button" onClick={recheck} disabled={busy} style={{ ...secondaryBtn, flex: 1 }}>בדיקה חוזרת</button>}

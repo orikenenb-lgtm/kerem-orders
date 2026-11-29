@@ -11,10 +11,11 @@
 // The query is read with useSyncExternalStore (no Suspense, no setState in an
 // effect) and changed with history.pushState, so the back button works.
 //
-// Access: the guard below hides the screen from non-managers, but what really
-// protects the data is the database: SELECT on every inventory table is
-// manager-only and every write is an is_manager() RPC or the manager-checked
-// inventory-sync function.
+// Access: the guard below opens the screen to every staff level with `view`
+// (supabase/2026-11-staff-access.sql) and hides each action the level may not
+// use, but what really protects the data is the database: SELECT on every
+// inventory table needs inv_can('view') and every write is an inv_can()-checked
+// RPC or the inventory-sync function.
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
@@ -63,14 +64,17 @@ function navigate(p: { count?: string | null; view?: View | null; product?: stri
 
 export default function InventoryPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
-  const allowed = !loading && !!session && isManager && ff;
+  const { session, isManager, staff, loading } = useAuth();
+  // Every staff level may open the screen (view); what each one may DO is
+  // mirrored per button below. The database checks the same (inv_can()).
+  const canView = !!staff?.view;
+  const allowed = !loading && !!session && canView && ff;
 
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager || !ff) router.replace("/admin");
-  }, [loading, session, isManager, router]);
+    else if (!canView || !ff) router.replace(isManager ? "/admin" : "/catalog");
+  }, [loading, session, isManager, canView, router]);
 
   const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
   const params = new URLSearchParams(search);
@@ -94,14 +98,15 @@ export default function InventoryPage() {
     return () => { live = false; };
   }, [allowed]);
 
-  if (!allowed) return null;
+  if (!allowed || !staff) return null;
+  const access: Access = { count: staff.count, approve: staff.approve, manage: staff.manage, cost: staff.cost, report: staff.report };
 
   return (
     <>
       <SiteHeader />
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1rem,4vw,2.5rem) clamp(0.9rem,4vw,2.5rem) 5rem", boxSizing: "border-box", overflowX: "clip" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.6rem" }}>
-          <Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> ·{" "}
+          {isManager && <><Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> ·{" "}</>}
           {countId ? (
             <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={{ color: tokens.accent, textDecoration: "none" }}>ספירת מלאי</a>
           ) : "ספירת מלאי"}
@@ -119,18 +124,29 @@ export default function InventoryPage() {
           </p>
         )}
 
+        {staff && !staff.count && (
+          <p role="note" data-testid="inv-readonly" style={{ ...note, marginBottom: "0.9rem", color: tokens.body }}>
+            צפייה בלבד: אפשר לראות ספירות, רשימות והיסטוריה — בלי לשנות כלום.
+          </p>
+        )}
+
         {countId ? (
-          <Workspace key={countId} countId={countId} view={view} productParam={productParam}
+          <Workspace key={countId} countId={countId} view={view} productParam={productParam} access={access}
             simulationHint={syncState === "ok" ? sync?.mode === "simulation" : null} syncUnknown={syncState === "unknown" || syncState === "missing"} />
         ) : (
-          <StartView sync={sync} syncState={syncState} onOpen={(id) => navigate({ count: id, view: "count" })} />
+          <StartView sync={sync} syncState={syncState} onOpen={(id) => navigate({ count: id, view: "count" })}
+            canOpen={access.count} canExport={access.report} />
         )}
       </main>
     </>
   );
 }
 
-function Workspace({ countId, view, productParam, simulationHint, syncUnknown }: {
+/** What the signed-in staff member may do here (from my_staff_access). */
+type Access = { count: boolean; approve: boolean; manage: boolean; cost: boolean; report: boolean };
+
+function Workspace({ countId, view, productParam, simulationHint, syncUnknown, access }: {
+  access: Access;
   countId: string;
   view: View;
   productParam: string | null;
@@ -230,15 +246,17 @@ function Workspace({ countId, view, productParam, simulationHint, syncUnknown }:
       </nav>
 
       {view === "count" && (
-        <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} initialProductId={productParam} />
+        <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} initialProductId={productParam}
+          canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
-      {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} />}
+      {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} canWrite={access.count} />}
       {view === "review" && (
         <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reload}
           onRecount={(pid) => navigate({ count: countId, view: "count", product: pid })}
-          onCancelled={() => navigate({})} />
+          onCancelled={() => navigate({})}
+          canApprove={access.approve} canCount={access.count} canExport={access.report} />
       )}
-      {view === "history" && <HistoryView countId={countId} lines={lines} />}
+      {view === "history" && <HistoryView countId={countId} lines={lines} canExport={access.report} />}
     </div>
   );
 }

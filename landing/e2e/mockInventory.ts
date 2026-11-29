@@ -85,6 +85,8 @@ export type InvState = {
    *  "not installed" (404). uploads = every storage upload path, in order. */
   photos?: Record<string, { url: string | null; replace_rivhit: boolean; rivhit: string }>;
   uploads?: string[];
+  /** Staff access (supabase/2026-11-staff-access.sql) — see mockStaff() below. */
+  staff?: StaffMock;
 };
 
 export function newInvState(over: Partial<InvState> = {}): InvState {
@@ -491,7 +493,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
       }
       return route.fallback();
     }
-    if (role !== "manager" && /inventory_|product_edit_requests/.test(path)) return json(route, []); // RLS: nothing for non-managers
+    if (role !== "manager" && !s.staff?.access?.view && /inventory_|product_edit_requests/.test(path)) return json(route, []); // RLS: nothing for non-staff
     if (s.backendMissing && /inventory_|product_edit_requests/.test(path)) {
       const table = path.split("/").pop();
       return json(route, { code: "PGRST205", message: `Could not find the table 'public.${table}' in the schema cache`, details: null, hint: null }, 404);
@@ -518,6 +520,8 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     }
     return route.fallback();
   });
+
+  await mockStaff(context, s);
 }
 
 /** Put a draft count with already-saved lines straight into the state. */
@@ -547,3 +551,67 @@ export function seedEditRequest(s: InvState, sku: string, status: string): strin
   s.edits.push({ id, product_id: p.id, status, last_error: status === "failed" ? "שגיאה ברווחית" : null, finished_at: null, new_name: p.name + " חדש", new_barcode: p.barcode, new_sku: p.sku });
   return id;
 }
+
+// ------------------------------------------------------------ staff access --
+
+export type StaffAccessMock = { level: string | null; view: boolean; count: boolean; approve: boolean; report: boolean; manage: boolean; cost: boolean; owner: boolean };
+export type TeamMember = { user_id: string; full_name: string; business_name: string; email: string; role: string; level: string | null };
+export type StaffMock = {
+  /** my_staff_access() answer. Unset = the function is "not installed" (the UI falls back). */
+  access?: StaffAccessMock;
+  /** team_list() rows (owner only). */
+  team?: TeamMember[];
+  /** inv_item_cost per product id (owner / manager_full only). */
+  costs?: Record<string, number>;
+};
+
+const MGR = ["owner", "manager_full", "manager"];
+/** The same table as inv_can() / can_see_cost() / is_owner() on the server. */
+export function staffAccessFor(level: string | null): StaffAccessMock {
+  const l = level;
+  return {
+    level: l,
+    view: !!l,
+    count: !!l && l !== "viewer",
+    approve: !!l && (MGR.includes(l) || l === "count_approve"),
+    report: !!l && l !== "count_only",
+    manage: !!l && MGR.includes(l),
+    cost: l === "owner" || l === "manager_full",
+    owner: l === "owner",
+  };
+}
+
+/** my_staff_access / team_list / set_staff_level / inv_item_cost. Registered
+ *  last, so it is tried before the routes above. */
+export async function mockStaff(context: BrowserContext, s: InvState) {
+  await context.route(/\/rest\/v1\/rpc\/(my_staff_access|team_list|set_staff_level|inv_item_cost)$/, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    let args: Record<string, unknown> = {};
+    try { args = route.request().postDataJSON() ?? {}; } catch { /* none */ }
+    s.calls.push({ name, args });
+    const st = s.staff;
+    const acc = st?.access;
+    if (name === "my_staff_access") {
+      if (!acc) return route.fallback();
+      return json(route, acc);
+    }
+    if (name === "inv_item_cost") {
+      if (!acc?.cost) return raise(route, "INV_FORBIDDEN");
+      return json(route, st?.costs?.[String(args.p_product_id)] ?? null);
+    }
+    if (!acc?.owner) return raise(route, "לבעלים בלבד");
+    const team = st!.team ?? (st!.team = []);
+    if (name === "team_list") return json(route, team);
+    // set_staff_level
+    const lvl = String(args.p_level ?? "");
+    if (![...STAFF_LEVELS_MOCK, "none"].includes(lvl)) return raise(route, "INV_BAD_INPUT:level");
+    const m = team.find((x) => x.user_id === args.p_user_id);
+    if (!m) return raise(route, "INV_NOT_FOUND");
+    if (m.level === "owner" && lvl !== "owner" && team.filter((x) => x.level === "owner").length <= 1) return raise(route, "STAFF_LAST_OWNER");
+    m.level = lvl === "none" ? null : lvl;
+    if (MGR.includes(lvl)) m.role = "manager";
+    else if (m.role === "manager") m.role = "customer";
+    return json(route, m.level);
+  });
+}
+const STAFF_LEVELS_MOCK = ["owner", "manager_full", "manager", "count_approve", "count_only", "viewer"];

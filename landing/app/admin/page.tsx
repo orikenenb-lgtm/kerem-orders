@@ -413,6 +413,7 @@ function packagingSummary(p: ProductRow): { text: string; packSold: boolean } {
 }
 
 function ProductsTab() {
+  const { staff } = useAuth();
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<ProductRow[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -750,6 +751,15 @@ function ProductsTab() {
               <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>סורקים ברקוד, מזינים כמה יש על המדף ושומרים. בסוף רואים את ההפרשים מול רווחית ומאשרים פעם אחת — רק הפריטים שנספרו מתעדכנים.</div>
             </div>
             <Link href="/admin/inventory" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת ספירת מלאי ←</Link>
+          </div>
+        )}
+        {staff?.owner && (
+          <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+            <div>
+              <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>ניהול הרשאות</div>
+              <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מי בצוות רואה מה: בעלים, מנהלים, ספירת מלאי וצפייה בלבד. רק בעלים רואים את המסך הזה.</div>
+            </div>
+            <Link href="/admin/team" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>ניהול הרשאות ←</Link>
           </div>
         )}
         <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>

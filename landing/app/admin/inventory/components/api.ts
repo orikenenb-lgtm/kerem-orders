@@ -321,3 +321,15 @@ export async function invokeSync<T>(body: Record<string, unknown>): Promise<Resu
     return { ok: false, err: { kind: "network" } };
   }
 }
+
+// ------------------------------------------------------------ cost price ---
+
+/** Cost price (₪) of one product, from inv_item_cost. Call ONLY when the
+ *  caller's staff access has cost=true; the server refuses everyone else.
+ *  null = unknown / refused / not installed. */
+export async function fetchItemCost(productId: string): Promise<number | null> {
+  const { data, error } = await supabase.rpc("inv_item_cost", { p_product_id: productId });
+  if (error || data === null || data === undefined) return null;
+  const n = Number(data);
+  return Number.isFinite(n) ? n : null;
+}

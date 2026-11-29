@@ -28,7 +28,7 @@ function describe(e: EventRow): string {
   return parts.join(" · ");
 }
 
-export default function HistoryView({ countId, lines }: { countId: string; lines: Line[] }) {
+export default function HistoryView({ countId, lines }: { countId: string; lines: Line[]; /** staff.report (Excel export). */ canExport?: boolean }) {
   const [rows, setRows] = useState<EventRow[] | null>(null);
   const [people, setPeople] = useState<Map<string, string>>(new Map());
   const [err, setErr] = useState("");
