@@ -1,5 +1,7 @@
 import { test, expect, devices, type Browser, type Page } from "@playwright/test";
-import { BY_SKU, callsOf, mockInventory, newInvState, seedDraftCount, seedEditRequest, type InvState } from "./mockInventory";
+import { readFileSync } from "node:fs";
+import ExcelJS from "exceljs";
+import { BY_SKU, callsOf, HIDDEN_PRODUCT, mockInventory, newInvState, seedDraftCount, seedEditRequest, type InvState } from "./mockInventory";
 
 // Stock count (ספירת מלאי), proved OFFLINE: every Supabase / edge-function
 // call is answered by e2e/mockInventory.ts. Nothing reaches Supabase or Rivhit.
@@ -257,8 +259,11 @@ test.describe("manager on an iPhone 13", () => {
     await expect(table.getByRole("columnheader")).toHaveText(["פריט", "כמות ברווחית בזמן הספירה", "נספר", "הפרש"]);
     await expect(table.locator("tbody tr")).toHaveCount(3);
     await expect(table.locator("tr[data-highlight]")).toHaveCount(2);
-    await expect(table.locator("tbody tr").first()).toContainText("+40");
-    await expect(table).toContainText("-20");
+    // Ordered by category, then name: בובות (frozen −20) before רכבים (helicopter +40, robot +2).
+    await expect(table.locator("tbody tr").first()).toContainText("-20");
+    await expect(table.locator("tbody tr").first()).toContainText("בובות");
+    await expect(table.locator("tbody tr").nth(1)).toContainText("+40");
+    await expect(table.locator("tbody tr").nth(1)).toContainText("רכבים");
     await expect(page.getByText("פריטים שלא נספרו לא משתנים.")).toBeVisible();
     expect(await overflow(page)).toBeLessThanOrEqual(1);
     await page.screenshot({ path: `${SHOTS}/4-review-phone.png`, fullPage: true });
@@ -569,6 +574,112 @@ test.describe("manager on an iPhone 13", () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await wedge(page, "6924050751115");
     await expect(card(page)).toContainText("מסוק");
+    await context.close();
+  });
+});
+
+test.describe("categories, hidden products and Excel export", () => {
+  test("a discontinued item found by scan shows the hidden badge + category; only scanned items are listed, by category", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await startCount(page);
+
+    // Scan the discontinued product: it opens, clearly marked — nothing is saved yet.
+    await wedge(page, HIDDEN_PRODUCT.sku);
+    await expect(card(page)).toContainText(HIDDEN_PRODUCT.name);
+    await expect(card(page).getByTestId("inv-hidden-badge")).toHaveText("מוסתר באתר (לא מוצג ללקוחות)");
+    await expect(card(page).getByTestId("inv-category")).toHaveText("ניגמרים");
+    expect(callsOf(s, "inv_save_line")).toHaveLength(0);
+    await qtyInput(page).fill("2");
+    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText(HIDDEN_PRODUCT.name);
+
+    // An active product shows its category and no hidden badge.
+    await wedge(page, "6928810168960");
+    await expect(card(page).getByTestId("inv-category")).toHaveText("רכבים");
+    await expect(card(page).getByTestId("inv-hidden-badge")).toHaveCount(0);
+    await qtyInput(page).fill("40");
+    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await expect(page.getByTestId("inv-counter")).toHaveText("נספרו 2 פריטים");
+
+    // A search lists results (with categories) but never adds anything by itself.
+    await page.locator("#inv-search").fill("סליים");
+    await page.locator("#inv-search").press("Enter");
+    const results = page.getByRole("group", { name: "תוצאות חיפוש" });
+    await expect(results.getByRole("button")).toHaveCount(2);
+    await expect(results).toContainText("יצירה");
+    expect(callsOf(s, "inv_save_line")).toHaveLength(2);
+    expect(s.lines.map((l) => l.product_id).sort()).toEqual([HIDDEN_PRODUCT.id, BY_SKU("6928810168960").id].sort());
+
+    // The list: one group per category, in order, only the scanned items.
+    await page.getByRole("button", { name: /רשימה/ }).click();
+    const groups = page.getByTestId("inv-items-group");
+    await expect(groups).toHaveCount(2);
+    await expect(groups.nth(0).getByRole("heading")).toContainText("ניגמרים");
+    await expect(groups.nth(0)).toContainText(HIDDEN_PRODUCT.name);
+    await expect(groups.nth(0).getByTestId("inv-hidden-badge")).toBeVisible();
+    await expect(groups.nth(1).getByRole("heading")).toContainText("רכבים");
+    await expect(groups.nth(1)).toContainText(BY_SKU("6928810168960").name);
+    await expect(page.getByText(BY_SKU("7290000000017").name)).toHaveCount(0);
+    expect(await overflow(page)).toBeLessThanOrEqual(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("ייצוא הספירה לאקסל downloads an .xlsx by category; the stock export too; a refusal is a Hebrew message", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [["6928810168960", 42], ["6928817371677", 100], [HIDDEN_PRODUCT.sku, 1]]);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    // The file name the page asked for (a[download]). Chromium reports a
+    // non-ASCII suggested name as "download" when the OS locale is not UTF-8,
+    // so the name is read from the page itself.
+    await context.addInitScript(() => {
+      const w = window as unknown as { __dlNames: string[] };
+      w.__dlNames = [];
+      const click = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) { if (this.download) w.__dlNames.push(this.download); return click.call(this); };
+    });
+    const lastName = () => page.evaluate(() => (window as unknown as { __dlNames: string[] }).__dlNames.slice(-1)[0] ?? "");
+    await page.goto(`admin/inventory/?count=${id}&view=review`, { waitUntil: "domcontentloaded" });
+    await expect(page.getByTestId("inv-review-table").locator("tbody tr")).toHaveCount(3);
+
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByTestId("inv-export-count").click()]);
+    expect(await lastName()).toMatch(/^ספירת-מלאי-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    expect(dl.suggestedFilename()).toMatch(/^(ספירת-מלאי-\d{4}-\d{2}-\d{2}\.xlsx|download)$/);
+    expect(callsOf(s, "inv_export_count")).toHaveLength(1);
+    expect(callsOf(s, "inv_export_count")[0].args.p_count_id).toBe(id);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(readFileSync((await dl.path())!) as unknown as ArrayBuffer);
+    const ws = wb.getWorksheet("ספירה")!;
+    expect(ws.views[0].rightToLeft).toBe(true);
+    const head = (ws.getRow(1).values as unknown[]).slice(1);
+    expect(head).toContain("קטגוריה");
+    expect(head).toContain("מחיר מכירה");
+    expect(head).not.toContain("מחיר עלות"); // the mock answers with_cost = false
+    const firsts: unknown[] = [];
+    ws.eachRow((r) => firsts.push((r.values as unknown[])[1]));
+    expect(firsts).toContain("קטגוריה: בובות (1 פריטים)");
+    expect(firsts).toContain("סה״כ ניגמרים");
+    expect(wb.getWorksheet("סיכום")).toBeTruthy();
+    await expect(page.getByRole("status").filter({ hasText: "ירד" })).toContainText("3 פריטים");
+
+    // A refusal: a calm Hebrew message, no crash.
+    s.exportFails = true;
+    await page.getByTestId("inv-export-count").click();
+    await expect(page.getByRole("alert").filter({ hasText: "הייצוא נכשל" })).toContainText("להנהלה בלבד");
+    s.exportFails = false;
+
+    // The whole stock from the start screen.
+    await page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    s.exportWithCost = true;
+    const [dl2] = await Promise.all([page.waitForEvent("download"), page.getByTestId("inv-export-stock").click()]);
+    expect(await lastName()).toMatch(/^מלאי-מלא-\d{4}-\d{2}-\d{2}\.xlsx$/);
+    const wb2 = new ExcelJS.Workbook();
+    await wb2.xlsx.load(readFileSync((await dl2.path())!) as unknown as ArrayBuffer);
+    const head2 = (wb2.getWorksheet("מלאי")!.getRow(1).values as unknown[]).slice(1);
+    expect(head2).toEqual(["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "מחיר עלות", "שווי מלאי בעלות"]);
+    expect(callsOf(s, "inv_export_stock")).toHaveLength(1);
+    expect(errors.filter((e) => !/400/.test(e))).toEqual([]);
     await context.close();
   });
 });

@@ -18,6 +18,8 @@ export type InvProduct = {
   id: string; rivhit_id: number; name: string; sku: string; barcode: string;
   picture_link: string; rotation_override: number | null; stock_quantity: number;
   unit_name: string; display_qty: number; display_name: string; is_active: boolean; updated_at: string;
+  /** products.category (not returned by inv_lookup/inv_search; read from products). */
+  category?: string | null;
 };
 
 const uuid = (n: number, prefix = "0000aaaa") => `${prefix}-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -38,6 +40,11 @@ export const INV_PRODUCTS: InvProduct[] = [
   P(5, "סליים לוחמים כחול 1/12", "7290000000017", 36, 12),
   P(6, "מסוק מכבי אש אורות ומוזיקה 48 יח", "6924050751115", 10),
 ];
+// Categories (products.category), in INV_PRODUCTS order.
+["רכבים", "בובות", "כדורים", "יצירה", "יצירה", "רכבים"].forEach((c, i) => { INV_PRODUCTS[i].category = c; });
+/** A discontinued product: hidden from customers (is_active false), still countable when scanned. */
+export const HIDDEN_PRODUCT: InvProduct = { ...P(7, "בובת ספוג ישנה", "7290000099999", 3), is_active: false, category: "ניגמרים" };
+INV_PRODUCTS.push(HIDDEN_PRODUCT);
 export const BY_SKU = (sku: string) => INV_PRODUCTS.find((p) => p.sku === sku)!;
 
 type Count = {
@@ -85,6 +92,11 @@ export type InvState = {
    *  "not installed" (404). uploads = every storage upload path, in order. */
   photos?: Record<string, { url: string | null; replace_rivhit: boolean; rivhit: string }>;
   uploads?: string[];
+  /** inv_export_count / inv_export_stock: what the caller may see (default
+   *  price yes, cost no) and whether the RPC refuses ("להנהלה בלבד"). */
+  exportWithPrice?: boolean;
+  exportWithCost?: boolean;
+  exportFails?: boolean;
 };
 
 export function newInvState(over: Partial<InvState> = {}): InvState {
@@ -163,8 +175,9 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       const codes = [code];
       if (/^[0-9]{12}$/.test(code)) codes.push("0" + code);
       else if (/^0[0-9]{12}$/.test(code)) codes.push(code.slice(1));
-      const rows = INV_PRODUCTS.filter((p) => p.is_active && (codes.includes(p.sku) || (p.barcode && codes.includes(p.barcode))))
-        .sort((x, y) => x.name.localeCompare(y.name, "he"));
+      // 2026-11-staff-access: hidden (is_active=false) products are found too, active first.
+      const rows = INV_PRODUCTS.filter((p) => codes.includes(p.sku) || (p.barcode && codes.includes(p.barcode)))
+        .sort((x, y) => Number(y.is_active) - Number(x.is_active) || x.name.localeCompare(y.name, "he"));
       return json(route, rows.map(productRow));
     }
     case "inv_search": {
@@ -201,7 +214,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       else return raise(route, `INV_NOT_DRAFT:${c.status}`);
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
       if (!p) return raise(route, "INV_NOT_FOUND");
-      if (!p.is_active) return raise(route, "INV_PRODUCT_UNAVAILABLE");
+      if (!p.rivhit_id) return raise(route, "INV_PRODUCT_UNAVAILABLE"); // hidden products are countable (2026-11-staff-access)
       const ev = a.p_expected_version as number | null;
       let out: Line;
       if (!line) {
@@ -332,6 +345,36 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       s.edits.push(r);
       log(s, null, p.id, "item_edit_requested", {});
       return json(route, r.id);
+    }
+    case "inv_export_count": {
+      if (s.exportFails) return raise(route, "להנהלה בלבד");
+      const c = s.counts.find((x) => x.id === a.p_count_id);
+      if (!c) return raise(route, "INV_NOT_FOUND");
+      const wp = s.exportWithPrice ?? true;
+      const wc = s.exportWithCost ?? false;
+      const cat = (pr: InvProduct | undefined) => (pr?.category || "ללא קטגוריה");
+      const lines = s.lines.filter((l) => l.count_id === c.id).map((l) => {
+        const pr = INV_PRODUCTS.find((x) => x.id === l.product_id);
+        const before = l.rivhit_baseline_qty ?? l.baseline_qty;
+        return {
+          category: cat(pr), name: l.product_name, sku: pr?.sku ?? null, barcode: pr?.barcode || null, rivhit_id: l.rivhit_id,
+          shown_on_site: !!pr?.is_active, before_qty: before, counted_qty: l.counted_qty, diff: l.counted_qty - before,
+          sync_status: l.sync_status, doc_number: l.rivhit_doc_number, counted_at: l.counted_at,
+          price: wp ? 19.9 : null, cost: wc ? 7.5 : null,
+        };
+      }).sort((x, y) => x.category.localeCompare(y.category, "he") || x.name.localeCompare(y.name, "he"));
+      const { id, status, mode, storage_name, note, created_at, approved_at, finished_at } = c;
+      return json(route, { count: { id, status, mode, storage_name, note, created_at, approved_at, finished_at }, with_price: wp, with_cost: wc, lines });
+    }
+    case "inv_export_stock": {
+      if (s.exportFails) return raise(route, "להנהלה בלבד");
+      const wp = s.exportWithPrice ?? true;
+      const wc = s.exportWithCost ?? false;
+      const products = INV_PRODUCTS.map((pr) => ({
+        category: pr.category || "ללא קטגוריה", name: pr.name, sku: pr.sku, barcode: pr.barcode || null, rivhit_id: pr.rivhit_id,
+        shown_on_site: pr.is_active, stock: pr.stock_quantity, price: wp ? 19.9 : null, cost: wc ? 7.5 : null,
+      })).sort((x, y) => x.category.localeCompare(y.category, "he") || x.name.localeCompare(y.name, "he"));
+      return json(route, { with_price: wp, with_cost: wc, generated_at: now(), products });
     }
     case "inv_request_item_edit": {
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
@@ -504,6 +547,13 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     }
     if (path.endsWith("/inventory_count_lines")) {
       const rows = filterRows(s.lines, p).slice().sort((x, y) => y.counted_at.localeCompare(x.counted_at));
+      // "*,products(category,is_active)": the product embedded through product_id.
+      if (p.get("select")?.startsWith("*,products(")) {
+        return json(route, rows.map((l) => {
+          const pr = INV_PRODUCTS.find((x) => x.id === l.product_id);
+          return { ...l, products: pr ? { category: pr.category ?? null, is_active: pr.is_active } : null };
+        }));
+      }
       return json(route, pickCols(rows, p.get("select")));
     }
     if (path.endsWith("/inventory_events")) {
@@ -513,7 +563,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     if (path.endsWith("/product_edit_requests")) {
       return json(route, pickCols(filterRows(s.edits, p), p.get("select")));
     }
-    if (path.endsWith("/products") && p.get("id")?.startsWith("eq.")) {
+    if (path.endsWith("/products") && (p.get("id")?.startsWith("eq.") || p.get("id")?.startsWith("in.("))) {
       return json(route, pickCols(filterRows(INV_PRODUCTS, p), p.get("select")));
     }
     return route.fallback();
