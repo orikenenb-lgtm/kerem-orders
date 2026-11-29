@@ -13,12 +13,15 @@ const store = (): Storage | null => {
   try { return window.localStorage; } catch { return null; }
 };
 
-export default function ItemsView({ count, lines, onReload }: {
+export default function ItemsView({ count, lines, onReload, canWrite = true }: {
   count: Count;
   lines: Line[];
   onReload: () => Promise<unknown>;
+  /** staff.count — change / delete lines. Without it the list is read-only. */
+  canWrite?: boolean;
 }) {
   const draft = count.status === "draft";
+  const editable = draft && canWrite;
   const [editing, setEditing] = useState<string | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -84,7 +87,7 @@ export default function ItemsView({ count, lines, onReload }: {
                 </span>
               )}
             </div>
-            {draft && editing === l.id ? (
+            {editable && editing === l.id ? (
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
                   כמות חדשה (מחליפה את {l.counted_qty.toLocaleString("he-IL")})
@@ -95,7 +98,7 @@ export default function ItemsView({ count, lines, onReload }: {
                 <button type="button" onClick={() => void saveEdit(l)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
                 <button type="button" onClick={() => setEditing(null)} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
               </div>
-            ) : draft ? (
+            ) : editable ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button type="button" onClick={() => { setEditing(l.id); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
                 <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>

@@ -28,18 +28,24 @@ const store = (): Storage | null => {
   try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 };
 
-export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId }: {
+export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId, canWrite = true, canManage = true, showCost = false }: {
   count: Count;
   lines: Line[];
   simulation: boolean;
   /** The parent refetches lines (and keeps them) — returns the fresh list. */
   onLinesChanged: (fresh?: Line[]) => Promise<Line[] | null>;
   initialProductId: string | null;
+  /** staff.count — scan, save, delete. Without it the view is read-only. */
+  canWrite?: boolean;
+  /** staff.manage — "עריכת פריט" (name / barcode / price / photo). */
+  canManage?: boolean;
+  /** staff.cost — cost price on the item card. */
+  showCost?: boolean;
 }) {
   const countId = count.id;
   const draft = count.status === "draft";
   const recountOpen = count.status === "needs_attention";
-  const canCount = draft || recountOpen;
+  const canCount = (draft || recountOpen) && canWrite;
 
   const [msg, setMsg] = useState<Msg>(null);
   const [verify, setVerify] = useState<Verify>(null);
@@ -89,7 +95,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
 
   // Recount opened from the review screen ("ספור מחדש").
   useEffect(() => {
-    if (!initialProductId) return;
+    if (!initialProductId || !canWrite) return;
     let live = true;
     void fetchProduct(initialProductId).then((p) => {
       if (!live) return;
@@ -262,7 +268,12 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
-      {!canCount && (
+      {!canWrite && (
+        <p role="note" style={{ ...msgStyle(true), color: tokens.body }}>
+          אין לכם הרשאה לספור. הפריטים שנספרו — במסך ״רשימה״.
+        </p>
+      )}
+      {canWrite && !canCount && (
         <p role="note" style={{ ...msgStyle(true), color: tokens.body }}>
           הספירה הזאת כבר לא בטיוטה — אי אפשר להוסיף או לשנות כמויות. ההפרשים והמצב — במסך ״סיכום ואישור״.
         </p>
@@ -342,9 +353,11 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
           onCancel={() => { closeItem(); setMsg(null); focusScan(); }}
           onEdit={() => setEditing(true)}
           onBurst={(code, rest) => { void handleCode(code, rest); }}
+          canEdit={canManage}
+          showCost={showCost}
         />
       )}
-      {item && editing && (
+      {item && editing && canManage && (
         <ItemEdit product={item.product} simulation={simulation} onClose={() => setEditing(false)} />
       )}
 
