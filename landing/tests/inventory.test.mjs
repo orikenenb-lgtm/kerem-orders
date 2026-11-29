@@ -354,4 +354,49 @@ t("buildItemEdit: price and description are sent only when changed; v1 callers u
   assert.deepEqual(Object.keys(v1.params).sort(), ["p_new_barcode", "p_new_name", "p_new_sku"]);
 });
 
+// ---- categories
+t("categoryLabel: trims, and a missing/empty category is 'ללא קטגוריה'", () => {
+  assert.equal(inv.categoryLabel(" בובות "), "בובות");
+  for (const v of [null, undefined, "", "   "]) assert.equal(inv.categoryLabel(v), inv.NO_CATEGORY);
+  assert.equal(inv.NO_CATEGORY, "ללא קטגוריה");
+  assert.equal(inv.lineCategory({ products: { category: "רכבים", is_active: true } }), "רכבים");
+  assert.equal(inv.lineCategory({}), "ללא קטגוריה");
+  assert.equal(inv.lineCategory({ products: null }), "ללא קטגוריה");
+});
+
+t("sortByCategory: category (Hebrew order), then name; no category last; input untouched", () => {
+  const rows = [
+    { c: "רכבים", n: "רובוט" },
+    { c: null, n: "אבא" },
+    { c: "בובות", n: "פרוזן" },
+    { c: "רכבים", n: "מסוק" },
+    { c: "ניגמרים", n: "ישן" },
+    { c: "", n: "בית" },
+    { c: "בובות", n: "ברבי" },
+  ];
+  const copy = JSON.stringify(rows);
+  const out = inv.sortByCategory(rows, (r) => r.c, (r) => r.n).map((r) => `${inv.categoryLabel(r.c)}/${r.n}`);
+  assert.deepEqual(out, ["בובות/ברבי", "בובות/פרוזן", "ניגמרים/ישן", "רכבים/מסוק", "רכבים/רובוט", "ללא קטגוריה/אבא", "ללא קטגוריה/בית"]);
+  assert.equal(JSON.stringify(rows), copy);
+});
+
+t("sortByCategory: numbers in names sort naturally and ties keep their order", () => {
+  const rows = [{ c: "א", n: "דגם 10", i: 1 }, { c: "א", n: "דגם 2", i: 2 }, { c: "א", n: "דגם 2", i: 3 }];
+  assert.deepEqual(inv.sortByCategory(rows, (r) => r.c, (r) => r.n).map((r) => r.i), [2, 3, 1]);
+});
+
+t("groupByCategory: one group per category, in order, items sorted by name", () => {
+  const g = inv.groupByCategory([
+    { c: "רכבים", n: "רובוט" }, { c: "בובות", n: "פרוזן" }, { c: "רכבים", n: "מסוק" }, { c: undefined, n: "x" },
+  ], (r) => r.c, (r) => r.n);
+  assert.deepEqual(g.map((x) => x.category), ["בובות", "רכבים", "ללא קטגוריה"]);
+  assert.deepEqual(g[1].items.map((r) => r.n), ["מסוק", "רובוט"]);
+  assert.deepEqual(inv.groupByCategory([], (r) => r, (r) => r), []);
+});
+
+t("ymd: local date for file names", () => {
+  assert.equal(inv.ymd(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
+  assert.equal(inv.HIDDEN_ON_SITE_TEXT, "מוסתר באתר (לא מוצג ללקוחות)");
+});
+
 console.log(`\n${n} inventory tests passed`);

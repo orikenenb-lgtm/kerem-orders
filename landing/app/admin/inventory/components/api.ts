@@ -4,6 +4,7 @@
 
 import { supabase } from "../../../../lib/supabaseClient";
 import { parseRpcError, type ItemEditParams, type RpcError } from "../../../../lib/inventory";
+import type { CountExport, StockExport } from "../../../../lib/inventoryExcel";
 
 export type Product = {
   product_id: string;
@@ -19,6 +20,8 @@ export type Product = {
   display_name: string | null;
   is_active: boolean;
   updated_at: string | null;
+  /** Not returned by inv_lookup / inv_search: filled in from products (best effort). */
+  category?: string | null;
 };
 
 export type Count = {
@@ -61,6 +64,8 @@ export type Line = {
   /** R3: Rivhit's own quantity read right after the save (null = not verified). */
   rivhit_baseline_qty?: number | null;
   rivhit_baseline_at?: string | null;
+  /** The product, embedded by fetchLines (missing when the embed is unavailable). */
+  products?: { category: string | null; is_active: boolean | null } | null;
 };
 
 export type Settings = { highlight_abs_diff: number; rivhit_writes_enabled: boolean };
@@ -95,6 +100,9 @@ const COUNT_COLS = "id,storage_id,storage_name,status,note,created_by,created_at
 // "*" so the screen keeps working across additive column changes (R3 added
 // rivhit_baseline_qty / rivhit_baseline_at). The table is manager-only anyway.
 const LINE_COLS = "*";
+// The product's category (and whether customers see it), embedded through the
+// product_id FK. If the embed is refused the lines are read without it.
+const LINE_COLS_WITH_PRODUCT = "*,products(category,is_active)";
 
 type PgErr = { message?: string; code?: string } | null;
 const fail = (error: PgErr, status?: number): { ok: false; err: RpcError } =>
@@ -115,9 +123,26 @@ export async function fetchCount(id: string): Promise<Result<Count | null>> {
 }
 
 export async function fetchLines(countId: string): Promise<Result<Line[]>> {
-  const { data, error, status } = await supabase.from("inventory_count_lines").select(LINE_COLS).eq("count_id", countId).order("counted_at", { ascending: false });
+  const q = (cols: string) => supabase.from("inventory_count_lines").select(cols).eq("count_id", countId).order("counted_at", { ascending: false });
+  const first = await q(LINE_COLS_WITH_PRODUCT);
+  if (!first.error) return { ok: true, data: (first.data ?? []) as unknown as Line[] };
+  const { data, error, status } = await q(LINE_COLS);
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Line[] };
+  return { ok: true, data: (data ?? []) as unknown as Line[] };
+}
+
+/** Adds each product's category (one read of products). Never fails the caller. */
+async function withCategories(rows: Product[]): Promise<Product[]> {
+  const ids = Array.from(new Set(rows.map((r) => r.product_id).filter(Boolean)));
+  if (ids.length === 0) return rows;
+  try {
+    const { data, error } = await supabase.from("products").select("id,category").in("id", ids);
+    if (error || !Array.isArray(data)) return rows;
+    const cat = new Map((data as { id: string; category: string | null }[]).map((p) => [p.id, p.category ?? null]));
+    return rows.map((r) => (cat.has(r.product_id) ? { ...r, category: cat.get(r.product_id) ?? null } : r));
+  } catch {
+    return rows;
+  }
 }
 
 export async function fetchSettings(): Promise<Settings> {
@@ -144,7 +169,7 @@ export async function fetchPeople(ids: string[]): Promise<Map<string, string>> {
 /** One product by id, in the inv_lookup shape (used to reopen a line for a recount). */
 export async function fetchProduct(productId: string): Promise<Product | null> {
   const { data } = await supabase.from("products")
-    .select("id,rivhit_id,name,sku,barcode,picture_link,rotation_override,stock_quantity,unit_name,display_qty,display_name,is_active,updated_at")
+    .select("id,rivhit_id,name,sku,barcode,picture_link,rotation_override,stock_quantity,unit_name,display_qty,display_name,is_active,updated_at,category")
     .eq("id", productId).maybeSingle();
   if (!data) return null;
   const { id, ...rest } = data as { id: string } & Omit<Product, "product_id">;
@@ -167,14 +192,14 @@ export async function fetchOpenEditRequest(productId: string): Promise<EditReque
 export async function lookup(code: string): Promise<Result<Product[]>> {
   const { data, error, status } = await supabase.rpc("inv_lookup", { p_code: code });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Product[] };
+  return { ok: true, data: await withCategories((data ?? []) as Product[]) };
 }
 
 export async function search(q: string): Promise<Result<Product[]>> {
   // The server trims to 64 chars and returns nothing for an empty query.
   const { data, error, status } = await supabase.rpc("inv_search", { p_q: q.trim().slice(0, 64) });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Product[] };
+  return { ok: true, data: await withCategories((data ?? []) as Product[]) };
 }
 
 export async function openCount(storageId: number | null, storageName: string | null, note: string | null): Promise<Result<string>> {
@@ -289,6 +314,26 @@ export async function removeProductPhoto(productId: string): Promise<Result<stri
   const { data, error, status } = await supabase.rpc("inv_remove_product_photo", { p_product_id: productId });
   if (error) return fail(error, status);
   return { ok: true, data: String(data ?? "") };
+}
+
+// -------------------------------------------------------------- exports ---
+
+/** One count, every line with its category (price/cost only when allowed). */
+export async function exportCount(countId: string): Promise<Result<CountExport>> {
+  const { data, error, status } = await supabase.rpc("inv_export_count", { p_count_id: countId });
+  if (error) return fail(error, status);
+  const d = data as CountExport | null;
+  if (!d || !Array.isArray(d.lines) || !d.count) return { ok: false, err: { kind: "other", message: "השרת החזיר תשובה לא צפויה" } };
+  return { ok: true, data: d };
+}
+
+/** The whole stock by category (price/cost only when allowed). */
+export async function exportStock(): Promise<Result<StockExport>> {
+  const { data, error, status } = await supabase.rpc("inv_export_stock");
+  if (error) return fail(error, status);
+  const d = data as StockExport | null;
+  if (!d || !Array.isArray(d.products)) return { ok: false, err: { kind: "other", message: "השרת החזיר תשובה לא צפויה" } };
+  return { ok: true, data: d };
 }
 
 // ---------------------------------------------------------- edge function --

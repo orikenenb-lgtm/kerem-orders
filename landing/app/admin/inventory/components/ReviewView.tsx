@@ -9,15 +9,17 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import {
   canSkipLine, countStatusLabel, rivhitDiff, SKIP_WARNING, UNVERIFIED_REVIEW_TEXT, validateSkipNote, diffTone, formatSigned, isHighlighted, lineAttention, lineStatusLabel,
-  rpcErrorText, summarizeDiffs,
+  lineCategory, rpcErrorText, sortByCategory, summarizeDiffs,
 } from "../../../../lib/inventory";
+import ExportButton from "./ExportButton";
+import { CategoryTag } from "./ItemCard";
 import { approveCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
 import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, WARN } from "./styles";
 
 const POLL_MS = 4000;
 const POLL_MAX = 30;
 
-export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, canApprove = true, canCount = true }: {
+export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, canApprove = true, canCount = true, canExport = true }: {
   count: Count;
   lines: Line[];
   settings: Settings;
@@ -44,12 +46,10 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   // The difference shown is the one the approval SENDS: counted − Rivhit's
   // quantity captured right after the count. Lines never verified against
   // Rivhit have no difference; they are listed apart and left out of totals.
+  // Both groups are ordered by category, then product name (the owner's order).
   const [verified, unverified] = useMemo(() => {
-    const byName = (a: Line, b: Line) => a.product_name.localeCompare(b.product_name, "he");
-    const v = lines.filter((l) => rivhitDiff(l) !== null)
-      .sort((a, b) => Math.abs(rivhitDiff(b)!) - Math.abs(rivhitDiff(a)!) || byName(a, b));
-    const u = lines.filter((l) => rivhitDiff(l) === null).sort(byName);
-    return [v, u];
+    const sort = (ls: Line[]) => sortByCategory(ls, (l) => lineCategory(l), (l) => l.product_name);
+    return [sort(lines.filter((l) => rivhitDiff(l) !== null)), sort(lines.filter((l) => rivhitDiff(l) === null))];
   }, [lines]);
   const sum = summarizeDiffs(lines, threshold);
   const open = lines.some((l) => ["pending", "in_progress", "sent"].includes(l.sync_status));
@@ -195,6 +195,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
             {count.mode === "simulation" && <span style={{ ...pill("טיוטה"), marginInlineStart: "0.4rem" }}>סימולציה</span>}
           </div>
         )}
+        {canExport && lines.length > 0 && <ExportButton kind="count" countId={count.id} />}
       </section>
 
       {msg && (
@@ -239,6 +240,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                   <tr data-highlight={hi ? "1" : undefined} data-unverified={d === null ? "1" : undefined} style={{ background: hi ? "rgba(255,196,0,0.16)" : undefined }}>
                     <td style={{ ...td, overflowWrap: "anywhere" }}>
                       {l.product_name}
+                      <div style={{ marginTop: "0.2rem" }}><CategoryTag category={lineCategory(l)} hidden={l.products?.is_active === false} /></div>
                       {att && (
                         <div style={{ marginTop: "0.35rem", display: "grid", gap: "0.3rem" }}>
                           <span style={{ fontSize: "0.82rem", color: ERR }}>{att.reason}</span>

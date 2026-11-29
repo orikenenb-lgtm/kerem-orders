@@ -611,3 +611,69 @@ export function buildItemEdit(
   }
   return { ok: true, changed, params };
 }
+
+// ------------------------------------------------------------ categories --
+
+/** The label for a product with no category (the export RPCs use the same). */
+export const NO_CATEGORY = "ללא קטגוריה";
+/** A product hidden from customers (is_active = false, e.g. "ניגמרים"). */
+export const HIDDEN_ON_SITE_TEXT = "מוסתר באתר (לא מוצג ללקוחות)";
+
+/** The category to show: trimmed, or NO_CATEGORY when missing/empty. */
+export function categoryLabel(category: string | null | undefined): string {
+  const c = typeof category === "string" ? category.trim() : "";
+  return c || NO_CATEGORY;
+}
+
+const heCompare = (a: string, b: string) => a.localeCompare(b, "he", { numeric: true, sensitivity: "base" });
+
+/** Category order: alphabetical (Hebrew), NO_CATEGORY always last. */
+export function compareCategory(a: string | null | undefined, b: string | null | undefined): number {
+  const x = categoryLabel(a);
+  const y = categoryLabel(b);
+  if (x === y) return 0;
+  if (x === NO_CATEGORY) return 1;
+  if (y === NO_CATEGORY) return -1;
+  return heCompare(x, y);
+}
+
+/** A copy sorted by category, then name (stable for equal pairs). */
+export function sortByCategory<T>(
+  rows: readonly T[],
+  category: (r: T) => string | null | undefined,
+  name: (r: T) => string | null | undefined,
+): T[] {
+  return rows
+    .map((r, i) => ({ r, i }))
+    .sort((a, b) => compareCategory(category(a.r), category(b.r)) || heCompare(name(a.r) ?? "", name(b.r) ?? "") || a.i - b.i)
+    .map((x) => x.r);
+}
+
+export type CategoryGroup<T> = { category: string; items: T[] };
+
+/** Rows grouped by category (groups and items in sortByCategory order). */
+export function groupByCategory<T>(
+  rows: readonly T[],
+  category: (r: T) => string | null | undefined,
+  name: (r: T) => string | null | undefined,
+): CategoryGroup<T>[] {
+  const out: CategoryGroup<T>[] = [];
+  for (const r of sortByCategory(rows, category, name)) {
+    const c = categoryLabel(category(r));
+    const last = out[out.length - 1];
+    if (last && last.category === c) last.items.push(r);
+    else out.push({ category: c, items: [r] });
+  }
+  return out;
+}
+
+/** The category of a count line whose product was embedded (products(category,is_active)). */
+export function lineCategory(l: { products?: { category?: string | null } | null }): string {
+  return categoryLabel(l.products?.category);
+}
+
+/** YYYY-MM-DD in local time, for export file names. */
+export function ymd(d: Date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}

@@ -10,11 +10,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import {
-  IMPLAUSIBLE_CONFIRM, isImplausibleCount, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
+  groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
   type PendingEntry,
 } from "../../../../lib/inventory";
 import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, type Count, type Line, type Product } from "./api";
-import ItemCard, { type SaveMode } from "./ItemCard";
+import ItemCard, { CategoryTag, type SaveMode } from "./ItemCard";
 import ItemEdit from "./ItemEdit";
 import Scanner from "./Scanner";
 import WedgeInput, { type WedgeHandle } from "./WedgeInput";
@@ -405,6 +405,28 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         </section>
       )}
 
+      {lines.length > 0 && (
+        <details open data-testid="inv-recent" style={{ ...card, padding: "0.6rem 0.85rem" }}>
+          <summary style={{ fontFamily: tokens.rubik, fontWeight: 700, color: tokens.text, cursor: "pointer", minHeight: 32 }}>
+            נספרו לאחרונה ({Math.min(lines.length, RECENT).toLocaleString("he-IL")} מתוך {lines.length.toLocaleString("he-IL")}) — לפי קטגוריה
+          </summary>
+          <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.5rem" }}>
+            {groupByCategory(recentLines(lines), (l) => lineCategory(l), (l) => l.product_name).map((g) => (
+              <div key={g.category} style={{ display: "grid", gap: "0.25rem" }}>
+                <div style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.body }}>{g.category}</div>
+                {g.items.map((l) => (
+                  <div key={l.id} style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.text }}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{l.product_name}</span>
+                    {l.products?.is_active === false && <CategoryTag category={g.category} hidden />}
+                    <strong>{l.counted_qty.toLocaleString("he-IL")}</strong>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
       {camera && (
         <Scanner
           onDetected={(code) => { setCamera(false); void handleCode(code); }}
@@ -413,6 +435,12 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
       )}
     </div>
   );
+}
+
+const RECENT = 8;
+/** The most recently counted lines (lines arrive newest first, but do not rely on it). */
+function recentLines(lines: Line[]): Line[] {
+  return lines.slice().sort((a, b) => (b.counted_at ?? "").localeCompare(a.counted_at ?? "")).slice(0, RECENT);
 }
 
 function ProductRow({ p, onPick }: { p: Product; onPick: () => void }) {
@@ -424,6 +452,7 @@ function ProductRow({ p, onPick }: { p: Product; onPick: () => void }) {
         מק״ט <span dir="ltr">{p.sku || "—"}</span>{p.barcode ? <> · ברקוד <span dir="ltr">{p.barcode}</span></> : null}
         {" · "}ברווחית: {Number(p.stock_quantity ?? 0).toLocaleString("he-IL")}
       </span>
+      <CategoryTag category={p.category} hidden={p.is_active === false} />
     </button>
   );
 }

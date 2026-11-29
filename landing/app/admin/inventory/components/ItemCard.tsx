@@ -7,13 +7,30 @@
 import { useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
-import { formatWhen, parseCount, resolveTotal } from "../../../../lib/inventory";
+import { categoryLabel, formatWhen, HIDDEN_ON_SITE_TEXT, parseCount, resolveTotal } from "../../../../lib/inventory";
 import { fetchItemCost, type Line, type Product } from "./api";
 import { formatCost } from "../../../../lib/staffAccess";
 import { useQtyBurstGuard } from "./WedgeInput";
 import { bigBtn, card, ERR, field, labelStyle, note, secondaryBtn, WARN } from "./styles";
 
 export type SaveMode = "replace" | "add";
+
+/** The product's category, and — for a product customers do not see
+ *  (is_active = false, e.g. "ניגמרים") — a clear "hidden" badge. */
+export function CategoryTag({ category, hidden }: { category: string | null | undefined; hidden?: boolean }) {
+  return (
+    <span style={{ display: "inline-flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
+      <span data-testid="inv-category" style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", fontWeight: 700, color: tokens.body, background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: 999, padding: "0.05rem 0.55rem" }}>
+        {categoryLabel(category)}
+      </span>
+      {hidden && (
+        <span data-testid="inv-hidden-badge" style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", fontWeight: 800, color: "#fff", background: WARN, borderRadius: 999, padding: "0.05rem 0.55rem" }}>
+          {HIDDEN_ON_SITE_TEXT}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export default function ItemCard({
   product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst,
@@ -74,6 +91,9 @@ export default function ItemCard({
             {codes.length ? codes.map((c, i) => (
               <span key={c}>{i > 0 ? " · " : ""}{i === 0 ? "מק״ט " : "ברקוד "}<span dir="ltr">{c}</span></span>
             )) : "בלי ברקוד"}
+          </div>
+          <div style={{ marginTop: "0.3rem" }}>
+            <CategoryTag category={product.category} hidden={product.is_active === false} />
           </div>
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, marginTop: "0.35rem" }}>
             כמות רשומה ברווחית: <strong>{Number(product.stock_quantity ?? 0).toLocaleString("he-IL")}</strong>{" "}
