@@ -141,8 +141,9 @@ test("owner: cost on the item card; team page lists, changes a level, last owner
   const rows = page.getByTestId("team-row");
   await expect(rows).toHaveCount(3);
   await expect(rows.nth(0).getByTestId("team-level")).toHaveText("בעלים");
-  await expect(rows.nth(1).getByTestId("team-level")).toHaveText("ללא הרשאה");
-  await expect(rows.nth(2).getByTestId("team-level")).toHaveText("צפייה בלבד");
+  // Staff first, then everyone else.
+  await expect(rows.nth(1).getByTestId("team-level")).toHaveText("צפייה בלבד");
+  await expect(rows.nth(2).getByTestId("team-level")).toHaveText("ללא הרשאה");
   await expect(page.getByText("ספירה + אישור:")).toBeVisible();
 
   // Search narrows the list.

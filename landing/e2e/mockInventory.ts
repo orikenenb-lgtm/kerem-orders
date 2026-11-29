@@ -171,6 +171,19 @@ function rollup(s: InvState, c: Count) {
 function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>) {
   const codeRe = /^[0-9A-Za-z-]{1,32}$/;
   switch (name) {
+    case "inv_products_info": {
+      const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
+      return json(route, INV_PRODUCTS.filter((p) => ids.includes(p.id))
+        .map((p) => ({ product_id: p.id, category: p.category ?? null, is_active: p.is_active })));
+    }
+    case "inv_product": {
+      const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
+      return json(route, p ? [{ ...productRow(p), category: p.category ?? null }] : []);
+    }
+    case "inv_actor_names": {
+      const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
+      return json(route, ids.filter((id) => id === MANAGER_PROFILE.id).map((id) => ({ user_id: id, name: MANAGER_PROFILE.full_name })));
+    }
     case "inv_lookup": {
       const code = String(a.p_code ?? "").trim();
       if (!codeRe.test(code)) return raise(route, "INV_BAD_CODE");

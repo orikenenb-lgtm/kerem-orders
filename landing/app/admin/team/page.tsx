@@ -62,11 +62,13 @@ export default function TeamPage() {
   const shown = useMemo(() => {
     const words = normalizeHe(input).split(" ").filter(Boolean);
     const list = rows ?? [];
-    if (!words.length) return list;
+    // Staff always; other accounts only up to a page (search finds the rest),
+    // so a long customer list never makes the screen heavy on a phone.
+    if (!words.length) return [...list.filter((m) => m.level), ...list.filter((m) => !m.level).slice(0, 40)];
     return list.filter((m) => {
       const h = normalizeHe([m.full_name, m.business_name, m.email, levelLabel(m.level)].filter(Boolean).join(" "));
       return words.every((w) => h.includes(w));
-    });
+    }).slice(0, 100);
   }, [rows, input]);
 
   const onSaved = useCallback((userId: string, level: string | null) => {

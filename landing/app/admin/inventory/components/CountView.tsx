@@ -284,7 +284,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         </p>
       )}
 
-      {visiblePending.length > 0 && (
+      {canWrite && visiblePending.length > 0 && (
         <section aria-label="ערכים שלא נשמרו בשרת" role="alert" style={{ ...card, borderColor: "rgba(180,83,9,0.45)", background: "rgba(180,83,9,0.05)", display: "grid", gap: "0.5rem" }}>
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, color: WARN }}>
             {visiblePending.length === 1 ? "ערך אחד" : `${visiblePending.length} ערכים`} שמורים במכשיר ועוד לא נשמרו בשרת

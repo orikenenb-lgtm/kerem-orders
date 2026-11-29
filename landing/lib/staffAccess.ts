@@ -81,14 +81,20 @@ export function parseStaffAccess(raw: unknown, isManager: boolean): StaffAccess 
 }
 
 /** A change that needs an explicit "are you sure?" on the team page. */
+const MANAGER_TIERS = ["owner", "manager_full", "manager"];
 export function needsConfirm(from: string | null | undefined, to: StaffChoice): boolean {
-  if (to === "owner" || to === "manager_full" || to === "manager") return true;
-  return to === "none" && !!from;
+  if (MANAGER_TIERS.includes(to)) return true;
+  if (to === "none") return !!from;
+  // Taking a manager tier away also removes access to every admin screen.
+  return !!from && MANAGER_TIERS.includes(from);
 }
 
 export function confirmText(name: string, from: string | null | undefined, to: StaffChoice): string {
   const who = name || "המשתמש";
   if (to === "none") return `להסיר את כל ההרשאות של ${who} (${levelLabel(from)})?`;
+  if (from && MANAGER_TIERS.includes(from) && !MANAGER_TIERS.includes(to)) {
+    return `להוריד את ${who} מ${levelLabel(from)} ל${LEVEL_HE[to]}? הגישה לכל מסכי הניהול באתר תוסר.`;
+  }
   if (to === "owner") return `לתת ל${who} הרשאת בעלים? בעלים רואים מחיר עלות ויכולים לשנות הרשאות של כולם.`;
   return `לתת ל${who} הרשאת ${LEVEL_HE[to]}? זו גישה לכל מסכי הניהול באתר.`;
 }

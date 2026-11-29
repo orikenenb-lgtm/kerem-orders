@@ -100,9 +100,6 @@ const COUNT_COLS = "id,storage_id,storage_name,status,note,created_by,created_at
 // "*" so the screen keeps working across additive column changes (R3 added
 // rivhit_baseline_qty / rivhit_baseline_at). The table is manager-only anyway.
 const LINE_COLS = "*";
-// The product's category (and whether customers see it), embedded through the
-// product_id FK. If the embed is refused the lines are read without it.
-const LINE_COLS_WITH_PRODUCT = "*,products(category,is_active)";
 
 type PgErr = { message?: string; code?: string } | null;
 const fail = (error: PgErr, status?: number): { ok: false; err: RpcError } =>
@@ -123,26 +120,40 @@ export async function fetchCount(id: string): Promise<Result<Count | null>> {
 }
 
 export async function fetchLines(countId: string): Promise<Result<Line[]>> {
-  const q = (cols: string) => supabase.from("inventory_count_lines").select(cols).eq("count_id", countId).order("counted_at", { ascending: false });
-  const first = await q(LINE_COLS_WITH_PRODUCT);
-  if (!first.error) return { ok: true, data: (first.data ?? []) as unknown as Line[] };
-  const { data, error, status } = await q(LINE_COLS);
+  const { data, error, status } = await supabase.from("inventory_count_lines").select(LINE_COLS)
+    .eq("count_id", countId).order("counted_at", { ascending: false });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as unknown as Line[] };
+  const lines = (data ?? []) as unknown as Line[];
+  // Category + "shown on site" through inv_products_info: products RLS hides
+  // discontinued (is_active=false) rows from staff who are not managers.
+  const info = await productsInfo(lines.map((l) => l.product_id));
+  return { ok: true, data: lines.map((l) => (info.has(l.product_id) ? { ...l, products: info.get(l.product_id)! } : l)) };
 }
 
-/** Adds each product's category (one read of products). Never fails the caller. */
-async function withCategories(rows: Product[]): Promise<Product[]> {
-  const ids = Array.from(new Set(rows.map((r) => r.product_id).filter(Boolean)));
-  if (ids.length === 0) return rows;
-  try {
-    const { data, error } = await supabase.from("products").select("id,category").in("id", ids);
-    if (error || !Array.isArray(data)) return rows;
-    const cat = new Map((data as { id: string; category: string | null }[]).map((p) => [p.id, p.category ?? null]));
-    return rows.map((r) => (cat.has(r.product_id) ? { ...r, category: cat.get(r.product_id) ?? null } : r));
-  } catch {
-    return rows;
+type ProductInfo = { category: string | null; is_active: boolean };
+
+/** product_id → {category, is_active} for up to 2000 products. Never fails the caller. */
+async function productsInfo(productIds: string[]): Promise<Map<string, ProductInfo>> {
+  const out = new Map<string, ProductInfo>();
+  const ids = Array.from(new Set(productIds.filter(Boolean)));
+  for (let i = 0; i < ids.length; i += 2000) {
+    try {
+      const { data, error } = await supabase.rpc("inv_products_info", { p_ids: ids.slice(i, i + 2000) });
+      if (error || !Array.isArray(data)) return out;
+      for (const r of data as { product_id: string; category: string | null; is_active: boolean }[]) {
+        out.set(r.product_id, { category: r.category ?? null, is_active: !!r.is_active });
+      }
+    } catch {
+      return out;
+    }
   }
+  return out;
+}
+
+/** Adds each product's category (inv_products_info). Never fails the caller. */
+async function withCategories(rows: Product[]): Promise<Product[]> {
+  const info = await productsInfo(rows.map((r) => r.product_id));
+  return rows.map((r) => (info.has(r.product_id) ? { ...r, category: info.get(r.product_id)!.category } : r));
 }
 
 export async function fetchSettings(): Promise<Settings> {
@@ -161,19 +172,18 @@ export async function fetchPeople(ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const uniq = Array.from(new Set(ids.filter(Boolean)));
   if (uniq.length === 0) return out;
-  const { data } = await supabase.from("profiles").select("id,full_name,email").in("id", uniq);
-  for (const p of (data ?? []) as { id: string; full_name: string | null; email: string | null }[]) out.set(p.id, p.full_name || p.email || "מנהל");
+  const { data } = await supabase.rpc("inv_actor_names", { p_ids: uniq.slice(0, 200) });
+  for (const p of (Array.isArray(data) ? data : []) as { user_id: string; name: string | null }[]) out.set(p.user_id, p.name || "צוות");
   return out;
 }
 
 /** One product by id, in the inv_lookup shape (used to reopen a line for a recount). */
 export async function fetchProduct(productId: string): Promise<Product | null> {
-  const { data } = await supabase.from("products")
-    .select("id,rivhit_id,name,sku,barcode,picture_link,rotation_override,stock_quantity,unit_name,display_qty,display_name,is_active,updated_at,category")
-    .eq("id", productId).maybeSingle();
-  if (!data) return null;
-  const { id, ...rest } = data as { id: string } & Omit<Product, "product_id">;
-  return { product_id: id, ...rest };
+  // RPC, not a products read: products RLS hides discontinued items from
+  // staff who are not managers, and a recount must still open them.
+  const { data, error } = await supabase.rpc("inv_product", { p_product_id: productId });
+  if (error || !Array.isArray(data) || !data.length) return null;
+  return data[0] as Product;
 }
 
 export async function fetchEditRequest(id: string): Promise<EditRequest | null> {

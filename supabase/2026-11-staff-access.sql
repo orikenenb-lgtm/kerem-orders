@@ -39,6 +39,7 @@
 --   drop policy if exists inventory_count_lines_staff_read on public.inventory_count_lines;
 --   drop policy if exists inventory_events_staff_read on public.inventory_events;
 --   grant select on public.product_edit_requests to authenticated;
+--   drop function if exists public.inv_products_info(uuid[]), public.inv_product(uuid), public.inv_actor_names(uuid[]);
 --   drop function if exists public.inv_export_stock(), public.inv_export_count(uuid),
 --     public.inv_item_cost(uuid), public.refresh_product_costs(), public.team_list(),
 --     public.set_staff_level(uuid, text), public.my_staff_access(),
@@ -800,6 +801,67 @@ $$;
 revoke all on function public.inv_resolve_line(uuid, text) from public, anon;
 grant execute on function public.inv_resolve_line(uuid, text) to authenticated;
 
+
+-- ------------------------------- product info for non-manager staff --
+-- products RLS shows hidden (is_active=false) rows to managers only, so a
+-- count_only / count_approve / viewer user could not see the category of a
+-- discontinued item they counted. These RPCs return just what the stock
+-- count needs, to anyone allowed to view counts.
+
+-- Category + "shown on site" for a set of products (≤ 2000 ids).
+create or replace function public.inv_products_info(p_ids uuid[])
+returns table (product_id uuid, category text, is_active boolean)
+language plpgsql stable security definer set search_path to 'public'
+as $$
+begin
+  if not public.inv_can('view') then raise exception 'להנהלה בלבד'; end if;
+  if coalesce(array_length(p_ids, 1), 0) > 2000 then raise exception 'INV_BAD_INPUT:ids'; end if;
+  return query
+    select p.id, p.category, coalesce(p.is_active, false)
+    from public.products p where p.id = any (p_ids);
+end;
+$$;
+revoke all on function public.inv_products_info(uuid[]) from public, anon;
+grant execute on function public.inv_products_info(uuid[]) to authenticated;
+
+-- One product in the inv_lookup shape + category (reopen a line for a recount).
+create or replace function public.inv_product(p_product_id uuid)
+returns table (
+  product_id uuid, rivhit_id integer, name text, sku text, barcode text,
+  picture_link text, rotation_override smallint, stock_quantity integer,
+  unit_name text, display_qty integer, display_name text, is_active boolean,
+  updated_at timestamptz, category text
+)
+language plpgsql stable security definer set search_path to 'public'
+as $$
+begin
+  if not public.inv_can('count') then raise exception 'להנהלה בלבד'; end if;
+  return query
+    select p.id, p.rivhit_id, p.name, p.sku, p.barcode, p.picture_link,
+           p.rotation_override, p.stock_quantity, p.unit_name, p.display_qty,
+           p.display_name, p.is_active, p.updated_at, p.category
+    from public.products p
+    where p.id = p_product_id and p.rivhit_id is not null;
+end;
+$$;
+revoke all on function public.inv_product(uuid) from public, anon;
+grant execute on function public.inv_product(uuid) to authenticated;
+
+-- Display names of the people in a count's history (≤ 200 ids). Names only.
+create or replace function public.inv_actor_names(p_ids uuid[])
+returns table (user_id uuid, name text)
+language plpgsql stable security definer set search_path to 'public'
+as $$
+begin
+  if not public.inv_can('view') then raise exception 'להנהלה בלבד'; end if;
+  if coalesce(array_length(p_ids, 1), 0) > 200 then raise exception 'INV_BAD_INPUT:ids'; end if;
+  return query
+    select p.id, coalesce(nullif(btrim(p.full_name), ''), 'צוות')
+    from public.profiles p where p.id = any (p_ids);
+end;
+$$;
+revoke all on function public.inv_actor_names(uuid[]) from public, anon;
+grant execute on function public.inv_actor_names(uuid[]) to authenticated;
 
 -- ------------------------------------- only owners grant 'manager' --
 create or replace function public.protect_privileged_profile_cols()

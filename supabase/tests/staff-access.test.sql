@@ -316,4 +316,31 @@ do $$ begin
 end $$;
 rollback;
 
+-- non-manager staff get category/hidden info for discontinued items via RPC
+begin;
+select pg_temp.as_user('bbbbbbbb-0000-0000-0000-000000000002');  -- count_only
+do $$
+declare r record; ok boolean := false;
+begin
+  if exists (select 1 from public.products where id = '11111111-0000-0000-0000-000000000002') then
+    raise notice 'replica products RLS does not hide inactive rows (prod does); RPC still checked';
+  end if;
+  select * into r from public.inv_products_info(array['11111111-0000-0000-0000-000000000002'::uuid]);
+  if r.category <> 'ניגמרים' or r.is_active then raise exception 'FAIL: products_info %', r; end if;
+  select * into r from public.inv_product('11111111-0000-0000-0000-000000000002');
+  if r.category <> 'ניגמרים' or r.sku <> 'N1' then raise exception 'FAIL: inv_product'; end if;
+  if (select name from public.inv_actor_names(array['aaaaaaaa-0000-0000-0000-000000000001'::uuid])) <> 'Owner' then raise exception 'FAIL: actor names'; end if;
+end $$;
+select pg_temp.as_user('cccccccc-0000-0000-0000-000000000001');  -- customer
+do $$
+declare ok boolean := false;
+begin
+  begin perform public.inv_products_info(array['11111111-0000-0000-0000-000000000002'::uuid]); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: customer products_info'; end if;
+  ok := false;
+  begin perform public.inv_actor_names(array['aaaaaaaa-0000-0000-0000-000000000001'::uuid]); exception when others then ok := true; end;
+  if not ok then raise exception 'FAIL: customer actor names'; end if;
+end $$;
+rollback;
+
 select 'ALL STAFF-ACCESS CHECKS PASSED' as result;
