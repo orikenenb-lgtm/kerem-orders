@@ -33,6 +33,10 @@ export default function ExportButton({ kind, countId, label }: {
           setMsg({ ok: false, text: `הייצוא נכשל: ${r.err.kind === "missing_backend" ? BACKEND_MISSING_TEXT : rpcErrorText(r.err)}` });
           return;
         }
+        if (r.data.lines.length === 0) {
+          setMsg({ ok: false, text: "עוד לא הוכנסו פריטים לספירה הזאת — אין מה לייצא. סורקים או מחפשים פריט, שומרים כמות, ואז מייצאים." });
+          return;
+        }
         const x = await import("../../../../lib/inventoryExcel");
         const name = x.countFileName();
         await x.downloadWorkbook(x.buildCountWorkbook(r.data), name);
