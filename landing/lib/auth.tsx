@@ -11,6 +11,7 @@ import {
 import type { Session } from "@supabase/supabase-js";
 import { supabase, type Profile } from "./supabaseClient";
 import { isPhoneLoginEmail } from "./phoneLogin";
+import { parseStaffAccess, type StaffAccess } from "./staffAccess";
 
 type AuthValue = {
   session: Session | null;
@@ -21,6 +22,9 @@ type AuthValue = {
    *  nothing else. Deliberately NOT a weaker manager — every manager-only
    *  screen keeps checking isManager. */
   isAgent: boolean;
+  /** Stock-count / team capabilities from my_staff_access() (null = none).
+   *  Mirrors the server for showing and hiding; the server still checks. */
+  staff: StaffAccess | null;
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
 };
@@ -31,6 +35,7 @@ const AuthContext = createContext<AuthValue>({
   loading: true,
   isManager: false,
   isAgent: false,
+  staff: null,
   refreshProfile: async () => {},
   signOut: async () => {},
 });
@@ -55,6 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // (!loading && !session) and bounce a logged-in user to /login on refresh.
   const [sessionResolved, setSessionResolved] = useState(false);
   const [loading, setLoading] = useState(true);
+  // Raw my_staff_access() answer for the current user (undefined = not asked
+  // / failed). Parsed at render time so the manager fallback follows the profile.
+  const [staffRaw, setStaffRaw] = useState<unknown>(undefined);
 
   useEffect(() => {
     let active = true;
@@ -122,8 +130,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let active = true;
     (async () => {
       setLoading(true);
-      await loadProfile(session?.user?.id);
-      if (active) setLoading(false);
+      setStaffRaw(undefined);
+      const uid = session?.user?.id;
+      // One extra request per signed-in user, in parallel with the profile.
+      const staffReq = uid
+        ? Promise.resolve(supabase.rpc("my_staff_access")).then(
+            ({ data, error }) => (error ? undefined : data as unknown),
+            () => undefined,
+          )
+        : Promise.resolve(undefined);
+      const [, staffData] = await Promise.all([loadProfile(uid), staffReq]);
+      if (active) {
+        setStaffRaw(staffData);
+        setLoading(false);
+      }
     })();
     return () => {
       active = false;
@@ -136,12 +156,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     loading,
     isManager: profile?.role === "manager",
     isAgent: profile?.role === "agent",
+    staff: profile ? parseStaffAccess(staffRaw, profile.role === "manager") : null,
     refreshProfile: () => loadProfile(session?.user?.id),
     signOut: async () => {
       await supabase.auth.signOut();
       // The catalogue's saved view (filters / search text) never outlives the account.
       clearCatalogReturn();
       setProfile(null);
+      setStaffRaw(undefined);
     },
   };
 

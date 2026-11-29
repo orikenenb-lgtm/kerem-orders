@@ -10,11 +10,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import {
-  IMPLAUSIBLE_CONFIRM, isImplausibleCount, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
+  groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
   type PendingEntry,
 } from "../../../../lib/inventory";
 import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, type Count, type Line, type Product } from "./api";
-import ItemCard, { type SaveMode } from "./ItemCard";
+import ItemCard, { CategoryTag, type SaveMode } from "./ItemCard";
 import ItemEdit from "./ItemEdit";
 import Scanner from "./Scanner";
 import WedgeInput, { type WedgeHandle } from "./WedgeInput";
@@ -28,18 +28,24 @@ const store = (): Storage | null => {
   try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 };
 
-export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId }: {
+export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId, canWrite = true, canManage = true, showCost = false }: {
   count: Count;
   lines: Line[];
   simulation: boolean;
   /** The parent refetches lines (and keeps them) — returns the fresh list. */
   onLinesChanged: (fresh?: Line[]) => Promise<Line[] | null>;
   initialProductId: string | null;
+  /** staff.count — scan, save, delete. Without it the view is read-only. */
+  canWrite?: boolean;
+  /** staff.manage — "עריכת פריט" (name / barcode / price / photo). */
+  canManage?: boolean;
+  /** staff.cost — cost price on the item card. */
+  showCost?: boolean;
 }) {
   const countId = count.id;
   const draft = count.status === "draft";
   const recountOpen = count.status === "needs_attention";
-  const canCount = draft || recountOpen;
+  const canCount = (draft || recountOpen) && canWrite;
 
   const [msg, setMsg] = useState<Msg>(null);
   const [verify, setVerify] = useState<Verify>(null);
@@ -89,7 +95,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
 
   // Recount opened from the review screen ("ספור מחדש").
   useEffect(() => {
-    if (!initialProductId) return;
+    if (!initialProductId || !canWrite) return;
     let live = true;
     void fetchProduct(initialProductId).then((p) => {
       if (!live) return;
@@ -262,7 +268,12 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
 
   return (
     <div style={{ display: "grid", gap: "1rem" }}>
-      {!canCount && (
+      {!canWrite && (
+        <p role="note" style={{ ...msgStyle(true), color: tokens.body }}>
+          אין לכם הרשאה לספור. הפריטים שנספרו — במסך ״רשימה״.
+        </p>
+      )}
+      {canWrite && !canCount && (
         <p role="note" style={{ ...msgStyle(true), color: tokens.body }}>
           הספירה הזאת כבר לא בטיוטה — אי אפשר להוסיף או לשנות כמויות. ההפרשים והמצב — במסך ״סיכום ואישור״.
         </p>
@@ -273,7 +284,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         </p>
       )}
 
-      {visiblePending.length > 0 && (
+      {canWrite && visiblePending.length > 0 && (
         <section aria-label="ערכים שלא נשמרו בשרת" role="alert" style={{ ...card, borderColor: "rgba(180,83,9,0.45)", background: "rgba(180,83,9,0.05)", display: "grid", gap: "0.5rem" }}>
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, color: WARN }}>
             {visiblePending.length === 1 ? "ערך אחד" : `${visiblePending.length} ערכים`} שמורים במכשיר ועוד לא נשמרו בשרת
@@ -342,9 +353,11 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
           onCancel={() => { closeItem(); setMsg(null); focusScan(); }}
           onEdit={() => setEditing(true)}
           onBurst={(code, rest) => { void handleCode(code, rest); }}
+          canEdit={canManage}
+          showCost={showCost}
         />
       )}
-      {item && editing && (
+      {item && editing && canManage && (
         <ItemEdit product={item.product} simulation={simulation} onClose={() => setEditing(false)} />
       )}
 
@@ -392,6 +405,28 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         </section>
       )}
 
+      {lines.length > 0 && (
+        <details open data-testid="inv-recent" style={{ ...card, padding: "0.6rem 0.85rem" }}>
+          <summary style={{ fontFamily: tokens.rubik, fontWeight: 700, color: tokens.text, cursor: "pointer", minHeight: 32 }}>
+            נספרו לאחרונה ({Math.min(lines.length, RECENT).toLocaleString("he-IL")} מתוך {lines.length.toLocaleString("he-IL")}) — לפי קטגוריה
+          </summary>
+          <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.5rem" }}>
+            {groupByCategory(recentLines(lines), (l) => lineCategory(l), (l) => l.product_name).map((g) => (
+              <div key={g.category} style={{ display: "grid", gap: "0.25rem" }}>
+                <div style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.body }}>{g.category}</div>
+                {g.items.map((l) => (
+                  <div key={l.id} style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.text }}>
+                    <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{l.product_name}</span>
+                    {l.products?.is_active === false && <CategoryTag category={g.category} hidden />}
+                    <strong>{l.counted_qty.toLocaleString("he-IL")}</strong>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+
       {camera && (
         <Scanner
           onDetected={(code) => { setCamera(false); void handleCode(code); }}
@@ -400,6 +435,12 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
       )}
     </div>
   );
+}
+
+const RECENT = 8;
+/** The most recently counted lines (lines arrive newest first, but do not rely on it). */
+function recentLines(lines: Line[]): Line[] {
+  return lines.slice().sort((a, b) => (b.counted_at ?? "").localeCompare(a.counted_at ?? "")).slice(0, RECENT);
 }
 
 function ProductRow({ p, onPick }: { p: Product; onPick: () => void }) {
@@ -411,6 +452,7 @@ function ProductRow({ p, onPick }: { p: Product; onPick: () => void }) {
         מק״ט <span dir="ltr">{p.sku || "—"}</span>{p.barcode ? <> · ברקוד <span dir="ltr">{p.barcode}</span></> : null}
         {" · "}ברווחית: {Number(p.stock_quantity ?? 0).toLocaleString("he-IL")}
       </span>
+      <CategoryTag category={p.category} hidden={p.is_active === false} />
     </button>
   );
 }

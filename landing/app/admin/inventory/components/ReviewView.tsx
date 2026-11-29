@@ -9,15 +9,17 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import {
   canSkipLine, countStatusLabel, rivhitDiff, SKIP_WARNING, UNVERIFIED_REVIEW_TEXT, validateSkipNote, diffTone, formatSigned, isHighlighted, lineAttention, lineStatusLabel,
-  rpcErrorText, summarizeDiffs,
+  lineCategory, rpcErrorText, sortByCategory, summarizeDiffs,
 } from "../../../../lib/inventory";
+import ExportButton from "./ExportButton";
+import { CategoryTag } from "./ItemCard";
 import { approveCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
 import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, WARN } from "./styles";
 
 const POLL_MS = 4000;
 const POLL_MAX = 30;
 
-export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled }: {
+export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, canApprove = true, canCount = true, canExport = true }: {
   count: Count;
   lines: Line[];
   settings: Settings;
@@ -25,6 +27,12 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   onReload: () => Promise<unknown>;
   onRecount: (productId: string) => void;
   onCancelled: () => void;
+  /** staff.approve — approve / cancel / skip / continue the Rivhit update. */
+  canApprove?: boolean;
+  /** staff.count — "ספור מחדש". */
+  canCount?: boolean;
+  /** staff.report — Excel exports. */
+  canExport?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string; retry?: boolean } | null>(null);
@@ -38,12 +46,10 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   // The difference shown is the one the approval SENDS: counted − Rivhit's
   // quantity captured right after the count. Lines never verified against
   // Rivhit have no difference; they are listed apart and left out of totals.
+  // Both groups are ordered by category, then product name (the owner's order).
   const [verified, unverified] = useMemo(() => {
-    const byName = (a: Line, b: Line) => a.product_name.localeCompare(b.product_name, "he");
-    const v = lines.filter((l) => rivhitDiff(l) !== null)
-      .sort((a, b) => Math.abs(rivhitDiff(b)!) - Math.abs(rivhitDiff(a)!) || byName(a, b));
-    const u = lines.filter((l) => rivhitDiff(l) === null).sort(byName);
-    return [v, u];
+    const sort = (ls: Line[]) => sortByCategory(ls, (l) => lineCategory(l), (l) => l.product_name);
+    return [sort(lines.filter((l) => rivhitDiff(l) !== null)), sort(lines.filter((l) => rivhitDiff(l) === null))];
   }, [lines]);
   const sum = summarizeDiffs(lines, threshold);
   const open = lines.some((l) => ["pending", "in_progress", "sent"].includes(l.sync_status));
@@ -189,12 +195,13 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
             {count.mode === "simulation" && <span style={{ ...pill("טיוטה"), marginInlineStart: "0.4rem" }}>סימולציה</span>}
           </div>
         )}
+        {canExport && lines.length > 0 && <ExportButton kind="count" countId={count.id} />}
       </section>
 
       {msg && (
         <div role={msg.ok ? "status" : "alert"} style={{ ...msgStyle(msg.ok), display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ flex: 1, minWidth: 180 }}>{msg.text}</span>
-          {msg.retry && canSync && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>}
+          {msg.retry && canSync && canApprove && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>}
         </div>
       )}
 
@@ -233,16 +240,17 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                   <tr data-highlight={hi ? "1" : undefined} data-unverified={d === null ? "1" : undefined} style={{ background: hi ? "rgba(255,196,0,0.16)" : undefined }}>
                     <td style={{ ...td, overflowWrap: "anywhere" }}>
                       {l.product_name}
+                      <div style={{ marginTop: "0.2rem" }}><CategoryTag category={lineCategory(l)} hidden={l.products?.is_active === false} /></div>
                       {att && (
                         <div style={{ marginTop: "0.35rem", display: "grid", gap: "0.3rem" }}>
                           <span style={{ fontSize: "0.82rem", color: ERR }}>{att.reason}</span>
-                          {att.action === "recount" && count.status === "needs_attention" && (
+                          {canCount && att.action === "recount" && count.status === "needs_attention" && (
                             <button type="button" onClick={() => onRecount(l.product_id)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start" }}>ספור מחדש</button>
                           )}
-                          {att.action === "recheck" && (
+                          {canApprove && att.action === "recheck" && (
                             <button type="button" onClick={recheck} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start" }}>בדיקה חוזרת</button>
                           )}
-                          {canSkipLine(l.sync_status, count.status) && skip?.lineId !== l.id && (
+                          {canApprove && canSkipLine(l.sync_status, count.status) && skip?.lineId !== l.id && (
                             <button type="button" onClick={() => { setSkip({ lineId: l.id, note: "" }); setMsg(null); }} disabled={busy}
                               style={{ ...secondaryBtn, minHeight: 44, justifySelf: "start", color: tokens.body }}>דלג על הפריט</button>
                           )}
@@ -290,7 +298,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
         </div>
       )}
 
-      {draft && (
+      {draft && canApprove && (
         <div style={{ display: "grid", gap: "0.5rem" }}>
           <button type="button" data-testid="inv-approve" onClick={() => void approve()} disabled={busy || lines.length === 0} style={bigBtn(busy || lines.length === 0)}>
             {busy ? "מאשר…" : "אישור הספירה"}
@@ -302,7 +310,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
         </div>
       )}
 
-      {canSync && (open || hasUnknown || hasFailed) && (
+      {canApprove && canSync && (open || hasUnknown || hasFailed) && (
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
           {open && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...bigBtn(busy), width: "auto", flex: 1 }}>{busy ? "מעדכן…" : "המשך עדכון"}</button>}
           {hasUnknown && <button type="button" onClick={recheck} disabled={busy} style={{ ...secondaryBtn, flex: 1 }}>בדיקה חוזרת</button>}

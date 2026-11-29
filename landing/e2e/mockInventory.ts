@@ -18,6 +18,8 @@ export type InvProduct = {
   id: string; rivhit_id: number; name: string; sku: string; barcode: string;
   picture_link: string; rotation_override: number | null; stock_quantity: number;
   unit_name: string; display_qty: number; display_name: string; is_active: boolean; updated_at: string;
+  /** products.category (not returned by inv_lookup/inv_search; read from products). */
+  category?: string | null;
 };
 
 const uuid = (n: number, prefix = "0000aaaa") => `${prefix}-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -38,6 +40,11 @@ export const INV_PRODUCTS: InvProduct[] = [
   P(5, "סליים לוחמים כחול 1/12", "7290000000017", 36, 12),
   P(6, "מסוק מכבי אש אורות ומוזיקה 48 יח", "6924050751115", 10),
 ];
+// Categories (products.category), in INV_PRODUCTS order.
+["רכבים", "בובות", "כדורים", "יצירה", "יצירה", "רכבים"].forEach((c, i) => { INV_PRODUCTS[i].category = c; });
+/** A discontinued product: hidden from customers (is_active false), still countable when scanned. */
+export const HIDDEN_PRODUCT: InvProduct = { ...P(7, "בובת ספוג ישנה", "7290000099999", 3), is_active: false, category: "ניגמרים" };
+INV_PRODUCTS.push(HIDDEN_PRODUCT);
 export const BY_SKU = (sku: string) => INV_PRODUCTS.find((p) => p.sku === sku)!;
 
 type Count = {
@@ -85,6 +92,13 @@ export type InvState = {
    *  "not installed" (404). uploads = every storage upload path, in order. */
   photos?: Record<string, { url: string | null; replace_rivhit: boolean; rivhit: string }>;
   uploads?: string[];
+  /** Staff access (supabase/2026-11-staff-access.sql) — see mockStaff() below. */
+  staff?: StaffMock;
+  /** inv_export_count / inv_export_stock: what the caller may see (default
+   *  price yes, cost no) and whether the RPC refuses ("להנהלה בלבד"). */
+  exportWithPrice?: boolean;
+  exportWithCost?: boolean;
+  exportFails?: boolean;
 };
 
 export function newInvState(over: Partial<InvState> = {}): InvState {
@@ -157,14 +171,28 @@ function rollup(s: InvState, c: Count) {
 function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>) {
   const codeRe = /^[0-9A-Za-z-]{1,32}$/;
   switch (name) {
+    case "inv_products_info": {
+      const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
+      return json(route, INV_PRODUCTS.filter((p) => ids.includes(p.id))
+        .map((p) => ({ product_id: p.id, category: p.category ?? null, is_active: p.is_active })));
+    }
+    case "inv_product": {
+      const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
+      return json(route, p ? [{ ...productRow(p), category: p.category ?? null }] : []);
+    }
+    case "inv_actor_names": {
+      const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
+      return json(route, ids.filter((id) => id === MANAGER_PROFILE.id).map((id) => ({ user_id: id, name: MANAGER_PROFILE.full_name })));
+    }
     case "inv_lookup": {
       const code = String(a.p_code ?? "").trim();
       if (!codeRe.test(code)) return raise(route, "INV_BAD_CODE");
       const codes = [code];
       if (/^[0-9]{12}$/.test(code)) codes.push("0" + code);
       else if (/^0[0-9]{12}$/.test(code)) codes.push(code.slice(1));
-      const rows = INV_PRODUCTS.filter((p) => p.is_active && (codes.includes(p.sku) || (p.barcode && codes.includes(p.barcode))))
-        .sort((x, y) => x.name.localeCompare(y.name, "he"));
+      // 2026-11-staff-access: hidden (is_active=false) products are found too, active first.
+      const rows = INV_PRODUCTS.filter((p) => codes.includes(p.sku) || (p.barcode && codes.includes(p.barcode)))
+        .sort((x, y) => Number(y.is_active) - Number(x.is_active) || x.name.localeCompare(y.name, "he"));
       return json(route, rows.map(productRow));
     }
     case "inv_search": {
@@ -201,7 +229,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       else return raise(route, `INV_NOT_DRAFT:${c.status}`);
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
       if (!p) return raise(route, "INV_NOT_FOUND");
-      if (!p.is_active) return raise(route, "INV_PRODUCT_UNAVAILABLE");
+      if (!p.rivhit_id) return raise(route, "INV_PRODUCT_UNAVAILABLE"); // hidden products are countable (2026-11-staff-access)
       const ev = a.p_expected_version as number | null;
       let out: Line;
       if (!line) {
@@ -332,6 +360,36 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       s.edits.push(r);
       log(s, null, p.id, "item_edit_requested", {});
       return json(route, r.id);
+    }
+    case "inv_export_count": {
+      if (s.exportFails) return raise(route, "להנהלה בלבד");
+      const c = s.counts.find((x) => x.id === a.p_count_id);
+      if (!c) return raise(route, "INV_NOT_FOUND");
+      const wp = s.exportWithPrice ?? true;
+      const wc = s.exportWithCost ?? false;
+      const cat = (pr: InvProduct | undefined) => (pr?.category || "ללא קטגוריה");
+      const lines = s.lines.filter((l) => l.count_id === c.id).map((l) => {
+        const pr = INV_PRODUCTS.find((x) => x.id === l.product_id);
+        const before = l.rivhit_baseline_qty ?? l.baseline_qty;
+        return {
+          category: cat(pr), name: l.product_name, sku: pr?.sku ?? null, barcode: pr?.barcode || null, rivhit_id: l.rivhit_id,
+          shown_on_site: !!pr?.is_active, before_qty: before, counted_qty: l.counted_qty, diff: l.counted_qty - before,
+          sync_status: l.sync_status, doc_number: l.rivhit_doc_number, counted_at: l.counted_at,
+          price: wp ? 19.9 : null, cost: wc ? 7.5 : null,
+        };
+      }).sort((x, y) => x.category.localeCompare(y.category, "he") || x.name.localeCompare(y.name, "he"));
+      const { id, status, mode, storage_name, note, created_at, approved_at, finished_at } = c;
+      return json(route, { count: { id, status, mode, storage_name, note, created_at, approved_at, finished_at }, with_price: wp, with_cost: wc, lines });
+    }
+    case "inv_export_stock": {
+      if (s.exportFails) return raise(route, "להנהלה בלבד");
+      const wp = s.exportWithPrice ?? true;
+      const wc = s.exportWithCost ?? false;
+      const products = INV_PRODUCTS.map((pr) => ({
+        category: pr.category || "ללא קטגוריה", name: pr.name, sku: pr.sku, barcode: pr.barcode || null, rivhit_id: pr.rivhit_id,
+        shown_on_site: pr.is_active, stock: pr.stock_quantity, price: wp ? 19.9 : null, cost: wc ? 7.5 : null,
+      })).sort((x, y) => x.category.localeCompare(y.category, "he") || x.name.localeCompare(y.name, "he"));
+      return json(route, { with_price: wp, with_cost: wc, generated_at: now(), products });
     }
     case "inv_request_item_edit": {
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
@@ -491,7 +549,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
       }
       return route.fallback();
     }
-    if (role !== "manager" && /inventory_|product_edit_requests/.test(path)) return json(route, []); // RLS: nothing for non-managers
+    if (role !== "manager" && !s.staff?.access?.view && /inventory_|product_edit_requests/.test(path)) return json(route, []); // RLS: nothing for non-staff
     if (s.backendMissing && /inventory_|product_edit_requests/.test(path)) {
       const table = path.split("/").pop();
       return json(route, { code: "PGRST205", message: `Could not find the table 'public.${table}' in the schema cache`, details: null, hint: null }, 404);
@@ -504,6 +562,13 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     }
     if (path.endsWith("/inventory_count_lines")) {
       const rows = filterRows(s.lines, p).slice().sort((x, y) => y.counted_at.localeCompare(x.counted_at));
+      // "*,products(category,is_active)": the product embedded through product_id.
+      if (p.get("select")?.startsWith("*,products(")) {
+        return json(route, rows.map((l) => {
+          const pr = INV_PRODUCTS.find((x) => x.id === l.product_id);
+          return { ...l, products: pr ? { category: pr.category ?? null, is_active: pr.is_active } : null };
+        }));
+      }
       return json(route, pickCols(rows, p.get("select")));
     }
     if (path.endsWith("/inventory_events")) {
@@ -513,11 +578,13 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     if (path.endsWith("/product_edit_requests")) {
       return json(route, pickCols(filterRows(s.edits, p), p.get("select")));
     }
-    if (path.endsWith("/products") && p.get("id")?.startsWith("eq.")) {
+    if (path.endsWith("/products") && (p.get("id")?.startsWith("eq.") || p.get("id")?.startsWith("in.("))) {
       return json(route, pickCols(filterRows(INV_PRODUCTS, p), p.get("select")));
     }
     return route.fallback();
   });
+
+  await mockStaff(context, s);
 }
 
 /** Put a draft count with already-saved lines straight into the state. */
@@ -547,3 +614,67 @@ export function seedEditRequest(s: InvState, sku: string, status: string): strin
   s.edits.push({ id, product_id: p.id, status, last_error: status === "failed" ? "שגיאה ברווחית" : null, finished_at: null, new_name: p.name + " חדש", new_barcode: p.barcode, new_sku: p.sku });
   return id;
 }
+
+// ------------------------------------------------------------ staff access --
+
+export type StaffAccessMock = { level: string | null; view: boolean; count: boolean; approve: boolean; report: boolean; manage: boolean; cost: boolean; owner: boolean };
+export type TeamMember = { user_id: string; full_name: string; business_name: string; email: string; role: string; level: string | null };
+export type StaffMock = {
+  /** my_staff_access() answer. Unset = the function is "not installed" (the UI falls back). */
+  access?: StaffAccessMock;
+  /** team_list() rows (owner only). */
+  team?: TeamMember[];
+  /** inv_item_cost per product id (owner / manager_full only). */
+  costs?: Record<string, number>;
+};
+
+const MGR = ["owner", "manager_full", "manager"];
+/** The same table as inv_can() / can_see_cost() / is_owner() on the server. */
+export function staffAccessFor(level: string | null): StaffAccessMock {
+  const l = level;
+  return {
+    level: l,
+    view: !!l,
+    count: !!l && l !== "viewer",
+    approve: !!l && (MGR.includes(l) || l === "count_approve"),
+    report: !!l && l !== "count_only",
+    manage: !!l && MGR.includes(l),
+    cost: l === "owner" || l === "manager_full",
+    owner: l === "owner",
+  };
+}
+
+/** my_staff_access / team_list / set_staff_level / inv_item_cost. Registered
+ *  last, so it is tried before the routes above. */
+export async function mockStaff(context: BrowserContext, s: InvState) {
+  await context.route(/\/rest\/v1\/rpc\/(my_staff_access|team_list|set_staff_level|inv_item_cost)$/, async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").pop()!;
+    let args: Record<string, unknown> = {};
+    try { args = route.request().postDataJSON() ?? {}; } catch { /* none */ }
+    s.calls.push({ name, args });
+    const st = s.staff;
+    const acc = st?.access;
+    if (name === "my_staff_access") {
+      if (!acc) return route.fallback();
+      return json(route, acc);
+    }
+    if (name === "inv_item_cost") {
+      if (!acc?.cost) return raise(route, "INV_FORBIDDEN");
+      return json(route, st?.costs?.[String(args.p_product_id)] ?? null);
+    }
+    if (!acc?.owner) return raise(route, "לבעלים בלבד");
+    const team = st!.team ?? (st!.team = []);
+    if (name === "team_list") return json(route, team);
+    // set_staff_level
+    const lvl = String(args.p_level ?? "");
+    if (![...STAFF_LEVELS_MOCK, "none"].includes(lvl)) return raise(route, "INV_BAD_INPUT:level");
+    const m = team.find((x) => x.user_id === args.p_user_id);
+    if (!m) return raise(route, "INV_NOT_FOUND");
+    if (m.level === "owner" && lvl !== "owner" && team.filter((x) => x.level === "owner").length <= 1) return raise(route, "STAFF_LAST_OWNER");
+    m.level = lvl === "none" ? null : lvl;
+    if (MGR.includes(lvl)) m.role = "manager";
+    else if (m.role === "manager") m.role = "customer";
+    return json(route, m.level);
+  });
+}
+const STAFF_LEVELS_MOCK = ["owner", "manager_full", "manager", "count_approve", "count_only", "viewer"];

@@ -4,6 +4,7 @@
 
 import { supabase } from "../../../../lib/supabaseClient";
 import { parseRpcError, type ItemEditParams, type RpcError } from "../../../../lib/inventory";
+import type { CountExport, StockExport } from "../../../../lib/inventoryExcel";
 
 export type Product = {
   product_id: string;
@@ -19,6 +20,8 @@ export type Product = {
   display_name: string | null;
   is_active: boolean;
   updated_at: string | null;
+  /** Not returned by inv_lookup / inv_search: filled in from products (best effort). */
+  category?: string | null;
 };
 
 export type Count = {
@@ -61,6 +64,8 @@ export type Line = {
   /** R3: Rivhit's own quantity read right after the save (null = not verified). */
   rivhit_baseline_qty?: number | null;
   rivhit_baseline_at?: string | null;
+  /** The product, embedded by fetchLines (missing when the embed is unavailable). */
+  products?: { category: string | null; is_active: boolean | null } | null;
 };
 
 export type Settings = { highlight_abs_diff: number; rivhit_writes_enabled: boolean };
@@ -115,9 +120,40 @@ export async function fetchCount(id: string): Promise<Result<Count | null>> {
 }
 
 export async function fetchLines(countId: string): Promise<Result<Line[]>> {
-  const { data, error, status } = await supabase.from("inventory_count_lines").select(LINE_COLS).eq("count_id", countId).order("counted_at", { ascending: false });
+  const { data, error, status } = await supabase.from("inventory_count_lines").select(LINE_COLS)
+    .eq("count_id", countId).order("counted_at", { ascending: false });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Line[] };
+  const lines = (data ?? []) as unknown as Line[];
+  // Category + "shown on site" through inv_products_info: products RLS hides
+  // discontinued (is_active=false) rows from staff who are not managers.
+  const info = await productsInfo(lines.map((l) => l.product_id));
+  return { ok: true, data: lines.map((l) => (info.has(l.product_id) ? { ...l, products: info.get(l.product_id)! } : l)) };
+}
+
+type ProductInfo = { category: string | null; is_active: boolean };
+
+/** product_id → {category, is_active} for up to 2000 products. Never fails the caller. */
+async function productsInfo(productIds: string[]): Promise<Map<string, ProductInfo>> {
+  const out = new Map<string, ProductInfo>();
+  const ids = Array.from(new Set(productIds.filter(Boolean)));
+  for (let i = 0; i < ids.length; i += 2000) {
+    try {
+      const { data, error } = await supabase.rpc("inv_products_info", { p_ids: ids.slice(i, i + 2000) });
+      if (error || !Array.isArray(data)) return out;
+      for (const r of data as { product_id: string; category: string | null; is_active: boolean }[]) {
+        out.set(r.product_id, { category: r.category ?? null, is_active: !!r.is_active });
+      }
+    } catch {
+      return out;
+    }
+  }
+  return out;
+}
+
+/** Adds each product's category (inv_products_info). Never fails the caller. */
+async function withCategories(rows: Product[]): Promise<Product[]> {
+  const info = await productsInfo(rows.map((r) => r.product_id));
+  return rows.map((r) => (info.has(r.product_id) ? { ...r, category: info.get(r.product_id)!.category } : r));
 }
 
 export async function fetchSettings(): Promise<Settings> {
@@ -136,19 +172,18 @@ export async function fetchPeople(ids: string[]): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   const uniq = Array.from(new Set(ids.filter(Boolean)));
   if (uniq.length === 0) return out;
-  const { data } = await supabase.from("profiles").select("id,full_name,email").in("id", uniq);
-  for (const p of (data ?? []) as { id: string; full_name: string | null; email: string | null }[]) out.set(p.id, p.full_name || p.email || "מנהל");
+  const { data } = await supabase.rpc("inv_actor_names", { p_ids: uniq.slice(0, 200) });
+  for (const p of (Array.isArray(data) ? data : []) as { user_id: string; name: string | null }[]) out.set(p.user_id, p.name || "צוות");
   return out;
 }
 
 /** One product by id, in the inv_lookup shape (used to reopen a line for a recount). */
 export async function fetchProduct(productId: string): Promise<Product | null> {
-  const { data } = await supabase.from("products")
-    .select("id,rivhit_id,name,sku,barcode,picture_link,rotation_override,stock_quantity,unit_name,display_qty,display_name,is_active,updated_at")
-    .eq("id", productId).maybeSingle();
-  if (!data) return null;
-  const { id, ...rest } = data as { id: string } & Omit<Product, "product_id">;
-  return { product_id: id, ...rest };
+  // RPC, not a products read: products RLS hides discontinued items from
+  // staff who are not managers, and a recount must still open them.
+  const { data, error } = await supabase.rpc("inv_product", { p_product_id: productId });
+  if (error || !Array.isArray(data) || !data.length) return null;
+  return data[0] as Product;
 }
 
 export async function fetchEditRequest(id: string): Promise<EditRequest | null> {
@@ -167,14 +202,14 @@ export async function fetchOpenEditRequest(productId: string): Promise<EditReque
 export async function lookup(code: string): Promise<Result<Product[]>> {
   const { data, error, status } = await supabase.rpc("inv_lookup", { p_code: code });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Product[] };
+  return { ok: true, data: await withCategories((data ?? []) as Product[]) };
 }
 
 export async function search(q: string): Promise<Result<Product[]>> {
   // The server trims to 64 chars and returns nothing for an empty query.
   const { data, error, status } = await supabase.rpc("inv_search", { p_q: q.trim().slice(0, 64) });
   if (error) return fail(error, status);
-  return { ok: true, data: (data ?? []) as Product[] };
+  return { ok: true, data: await withCategories((data ?? []) as Product[]) };
 }
 
 export async function openCount(storageId: number | null, storageName: string | null, note: string | null): Promise<Result<string>> {
@@ -291,6 +326,26 @@ export async function removeProductPhoto(productId: string): Promise<Result<stri
   return { ok: true, data: String(data ?? "") };
 }
 
+// -------------------------------------------------------------- exports ---
+
+/** One count, every line with its category (price/cost only when allowed). */
+export async function exportCount(countId: string): Promise<Result<CountExport>> {
+  const { data, error, status } = await supabase.rpc("inv_export_count", { p_count_id: countId });
+  if (error) return fail(error, status);
+  const d = data as CountExport | null;
+  if (!d || !Array.isArray(d.lines) || !d.count) return { ok: false, err: { kind: "other", message: "השרת החזיר תשובה לא צפויה" } };
+  return { ok: true, data: d };
+}
+
+/** The whole stock by category (price/cost only when allowed). */
+export async function exportStock(): Promise<Result<StockExport>> {
+  const { data, error, status } = await supabase.rpc("inv_export_stock");
+  if (error) return fail(error, status);
+  const d = data as StockExport | null;
+  if (!d || !Array.isArray(d.products)) return { ok: false, err: { kind: "other", message: "השרת החזיר תשובה לא צפויה" } };
+  return { ok: true, data: d };
+}
+
 // ---------------------------------------------------------- edge function --
 
 /** POST to inventory-sync with the user's JWT (supabase-js adds it). */
@@ -320,4 +375,16 @@ export async function invokeSync<T>(body: Record<string, unknown>): Promise<Resu
   } catch {
     return { ok: false, err: { kind: "network" } };
   }
+}
+
+// ------------------------------------------------------------ cost price ---
+
+/** Cost price (₪) of one product, from inv_item_cost. Call ONLY when the
+ *  caller's staff access has cost=true; the server refuses everyone else.
+ *  null = unknown / refused / not installed. */
+export async function fetchItemCost(productId: string): Promise<number | null> {
+  const { data, error } = await supabase.rpc("inv_item_cost", { p_product_id: productId });
+  if (error || data === null || data === undefined) return null;
+  const n = Number(data);
+  return Number.isFinite(n) ? n : null;
 }

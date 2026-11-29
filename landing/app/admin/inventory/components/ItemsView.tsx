@@ -5,20 +5,27 @@
 
 import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
-import { formatWhen, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText } from "../../../../lib/inventory";
+import { formatWhen, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText } from "../../../../lib/inventory";
 import { deleteLine, saveLine, type Count, type Line } from "./api";
 import { card, field, msgStyle, note, pill, secondaryBtn, ERR } from "./styles";
+import ExportButton from "./ExportButton";
+import { CategoryTag } from "./ItemCard";
 
 const store = (): Storage | null => {
   try { return window.localStorage; } catch { return null; }
 };
 
-export default function ItemsView({ count, lines, onReload }: {
+export default function ItemsView({ count, lines, onReload, canWrite = true, canExport = true }: {
   count: Count;
   lines: Line[];
   onReload: () => Promise<unknown>;
+  /** staff.count — change / delete lines. Without it the list is read-only. */
+  canWrite?: boolean;
+  /** staff.report — Excel export of this count. */
+  canExport?: boolean;
 }) {
   const draft = count.status === "draft";
+  const editable = draft && canWrite;
   const [editing, setEditing] = useState<string | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -66,7 +73,13 @@ export default function ItemsView({ count, lines, onReload }: {
     <div style={{ display: "grid", gap: "0.7rem" }}>
       {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
       {lines.length === 0 && <p style={note}>עוד לא נספר אף פריט.</p>}
-      {lines.map((l) => {
+      {lines.length > 0 && canExport && <ExportButton kind="count" countId={count.id} />}
+      {groupByCategory(lines, (l) => lineCategory(l), (l) => l.product_name).map((g) => (
+        <section key={g.category} aria-label={`קטגוריה: ${g.category}`} data-testid="inv-items-group" style={{ display: "grid", gap: "0.5rem" }}>
+          <h3 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", color: tokens.text, margin: "0.4rem 0 0" }}>
+            {g.category} <span style={{ fontWeight: 400, color: tokens.dim, fontSize: "0.85rem" }}>({g.items.length.toLocaleString("he-IL")})</span>
+          </h3>
+      {g.items.map((l) => {
         const label = lineStatusLabel(l.sync_status, count.status);
         return (
           <div key={l.id} style={{ ...card, padding: "0.75rem 0.9rem", display: "grid", gap: "0.45rem" }}>
@@ -75,6 +88,7 @@ export default function ItemsView({ count, lines, onReload }: {
               <span style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.15rem", color: tokens.text }}>{l.counted_qty.toLocaleString("he-IL")}</span>
             </div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim, display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
+              <CategoryTag category={lineCategory(l)} hidden={l.products?.is_active === false} />
               {l.code_scanned && <span>קוד <span dir="ltr">{l.code_scanned}</span></span>}
               <span>{formatWhen(l.counted_at)}</span>
               <span style={pill(label)}>{label}</span>
@@ -84,7 +98,7 @@ export default function ItemsView({ count, lines, onReload }: {
                 </span>
               )}
             </div>
-            {draft && editing === l.id ? (
+            {editable && editing === l.id ? (
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
                   כמות חדשה (מחליפה את {l.counted_qty.toLocaleString("he-IL")})
@@ -95,7 +109,7 @@ export default function ItemsView({ count, lines, onReload }: {
                 <button type="button" onClick={() => void saveEdit(l)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
                 <button type="button" onClick={() => setEditing(null)} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
               </div>
-            ) : draft ? (
+            ) : editable ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button type="button" onClick={() => { setEditing(l.id); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
                 <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>
@@ -104,6 +118,8 @@ export default function ItemsView({ count, lines, onReload }: {
           </div>
         );
       })}
+        </section>
+      ))}
     </div>
   );
 }

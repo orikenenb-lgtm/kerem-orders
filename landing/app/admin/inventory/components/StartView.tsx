@@ -9,13 +9,18 @@ import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import { BACKEND_MISSING_TEXT, countStatusLabel, formatWhen, isActiveCount, rpcErrorText, shortId } from "../../../../lib/inventory";
 import BackendMissing from "./BackendMissing";
+import ExportButton from "./ExportButton";
 import { fetchCounts, openCount, type Count, type SyncInfo } from "./api";
 import { bigBtn, card, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, selStyle } from "./styles";
 
-export default function StartView({ sync, syncState, onOpen }: {
+export default function StartView({ sync, syncState, onOpen, canOpen = true, canExport = true }: {
   sync: SyncInfo | null;
   syncState: "loading" | "ok" | "unknown" | "missing";
   onOpen: (countId: string) => void;
+  /** staff.count — open a new count / continue counting. */
+  canOpen?: boolean;
+  /** staff.report — Excel exports. */
+  canExport?: boolean;
 }) {
   const [counts, setCounts] = useState<Count[] | null>(null);
   const [loadErr, setLoadErr] = useState("");
@@ -81,12 +86,13 @@ export default function StartView({ sync, syncState, onOpen }: {
               <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body }}>
                 נפתחה {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""}{c.note ? ` · ${c.note}` : ""}
               </div>
-              <button type="button" onClick={() => onOpen(c.id)} style={bigBtn(false)}>המשך ספירה</button>
+              <button type="button" onClick={() => onOpen(c.id)} style={bigBtn(false)}>{canOpen ? "המשך ספירה" : "צפייה בספירה"}</button>
             </div>
           ))}
         </section>
       )}
 
+      {canOpen && (
       <section aria-label="ספירה חדשה" style={{ ...card, display: "grid", gap: "0.75rem" }}>
         <h2 style={h2}>ספירה חדשה</h2>
         {syncState === "missing" && (
@@ -122,6 +128,15 @@ export default function StartView({ sync, syncState, onOpen }: {
           </div>
         )}
       </section>
+      )}
+
+      {canExport && (
+        <section aria-label="ייצוא מלאי" style={{ ...card, display: "grid", gap: "0.5rem" }}>
+          <h2 style={h2}>ייצוא לאקסל</h2>
+          <p style={note}>כל המוצרים מרווחית, לפי קטגוריה, עם סיכום לכל קטגוריה.</p>
+          <ExportButton kind="stock" />
+        </section>
+      )}
 
       <section aria-label="ספירות קודמות" style={{ display: "grid", gap: "0.5rem" }}>
         <h2 style={h2}>ספירות קודמות</h2>

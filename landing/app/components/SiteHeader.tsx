@@ -87,7 +87,7 @@ function MenuIcon({ open }: { open: boolean }) {
 const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : p || "/");
 
 export default function SiteHeader() {
-  const { session, isManager, signOut, loading, isAgent } = useAuth();
+  const { session, isManager, signOut, loading, isAgent, staff } = useAuth();
   const router = useRouter();
   const pathname = norm(usePathname());
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
@@ -256,6 +256,11 @@ export default function SiteHeader() {
                   just bounce them back to the catalogue. */}
               {session && !isManager && isAgent && featureFlags.ff_agent_discounts && (
                 navItem("/admin/customers", "לקוחות", { accent: true })
+              )}
+              {/* Stock-count staff who are not managers (count / approve /
+                  viewer levels) cannot open /admin — one link straight in. */}
+              {session && !isManager && staff?.view && featureFlags.ff_inventory_count && (
+                navItem("/admin/inventory", "ספירת מלאי", { accent: true })
               )}
 
               {loading ? null : session ? (
