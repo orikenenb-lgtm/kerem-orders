@@ -86,7 +86,8 @@ export default function ItemCard({
             imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} priority />
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
-          <h2 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.15rem", color: tokens.text, margin: 0, lineHeight: 1.3, overflowWrap: "anywhere" }}>{product.name}</h2>
+          <div style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", fontWeight: 700, color: tokens.dim }}>תיאור פריט</div>
+          <h2 data-testid="inv-item-name" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.15rem", color: tokens.text, margin: 0, lineHeight: 1.3, overflowWrap: "anywhere" }}>{product.name}</h2>
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, marginTop: "0.25rem", overflowWrap: "anywhere" }}>
             {codes.length ? codes.map((c, i) => (
               <span key={c}>{i > 0 ? " · " : ""}{i === 0 ? "מק״ט " : "ברקוד "}<span dir="ltr">{c}</span></span>
@@ -202,7 +203,7 @@ function PriceLines({ productId, showPrice, showCost }: { productId: string; sho
         <button type="button" data-testid="inv-desc" onClick={() => setOpen((o) => !o)} aria-expanded={open}
           style={{ ...line, display: open ? "block" : "-webkit-box", WebkitLineClamp: open ? undefined : 2, WebkitBoxOrient: "vertical", overflow: "hidden",
             background: "none", border: "none", padding: 0, textAlign: "right", cursor: "pointer", color: tokens.body, fontSize: "0.86rem", overflowWrap: "anywhere" }}>
-          {desc}
+          תיאור מורחב: {desc}
         </button>
       )}
     </>
