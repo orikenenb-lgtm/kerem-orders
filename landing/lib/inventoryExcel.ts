@@ -82,6 +82,7 @@ const yesNo = (b: boolean) => (b ? "כן" : "לא");
 
 const CAT_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEDE7F6" } };
 const SUB_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF5F5F5" } };
+const TOTAL_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFFF3C4" } };
 const HEAD_FILL: ExcelJS.Fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFD1C4E9" } };
 
 function sheet(wb: ExcelJS.Workbook, name: string, widths: number[]): ExcelJS.Worksheet {
@@ -149,11 +150,17 @@ function writeGrouped<T>(
     out.push({ category: g.category, items: g.items.length, sums });
   }
 
-  const total = ws.addRow(cols.map((c, i) => (i === 0 ? "סה״כ כללי" : c.sum ? grand[i] : null)));
+  ws.addRow([]);
+  const itemCount = out.reduce((n, g) => n + g.items, 0);
+  const total = ws.addRow(cols.map((c, i) => (i === 0 ? `סה״כ כולל של כל הקטגוריות (${itemCount.toLocaleString("he-IL")} פריטים)` : c.sum ? grand[i] : null)));
   styleCells(total);
   total.getCell(1).numFmt = "General";
-  total.font = { bold: true, size: 12 };
-  total.eachCell({ includeEmpty: true }, (c) => { c.border = { top: { style: "double" } }; });
+  total.font = { bold: true, size: 13 };
+  total.height = 26;
+  total.eachCell({ includeEmpty: true }, (c) => {
+    c.fill = TOTAL_FILL;
+    c.border = { top: { style: "double" }, bottom: { style: "double" } };
+  });
   return out;
 }
 
@@ -208,9 +215,19 @@ export function countColumns(data: Pick<CountExport, "with_price" | "with_cost" 
     { header: "מצב", width: 16, value: (l) => lineStatusLabel(l.sync_status, data.count.status) },
     { header: "מוצג באתר", width: 11, value: (l) => yesNo(!!l.shown_on_site) },
   ];
-  if (data.with_price === true) cols.push({ header: "מחיר מכירה", width: 12, value: (l) => num(l.price), numFmt: MONEY });
+  if (data.with_price === true) {
+    cols.push({ header: "מחיר מכירה", width: 12, value: (l) => num(l.price), numFmt: MONEY });
+    cols.push({
+      header: "שווי נספר במכירה", width: 16, numFmt: MONEY, sum: true,
+      value: (l) => { const q = num(l.counted_qty); const pr = num(l.price); return q === null || pr === null ? null : round2(q * pr); },
+    });
+  }
   if (data.with_cost === true) {
     cols.push({ header: "מחיר עלות", width: 12, value: (l) => num(l.cost), numFmt: MONEY });
+    cols.push({
+      header: "שווי נספר בעלות", width: 16, numFmt: MONEY, sum: true,
+      value: (l) => { const q = num(l.counted_qty); const c = num(l.cost); return q === null || c === null ? null : round2(q * c); },
+    });
     cols.push({
       header: "שווי הפרש בעלות", width: 16, numFmt: MONEY, sum: true,
       value: (l) => { const d = num(l.diff); const c = num(l.cost); return d === null || c === null ? null : round2(d * c); },
@@ -229,7 +246,13 @@ export function stockColumns(data: Pick<StockExport, "with_price" | "with_cost">
     { header: "מלאי", width: 10, value: (p) => num(p.stock), numFmt: INT, sum: true },
     { header: "מוצג באתר", width: 11, value: (p) => yesNo(!!p.shown_on_site) },
   ];
-  if (data.with_price === true) cols.push({ header: "מחיר מכירה", width: 12, value: (p) => num(p.price), numFmt: MONEY });
+  if (data.with_price === true) {
+    cols.push({ header: "מחיר מכירה", width: 12, value: (p) => num(p.price), numFmt: MONEY });
+    cols.push({
+      header: "שווי מלאי במכירה", width: 16, numFmt: MONEY, sum: true,
+      value: (p) => { const q = num(p.stock); const pr = num(p.price); return q === null || pr === null ? null : round2(q * pr); },
+    });
+  }
   if (data.with_cost === true) {
     cols.push({ header: "מחיר עלות", width: 12, value: (p) => num(p.cost), numFmt: MONEY });
     cols.push({
