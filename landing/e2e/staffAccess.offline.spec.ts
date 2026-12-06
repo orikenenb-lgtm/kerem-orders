@@ -119,6 +119,43 @@ const team = (): TeamMember[] => [
   { user_id: "99999999-0000-4000-8000-000000000002", full_name: "רינה", business_name: "חנות רינה", email: "rina@example.com", role: "customer", level: "viewer" },
 ];
 
+test("owner: scanning an item shows photo, name, description, quantity, sale price and cost automatically", async ({ browser, baseURL }) => {
+  const product = BY_SKU("6928810168960");
+  const s = withLevel("owner", { costs: { [product.id]: 12.5 } });
+  s.itemDetails = { [product.id]: { price: 29.9, description: "בובה רכה במיוחד, 30 ס״מ" } };
+  const { context, page, errors } = await open(browser, baseURL, s, "manager", false);
+  await startCount(page);
+  await wedge(page, "6928810168960");
+  const card = page.getByTestId("inv-item-card");
+  await expect(card.getByTestId("inv-item-photo")).toBeVisible();
+  await expect(card.getByRole("heading", { name: product.name })).toBeVisible();
+  await expect(card).toContainText("כמות רשומה ברווחית");
+  await expect(card.getByTestId("inv-price")).toHaveText("מחיר מכירה: ₪29.90");
+  await expect(card.getByTestId("inv-cost")).toHaveText("מחיר עלות: ₪12.50");
+  await expect(card.getByTestId("inv-desc")).toHaveText("בובה רכה במיוחד, 30 ס״מ");
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
+test("count_only: the same scan asks for neither sale price nor cost nor description", async ({ browser, baseURL }) => {
+  const product = BY_SKU("6928810168960");
+  const s = withLevel("count_only", { costs: { [product.id]: 12.5 } });
+  s.itemDetails = { [product.id]: { price: 29.9, description: "סודי" } };
+  const { context, page, errors } = await open(browser, baseURL, s, "customer", false);
+  await startCount(page);
+  await wedge(page, "6928810168960");
+  const card = page.getByTestId("inv-item-card");
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("inv-item-photo")).toBeVisible();
+  await expect(card.getByTestId("inv-price")).toHaveCount(0);
+  await expect(card.getByTestId("inv-cost")).toHaveCount(0);
+  await expect(card.getByTestId("inv-desc")).toHaveCount(0);
+  expect(callsOf(s, "inv_item_details")).toHaveLength(0);
+  expect(callsOf(s, "inv_item_cost")).toHaveLength(0);
+  expect(errors).toEqual([]);
+  await context.close();
+});
+
 test("owner: cost on the item card; team page lists, changes a level, last owner refused", async ({ browser, baseURL }) => {
   const product = BY_SKU("6928810168960");
   const s = withLevel("owner", { costs: { [product.id]: 12.5 }, team: team() });

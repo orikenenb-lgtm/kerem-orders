@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
 import { categoryLabel, formatWhen, HIDDEN_ON_SITE_TEXT, parseCount, resolveTotal } from "../../../../lib/inventory";
-import { fetchItemCost, type Line, type Product } from "./api";
+import { fetchItemCost, fetchItemDetails, type Line, type Product } from "./api";
 import { formatCost } from "../../../../lib/staffAccess";
 import { useQtyBurstGuard } from "./WedgeInput";
 import { bigBtn, card, ERR, field, labelStyle, note, secondaryBtn, WARN } from "./styles";
@@ -81,7 +81,7 @@ export default function ItemCard({
   return (
     <section aria-label={`פריט: ${product.name}`} data-testid="inv-item-card" style={{ ...card, borderColor: "rgba(138,63,252,0.35)", boxShadow: "0 6px 20px rgba(26,23,48,0.07)", display: "grid", gap: "0.85rem" }}>
       <div style={{ display: "flex", gap: "0.85rem", alignItems: "flex-start" }}>
-        <div style={{ width: 88, height: 88, flex: "0 0 88px", borderRadius: 12, overflow: "hidden", background: tokens.surface }}>
+        <div data-testid="inv-item-photo" style={{ width: 112, height: 112, flex: "0 0 112px", borderRadius: 12, overflow: "hidden", background: tokens.surface }}>
           <ProductImage pictureLink={product.picture_link} name={product.name} width={480} rotation={product.rotation_override}
             imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} priority />
         </div>
@@ -99,7 +99,7 @@ export default function ItemCard({
             כמות רשומה ברווחית: <strong>{Number(product.stock_quantity ?? 0).toLocaleString("he-IL")}</strong>{" "}
             <span style={{ color: tokens.dim, fontSize: "0.8rem" }}>(נכון ל-{formatWhen(product.updated_at)})</span>
           </div>
-          {showCost && <CostLine key={product.product_id} productId={product.product_id} />}
+          <PriceLines key={product.product_id} productId={product.product_id} showPrice={canEdit} showCost={showCost} />
           {pack > 0 && (
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: WARN, marginTop: "0.2rem" }}>
               {product.display_name || "מארז"} = {pack.toLocaleString("he-IL")} יח׳ — סופרים ביחידות
@@ -173,18 +173,38 @@ export default function ItemCard({
   );
 }
 
-/** "מחיר עלות: ₪x.xx" — rendered (and requested) only for staff with cost=true. */
-function CostLine({ productId }: { productId: string }) {
+/** Sale price, cost price and the description — shown automatically when an
+ *  item opens. Sale price + description come from inv_item_details (managers
+ *  only); cost from inv_item_cost (staff.cost only). A level that may not see
+ *  a value never requests it, and the line is simply absent. */
+function PriceLines({ productId, showPrice, showCost }: { productId: string; showPrice: boolean; showCost: boolean }) {
   const [cost, setCost] = useState<string | null>(null);
+  const [price, setPrice] = useState<string | null>(null);
+  const [desc, setDesc] = useState("");
+  const [open, setOpen] = useState(false);
   useEffect(() => {
     let live = true;
-    void fetchItemCost(productId).then((n) => { if (live) setCost(formatCost(n)); });
+    if (showCost) void fetchItemCost(productId).then((n) => { if (live) setCost(formatCost(n)); });
+    if (showPrice) void fetchItemDetails(productId).then((d) => { if (live && d) { setPrice(formatCost(d.price)); setDesc(d.description.trim()); } });
     return () => { live = false; };
-  }, [productId]);
-  if (!cost) return null;
+  }, [productId, showPrice, showCost]);
+  const line = { fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, marginTop: "0.2rem" } as const;
+  if (!cost && !price && !desc) return null;
   return (
-    <div data-testid="inv-cost" style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, marginTop: "0.2rem" }}>
-      מחיר עלות: <strong dir="ltr">{cost}</strong>
-    </div>
+    <>
+      {(price || cost) && (
+        <div style={{ ...line, display: "flex", gap: "0.9rem", flexWrap: "wrap" }}>
+          {price && <span data-testid="inv-price">מחיר מכירה: <strong dir="ltr">{price}</strong></span>}
+          {cost && <span data-testid="inv-cost">מחיר עלות: <strong dir="ltr">{cost}</strong></span>}
+        </div>
+      )}
+      {desc && (
+        <button type="button" data-testid="inv-desc" onClick={() => setOpen((o) => !o)} aria-expanded={open}
+          style={{ ...line, display: open ? "block" : "-webkit-box", WebkitLineClamp: open ? undefined : 2, WebkitBoxOrient: "vertical", overflow: "hidden",
+            background: "none", border: "none", padding: 0, textAlign: "right", cursor: "pointer", color: tokens.body, fontSize: "0.86rem", overflowWrap: "anywhere" }}>
+          {desc}
+        </button>
+      )}
+    </>
   );
 }
