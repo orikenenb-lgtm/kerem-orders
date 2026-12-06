@@ -22,6 +22,8 @@ export type Product = {
   updated_at: string | null;
   /** Not returned by inv_lookup / inv_search: filled in from products (best effort). */
   category?: string | null;
+  /** inv_similar only: how many characters differ from the scanned code (1–2). */
+  distance?: number;
 };
 
 export type Count = {
@@ -203,6 +205,15 @@ export async function lookup(code: string): Promise<Result<Product[]>> {
   const { data, error, status } = await supabase.rpc("inv_lookup", { p_code: code });
   if (error) return fail(error, status);
   return { ok: true, data: await withCategories((data ?? []) as Product[]) };
+}
+
+/** "Did you mean…": products whose code is a typo away from the scanned one.
+ *  Best effort — if the function is not installed or fails, there are simply
+ *  no suggestions (the normal "not found" message still shows). */
+export async function similar(code: string): Promise<Product[]> {
+  const { data, error } = await supabase.rpc("inv_similar", { p_code: code });
+  if (error || !Array.isArray(data)) return [];
+  return withCategories(data as Product[]);
 }
 
 export async function search(q: string): Promise<Result<Product[]>> {
