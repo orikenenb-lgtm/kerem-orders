@@ -129,10 +129,12 @@ test("owner: scanning an item shows photo, name, description, quantity, sale pri
   const card = page.getByTestId("inv-item-card");
   await expect(card.getByTestId("inv-item-photo")).toBeVisible();
   await expect(card.getByRole("heading", { name: product.name })).toBeVisible();
+  await expect(card).toContainText("תיאור פריט");
+  await expect(card.getByTestId("inv-item-name")).toHaveText(product.name);
   await expect(card).toContainText("כמות רשומה ברווחית");
   await expect(card.getByTestId("inv-price")).toHaveText("מחיר מכירה: ₪29.90");
   await expect(card.getByTestId("inv-cost")).toHaveText("מחיר עלות: ₪12.50");
-  await expect(card.getByTestId("inv-desc")).toHaveText("בובה רכה במיוחד, 30 ס״מ");
+  await expect(card.getByTestId("inv-desc")).toHaveText("תיאור מורחב: בובה רכה במיוחד, 30 ס״מ");
   expect(errors).toEqual([]);
   await context.close();
 });
