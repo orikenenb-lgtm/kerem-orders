@@ -195,6 +195,29 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
         .sort((x, y) => Number(y.is_active) - Number(x.is_active) || x.name.localeCompare(y.name, "he"));
       return json(route, rows.map(productRow));
     }
+    case "inv_similar": {
+      // Mirrors supabase/2026-12-inventory-similar-codes.sql (inv_code_distance).
+      const code = String(a.p_code ?? "").trim();
+      if (!codeRe.test(code)) return raise(route, "INV_BAD_CODE");
+      if (code.length < 6) return json(route, []);
+      const dist = (x: string | null, y: string): number => {
+        if (!x) return 99;
+        if (x === y) return 0;
+        if (x.length === y.length) {
+          let d = 0;
+          for (let i = 0; i < x.length; i++) if (x[i] !== y[i] && ++d > 2) return 99;
+          return d;
+        }
+        const [long, short] = x.length > y.length ? [x, y] : [y, x];
+        if (long.length !== short.length + 1) return 99;
+        for (let i = 0; i < long.length; i++) if (long.slice(0, i) + long.slice(i + 1) === short) return 1;
+        return 99;
+      };
+      const rows = INV_PRODUCTS.map((p) => ({ p, d: Math.min(dist(p.sku, code), dist(p.barcode ?? null, code)) }))
+        .filter((r) => r.d <= 2)
+        .sort((x, y) => x.d - y.d || Number(y.p.is_active) - Number(x.p.is_active) || x.p.name.localeCompare(y.p.name, "he"));
+      return json(route, rows.slice(0, 8).map((r) => ({ ...productRow(r.p), distance: r.d })));
+    }
     case "inv_search": {
       const q = String(a.p_q ?? "").replace(/[,()%_\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
       if (!q) return json(route, []);

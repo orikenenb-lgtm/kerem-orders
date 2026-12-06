@@ -13,7 +13,7 @@ import {
   groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
   type PendingEntry,
 } from "../../../../lib/inventory";
-import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, type Count, type Line, type Product } from "./api";
+import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, similar, type Count, type Line, type Product } from "./api";
 import ItemCard, { CategoryTag, type SaveMode } from "./ItemCard";
 import ItemEdit from "./ItemEdit";
 import Scanner from "./Scanner";
@@ -52,6 +52,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
   const [busy, setBusy] = useState(false);
   const [notFound, setNotFound] = useState<string | null>(null);
   const [choices, setChoices] = useState<{ code: string; items: Product[] } | null>(null);
+  /** Suggestions for a scanned code that matched nothing (a small typo). */
+  const [similarFor, setSimilarFor] = useState<{ code: string; items: Product[] } | null>(null);
   const [q, setQ] = useState("");
   const [results, setResults] = useState<Product[] | null>(null);
   const [item, setItem] = useState<{ product: Product; code: string | null } | null>(null);
@@ -87,7 +89,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         return;
       }
     }
-    setChoices(null); setNotFound(null); setResults(null); setConflict(null); setEditing(false);
+    setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false);
     setItem({ product, code });
     setQty("");
     setMode(line && !(recountOpen && line.sync_status === "changed") ? null : "replace");
@@ -118,7 +120,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     if (!norm.ok) { setMsg({ ok: false, text: norm.error }); return; }
     const code = norm.code;
     setBusy(true);
-    setMsg(null); setNotFound(null); setChoices(null); setResults(null);
+    setMsg(null); setNotFound(null); setSimilarFor(null); setChoices(null); setResults(null);
     const r = await lookup(code);
     if (!mountedRef.current) return;
     setBusy(false);
@@ -129,6 +131,10 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     if (r.data.length === 0) {
       closeItem();
       setNotFound(code);
+      // A small typo in the code: offer the close matches (never opened automatically).
+      void similar(code).then((items) => {
+        if (mountedRef.current && items.length) setSimilarFor({ code, items });
+      });
       setTimeout(() => searchRef.current?.focus(), 0);
       return;
     }
@@ -373,6 +379,18 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
             <p role="alert" style={msgStyle(false)}>
               ברקוד לא נמצא: <span dir="ltr">{notFound}</span>. חפשו את הפריט לפי שם למטה.
             </p>
+          )}
+
+          {notFound && similarFor && similarFor.code === notFound && (
+            <div role="group" aria-label="פריטים דומים" data-testid="inv-similar" style={{ display: "grid", gap: "0.45rem" }}>
+              <div style={{ fontFamily: tokens.rubik, fontWeight: 800, color: WARN }}>
+                אולי התכוונתם לאחד מאלה? (הקוד שנסרק: <span dir="ltr">{similarFor.code}</span>)
+              </div>
+              {similarFor.items.map((p) => (
+                <ProductRow key={p.product_id} p={p} onPick={() => openItem(p, p.sku || p.barcode || similarFor.code)} />
+              ))}
+              <span style={note}>בחרו רק אם זה הפריט שבידיכם. הכמות לא נשמרת עד שתזינו ותשמרו.</span>
+            </div>
           )}
 
           {choices && (

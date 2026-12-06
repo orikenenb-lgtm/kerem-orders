@@ -630,6 +630,39 @@ test.describe("categories, hidden products and Excel export", () => {
     await context.close();
   });
 
+  test("a scanned code with a small typo: 'did you mean' lists the close products, nothing opens by itself", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    await page.getByRole("button", { name: "ספירה חדשה" }).click();
+    await expect(page).toHaveURL(/count=[0-9a-f-]{36}&view=count/);
+    const real = "6928810168960";
+    const typo = real.slice(0, 6) + String((Number(real[6]) + 3) % 10) + real.slice(7); // one wrong digit
+    await page.getByTestId("inv-scan-input").focus();
+    await page.keyboard.type(typo, { delay: 8 });
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "ברקוד לא נמצא" })).toBeVisible();
+    const box = page.getByTestId("inv-similar");
+    await expect(box).toBeVisible();
+    await expect(box).toContainText(real);
+    // Never opened automatically: no item card until the person picks.
+    await expect(page.getByTestId("inv-item-card")).toHaveCount(0);
+    await box.getByRole("button").first().click();
+    await expect(page.getByTestId("inv-item-card")).toBeVisible();
+    expect(callsOf(s, "inv_similar")).toHaveLength(1);
+    expect(callsOf(s, "inv_save_line")).toHaveLength(0);
+    // Three wrong digits: nothing close, just the usual message.
+    await page.getByRole("button", { name: "ביטול" }).click();
+    const far = "1111" + real.slice(4, 6) + "999" + real.slice(9);
+    await page.getByTestId("inv-scan-input").focus();
+    await page.keyboard.type(far, { delay: 8 });
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("alert").filter({ hasText: "ברקוד לא נמצא" })).toBeVisible();
+    await expect(page.getByTestId("inv-similar")).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("an open count with nothing entered yet: its export says so and downloads nothing", async ({ browser, baseURL }) => {
     const s = newInvState();
     seedDraftCount(s, []);
