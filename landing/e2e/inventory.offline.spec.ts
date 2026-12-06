@@ -276,6 +276,10 @@ test.describe("manager on an iPhone 13", () => {
     await expect(page.getByTestId("inv-approve")).toHaveCount(0);
     await expect(table).toContainText("הושלם");
     await expect(table).toContainText("המלאי ברווחית השתנה מאז הספירה");
+    // A finished line shows the result in the system itself: Rivhit quantity now + document number.
+    const result = table.getByTestId("inv-rivhit-result").first();
+    await expect(result).toContainText("ברווחית עכשיו:");
+    await expect(result).toContainText("מסמך");
 
     // ספור מחדש → count view for that product only → save → continue the sync.
     await table.getByRole("button", { name: "ספור מחדש" }).click();
