@@ -59,7 +59,7 @@ try {
     assert.equal(ws.views[0].ySplit, 1);
     assert.ok(ws.autoFilter, "auto-filter set");
     assert.equal(wb.getWorksheet("סיכום").views[0].rightToLeft, true);
-    assert.deepEqual(header(ws), ["קטגוריה", "שם מוצר", "מק\"ט", "ברקוד", "כמות לפני", "נספר", "הפרש", "מצב", "מוצג באתר", "מחיר מכירה", "מחיר עלות", "שווי הפרש בעלות"]);
+    assert.deepEqual(header(ws), ["קטגוריה", "שם מוצר", "מק\"ט", "ברקוד", "כמות לפני", "נספר", "הפרש", "מצב", "מוצג באתר", "מחיר מכירה", "שווי נספר במכירה", "מחיר עלות", "שווי נספר בעלות", "שווי הפרש בעלות"]);
     assert.equal(ws.getRow(1).font.bold, true);
   });
 
@@ -72,7 +72,7 @@ try {
       "קטגוריה: בובות (1 פריטים)", "בובות", "סה״כ בובות",
       "קטגוריה: ניגמרים (1 פריטים)", "ניגמרים", "סה״כ ניגמרים",
       "קטגוריה: רכבים (2 פריטים)", "רכבים", "רכבים", "סה״כ רכבים",
-      "סה״כ כללי",
+      "סה״כ כולל של כל הקטגוריות (4 פריטים)",
     ]);
     // Inside a category: by name (מסוק before רובוט).
     assert.equal(rows[8][1], "מסוק מכבי אש");
@@ -81,16 +81,26 @@ try {
     const sub = rows[10];
     assert.equal(sub[5], 92);
     assert.equal(sub[6], 42);
-    assert.equal(sub[11], 500);
-    // The hidden product: shown on site = לא, no cost → empty cost value, still counted.
+    assert.equal(sub[10], 2587.8, "sale value 42*25.9 + 50*30");
+    assert.equal(sub[12], 1020, "cost value 42*10 + 50*12");
+    assert.equal(sub[13], 500);
+    // The hidden product: shown on site = לא, no cost → empty cost values, sale value still counted (1*9).
     assert.equal(rows[5][8], "לא");
-    assert.equal(rows[5][10], undefined);
+    assert.equal(rows[5][10], 9);
     assert.equal(rows[5][11], undefined);
-    // Grand total: counted 193, diff 20, value 500 - 90 = 410.
+    assert.equal(rows[5][12], undefined);
+    assert.equal(rows[5][13], undefined);
+    // One line's values: רובוט מכונית 42 × 25.9 sale, 42 × 10 cost.
+    assert.equal(rows[9][10], 1087.8);
+    assert.equal(rows[9][12], 420);
+    // Grand total (the very last row): counted 193, diff 20, sale 3796.8, cost 1470, diff value 410.
     const total = rows[11];
     assert.equal(total[5], 193);
     assert.equal(total[6], 20);
-    assert.equal(total[11], 410);
+    assert.equal(total[10], 3796.8);
+    assert.equal(total[12], 1470);
+    assert.equal(total[13], 410);
+    assert.equal(rows[rows.length - 1][0], "סה״כ כולל של כל הקטגוריות (4 פריטים)", "the total is the last row of the sheet");
     const ws = wb.getWorksheet("ספירה");
     assert.equal(ws.getRow(2).font.bold, true, "category header row is bold");
     assert.equal(ws.getRow(4).font.bold, true, "subtotal row is bold");
@@ -103,20 +113,20 @@ try {
   await at("count export: the סיכום sheet has one row per category and a total", async () => {
     const wb = await roundTrip(x.buildCountWorkbook(COUNT));
     const rows = rowsOf(wb.getWorksheet("סיכום"));
-    assert.deepEqual(rows[0], ["קטגוריה", "מספר פריטים", "נספר", "הפרש", "שווי הפרש בעלות"]);
-    assert.deepEqual(rows[1], ["בובות", 1, 100, -20, -90]);
-    assert.deepEqual(rows[2], ["ניגמרים", 1, 1, -2, 0]);
-    assert.deepEqual(rows[3], ["רכבים", 2, 92, 42, 500]);
-    assert.deepEqual(rows[4], ["סה״כ", 4, 193, 20, 410]);
+    assert.deepEqual(rows[0], ["קטגוריה", "מספר פריטים", "נספר", "הפרש", "שווי נספר במכירה", "שווי נספר בעלות", "שווי הפרש בעלות"]);
+    assert.deepEqual(rows[1], ["בובות", 1, 100, -20, 1200, 450, -90]);
+    assert.deepEqual(rows[2], ["ניגמרים", 1, 1, -2, 9, 0, 0]);
+    assert.deepEqual(rows[3], ["רכבים", 2, 92, 42, 2587.8, 1020, 500]);
+    assert.deepEqual(rows[4], ["סה״כ", 4, 193, 20, 3796.8, 1470, 410]);
     assert.ok(rows.some((r) => String(r[0]).includes("מחסן ראשי")), "count info listed");
   });
 
   await at("count export without cost: no cost column anywhere, even if the lines carry one", async () => {
     const wb = await roundTrip(x.buildCountWorkbook({ ...COUNT, with_cost: false }));
     const ws = wb.getWorksheet("ספירה");
-    assert.deepEqual(header(ws), ["קטגוריה", "שם מוצר", "מק\"ט", "ברקוד", "כמות לפני", "נספר", "הפרש", "מצב", "מוצג באתר", "מחיר מכירה"]);
-    for (const r of rowsOf(ws)) assert.ok(r.length <= 10, "no value past the price column");
-    assert.deepEqual(rowsOf(wb.getWorksheet("סיכום"))[0], ["קטגוריה", "מספר פריטים", "נספר", "הפרש"]);
+    assert.deepEqual(header(ws), ["קטגוריה", "שם מוצר", "מק\"ט", "ברקוד", "כמות לפני", "נספר", "הפרש", "מצב", "מוצג באתר", "מחיר מכירה", "שווי נספר במכירה"]);
+    for (const r of rowsOf(ws)) assert.ok(r.length <= 11, "no value past the sale-value column");
+    assert.deepEqual(rowsOf(wb.getWorksheet("סיכום"))[0], ["קטגוריה", "מספר פריטים", "נספר", "הפרש", "שווי נספר במכירה"]);
     // The cost numbers (10, 4.5, 12) must not appear in any cell.
     const cells = rowsOf(ws).flat();
     assert.ok(!cells.includes(4.5));
@@ -132,7 +142,7 @@ try {
     const wb = await roundTrip(x.buildCountWorkbook({ ...COUNT, lines: [{ ...COUNT.lines[0], category: null }] }));
     assert.equal(rowsOf(wb.getWorksheet("ספירה"))[1][0], "קטגוריה: ללא קטגוריה (1 פריטים)");
     const empty = await roundTrip(x.buildCountWorkbook({ ...COUNT, lines: [] }));
-    assert.deepEqual(rowsOf(empty.getWorksheet("ספירה")).map((r) => r[0]), ["קטגוריה", "סה״כ כללי"]);
+    assert.deepEqual(rowsOf(empty.getWorksheet("ספירה")).map((r) => r[0]), ["קטגוריה", "סה״כ כולל של כל הקטגוריות (0 פריטים)"]);
   });
 
   const STOCK = {
@@ -149,24 +159,26 @@ try {
     assert.deepEqual(wb.worksheets.map((w) => w.name), ["מלאי", "סיכום"]);
     const ws = wb.getWorksheet("מלאי");
     assert.equal(ws.views[0].rightToLeft, true);
-    assert.deepEqual(header(ws), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "מחיר עלות", "שווי מלאי בעלות"]);
+    assert.deepEqual(header(ws), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "שווי מלאי במכירה", "מחיר עלות", "שווי מלאי בעלות"]);
     const rows = rowsOf(ws);
-    assert.deepEqual(rows.map((r) => r[0]), ["קטגוריה", "קטגוריה: בובות (2 פריטים)", "בובות", "בובות", "סה״כ בובות", "קטגוריה: רכבים (1 פריטים)", "רכבים", "סה״כ רכבים", "סה״כ כללי"]);
+    assert.deepEqual(rows.map((r) => r[0]), ["קטגוריה", "קטגוריה: בובות (2 פריטים)", "בובות", "בובות", "סה״כ בובות", "קטגוריה: רכבים (1 פריטים)", "רכבים", "סה״כ רכבים", "סה״כ כולל של כל הקטגוריות (3 פריטים)"]);
     assert.equal(rows[2][1], "אנה");
     assert.equal(rows[2][5], "לא");
     assert.equal(rows[4][4], 4);
-    assert.equal(rows[4][8], 40);
+    assert.equal(rows[4][7], 120, "sale value 4*30 + 0*30");
+    assert.equal(rows[4][9], 40);
     assert.equal(rows[6][3], "0012");
     assert.equal(rows[8][4], 14);
-    assert.equal(rows[8][8], 115);
+    assert.equal(rows[8][7], 320);
+    assert.equal(rows[8][9], 115);
     assert.deepEqual(rowsOf(wb.getWorksheet("סיכום")).slice(0, 4), [
-      ["קטגוריה", "מספר פריטים", "מלאי", "שווי מלאי בעלות"],
-      ["בובות", 2, 4, 40],
-      ["רכבים", 1, 10, 75],
-      ["סה״כ", 3, 14, 115],
+      ["קטגוריה", "מספר פריטים", "מלאי", "שווי מלאי במכירה", "שווי מלאי בעלות"],
+      ["בובות", 2, 4, 120, 40],
+      ["רכבים", 1, 10, 200, 75],
+      ["סה״כ", 3, 14, 320, 115],
     ]);
     const noCost = await roundTrip(x.buildStockWorkbook({ ...STOCK, with_cost: false }));
-    assert.deepEqual(header(noCost.getWorksheet("מלאי")), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה"]);
+    assert.deepEqual(header(noCost.getWorksheet("מלאי")), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "שווי מלאי במכירה"]);
     assert.ok(!rowsOf(noCost.getWorksheet("מלאי")).flat().includes(7.5));
     const bare = await roundTrip(x.buildStockWorkbook({ ...STOCK, with_price: false, with_cost: false }));
     assert.deepEqual(header(bare.getWorksheet("מלאי")), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר"]);

@@ -736,7 +736,7 @@ test.describe("categories, hidden products and Excel export", () => {
     const wb2 = new ExcelJS.Workbook();
     await wb2.xlsx.load(readFileSync((await dl2.path())!) as unknown as ArrayBuffer);
     const head2 = (wb2.getWorksheet("מלאי")!.getRow(1).values as unknown[]).slice(1);
-    expect(head2).toEqual(["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "מחיר עלות", "שווי מלאי בעלות"]);
+    expect(head2).toEqual(["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "שווי מלאי במכירה", "מחיר עלות", "שווי מלאי בעלות"]);
     expect(callsOf(s, "inv_export_stock")).toHaveLength(1);
     expect(errors.filter((e) => !/400/.test(e))).toEqual([]);
     await context.close();
