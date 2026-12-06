@@ -288,7 +288,17 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                     <td style={{ ...num, fontWeight: hi ? 800 : 600, color: tone === "pos" ? OK : tone === "neg" ? ERR : tokens.dim }}>
                       {d === null ? <span title={UNVERIFIED_REVIEW_TEXT}>—</span> : <span dir="ltr">{formatSigned(d)}</span>}
                     </td>
-                    {!draft && <td style={td}><span style={pill(label)}>{label}</span></td>}
+                    {!draft && (
+                      <td style={td}>
+                        <span style={pill(label)}>{label}</span>
+                        {l.rivhit_after_qty != null && (l.sync_status === "done" || l.sync_status === "no_change") && (
+                          <div data-testid="inv-rivhit-result" style={{ fontSize: "0.78rem", color: tokens.body, marginTop: "0.25rem" }}>
+                            ברווחית עכשיו: <strong dir="ltr">{Number(l.rivhit_after_qty).toLocaleString("he-IL")}</strong>
+                            {l.rivhit_doc_number ? <> · מסמך <span dir="ltr">{l.rivhit_doc_number}</span></> : null}
+                          </div>
+                        )}
+                      </td>
+                    )}
                   </tr>
                   </Fragment>
                 );
