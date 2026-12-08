@@ -26,6 +26,18 @@ export function normalizeCode(raw: string | null | undefined): CodeResult {
   return { ok: true, code: s };
 }
 
+/** Does a scanned code belong to a product? Same rule as inv_lookup: equal to
+ *  the sku or barcode, or the same code with/without the UPC-A leading zero. */
+export function codeMatchesProduct(code: string | null | undefined, sku: string | null | undefined, barcode: string | null | undefined): boolean {
+  const c = String(code ?? "").trim();
+  if (!c) return true;
+  const same = (x: string | null | undefined) => {
+    const v = String(x ?? "").trim();
+    return v !== "" && (v === c || v === "0" + c || "0" + v === c);
+  };
+  return same(sku) || same(barcode);
+}
+
 /** Max average gap between keystrokes (ms) for input to count as a scanner. */
 export const WEDGE_MAX_AVG_MS = 35;
 /** Max single gap (ms) inside a scanner burst. */

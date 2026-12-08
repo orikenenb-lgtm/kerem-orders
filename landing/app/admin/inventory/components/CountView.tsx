@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import {
-  groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
+  codeMatchesProduct, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
   type PendingEntry,
 } from "../../../../lib/inventory";
 import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, similar, type Count, type Line, type Product } from "./api";
@@ -61,6 +61,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
   const [mode, setMode] = useState<SaveMode | null>(null);
   const [saving, setSaving] = useState(false);
   const [conflict, setConflict] = useState<Conflict | null>(null);
+  /** A code fixed from the scan banner: pre-fills "עריכת פריט". */
+  const [editPrefill, setEditPrefill] = useState<{ barcode?: string; sku?: string } | null>(null);
   const [editing, setEditing] = useState(false);
   const [camera, setCamera] = useState(false);
   const [pending, setPending] = useState<PendingEntry[]>(() => loadPending(store(), countId));
@@ -89,7 +91,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         return;
       }
     }
-    setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false);
+    setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false); setEditPrefill(null);
     setItem({ product, code });
     setQty("");
     setMode(line && !(recountOpen && line.sync_status === "changed") ? null : "replace");
@@ -357,14 +359,34 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
           saving={saving}
           onSave={save}
           onCancel={() => { closeItem(); setMsg(null); focusScan(); }}
-          onEdit={() => setEditing(true)}
+          onEdit={() => { setEditPrefill(null); setEditing(true); }}
           onBurst={(code, rest) => { void handleCode(code, rest); }}
           canEdit={canManage}
           showCost={showCost}
         />
       )}
+      {item && !conflict && !editing && canManage && item.code && !codeMatchesProduct(item.code, item.product.sku, item.product.barcode) && (
+        <div role="group" aria-label="הקוד שנסרק לא תואם" data-testid="inv-code-mismatch"
+          style={{ ...card, borderColor: "rgba(180,83,9,0.45)", background: "rgba(180,83,9,0.06)", display: "grid", gap: "0.55rem" }}>
+          <div style={{ fontFamily: tokens.rubik, fontWeight: 800, color: WARN }}>
+            הקוד שנסרק לא תואם לקוד של הפריט
+          </div>
+          <div style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, display: "grid", gap: "0.15rem" }}>
+            <span>נסרק: <strong dir="ltr">{item.code}</strong></span>
+            <span>בפריט: מק״ט <strong dir="ltr">{item.product.sku || "—"}</strong>{item.product.barcode ? <> · ברקוד <strong dir="ltr">{item.product.barcode}</strong></> : null}</span>
+          </div>
+          <span style={note}>אם הפריט שבידכם הוא הנכון, אפשר לתקן את הקוד ברווחית עכשיו. תראו לפני ואחרי, ושום דבר לא נשלח עד שתאשרו.</span>
+          <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
+            <button type="button" data-testid="inv-fix-barcode" onClick={() => { setEditPrefill({ barcode: item.code! }); setEditing(true); }}
+              style={{ ...bigBtn(false), width: "auto", flex: 1, minWidth: 150 }}>עדכון הברקוד לקוד שנסרק</button>
+            <button type="button" data-testid="inv-fix-sku" onClick={() => { setEditPrefill({ sku: item.code! }); setEditing(true); }}
+              style={{ ...secondaryBtn, flex: 1, minWidth: 150 }}>עדכון המק״ט לקוד שנסרק</button>
+          </div>
+        </div>
+      )}
       {item && editing && canManage && (
-        <ItemEdit product={item.product} simulation={simulation} onClose={() => setEditing(false)} />
+        <ItemEdit key={`${item.product.product_id}:${editPrefill?.barcode ?? ""}:${editPrefill?.sku ?? ""}`} product={item.product} simulation={simulation}
+          initialBarcode={editPrefill?.barcode} initialSku={editPrefill?.sku} onClose={() => { setEditing(false); setEditPrefill(null); }} />
       )}
 
       {canCount && (
@@ -387,7 +409,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
                 אולי התכוונתם לאחד מאלה? (הקוד שנסרק: <span dir="ltr">{similarFor.code}</span>)
               </div>
               {similarFor.items.map((p) => (
-                <ProductRow key={p.product_id} p={p} onPick={() => openItem(p, p.sku || p.barcode || similarFor.code)} />
+                <ProductRow key={p.product_id} p={p} onPick={() => openItem(p, similarFor.code)} />
               ))}
               <span style={note}>בחרו רק אם זה הפריט שבידיכם. הכמות לא נשמרת עד שתזינו ותשמרו.</span>
             </div>

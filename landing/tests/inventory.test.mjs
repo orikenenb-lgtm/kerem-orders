@@ -24,6 +24,17 @@ const inv = await import(pathToFileURL(mod).href);
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("✓", name); };
 
+// ---- codeMatchesProduct (is the scanned code the product's own code?)
+t("codeMatchesProduct: sku, barcode, UPC/EAN leading zero, and a real mismatch", () => {
+  assert.equal(inv.codeMatchesProduct("6575252603858", "6575252603858", null), true);
+  assert.equal(inv.codeMatchesProduct("6575252603858", "x", "6575252603858"), true);
+  assert.equal(inv.codeMatchesProduct("071234567892", "0071234567892", null), true, "UPC-A vs EAN-13");
+  assert.equal(inv.codeMatchesProduct("0071234567892", "071234567892", null), true);
+  assert.equal(inv.codeMatchesProduct("6575252603858", "65752526038458", ""), false, "an extra digit in the catalog");
+  assert.equal(inv.codeMatchesProduct("", "123", null), true, "no scanned code = nothing to fix");
+  assert.equal(inv.codeMatchesProduct(null, null, null), true);
+});
+
 // ---- normalizeCode
 t("normalizeCode keeps leading zeros and returns text", () => {
   const r = inv.normalizeCode("0071234567892");

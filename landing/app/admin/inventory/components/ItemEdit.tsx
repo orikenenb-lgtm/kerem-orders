@@ -15,14 +15,17 @@ import { card, ERR, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, b
 const FIELD_HE = { name: "שם", barcode: "ברקוד", sku: "מק״ט", price: "מחיר", description: "תיאור" } as const;
 const fmtPrice = (n: number | null | undefined) => (n == null ? "" : Number(n).toFixed(2).replace(/\.00$/, ""));
 
-export default function ItemEdit({ product, simulation, onClose }: {
+export default function ItemEdit({ product, simulation, onClose, initialBarcode, initialSku }: {
   product: Product;
   simulation: boolean;
   onClose: () => void;
+  /** Quick fix from a scan: the scanned code, pre-filled (still shown before/after and only sent on the button). */
+  initialBarcode?: string;
+  initialSku?: string;
 }) {
   const [name, setName] = useState(product.name);
-  const [barcode, setBarcode] = useState(product.barcode ?? "");
-  const [sku, setSku] = useState(product.sku ?? "");
+  const [barcode, setBarcode] = useState(initialBarcode ?? product.barcode ?? "");
+  const [sku, setSku] = useState(initialSku ?? product.sku ?? "");
   // Price + description: loaded once; null = not available → fields hidden.
   const [details, setDetails] = useState<ItemDetails | null>(null);
   const [price, setPrice] = useState("");
