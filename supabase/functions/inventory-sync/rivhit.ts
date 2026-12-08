@@ -93,8 +93,11 @@ export function liveRivhit(opts: LiveOpts): Rivhit {
       return call<DocResult>('Document.New', payload as unknown as Record<string, unknown>)
     },
     async itemGet(itemId) {
+      // The key is `filter_value` (lower-case v). Rivhit answers 500 "Object
+      // reference not set" to `filter_Value`, which the documentation spells
+      // that way — verified live read-only on 2026-12-08.
       const r = await call<{ item_list?: RivhitItem[] }>('Item.List', {
-        filter_fields: [{ filter_field: 'item_id', filter_Value: String(itemId) }],
+        filter_fields: [{ filter_field: 'item_id', filter_value: String(itemId) }],
       })
       if (r.kind !== 'ok') return r
       // Pick the exact id even if the filter were ignored and all items came back.
