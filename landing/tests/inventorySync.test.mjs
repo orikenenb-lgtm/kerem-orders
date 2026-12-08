@@ -988,7 +988,7 @@ t("liveRivhit: POSTs to the documented URL with api_token, times out → timeout
   assert.equal(g.data.item_name, "b");
   assert.equal(seen[0].url, "https://api.rivhit.co.il/online/RivhitOnlineAPI.svc/Item.List");
   assert.equal(seen[0].body.api_token, "SECRET-TOKEN");
-  assert.deepEqual(seen[0].body.filter_fields, [{ filter_field: "item_id", filter_Value: "70" }]);
+  assert.deepEqual(seen[0].body.filter_fields, [{ filter_field: "item_id", filter_value: "70" }]);
   assert.deepEqual((await rv.storageList()).data, [{ storage_id: 1, storage_name: "ראשי" }]);
   const d = await rv.documentNew(buildDocPayload({ countId: COUNT, rivhitId: 7, delta: 2, storageId: null, syncRef: "r1", settings: { rivhit_customer_id: 1, rivhit_last_name: "x", doc_type_in: 11, doc_type_out: 10 } }));
   assert.equal(d.kind, "timeout");
