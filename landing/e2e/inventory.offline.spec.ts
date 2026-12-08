@@ -663,6 +663,49 @@ test.describe("categories, hidden products and Excel export", () => {
     await context.close();
   });
 
+  test("a scanned code that is not the product's own: fix the barcode on the spot (before/after, sent only on the button)", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const real = "6928810168960";
+    const p = BY_SKU(real);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await startCount(page);
+    // A code scanned correctly: no mismatch banner.
+    await wedge(page, real);
+    await expect(page.getByTestId("inv-item-card")).toBeVisible();
+    await expect(page.getByTestId("inv-code-mismatch")).toHaveCount(0);
+    await page.getByRole("button", { name: "ביטול" }).click();
+
+    // A code one digit off → "did you mean" → pick → banner.
+    const scanned = real.slice(0, 6) + String((Number(real[6]) + 3) % 10) + real.slice(7);
+    await wedge(page, scanned);
+    await page.getByTestId("inv-similar").getByRole("button").first().click();
+    const banner = page.getByTestId("inv-code-mismatch");
+    await expect(banner).toBeVisible();
+    await expect(banner).toContainText(scanned);
+    await expect(banner).toContainText(real);
+
+    // Nothing is sent by opening the fix.
+    await page.getByTestId("inv-fix-barcode").click();
+    const panel = page.getByRole("region", { name: "עריכת פריט" });
+    await expect(panel.getByLabel(/^ברקוד/)).toHaveValue(scanned);
+    const table = panel.getByRole("table", { name: "לפני ואחרי" });
+    await expect(table).toContainText("ברקוד");
+    await expect(table).toContainText(scanned);
+    expect(callsOf(s, "inv_request_item_edit")).toHaveLength(0);
+    expect(callsOf(s, "inv_request_item_edit_v2")).toHaveLength(0);
+
+    await panel.getByRole("button", { name: "שליחת השינוי לרווחית" }).click();
+    await expect(panel.getByRole("status").filter({ hasText: "מצב הבקשה" })).toContainText("הושלם");
+    const reqs = [...callsOf(s, "inv_request_item_edit"), ...callsOf(s, "inv_request_item_edit_v2")];
+    expect(reqs).toHaveLength(1);
+    expect(reqs[0].args.p_product_id).toBe(p.id);
+    expect(reqs[0].args.p_new_barcode).toBe(scanned);
+    expect(reqs[0].args.p_new_sku ?? null).toBeNull();
+    expect(reqs[0].args.p_new_name ?? null).toBeNull();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("an open count with nothing entered yet: its export says so and downloads nothing", async ({ browser, baseURL }) => {
     const s = newInvState();
     seedDraftCount(s, []);
