@@ -249,7 +249,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       if (c.status === "draft") {
         // inv_reopen_count: lines already sent to Rivhit are final; changed / failed can be recounted.
         if (line) {
-          if (["changed", "failed"].includes(line.sync_status)) recount = true;
+          if (["changed", "failed", "done", "no_change", "skipped"].includes(line.sync_status)) recount = true;
           else if (line.sync_status !== "pending") return raise(route, "INV_LINE_SENT");
         }
       }
@@ -276,7 +276,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
         Object.assign(line, {
           counted_qty: qty, baseline_qty: p.stock_quantity, counted_at: now(), version: line.version + 1,
           code_scanned: code ?? line.code_scanned, rivhit_baseline_qty: null, rivhit_baseline_at: null,
-          ...(recount ? { sync_status: "pending", sync_ref: null, last_error: null } : {}),
+          ...(recount ? { sync_status: "pending", sync_ref: null, last_error: null, rivhit_before_qty: null, delta: null, rivhit_doc_type: null, rivhit_doc_number: null, rivhit_after_qty: null } : {}),
         });
         out = line;
         log(s, c.id, p.id, "line_saved", { recount, before, after: { counted_qty: qty, version: line.version } });
