@@ -13,13 +13,13 @@ import {
 } from "../../../../lib/inventory";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
-import { approveCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
+import { approveCount, reopenCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
 import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, WARN } from "./styles";
 
 const POLL_MS = 4000;
 const POLL_MAX = 30;
 
-export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, canApprove = true, canCount = true, canExport = true }: {
+export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, onReopened, canApprove = true, canCount = true, canExport = true }: {
   count: Count;
   lines: Line[];
   settings: Settings;
@@ -27,6 +27,8 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   onReload: () => Promise<unknown>;
   onRecount: (productId: string) => void;
   onCancelled: () => void;
+  /** The count was reopened for more items: go back to the scan screen. */
+  onReopened?: () => void;
   /** staff.approve — approve / cancel / skip / continue the Rivhit update. */
   canApprove?: boolean;
   /** staff.count — "ספור מחדש". */
@@ -58,6 +60,12 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   const hasSkipped = lines.some((l) => l.sync_status === "skipped");
   const countLabel = countStatusLabel(count.status, hasSkipped);
   const canSync = !draft && ["approved", "syncing", "needs_attention"].includes(count.status);
+  // Keep counting in this same count: only when nothing is still waiting for / in the Rivhit update.
+  const hasWaiting = lines.some((l) => ["pending", "in_progress", "sent", "unknown"].includes(l.sync_status));
+  const canReopen = !draft && canApprove && (count.status === "done" || count.status === "needs_attention") && !hasWaiting;
+  // After a reopen, the draft holds lines already sent: show their status; "approve" sends only the new ones.
+  const pendingN = lines.filter((l) => l.sync_status === "pending").length;
+  const showStatus = !draft || lines.some((l) => l.sync_status !== "pending");
 
   // R4: render from a fresh read of the count (its version) and its lines.
   useEffect(() => { void onReload(); }, [onReload]);
@@ -101,11 +109,11 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   };
 
   const approve = async () => {
-    if (approvingRef.current || busy || !draft || lines.length === 0) return;
+    if (approvingRef.current || busy || !draft || pendingN === 0) return;
     approvingRef.current = true;
     const ok = window.confirm(simulation
-      ? `לאשר את הספירה (${lines.length} פריטים)?\nמצב סימולציה: שום דבר לא ייכתב ברווחית.\nאחרי האישור אי אפשר לשנות כמויות.`
-      : `לאשר את הספירה (${lines.length} פריטים)?\nההפרשים יעודכנו ברווחית (מסמכי כניסה/יציאה למלאי).\nאחרי האישור אי אפשר לשנות כמויות.`);
+      ? `לאשר את הספירה (${pendingN} פריטים)?\nמצב סימולציה: שום דבר לא ייכתב ברווחית.\nאחרי האישור אי אפשר לשנות כמויות.`
+      : `לאשר את הספירה (${pendingN} ${pendingN === lines.length ? "פריטים" : "פריטים חדשים"})?\nההפרשים יעודכנו ברווחית (מסמכי כניסה/יציאה למלאי).\nאחרי האישור אי אפשר לשנות כמויות.`);
     if (!ok) { approvingRef.current = false; return; }
     setBusy(true);
     setMsg(null);
@@ -128,6 +136,19 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
     }
     setMsg({ ok: true, text: "הספירה אושרה. מעדכנים את רווחית…" });
     await runSync();
+  };
+
+  const reopen = async () => {
+    if (busy || !canReopen) return;
+    if (!window.confirm("להמשיך את הספירה הזאת ולהוסיף לה פריטים?\nפריטים שכבר נשלחו לרווחית לא ישתנו ולא יישלחו שוב.\nכשתסיימו — תאשרו שוב, ורק הפריטים החדשים יישלחו.")) return;
+    setBusy(true);
+    setMsg(null);
+    const r = await reopenCount(count.id, count.version);
+    await onReload();
+    if (!mountedRef.current) return;
+    setBusy(false);
+    if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err) }); return; }
+    onReopened?.();
   };
 
   const cancel = async () => {
@@ -216,7 +237,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                 <th scope="col" style={{ ...th, textAlign: "center" }}>כמות ברווחית בזמן הספירה</th>
                 <th scope="col" style={{ ...th, textAlign: "center" }}>נספר</th>
                 <th scope="col" style={{ ...th, textAlign: "center" }}>הפרש</th>
-                {!draft && <th scope="col" style={th}>מצב</th>}
+                {showStatus && <th scope="col" style={th}>מצב</th>}
               </tr>
             </thead>
             <tbody>
@@ -231,7 +252,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                   <Fragment key={l.id}>
                   {groupHead && (
                     <tr>
-                      <th scope="rowgroup" colSpan={draft ? 4 : 5} data-testid="inv-unverified-head"
+                      <th scope="rowgroup" colSpan={showStatus ? 5 : 4} data-testid="inv-unverified-head"
                         style={{ ...th, color: WARN, background: "rgba(180,83,9,0.06)", fontSize: "0.85rem", whiteSpace: "normal" }}>
                         {UNVERIFIED_REVIEW_TEXT}
                       </th>
@@ -288,7 +309,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                     <td style={{ ...num, fontWeight: hi ? 800 : 600, color: tone === "pos" ? OK : tone === "neg" ? ERR : tokens.dim }}>
                       {d === null ? <span title={UNVERIFIED_REVIEW_TEXT}>—</span> : <span dir="ltr">{formatSigned(d)}</span>}
                     </td>
-                    {!draft && (
+                    {showStatus && (
                       <td style={td}>
                         <span style={pill(label)}>{label}</span>
                         {l.rivhit_after_qty != null && (l.sync_status === "done" || l.sync_status === "no_change") && (
@@ -310,13 +331,22 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
 
       {draft && canApprove && (
         <div style={{ display: "grid", gap: "0.5rem" }}>
-          <button type="button" data-testid="inv-approve" onClick={() => void approve()} disabled={busy || lines.length === 0} style={bigBtn(busy || lines.length === 0)}>
+          <button type="button" data-testid="inv-approve" onClick={() => void approve()} disabled={busy || pendingN === 0} style={bigBtn(busy || pendingN === 0)}>
             {busy ? "מאשר…" : "אישור הספירה"}
           </button>
           <p style={note}>
             {simulation ? "מצב סימולציה: האישור לא כותב כלום ברווחית — רק מראה מה היה קורה." : "האישור שולח את ההפרשים לרווחית. אחריו אי אפשר לשנות כמויות."}
           </p>
           <button type="button" onClick={() => void cancel()} disabled={busy} style={{ ...secondaryBtn, color: ERR, justifySelf: "start" }}>ביטול הספירה</button>
+        </div>
+      )}
+
+      {canReopen && (
+        <div style={{ display: "grid", gap: "0.4rem" }}>
+          <button type="button" data-testid="inv-reopen" onClick={() => void reopen()} disabled={busy} style={bigBtn(busy)}>
+            {busy ? "פותח…" : "המשך ספירה — הוספת פריטים לאותה ספירה"}
+          </button>
+          <p style={note}>פריטים שכבר נשלחו לרווחית לא ישתנו ולא יישלחו שוב. כשתסיימו להוסיף — תאשרו שוב, ורק הפריטים החדשים יישלחו.</p>
         </div>
       )}
 

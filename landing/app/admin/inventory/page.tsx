@@ -253,6 +253,7 @@ function Workspace({ countId, view, productParam, simulationHint, syncUnknown, a
       {view === "review" && (
         <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reload}
           onRecount={(pid) => navigate({ count: countId, view: "count", product: pid })}
+          onReopened={() => navigate({ count: countId, view: "count" })}
           onCancelled={() => navigate({})}
           canApprove={access.approve} canCount={access.count} canExport={access.report} />
       )}

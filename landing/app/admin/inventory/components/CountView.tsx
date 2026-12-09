@@ -91,6 +91,11 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
         return;
       }
     }
+    // A reopened count holds lines already sent to Rivhit: those are final.
+    if (draft && line && !["pending", "changed", "failed"].includes(line.sync_status)) {
+      setMsg({ ok: false, text: "הפריט הזה כבר נשלח לרווחית בספירה הזאת ולא ניתן לשנות אותו. כדי לספור אותו שוב, פותחים ספירה חדשה." });
+      return;
+    }
     setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false); setEditPrefill(null);
     setItem({ product, code });
     setQty("");

@@ -706,6 +706,76 @@ test.describe("categories, hidden products and Excel export", () => {
     await context.close();
   });
 
+  test("keep counting in the SAME count after it was approved: reopen, add an item, approve again; sent lines stay final", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const first = BY_SKU("6928810168960");
+    const second = BY_SKU("6928817371677");
+    const id = seedDraftCount(s, [[first.sku, 42]]);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto(`admin/inventory/?count=${id}&view=review`, { waitUntil: "domcontentloaded" });
+    // No reopen while still a draft.
+    await expect(page.getByTestId("inv-reopen")).toHaveCount(0);
+    await page.getByTestId("inv-approve").click();
+    await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
+    const firstLine = () => s.lines.find((l) => l.count_id === id && l.product_id === first.id)!;
+    const firstDoc = firstLine().rivhit_doc_number;
+    expect(firstDoc).toBeTruthy();
+    expect(callsOf(s, "sync:sync_count")).toHaveLength(1);
+
+    // Reopen: back to the scan screen of the same count.
+    await page.getByTestId("inv-reopen").click();
+    await expect(page).toHaveURL(new RegExp(`count=${id}&view=count`));
+    expect(callsOf(s, "inv_reopen_count")).toHaveLength(1);
+    expect(s.counts.find((c) => c.id === id)!.status).toBe("draft");
+
+    // The item that was already sent cannot be counted again here.
+    await wedge(page, first.sku);
+    await expect(page.getByRole("alert").filter({ hasText: "כבר נשלח לרווחית בספירה הזאת" })).toBeVisible();
+    await expect(page.getByTestId("inv-item-card")).toHaveCount(0);
+
+    // A new item is added to the same count.
+    await wedge(page, second.sku);
+    await expect(page.getByTestId("inv-item-card")).toBeVisible();
+    await qtyInput(page).fill("100");
+    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("100");
+
+    // Review: the sent line shows its status, approve sends only the new one.
+    await page.getByRole("button", { name: /סיכום/ }).click();
+    const table = page.getByTestId("inv-review-table");
+    await expect(table.locator("tbody tr")).toHaveCount(2);
+    await expect(table).toContainText("הושלם");
+    // The sent line cannot be cancelled away: cancelling the count is refused.
+    await page.getByRole("button", { name: "ביטול הספירה" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "כבר נשלחו לרווחית" })).toBeVisible();
+    expect(s.counts.find((c) => c.id === id)!.status).toBe("draft");
+    await page.getByTestId("inv-approve").click();
+    await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
+    expect(callsOf(s, "sync:sync_count")).toHaveLength(2);
+    expect(firstLine().rivhit_doc_number).toBe(firstDoc);
+    expect(firstLine().attempts).toBe(1); // never sent twice
+    const secondLine = s.lines.find((l) => l.count_id === id && l.product_id === second.id)!;
+    expect(secondLine.sync_status).toBe("done");
+    expect(secondLine.attempts).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("reopen is not offered while lines wait for the Rivhit update", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const heli = BY_SKU("6928817371677");
+    const id = seedDraftCount(s, [["6928810168960", 42], [heli.sku, 100]]);
+    s.failOnSync.add(heli.id);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto(`admin/inventory/?count=${id}&view=review`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("inv-approve").click();
+    await expect(page.getByTestId("inv-count-status")).toHaveText("דורש טיפול", { timeout: 15_000 });
+    // A failed line is not "waiting": the manager may reopen to recount it.
+    await expect(page.getByTestId("inv-reopen")).toBeVisible();
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("an open count with nothing entered yet: its export says so and downloads nothing", async ({ browser, baseURL }) => {
     const s = newInvState();
     seedDraftCount(s, []);

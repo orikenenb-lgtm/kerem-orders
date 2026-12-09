@@ -254,6 +254,14 @@ export async function approveCount(countId: string, expectedVersion: number): Pr
   return { ok: true, data: String(data) };
 }
 
+/** Back to draft so more items can be added to a finished count. Lines already
+ *  sent to Rivhit stay final (the server refuses to change or delete them). */
+export async function reopenCount(countId: string, expectedVersion: number): Promise<Result<string>> {
+  const { data, error, status } = await supabase.rpc("inv_reopen_count", { p_count_id: countId, p_expected_version: expectedVersion });
+  if (error) return fail(error, status);
+  return { ok: true, data: String(data) };
+}
+
 export async function cancelCount(countId: string, expectedVersion: number): Promise<Result<null>> {
   const { error, status } = await supabase.rpc("inv_cancel", { p_count_id: countId, p_expected_version: expectedVersion });
   if (error) return fail(error, status);
