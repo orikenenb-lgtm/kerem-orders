@@ -247,7 +247,13 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       if (!c) return raise(route, "INV_NOT_FOUND");
       const line = s.lines.find((l) => l.count_id === c.id && l.product_id === a.p_product_id);
       let recount = false;
-      if (c.status === "draft") { /* ok */ }
+      if (c.status === "draft") {
+        // inv_reopen_count: lines already sent to Rivhit are final; changed / failed can be recounted.
+        if (line) {
+          if (["changed", "failed"].includes(line.sync_status)) recount = true;
+          else if (line.sync_status !== "pending") return raise(route, "INV_LINE_SENT");
+        }
+      }
       else if (c.status === "needs_attention" && line && line.sync_status === "changed") recount = true;
       else return raise(route, `INV_NOT_DRAFT:${c.status}`);
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
@@ -285,6 +291,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       if (c.status !== "draft") return raise(route, `INV_NOT_DRAFT:${c.status}`);
       const i = s.lines.findIndex((l) => l.count_id === c.id && l.product_id === a.p_product_id);
       if (i < 0) return raise(route, "INV_CONFLICT");
+      if (!["pending", "changed", "failed"].includes(s.lines[i].sync_status)) return raise(route, "INV_LINE_SENT");
       if (s.lines[i].version !== a.p_expected_version) return raise(route, `INV_CONFLICT:${s.lines[i].counted_qty}:${s.lines[i].version}`);
       s.lines.splice(i, 1);
       c.version++;
@@ -301,10 +308,23 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       log(s, c.id, null, "count_approved", { lines: n });
       return json(route, "approved");
     }
+    case "inv_reopen_count": {
+      const c = s.counts.find((x) => x.id === a.p_count_id);
+      if (!c) return raise(route, "INV_NOT_FOUND");
+      if (!["done", "needs_attention"].includes(c.status) || c.version !== a.p_expected_version) return raise(route, `INV_CONFLICT:${c.status}:${c.version}`);
+      const busy = s.lines.filter((l) => l.count_id === c.id && ["pending", "in_progress", "sent", "unknown"].includes(l.sync_status)).length;
+      if (busy > 0) return raise(route, `INV_NOT_REOPENABLE:${busy}`);
+      const other = s.counts.find((x) => x.id !== c.id && (x.storage_id ?? 0) === (c.storage_id ?? 0) && ACTIVE.includes(x.status));
+      if (other) return raise(route, `INV_ACTIVE_EXISTS:${other.id}`);
+      Object.assign(c, { status: "draft", finished_at: null, version: c.version + 1 });
+      log(s, c.id, null, "count_reopened", { from: "done" });
+      return json(route, "draft");
+    }
     case "inv_cancel": {
       const c = s.counts.find((x) => x.id === a.p_count_id);
       if (!c) return raise(route, "INV_NOT_FOUND");
       if (c.status !== "draft" || c.version !== a.p_expected_version) return raise(route, `INV_CONFLICT:${c.status}:${c.version}`);
+      if (s.lines.some((l) => l.count_id === c.id && ["done", "no_change", "sent", "in_progress", "unknown", "skipped"].includes(l.sync_status))) return raise(route, "INV_HAS_SENT");
       Object.assign(c, { status: "cancelled", version: c.version + 1 });
       log(s, c.id, null, "count_cancelled", {});
       return json(route, null);

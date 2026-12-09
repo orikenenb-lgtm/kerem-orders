@@ -26,6 +26,8 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
 }) {
   const draft = count.status === "draft";
   const editable = draft && canWrite;
+  // A reopened count holds lines already sent to Rivhit: those cannot be changed or deleted.
+  const lineEditable = (l: Line) => ["pending", "changed", "failed"].includes(l.sync_status);
   const [editing, setEditing] = useState<string | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -98,7 +100,7 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
                 </span>
               )}
             </div>
-            {editable && editing === l.id ? (
+            {editable && lineEditable(l) && editing === l.id ? (
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
                   כמות חדשה (מחליפה את {l.counted_qty.toLocaleString("he-IL")})
@@ -109,7 +111,7 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
                 <button type="button" onClick={() => void saveEdit(l)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
                 <button type="button" onClick={() => setEditing(null)} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
               </div>
-            ) : editable ? (
+            ) : editable && lineEditable(l) ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button type="button" onClick={() => { setEditing(l.id); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
                 <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>

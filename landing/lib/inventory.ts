@@ -204,7 +204,9 @@ export function countStatusLabel(status: string | null | undefined, hasSkipped =
 
 /** inventory_count_lines.sync_status (+ its count's status) → label key. */
 export function lineStatusKey(syncStatus: string | null | undefined, countStatus?: string | null): LabelKey {
-  if (countStatus === "draft" || countStatus === "cancelled") return "draft";
+  if (countStatus === "cancelled") return "draft";
+  // A reopened (draft) count can hold lines already sent: they keep their own status.
+  if (countStatus === "draft" && (!syncStatus || syncStatus === "pending")) return "draft";
   switch (syncStatus) {
     case "pending": return "waiting";
     case "in_progress":
@@ -222,7 +224,7 @@ export function lineStatusKey(syncStatus: string | null | undefined, countStatus
 export const SKIPPED_LABEL = "דולג";
 
 export function lineStatusLabel(syncStatus: string | null | undefined, countStatus?: string | null): UserLabel | typeof SKIPPED_LABEL {
-  if (syncStatus === "skipped" && countStatus !== "draft") return SKIPPED_LABEL;
+  if (syncStatus === "skipped") return SKIPPED_LABEL;
   return LABELS[lineStatusKey(syncStatus, countStatus)];
 }
 
@@ -314,6 +316,12 @@ export type RpcError =
   | { kind: "empty" }
   | { kind: "no_change" }
   | { kind: "edit_pending"; requestId: string }
+  /** inv_save_line / inv_delete_line on a line already sent to Rivhit (a reopened count). */
+  | { kind: "line_sent" }
+  /** inv_cancel on a count that already has lines sent to Rivhit. */
+  | { kind: "has_sent" }
+  /** inv_reopen_count while lines still wait for / are in the Rivhit update. */
+  | { kind: "not_reopenable"; busy: number }
   | { kind: "unique" }
   | { kind: "missing_backend" }
   | { kind: "network" }
@@ -369,6 +377,10 @@ export function parseRpcError(err: ErrLike): RpcError {
   if (notRes) return { kind: "not_resolvable", countStatus: notRes[1], lineStatus: notRes[2] ?? null };
   const notDraft = msg.match(/INV_NOT_DRAFT:([a-z_]+)/);
   if (notDraft) return { kind: "not_draft", status: notDraft[1] };
+  if (/INV_LINE_SENT\b/.test(msg)) return { kind: "line_sent" };
+  if (/INV_HAS_SENT\b/.test(msg)) return { kind: "has_sent" };
+  const reopen = msg.match(/INV_NOT_REOPENABLE:(\d+)/);
+  if (reopen) return { kind: "not_reopenable", busy: Number(reopen[1]) };
   const badInput = msg.match(/INV_BAD_INPUT:([a-z_]+)/);
   if (badInput) return { kind: "bad_input", field: badInput[1] };
   if (/INV_BAD_CODE\b/.test(msg)) return { kind: "bad_code" };
@@ -412,6 +424,9 @@ export function rpcErrorText(e: RpcError): string {
     case "empty": return "אין בספירה אף פריט — אין מה לאשר.";
     case "no_change": return "לא שיניתם כלום.";
     case "edit_pending": return "כבר יש בקשת עריכה פתוחה לפריט הזה.";
+    case "line_sent": return "הפריט הזה כבר נשלח לרווחית בספירה הזאת ולא ניתן לשנות או למחוק אותו. כדי לספור אותו שוב, פותחים ספירה חדשה.";
+    case "has_sent": return "אי אפשר לבטל את הספירה: חלק מהפריטים בה כבר נשלחו לרווחית.";
+    case "not_reopenable": return `אי אפשר להמשיך את הספירה עדיין: ${e.busy.toLocaleString("he-IL")} פריטים עוד ממתינים לעדכון או לבדיקה. חכו שהעדכון לרווחית יסתיים.`;
     case "unique": return "כבר יש בקשה פתוחה לנתון הזה.";
     default: return e.message ? `השרת דחה את הפעולה: ${e.message}` : "הפעולה נכשלה.";
   }
