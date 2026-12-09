@@ -365,9 +365,9 @@ test.describe("manager on an iPhone 13", () => {
     const panel = page.getByRole("region", { name: "עריכת פריט" });
     const price = panel.getByLabel(/מחיר בסיס/);
     await expect(price).toHaveValue("12.90");
-    await expect(panel.getByLabel(/תיאור פריט/)).toHaveValue("");
+    await expect(panel.getByLabel(/תיאור מורחב/)).toHaveValue("");
     await price.fill("14,50");
-    await panel.getByLabel(/תיאור פריט/).fill("  מסוק שלט 3 ערוצים  ");
+    await panel.getByLabel(/תיאור מורחב/).fill("  מסוק שלט 3 ערוצים  ");
     const table = panel.getByRole("table", { name: "לפני ואחרי" });
     await expect(table).toContainText("₪12.90");
     await expect(table).toContainText("₪14.50");
@@ -389,9 +389,9 @@ test.describe("manager on an iPhone 13", () => {
     await wedge(page, "6928810168960");
     await page.getByRole("button", { name: "עריכת פריט" }).click();
     const panel = page.getByRole("region", { name: "עריכת פריט" });
-    await expect(panel.getByLabel(/^שם/)).toBeVisible();
+    await expect(panel.getByLabel(/^תיאור פריט \(שם/)).toBeVisible();
     await expect(panel.getByLabel(/מחיר בסיס/)).toHaveCount(0);
-    await panel.getByLabel(/^שם/).fill("שם חדש לבדיקה");
+    await panel.getByLabel(/^תיאור פריט \(שם/).fill("שם חדש לבדיקה");
     await panel.getByRole("button", { name: "שליחת השינוי לרווחית" }).click();
     await expect(panel.getByRole("status").filter({ hasText: "מצב הבקשה" })).toContainText("הושלם");
     expect(callsOf(s, "inv_request_item_edit")).toHaveLength(1);
@@ -685,11 +685,12 @@ test.describe("categories, hidden products and Excel export", () => {
     await expect(banner).toContainText(real);
 
     // Nothing is sent by opening the fix.
-    await page.getByTestId("inv-fix-barcode").click();
+    await page.getByTestId("inv-fix-code").click();
     const panel = page.getByRole("region", { name: "עריכת פריט" });
-    await expect(panel.getByLabel(/^ברקוד/)).toHaveValue(scanned);
+    // The code Rivhit shows as "ברקוד" is the part number (מק״ט): that is the field pre-filled.
+    await expect(panel.getByLabel(/^ברקוד \/ מק״ט/)).toHaveValue(scanned);
     const table = panel.getByRole("table", { name: "לפני ואחרי" });
-    await expect(table).toContainText("ברקוד");
+    await expect(table).toContainText("ברקוד / מק״ט");
     await expect(table).toContainText(scanned);
     expect(callsOf(s, "inv_request_item_edit")).toHaveLength(0);
     expect(callsOf(s, "inv_request_item_edit_v2")).toHaveLength(0);
@@ -699,8 +700,8 @@ test.describe("categories, hidden products and Excel export", () => {
     const reqs = [...callsOf(s, "inv_request_item_edit"), ...callsOf(s, "inv_request_item_edit_v2")];
     expect(reqs).toHaveLength(1);
     expect(reqs[0].args.p_product_id).toBe(p.id);
-    expect(reqs[0].args.p_new_barcode).toBe(scanned);
-    expect(reqs[0].args.p_new_sku ?? null).toBeNull();
+    expect(reqs[0].args.p_new_sku).toBe(scanned);
+    expect(reqs[0].args.p_new_barcode ?? null).toBeNull();
     expect(reqs[0].args.p_new_name ?? null).toBeNull();
     expect(errors).toEqual([]);
     await context.close();
@@ -757,6 +758,64 @@ test.describe("categories, hidden products and Excel export", () => {
     const secondLine = s.lines.find((l) => l.count_id === id && l.product_id === second.id)!;
     expect(secondLine.sync_status).toBe("done");
     expect(secondLine.attempts).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("scanning in an already-approved count just continues it: a finished count is reopened", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const first = BY_SKU("6928810168960");
+    const second = BY_SKU("6928817371677");
+    const id = seedDraftCount(s, [[first.sku, 42]]);
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto(`admin/inventory/?count=${id}&view=review`, { waitUntil: "domcontentloaded" });
+    await page.getByTestId("inv-approve").click();
+    await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
+    // Back on the scan screen: no refusal, the scan field is there.
+    await page.getByRole("button", { name: "ספירה", exact: true }).click();
+    await expect(page.getByTestId("inv-scan-input")).toBeVisible();
+    await wedge(page, second.sku);
+    await expect(page.getByTestId("inv-item-card")).toBeVisible({ timeout: 10_000 });
+    expect(callsOf(s, "inv_reopen_count")).toHaveLength(1);
+    expect(callsOf(s, "inv_open_count")).toHaveLength(0); // the SAME count was reopened, no new one
+    expect(s.counts.find((c) => c.id === id)!.status).toBe("draft");
+    await qtyInput(page).fill("100");
+    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("100");
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("scanning in a count that is still being sent: continues in a NEW count; the old one is not touched", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const first = BY_SKU("6928810168960");
+    const second = BY_SKU("6928817371677");
+    const id = seedDraftCount(s, [[first.sku, 42]]);
+    // The count was approved and its line is being sent right now.
+    const c = s.counts.find((x) => x.id === id)!;
+    Object.assign(c, { status: "syncing", mode: "live" });
+    s.lines.find((l) => l.count_id === id)!.sync_status = "in_progress";
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto(`admin/inventory/?count=${id}&view=count`, { waitUntil: "domcontentloaded" });
+    await wedge(page, second.sku);
+    await expect(page).toHaveURL(new RegExp(`count=(?!${id})[0-9a-f-]{36}&view=count`), { timeout: 10_000 });
+    await expect(page.getByTestId("inv-item-card")).toBeVisible({ timeout: 10_000 });
+    expect(callsOf(s, "inv_reopen_count")).toHaveLength(0);
+    expect(callsOf(s, "inv_open_count")).toHaveLength(1);
+    expect(s.counts).toHaveLength(2);
+    expect(c.status).toBe("syncing"); // the old count keeps its state
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  test("an approved count with pending lines is finished automatically in the background", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [["6928810168960", 42]]);
+    Object.assign(s.counts.find((x) => x.id === id)!, { status: "approved", mode: "simulation" });
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => callsOf(s, "sync:sync_count").length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    await expect.poll(() => s.lines.find((l) => l.count_id === id)!.sync_status, { timeout: 15_000 }).toBe("done");
     expect(errors).toEqual([]);
     await context.close();
   });

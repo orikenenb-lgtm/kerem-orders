@@ -51,7 +51,8 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
   const storageId = chosen?.storage_id ?? null;
   const storageName = chosen?.storage_name ?? null;
   const active = (counts ?? []).filter((c) => isActiveCount(c.status));
-  const blocking = active.find((c) => (c.storage_id ?? 0) === (storageId ?? 0));
+  // Only a draft blocks a new count: a count that is being sent to Rivhit keeps updating beside it.
+  const blocking = active.find((c) => c.status === "draft" && (c.storage_id ?? 0) === (storageId ?? 0));
   const past = (counts ?? []).filter((c) => !isActiveCount(c.status));
 
   const start = async () => {

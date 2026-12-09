@@ -13,7 +13,7 @@ import {
   codeMatchesProduct, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
   type PendingEntry,
 } from "../../../../lib/inventory";
-import { captureBaseline, fetchLines, fetchProduct, lookup, saveLine, search, similar, type Count, type Line, type Product } from "./api";
+import { captureBaseline, fetchLines, fetchProduct, lookup, openCount, reopenCount, saveLine, search, similar, type Count, type Line, type Product } from "./api";
 import ItemCard, { CategoryTag, type SaveMode } from "./ItemCard";
 import ItemEdit from "./ItemEdit";
 import Scanner from "./Scanner";
@@ -28,13 +28,19 @@ const store = (): Storage | null => {
   try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 };
 
-export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId, canWrite = true, canManage = true, showCost = false }: {
+export default function CountView({ count, lines, simulation, onLinesChanged, initialProductId, initialScan = null, canApprove = false, onNewCount, canWrite = true, canManage = true, showCost = false }: {
   count: Count;
   lines: Line[];
   simulation: boolean;
   /** The parent refetches lines (and keeps them) — returns the fresh list. */
   onLinesChanged: (fresh?: Line[]) => Promise<Line[] | null>;
   initialProductId: string | null;
+  /** A code to scan on arrival (continuing in a new count after a scan). */
+  initialScan?: string | null;
+  /** staff.approve — may reopen a finished count. */
+  canApprove?: boolean;
+  /** A new count was started beside this one (it is still being sent / cannot be reopened). */
+  onNewCount?: (countId: string, scan?: string) => void;
   /** staff.count — scan, save, delete. Without it the view is read-only. */
   canWrite?: boolean;
   /** staff.manage — "עריכת פריט" (name / barcode / price / photo). */
@@ -45,7 +51,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
   const countId = count.id;
   const draft = count.status === "draft";
   const recountOpen = count.status === "needs_attention";
-  const canCount = (draft || recountOpen) && canWrite;
+  // Scanning is possible in every state: a finished count is reopened, one still being sent is continued in a new count.
+  const canCount = canWrite && count.status !== "cancelled";
 
   const [msg, setMsg] = useState<Msg>(null);
   const [verify, setVerify] = useState<Verify>(null);
@@ -115,6 +122,40 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialProductId]);
 
+  // ---- keep counting in ANY state -------------------------------------------
+  //  * finished count (nothing waiting for Rivhit): reopen the SAME count, then replay the scan
+  //  * count still being sent / not reopenable: start a NEW count beside it
+  //    (the old one keeps updating in the background) and continue there
+  const pendingRef = useRef<{ kind: "scan" | "search"; value: string } | null>(null);
+  const waiting = lines.some((l) => ["pending", "in_progress", "sent", "unknown"].includes(l.sync_status));
+  const continueCounting = async (kind: "scan" | "search", value: string): Promise<boolean> => {
+    if (draft) return true;
+    if (!canWrite) return false;
+    setBusy(true);
+    setMsg(null);
+    try {
+      if (["done", "needs_attention"].includes(count.status) && !waiting && canApprove) {
+        const r = await reopenCount(count.id, count.version);
+        if (!mountedRef.current) return false;
+        if (r.ok) {
+          pendingRef.current = { kind, value };
+          setMsg({ ok: true, text: "הספירה נפתחה מחדש להמשך — פריטים שכבר נשלחו לרווחית לא ישתנו." });
+          await onLinesChanged();
+          return false;
+        }
+        if (!["active_exists", "not_reopenable", "conflict"].includes(r.err.kind)) { setMsg({ ok: false, text: rpcErrorText(r.err) }); return false; }
+      }
+      const o = await openCount(count.storage_id, count.storage_name, null);
+      if (!mountedRef.current) return false;
+      if (o.ok) { onNewCount?.(o.data, kind === "scan" ? value : undefined); return false; }
+      if (o.err.kind === "active_exists") { onNewCount?.(o.err.countId, kind === "scan" ? value : undefined); return false; }
+      setMsg({ ok: false, text: rpcErrorText(o.err) });
+      return false;
+    } finally {
+      if (mountedRef.current) setBusy(false);
+    }
+  };
+
   /** `typed` overrides the quantity state when the caller knows it better
    *  (a scanner burst just removed itself from the quantity field). */
   const handleCode = async (raw: string, typed: string = qty) => {
@@ -126,6 +167,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     const norm = normalizeCode(raw);
     if (!norm.ok) { setMsg({ ok: false, text: norm.error }); return; }
     const code = norm.code;
+    if (!draft && !(await continueCounting("scan", code))) return;
     setBusy(true);
     setMsg(null); setNotFound(null); setSimilarFor(null); setChoices(null); setResults(null);
     const r = await lookup(code);
@@ -153,16 +195,30 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     openItem(r.data[0], code);
   };
 
-  const runSearch = async () => {
-    const term = q.trim();
+  const runSearch = async (override?: string) => {
+    const term = (override ?? q).trim();
     if (term.length < 2) { setMsg({ ok: false, text: "הקלידו לפחות 2 תווים לחיפוש." }); return; }
+    if (!draft && !(await continueCounting("search", term))) return;
     setBusy(true); setMsg(null);
     const r = await search(term);
     if (!mountedRef.current) return;
     setBusy(false);
-    if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err), retry: () => void runSearch(), retryLabel: "נסו שוב" }); return; }
+    if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err), retry: () => void runSearch(term), retryLabel: "נסו שוב" }); return; }
     setResults(r.data);
   };
+
+  useEffect(() => {
+    if (!draft || !pendingRef.current) return;
+    const p = pendingRef.current;
+    pendingRef.current = null;
+    if (p.kind === "scan") void handleCode(p.value);
+    else void runSearch(p.value);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draft]);
+  useEffect(() => {
+    if (initialScan && canWrite) void handleCode(initialScan);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialScan]);
 
   /** One save attempt for an entry already written to localStorage. */
   const attemptSave = async (entry: PendingEntry, ctx: { entered: number; addMode: boolean }) => {
@@ -288,12 +344,12 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
       )}
       {canWrite && !canCount && (
         <p role="note" style={{ ...msgStyle(true), color: tokens.body }}>
-          הספירה הזאת כבר לא בטיוטה — אי אפשר להוסיף או לשנות כמויות. ההפרשים והמצב — במסך ״סיכום ואישור״.
+          הספירה הזאת בוטלה — אי אפשר להוסיף או לשנות כמויות.
         </p>
       )}
-      {recountOpen && (
-        <p role="note" style={{ ...note, color: WARN, fontSize: "0.92rem" }}>
-          ספירה חוזרת: אפשר לספור שוב רק פריטים שהמלאי שלהם ברווחית השתנה מאז הספירה (״ספור מחדש״ בסיכום).
+      {!draft && canCount && (
+        <p role="note" style={{ ...note, color: tokens.body, fontSize: "0.92rem" }}>
+          הספירה כבר אושרה. סריקה או חיפוש ממשיכים אותה — או פותחים ספירה חדשה אם העדכון לרווחית עוד רץ. מה שכבר נשלח לרווחית לא ישתנה.
         </p>
       )}
 
@@ -382,10 +438,9 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
           </div>
           <span style={note}>אם הפריט שבידכם הוא הנכון, אפשר לתקן את הקוד ברווחית עכשיו. תראו לפני ואחרי, ושום דבר לא נשלח עד שתאשרו.</span>
           <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-            <button type="button" data-testid="inv-fix-barcode" onClick={() => { setEditPrefill({ barcode: item.code! }); setEditing(true); }}
+            {/* Rivhit shows the part number (מק״ט) as the item's "ברקוד", and the site scans it: that is the field to fix. */}
+            <button type="button" data-testid="inv-fix-code" onClick={() => { setEditPrefill({ sku: item.code! }); setEditing(true); }}
               style={{ ...bigBtn(false), width: "auto", flex: 1, minWidth: 150 }}>עדכון הברקוד לקוד שנסרק</button>
-            <button type="button" data-testid="inv-fix-sku" onClick={() => { setEditPrefill({ sku: item.code! }); setEditing(true); }}
-              style={{ ...secondaryBtn, flex: 1, minWidth: 150 }}>עדכון המק״ט לקוד שנסרק</button>
           </div>
         </div>
       )}

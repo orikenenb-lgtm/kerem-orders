@@ -12,7 +12,8 @@ import { closeItemEdit, fetchEditRequest, fetchItemDetails, fetchOpenEditRequest
 import ItemPhoto from "./ItemPhoto";
 import { card, ERR, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, bigBtn, WARN } from "./styles";
 
-const FIELD_HE = { name: "שם", barcode: "ברקוד", sku: "מק״ט", price: "מחיר", description: "תיאור" } as const;
+// Rivhit's own screens call the item name "תיאור פריט" and show the part number (item_part_num) as the "ברקוד".
+const FIELD_HE = { name: "תיאור פריט", barcode: "ברקוד נוסף", sku: "ברקוד / מק״ט", price: "מחיר", description: "תיאור מורחב" } as const;
 const fmtPrice = (n: number | null | undefined) => (n == null ? "" : Number(n).toFixed(2).replace(/\.00$/, ""));
 
 export default function ItemEdit({ product, simulation, onClose, initialBarcode, initialSku }: {
@@ -149,13 +150,13 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
         השינוי נעשה קודם ברווחית — ורק אחרי שרווחית מאשרת, הוא מופיע באתר. עד אז שום דבר לא משתנה.
         {simulation ? " כרגע מצב סימולציה: שום דבר לא נכתב ברווחית." : ""}
       </p>
-      <label style={labelStyle}>שם
+      <label style={labelStyle}>תיאור פריט (שם הפריט ברווחית)
         <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoComplete="off" style={field} disabled={busy || !!req} />
       </label>
-      <label style={labelStyle}>ברקוד (ריק = למחוק)
+      <label style={labelStyle}>ברקוד נוסף (שדה נפרד; ריק = למחוק)
         <input value={barcode} onChange={(e) => setBarcode(e.target.value)} maxLength={15} dir="ltr" autoComplete="off" spellCheck={false} style={{ ...field, textAlign: "left" }} disabled={busy || !!req} />
       </label>
-      <label style={labelStyle}>מק״ט
+      <label style={labelStyle}>ברקוד / מק״ט (מה שרווחית מציגה כ״ברקוד״, ומה שנסרק)
         <input value={sku} onChange={(e) => setSku(e.target.value)} maxLength={15} dir="ltr" autoComplete="off" spellCheck={false} style={{ ...field, textAlign: "left" }} disabled={busy || !!req} />
       </label>
       {details && (
@@ -163,7 +164,7 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
           <label style={labelStyle}>מחיר בסיס ברווחית (₪) — משנה את המחיר לכל הלקוחות
             <input value={price} onChange={(e) => setPrice(e.target.value)} inputMode="decimal" maxLength={9} dir="ltr" autoComplete="off" style={{ ...field, textAlign: "left" }} disabled={busy || !!req} />
           </label>
-          <label style={labelStyle}>תיאור פריט (עד 500 תווים)
+          <label style={labelStyle}>תיאור מורחב (עד 500 תווים)
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={500} rows={3} style={{ ...field, minHeight: 80, resize: "vertical" }} disabled={busy || !!req} />
           </label>
         </>

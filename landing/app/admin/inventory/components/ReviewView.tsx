@@ -13,6 +13,7 @@ import {
 } from "../../../../lib/inventory";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
+import { syncGate } from "../syncRunner";
 import { approveCount, reopenCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
 import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, WARN } from "./styles";
 
@@ -89,7 +90,8 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
     const body: Record<string, unknown> = { action: "sync_count", count_id: count.id };
     if (opts.includeUnknown) body.include_unknown = true;
     if (opts.retryFailed) body.retry_failed = true;
-    const r = await invokeSync<SyncResult>(body);
+    syncGate.busy = true;
+    const r = await invokeSync<SyncResult>(body).finally(() => { syncGate.busy = false; });
     await onReload();
     if (!mountedRef.current) return;
     setBusy(false);
