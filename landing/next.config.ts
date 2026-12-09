@@ -16,6 +16,8 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   env: {
     NEXT_PUBLIC_BASE_PATH: basePath,
+    // Same value in every build worker; "dev" (no auto-reload) outside CI.
+    NEXT_PUBLIC_BUILD_ID: process.env.GITHUB_SHA ?? "dev",
   },
 };
 
