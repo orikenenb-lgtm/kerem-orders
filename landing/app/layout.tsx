@@ -4,6 +4,7 @@ import "./globals.css";
 import "./tokens.css";
 import Providers from "./providers";
 import A11yWidget from "./components/A11yWidget";
+import AutoUpdate from "./components/AutoUpdate";
 import { featureFlags } from "../lib/featureFlags";
 
 const rubik = Rubik({
@@ -91,6 +92,7 @@ export default function RootLayout({
           דלגו לתוכן הראשי
         </a>
         <Providers>{children}</Providers>
+        <AutoUpdate />
         {featureFlags.ff_a11y_widget && <A11yWidget />}
       </body>
     </html>
