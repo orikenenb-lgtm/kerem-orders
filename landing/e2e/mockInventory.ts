@@ -155,7 +155,6 @@ const productRow = (p: InvProduct) => {
   return { product_id: id, ...rest };
 };
 
-const ACTIVE = ["draft", "approved", "syncing", "needs_attention"];
 
 function log(s: InvState, count_id: string | null, product_id: string | null, kind: string, detail: unknown) {
   s.events.push({ id: seq++, at: now(), actor: USER.id, count_id, product_id, kind, detail });
@@ -228,7 +227,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       const sid = (a.p_storage_id as number | null) ?? null;
       const note = (a.p_note as string | null) ?? null;
       if (note && note.length > 500) return raise(route, "INV_BAD_INPUT:note");
-      const ex = s.counts.find((c) => (c.storage_id ?? 0) === (sid ?? 0) && ACTIVE.includes(c.status));
+      const ex = s.counts.find((c) => (c.storage_id ?? 0) === (sid ?? 0) && c.status === "draft");
       if (ex) return raise(route, `INV_ACTIVE_EXISTS:${ex.id}`);
       const c: Count = {
         id: uuid(seq++, "2222cccc"), storage_id: sid, storage_name: (a.p_storage_name as string | null) ?? null, status: "draft",
@@ -314,7 +313,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       if (!["done", "needs_attention"].includes(c.status) || c.version !== a.p_expected_version) return raise(route, `INV_CONFLICT:${c.status}:${c.version}`);
       const busy = s.lines.filter((l) => l.count_id === c.id && ["pending", "in_progress", "sent", "unknown"].includes(l.sync_status)).length;
       if (busy > 0) return raise(route, `INV_NOT_REOPENABLE:${busy}`);
-      const other = s.counts.find((x) => x.id !== c.id && (x.storage_id ?? 0) === (c.storage_id ?? 0) && ACTIVE.includes(x.status));
+      const other = s.counts.find((x) => x.id !== c.id && (x.storage_id ?? 0) === (c.storage_id ?? 0) && x.status === "draft");
       if (other) return raise(route, `INV_ACTIVE_EXISTS:${other.id}`);
       Object.assign(c, { status: "draft", finished_at: null, version: c.version + 1 });
       log(s, c.id, null, "count_reopened", { from: "done" });

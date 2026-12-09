@@ -25,6 +25,7 @@ import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
 import { countStatusLabel, formatWhen, rpcErrorText, type RpcError } from "../../../lib/inventory";
+import { startSyncRunner } from "./syncRunner";
 import { fetchCount, fetchLines, fetchSettings, invokeSync, type Count, type Line, type Settings, type SyncInfo } from "./components/api";
 import StartView from "./components/StartView";
 import BackendMissing from "./components/BackendMissing";
@@ -51,11 +52,12 @@ function subscribe(cb: () => void) {
 const getSearch = () => window.location.search;
 const getServerSearch = () => "";
 
-function navigate(p: { count?: string | null; view?: View | null; product?: string | null }) {
+function navigate(p: { count?: string | null; view?: View | null; product?: string | null; scan?: string | null }) {
   const qs = new URLSearchParams();
   if (p.count) qs.set("count", p.count);
   if (p.count && p.view) qs.set("view", p.view);
   if (p.count && p.product) qs.set("product", p.product);
+  if (p.count && p.scan) qs.set("scan", p.scan);
   const s = qs.toString();
   window.history.pushState(null, "", s ? `?${s}` : window.location.pathname);
   window.dispatchEvent(new Event(NAV_EVT));
@@ -84,6 +86,15 @@ export default function InventoryPage() {
   const view: View = rawView && (VIEWS as readonly string[]).includes(rawView) ? rawView : "count";
   const rawProduct = params.get("product");
   const productParam = rawProduct && UUID.test(rawProduct) ? rawProduct : null;
+  const rawScan = params.get("scan");
+  const scanParam = rawScan && /^[0-9A-Za-z-]{1,32}$/.test(rawScan) ? rawScan : null;
+
+  // Finish the Rivhit update of approved counts in the background (people with approve access only).
+  const canSyncInBackground = allowed && !!staff?.approve;
+  useEffect(() => {
+    if (!canSyncInBackground) return;
+    return startSyncRunner();
+  }, [canSyncInBackground]);
 
   const [sync, setSync] = useState<SyncInfo | null>(null);
   const [syncState, setSyncState] = useState<"loading" | "ok" | "unknown" | "missing">("loading");
@@ -131,7 +142,7 @@ export default function InventoryPage() {
         )}
 
         {countId ? (
-          <Workspace key={countId} countId={countId} view={view} productParam={productParam} access={access}
+          <Workspace key={countId} countId={countId} view={view} productParam={productParam} scanParam={scanParam} access={access}
             simulationHint={syncState === "ok" ? sync?.mode === "simulation" : null} syncUnknown={syncState === "unknown" || syncState === "missing"} />
         ) : (
           <StartView sync={sync} syncState={syncState} onOpen={(id) => navigate({ count: id, view: "count" })}
@@ -145,11 +156,12 @@ export default function InventoryPage() {
 /** What the signed-in staff member may do here (from my_staff_access). */
 type Access = { count: boolean; approve: boolean; manage: boolean; cost: boolean; report: boolean };
 
-function Workspace({ countId, view, productParam, simulationHint, syncUnknown, access }: {
+function Workspace({ countId, view, productParam, scanParam, simulationHint, syncUnknown, access }: {
   access: Access;
   countId: string;
   view: View;
   productParam: string | null;
+  scanParam: string | null;
   simulationHint: boolean | null;
   syncUnknown: boolean;
 }) {
@@ -247,6 +259,8 @@ function Workspace({ countId, view, productParam, simulationHint, syncUnknown, a
 
       {view === "count" && (
         <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} initialProductId={productParam}
+          initialScan={scanParam} canApprove={access.approve}
+          onNewCount={(id, scan) => navigate({ count: id, view: "count", scan })}
           canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
       {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} canWrite={access.count} canExport={access.report} />}
