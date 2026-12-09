@@ -729,10 +729,15 @@ test.describe("categories, hidden products and Excel export", () => {
     expect(callsOf(s, "inv_reopen_count")).toHaveLength(1);
     expect(s.counts.find((c) => c.id === id)!.status).toBe("draft");
 
-    // The item that was already sent cannot be counted again here.
+    // The item that was already sent CAN be counted again: it goes back to pending.
     await wedge(page, first.sku);
-    await expect(page.getByRole("alert").filter({ hasText: "כבר נשלח לרווחית בספירה הזאת" })).toBeVisible();
-    await expect(page.getByTestId("inv-item-card")).toHaveCount(0);
+    await expect(page.getByTestId("inv-item-card")).toBeVisible();
+    await page.getByRole("button", { name: "החלפת הכמות" }).click();
+    await qtyInput(page).fill("50");
+    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("50");
+    expect(firstLine().sync_status).toBe("pending");
+    expect(firstLine().rivhit_doc_number).toBeNull();
 
     // A new item is added to the same count.
     await wedge(page, second.sku);
@@ -745,16 +750,11 @@ test.describe("categories, hidden products and Excel export", () => {
     await page.getByRole("button", { name: /סיכום/ }).click();
     const table = page.getByTestId("inv-review-table");
     await expect(table.locator("tbody tr")).toHaveCount(2);
-    await expect(table).toContainText("הושלם");
-    // The sent line cannot be cancelled away: cancelling the count is refused.
-    await page.getByRole("button", { name: "ביטול הספירה" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "כבר נשלחו לרווחית" })).toBeVisible();
-    expect(s.counts.find((c) => c.id === id)!.status).toBe("draft");
     await page.getByTestId("inv-approve").click();
     await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
     expect(callsOf(s, "sync:sync_count")).toHaveLength(2);
-    expect(firstLine().rivhit_doc_number).toBe(firstDoc);
-    expect(firstLine().attempts).toBe(1); // never sent twice
+    expect(firstLine().sync_status).toBe("done");
+    expect(firstLine().rivhit_doc_number).toBeTruthy(); // a second, corrective document
     const secondLine = s.lines.find((l) => l.count_id === id && l.product_id === second.id)!;
     expect(secondLine.sync_status).toBe("done");
     expect(secondLine.attempts).toBe(1);

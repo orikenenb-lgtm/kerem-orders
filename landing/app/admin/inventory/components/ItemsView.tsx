@@ -27,7 +27,8 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
   const draft = count.status === "draft";
   const editable = draft && canWrite;
   // A reopened count holds lines already sent to Rivhit: those cannot be changed or deleted.
-  const lineEditable = (l: Line) => ["pending", "changed", "failed"].includes(l.sync_status);
+  const lineEditable = (l: Line) => ["pending", "changed", "failed", "done", "no_change", "skipped"].includes(l.sync_status);
+  const lineDeletable = (l: Line) => ["pending", "changed", "failed"].includes(l.sync_status);
   const [editing, setEditing] = useState<string | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
@@ -114,7 +115,7 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
             ) : editable && lineEditable(l) ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
                 <button type="button" onClick={() => { setEditing(l.id); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
-                <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>
+                {lineDeletable(l) && <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>}
               </div>
             ) : null}
           </div>
