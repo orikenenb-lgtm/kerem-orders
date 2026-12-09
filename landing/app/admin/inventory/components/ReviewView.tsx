@@ -229,11 +229,11 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
       {lines.length === 0 ? (
         <p style={note}>עוד לא נספר אף פריט.</p>
       ) : (
-        <div style={{ ...card, padding: "0.4rem" }}>
+        <div style={{ ...card, padding: "0.4rem", overflowX: "auto" }}>
           <table data-testid="inv-review-table" style={{ width: "100%", borderCollapse: "collapse", tableLayout: "auto" }}>
             <thead>
               <tr>
-                <th scope="col" style={th}>פריט</th>
+                <th scope="col" style={{ ...th, minWidth: 170 }}>פריט</th>
                 <th scope="col" style={{ ...th, textAlign: "center" }}>כמות ברווחית בזמן הספירה</th>
                 <th scope="col" style={{ ...th, textAlign: "center" }}>נספר</th>
                 <th scope="col" style={{ ...th, textAlign: "center" }}>הפרש</th>
@@ -259,7 +259,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                     </tr>
                   )}
                   <tr data-highlight={hi ? "1" : undefined} data-unverified={d === null ? "1" : undefined} style={{ background: hi ? "rgba(255,196,0,0.16)" : undefined }}>
-                    <td style={{ ...td, overflowWrap: "anywhere" }}>
+                    <td style={{ ...td, overflowWrap: "anywhere", minWidth: 170 }}>
                       {l.product_name}
                       <div style={{ marginTop: "0.2rem" }}><CategoryTag category={lineCategory(l)} hidden={l.products?.is_active === false} /></div>
                       {att && (
