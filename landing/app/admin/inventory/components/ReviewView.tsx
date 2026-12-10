@@ -14,11 +14,10 @@ import {
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
 import { syncGate } from "../syncRunner";
-import { approveCount, reopenCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
+import { approveCount, captureBaseline, reopenCount, cancelCount, invokeSync, resolveLine, type Count, type Line, type Settings, type SyncResult } from "./api";
 import { bigBtn, card, ERR, field, h2, msgStyle, note, OK, pill, secondaryBtn, WARN } from "./styles";
 
 const POLL_MS = 4000;
-const POLL_MAX = 30;
 
 export default function ReviewView({ count, lines, settings, simulation, onReload, onRecount, onCancelled, onReopened, canApprove = true, canCount = true, canExport = true }: {
   count: Count;
@@ -72,16 +71,18 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   useEffect(() => { void onReload(); }, [onReload]);
 
   // While the count is being synced (by us or another manager), refresh.
+  // Keeps refreshing as long as anything is still on its way to Rivhit (the
+  // background runner may be sending for many minutes), not just for a while.
   const pollRef = useRef(0);
+  const inFlight = count.status !== "draft" && lines.some((l) => ["pending", "sent", "in_progress"].includes(l.sync_status));
   useEffect(() => {
-    if (busy || !(count.status === "approved" || count.status === "syncing")) return;
+    if (busy || !(count.status === "approved" || count.status === "syncing" || inFlight)) return;
     const t = setInterval(() => {
       pollRef.current += 1;
-      if (pollRef.current > POLL_MAX) { clearInterval(t); return; }
       void onReload();
     }, POLL_MS);
     return () => clearInterval(t);
-  }, [busy, count.status, onReload]);
+  }, [busy, count.status, inFlight, onReload]);
 
   const runSync = async (opts: { includeUnknown?: boolean; retryFailed?: boolean } = {}) => {
     setBusy(true);
@@ -113,9 +114,31 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
   const approve = async () => {
     if (approvingRef.current || busy || !draft || pendingN === 0) return;
     approvingRef.current = true;
-    const ok = window.confirm(simulation
+    // Every pending line needs Rivhit's quantity captured at count time, or the
+    // sync would only mark it "recount". Capture the missing ones first.
+    const missing = lines.filter((l) => l.sync_status === "pending" && (l.rivhit_baseline_qty === null || l.rivhit_baseline_qty === undefined));
+    if (missing.length > 0) {
+      setBusy(true);
+      setMsg({ ok: true, text: `מאמת ${missing.length} פריטים מול רווחית לפני האישור…` });
+      let failed = 0;
+      for (const l of missing) {
+        const b = await captureBaseline(l.id, l.version);
+        if (!b.ok) failed += 1;
+      }
+      await onReload();
+      if (!mountedRef.current) return;
+      setBusy(false);
+      approvingRef.current = false;
+      setMsg(failed > 0
+        ? { ok: false, text: `${failed} פריטים לא אומתו מול רווחית (אין חיבור?). נסו שוב בעוד רגע — שום דבר לא נשלח.` }
+        : { ok: true, text: "כל הפריטים אומתו מול רווחית. לחצו ״אישור״ שוב כדי לשלוח." });
+      return;
+    }
+    const changedN = lines.filter((l) => l.sync_status === "changed").length;
+    const changedNote = changedN > 0 ? `\n\nשימו לב: ${changedN} פריטים מסומנים ״ספור מחדש״ ולא יישלחו. כדי לכלול אותם — סרקו וספרו אותם שוב לפני האישור.` : "";
+    const ok = window.confirm((simulation
       ? `לאשר את הספירה (${pendingN} פריטים)?\nמצב סימולציה: שום דבר לא ייכתב ברווחית.\nאחרי האישור אי אפשר לשנות כמויות.`
-      : `לאשר את הספירה (${pendingN} ${pendingN === lines.length ? "פריטים" : "פריטים חדשים"})?\nההפרשים יעודכנו ברווחית (מסמכי כניסה/יציאה למלאי).\nאחרי האישור אי אפשר לשנות כמויות.`);
+      : `לאשר את הספירה (${pendingN} ${pendingN === lines.length ? "פריטים" : "פריטים חדשים"})?\nההפרשים יעודכנו ברווחית (מסמכי כניסה/יציאה למלאי).\nאחרי האישור אי אפשר לשנות כמויות.`) + changedNote);
     if (!ok) { approvingRef.current = false; return; }
     setBusy(true);
     setMsg(null);

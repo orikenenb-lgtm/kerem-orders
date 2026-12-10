@@ -121,7 +121,7 @@ export async function fetchCountsNeedingSync(): Promise<string[]> {
   const { data: counts, error } = await supabase.from("inventory_counts").select("id").in("status", ["approved", "syncing", "needs_attention"]);
   if (error || !Array.isArray(counts) || counts.length === 0) return [];
   const ids = counts.map((c) => String((c as { id: string }).id));
-  const { data: lines, error: e2 } = await supabase.from("inventory_count_lines").select("count_id").in("count_id", ids).in("sync_status", ["pending", "sent"]).limit(1000);
+  const { data: lines, error: e2 } = await supabase.from("inventory_count_lines").select("count_id").in("count_id", ids).in("sync_status", ["pending", "sent", "in_progress"]).limit(1000);
   if (e2 || !Array.isArray(lines)) return [];
   return [...new Set(lines.map((l) => String((l as { count_id: string }).count_id)))];
 }
