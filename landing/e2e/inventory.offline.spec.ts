@@ -322,12 +322,18 @@ test.describe("manager on an iPhone 13", () => {
     await expect(heliRow).toContainText("—");
     await expect(page.getByText(/הכמות שנקראה מרווחית מיד אחרי שהפריט נספר/)).toBeVisible();
 
+    // First press: the unverified line is checked against Rivhit first, nothing is sent yet.
     await page.getByTestId("inv-approve").click();
-    await expect(page.getByTestId("inv-count-status")).toHaveText("דורש טיפול", { timeout: 15_000 });
+    await expect(page.getByRole("status").filter({ hasText: "כל הפריטים אומתו" })).toBeVisible({ timeout: 15_000 });
+    expect(callsOf(s, "inv_approve")).toHaveLength(0);
+    await expect(page.getByTestId("inv-unverified-head")).toHaveCount(0);
+    // Second press sends everything.
+    await page.getByTestId("inv-approve").click();
+    await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
     const sent = s.lines.find((l) => l.product_id === robot.id)!;
     expect(sent.delta).toBe(-2);          // exactly what the screen showed
     expect(sent.rivhit_doc_type).toBe(10); // stock out
-    await expect(table).toContainText("לא נקלטה כמות רווחית בזמן הספירה — ספרו מחדש");
+    expect(s.lines.find((l) => l.product_id === heli.id)!.sync_status).not.toBe("changed");
     expect(errors).toEqual([]);
     await context.close();
   });
