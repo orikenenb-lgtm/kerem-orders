@@ -273,6 +273,24 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
       } else {
         void onLinesChanged();
       }
+      // Our own earlier attempt was committed and only its answer was lost
+      // (same quantity, exactly one version later): that is a success, not a
+      // conflict — never offer to add the same quantity a second time.
+      if (theirs === entry.qty && version === (entry.expectedVersion ?? 0) + 1) {
+        removePending(store(), entry.countId, entry.productId);
+        refreshPending();
+        const fl = await fetchLines(entry.countId);
+        if (!mountedRef.current) return;
+        if (fl.ok) void onLinesChanged(fl.data);
+        setSaving(false);
+        setConflict(null);
+        if (item && item.product.product_id === entry.productId) closeItem();
+        setMsg({ ok: true, text: `נשמר: ${entry.name} — ${entry.qty.toLocaleString("he-IL")} יח׳.` });
+        focusScan();
+        const l = fl.ok ? fl.data.find((x) => x.product_id === entry.productId) : undefined;
+        if (l && l.rivhit_baseline_qty == null) void captureBaseline(l.id, l.version).then(() => { if (mountedRef.current) void onLinesChanged(); });
+        return;
+      }
       setSaving(false);
       refreshPending();
       setConflict({ entry, theirs, version, entered: ctx.entered, addMode: ctx.addMode });

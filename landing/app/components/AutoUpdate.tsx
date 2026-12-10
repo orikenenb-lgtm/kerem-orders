@@ -17,8 +17,10 @@ export default function AutoUpdate() {
     if (MY_BUILD === "dev") return;
     let stopped = false;
     const typing = () => {
-      const a = document.activeElement;
-      return (a instanceof HTMLInputElement || a instanceof HTMLTextAreaElement) && a.value !== "";
+      // Any field with typed text anywhere on the page (focused or not) blocks the reload.
+      return Array.from(document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>(
+        "input:not([type=hidden]):not([type=checkbox]):not([type=radio]), textarea"))
+        .some((el) => el.value.trim() !== "");
     };
     const check = async () => {
       if (stopped || document.visibilityState !== "visible") return;
