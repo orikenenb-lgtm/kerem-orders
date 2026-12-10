@@ -32,23 +32,25 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
   const [editing, setEditing] = useState<string | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
   const saveEdit = async (l: Line) => {
+    if (busyRef.current) return; // Enter pressed twice: one save only
     const p = parseCount(val);
     if (!p.ok) { setMsg({ ok: false, text: p.error }); return; }
     if (isImplausibleCount(p.value, l.baseline_qty)
       && !window.confirm(`${IMPLAUSIBLE_CONFIRM}\n${p.value.toLocaleString("he-IL")} יח׳ — ברווחית רשומות ${l.baseline_qty.toLocaleString("he-IL")}.`)) return;
-    setBusy(true); setMsg(null);
+    busyRef.current = true; setBusy(true); setMsg(null);
     putPending(store(), { countId: count.id, productId: l.product_id, name: l.product_name, qty: p.value, expectedVersion: l.version, code: null, at: nowMs() });
     const r = await saveLine(count.id, l.product_id, p.value, l.version, null);
     if (!mountedRef.current) return;
     if (r.ok || r.err.kind !== "network") removePending(store(), count.id, l.product_id);
     await onReload();
     if (!mountedRef.current) return;
-    setBusy(false);
+    busyRef.current = false; setBusy(false);
     if (r.ok) {
       setEditing(null);
       setMsg({ ok: true, text: `נשמר: ${l.product_name} — ${r.data.counted_qty.toLocaleString("he-IL")} יח׳.` });
