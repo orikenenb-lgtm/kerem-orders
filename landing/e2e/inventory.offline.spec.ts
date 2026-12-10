@@ -732,7 +732,9 @@ test.describe("categories, hidden products and Excel export", () => {
     // The item that was already sent CAN be counted again: it goes back to pending.
     await wedge(page, first.sku);
     await expect(page.getByTestId("inv-item-card")).toBeVisible();
-    await page.getByRole("button", { name: "החלפת הכמות" }).click();
+    // Replace only: no "add to quantity" on a line already sent.
+    await expect(page.getByRole("button", { name: "הוספה לכמות" })).toHaveCount(0);
+    await expect(page.getByRole("note").filter({ hasText: "מסמך תיקון" })).toBeVisible();
     await qtyInput(page).fill("50");
     await page.getByRole("button", { name: "שמור והמשך" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("50");

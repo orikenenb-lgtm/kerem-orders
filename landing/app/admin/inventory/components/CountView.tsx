@@ -81,7 +81,11 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
 
   const byProduct = useMemo(() => new Map(lines.map((l) => [l.product_id, l])), [lines]);
   const existing = item ? byProduct.get(item.product.product_id) ?? null : null;
-  const isRecount = !!existing && recountOpen && existing.sync_status === "changed";
+  // A line already processed by a sync is counted again from scratch (replace only):
+  // "add" would add to a stale quantity and erase sales made since.
+  const RECOUNT_STATUSES = ["done", "no_change", "skipped", "failed", "changed"];
+  const isRecountLine = (l: Line | null) => !!l && ((recountOpen && l.sync_status === "changed") || (draft && RECOUNT_STATUSES.includes(l.sync_status)));
+  const isRecount = isRecountLine(existing);
 
   const refreshPending = () => setPending(loadPending(store(), countId));
   const focusScan = () => { setTimeout(() => wedgeRef.current?.focus(), 0); };
@@ -106,7 +110,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
     setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false); setEditPrefill(null);
     setItem({ product, code });
     setQty("");
-    setMode(line && !(recountOpen && line.sync_status === "changed") ? null : "replace");
+    setMode(line && !isRecountLine(line) ? null : "replace");
   };
 
   // Recount opened from the review screen ("ספור מחדש").
