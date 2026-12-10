@@ -363,6 +363,19 @@ t("rate limit mid-run → stop, the rest stay pending; the next call resumes and
   assert.equal(rv.st.docs[1].request_reference, ref2, "resumed line reused its reference");
 });
 
+t("document made but the verify read is refused for good (item deleted) → unknown with doc kept, count needs attention (not stuck syncing)", async () => {
+  const { db, rv, deps } = fixture([{ current: 1, counted: 5 }]);
+  const orig = rv.itemQuantity; let k = 0;
+  rv.itemQuantity = async (id, s) => (++k === 2 ? { kind: "rivhit_error", code: -24, message: "item not found" } : orig(id, s));
+  const r = await syncCount(deps, COUNT, { mode: "live" });
+  assert.equal(docCalls(rv), 1);
+  assert.equal(line(db, 1).sync_status, "unknown"); assert.ok(line(db, 1).rivhit_doc_number, "doc number kept");
+  assert.equal(r.count_status, "needs_attention");
+  const r2 = await syncCount(deps, COUNT, { mode: "live" });
+  assert.equal(docCalls(rv), 1, "never a second document");
+  void r2;
+});
+
 t("rate limit on the quantity read → line released, run stops, nothing sent", async () => {
   const { db, rv, deps } = fixture([{ current: 1, counted: 2 }, { current: 1, counted: 3 }]);
   rv.queue("itemQuantity", { kind: "rate_limited", message: "HTTP 429" });
