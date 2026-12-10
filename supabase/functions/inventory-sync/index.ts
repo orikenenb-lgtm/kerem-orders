@@ -76,19 +76,32 @@ Deno.serve(async (req) => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
 
   // ---- who is calling
-  const jwt = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
-  if (!jwt) return json({ ok: false, error: 'AUTH', message: 'לא מחוברים למערכת' }, 401)
-  const { data: who } = await admin.auth.getUser(jwt)
-  const callerId = who?.user?.id
-  if (!callerId) return json({ ok: false, error: 'AUTH', message: 'לא מחוברים למערכת' }, 401)
-  const { data: levelData } = await admin.rpc('staff_level_for', { p_uid: callerId })
-  const level = typeof levelData === 'string' ? levelData : null
-  if (!level) return json({ ok: false, error: 'FORBIDDEN', message: 'להנהלה בלבד' }, 403)
-
+  // Server-side runner (pg_cron, supabase/2026-12-inventory-server-sync.sql):
+  // a shared secret kept in the DB proves the call comes from the database
+  // itself. It may ONLY continue sending an already-approved count
+  // (sync_count, no include_unknown / retry_failed / check_only / max_lines).
   let body: Record<string, unknown> = {}
   try { body = await req.json() } catch { return errorResponse('INV_BAD_REQUEST') }
   const action = String(body.action ?? '')
-  if (!allowed(level, action)) return json({ ok: false, error: 'FORBIDDEN', message: 'אין לך הרשאה לפעולה הזאת' }, 403)
+  const cronHeader = req.headers.get('x-inventory-cron') || ''
+  let callerId: string | null = null
+  if (cronHeader) {
+    const { data: secret } = await admin.rpc('_get_inventory_cron_secret')
+    const ok = typeof secret === 'string' && secret.length >= 32 && secret === cronHeader
+    if (!ok || action !== 'sync_count' || body.include_unknown || body.retry_failed || body.check_only || body.max_lines != null) {
+      return json({ ok: false, error: 'FORBIDDEN', message: 'forbidden' }, 403)
+    }
+  } else {
+    const jwt = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '')
+    if (!jwt) return json({ ok: false, error: 'AUTH', message: 'לא מחוברים למערכת' }, 401)
+    const { data: who } = await admin.auth.getUser(jwt)
+    callerId = who?.user?.id ?? null
+    if (!callerId) return json({ ok: false, error: 'AUTH', message: 'לא מחוברים למערכת' }, 401)
+    const { data: levelData } = await admin.rpc('staff_level_for', { p_uid: callerId })
+    const level = typeof levelData === 'string' ? levelData : null
+    if (!level) return json({ ok: false, error: 'FORBIDDEN', message: 'להנהלה בלבד' }, 403)
+    if (!allowed(level, action)) return json({ ok: false, error: 'FORBIDDEN', message: 'אין לך הרשאה לפעולה הזאת' }, 403)
+  }
 
   const db = supabaseDb(admin, callerId)
   let mode: Mode = 'simulation'

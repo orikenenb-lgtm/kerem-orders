@@ -713,8 +713,13 @@ async function verifyAndFinish(
   // On a failed read the line waits in `sent` when we hold its doc number,
   // else in `unknown` (a later include_unknown run resends the same ref and
   // gets -107, then verifies again).
-  const parkStatus: SyncStatus = line.rivhit_doc_number ? 'sent' : 'unknown'
   const q = await rivhit.itemQuantity(line.rivhit_id, ctx.storageId)
+  // A transient failure waits in `sent` (re-verified next run); a definite
+  // Rivhit refusal (e.g. item deleted) can never verify, so it parks in
+  // `unknown` for a manager to resolve — otherwise the count would stay
+  // `syncing` forever. The doc number is kept: never a new document.
+  const transient = q.kind === 'timeout' || q.kind === 'network' || q.kind === 'rate_limited'
+  const parkStatus: SyncStatus = line.rivhit_doc_number && transient ? 'sent' : 'unknown'
   if (q.kind !== 'ok') {
     await set({ sync_status: parkStatus, last_error: `המסמך נשלח; הבדיקה נכשלה: ${errText(q)}` })
     await ev('verify_failed', { reason: q.kind })
@@ -733,6 +738,13 @@ async function verifyAndFinish(
     try {
       await db.updateProductStock(line.product_id, after)
     } catch (e) {
+      // The product row is gone from the site: Rivhit is right and verified,
+      // there is nothing to update locally — finish instead of retrying forever.
+      if (String(e).includes('product not found')) {
+        await set({ sync_status: 'done', rivhit_after_qty: after, last_error: 'עודכן ברווחית; המוצר לא קיים באתר' })
+        await ev('line_done', { after, doc_number: line.rivhit_doc_number, local: 'product_missing' })
+        return {}
+      }
       // Rivhit is right; only the site copy lags. Stay `sent`: the next run
       // re-verifies and retries the local update — never a new document.
       await set({ sync_status: 'sent', rivhit_after_qty: after, last_error: 'עודכן ברווחית; עדכון המלאי באתר נכשל וינוסה שוב' })
