@@ -316,6 +316,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       const other = s.counts.find((x) => x.id !== c.id && (x.storage_id ?? 0) === (c.storage_id ?? 0) && x.status === "draft");
       if (other) return raise(route, `INV_ACTIVE_EXISTS:${other.id}`);
       Object.assign(c, { status: "draft", finished_at: null, version: c.version + 1 });
+      for (const l of s.lines) if (l.count_id === c.id) l.version++; // stale device saves become conflicts
       log(s, c.id, null, "count_reopened", { from: "done" });
       return json(route, "draft");
     }
