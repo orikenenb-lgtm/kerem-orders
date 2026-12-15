@@ -387,14 +387,26 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
           /* ignore */
         }
       }
-      // Account is created UNCONFIRMED. Do NOT auto-login — show the
-      // email-verification screen. The same generic success is shown whether
-      // the address is new or already registered (no account enumeration).
+      // The account is created already confirmed (email_confirm: true), so the
+      // customer is signed in right away with the credentials he just typed —
+      // no second "log in" step. On success the session effect above sends him
+      // to the catalogue. If the sign-in does not work for any reason (network,
+      // rate limit), fall back to the "account opened, go to login" screen —
+      // the account exists either way.
       const email = form.email.trim().toLowerCase();
       try {
         localStorage.setItem("kt_last_email", email); // prefill login only
       } catch {
         /* ignore */
+      }
+      try {
+        const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: form.password });
+        if (!signInErr) {
+          router.replace("/catalog");
+          return; // stay "busy" until the redirect lands
+        }
+      } catch {
+        /* fall through to the manual login screen */
       }
       setBusy(false);
       setSubmittedEmail(email);
