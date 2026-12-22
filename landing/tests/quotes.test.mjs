@@ -1,0 +1,544 @@
+// Unit tests for lib/quotes.ts (price quotes, docs/quotes/CONTRACT.md) — plain
+// node, no deps. The TS source is transpiled on the fly, so the tests run the
+// real code. The mark queue runs against a small fake server with the same
+// rules as quote_mark_line, over a network that is slow, drops requests and
+// loses answers AFTER the server saved.
+import { strict as assert } from "node:assert";
+import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import ts from "../node_modules/typescript/lib/typescript.js";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const tmp = mkdtempSync(join(tmpdir(), "quotes-"));
+for (const name of ["inventory", "quotes"]) {
+  const js = ts.transpileModule(readFileSync(join(root, "lib", `${name}.ts`), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText.replace('from "./inventory"', 'from "./inventory.mjs"');
+  writeFileSync(join(tmp, `${name}.mjs`), js);
+}
+const Q = await import(pathToFileURL(join(tmp, "quotes.mjs")).href);
+
+let n = 0;
+const t = async (name, fn) => { await fn(); n++; console.log("✓", name); };
+
+const L = (line, item_id, quantity, price, more = {}) => ({
+  line, item_id, catalog_number: item_id ? `729000000${String(item_id).padStart(4, "0")}` : "", description: item_id ? `פריט ${item_id}` : "מלל חופשי",
+  quantity, price_nis: price, bruto_price_nis: price, total_line: Q.lineTotal(quantity, price), ...more,
+});
+const P = (rivhit_id, more = {}) => ({ rivhit_id, name: `מוצר ${rivhit_id}`, sku: `729000000${String(rivhit_id).padStart(4, "0")}`, barcode: null, price: 10, stock_quantity: 5, picture_link: null, rotation_override: null, is_active: true, ...more });
+
+// ---------------------------------------------------------------- access ---
+await t("access: only a real true opens an action", () => {
+  assert.deepEqual(Q.parseQuoteAccess(null), Q.NO_QUOTE_ACCESS);
+  assert.deepEqual(Q.parseQuoteAccess({ level: "boss", view: 1, pick: "true", approve: null }), Q.NO_QUOTE_ACCESS);
+  const a = Q.parseQuoteAccess({ level: "worker", view: true, pick: true, correct: true, approve: false });
+  assert.equal(a.level, "worker");
+  assert.equal(a.correct, true);
+  assert.equal(a.prices, false);
+});
+
+// ---------------------------------------------------------------- errors ---
+await t("errors: every code has its own Hebrew sentence and its value", () => {
+  for (const code of Q.QUOTE_ERROR_CODES) {
+    const e = Q.parseQuoteError({ message: code, code: "P0001", status: 400 });
+    assert.equal(e.code, code);
+    const text = Q.quoteErrorText(e);
+    assert.match(text, /[א-ת]/, code);
+    assert.doesNotMatch(text, /QUOTE_|undefined|null/, code);
+  }
+  const locked = Q.parseQuoteError({ message: "QUOTE_LOCKED:דנה כהן", code: "P0001", status: 400 });
+  assert.equal(locked.value, "דנה כהן");
+  assert.match(Q.quoteErrorText(locked), /דנה כהן/);
+  assert.equal(Q.parseQuoteError({ message: "QUOTE_CONFLICT:7" }).value, "7");
+  assert.equal(Q.parseQuoteError({ message: "QUOTE_PRICES_CHANGED" }).code, "QUOTE_PRICES_CHANGED", "not PRICE_…");
+  assert.match(Q.quoteErrorText(Q.parseQuoteError({ message: "QUOTE_BAD_STATUS:sending" })), /נשלח עכשיו/);
+});
+await t("errors: what is retried and what is not", () => {
+  assert.equal(Q.parseQuoteError({ message: "TypeError: Failed to fetch", code: "", status: 0 }).code, "NETWORK");
+  for (const status of [401, 429, 500, 502, 503]) assert.equal(Q.parseQuoteError({ message: "x", status }).retryable, true, String(status));
+  assert.equal(Q.parseQuoteError({ message: "canceling statement due to statement timeout", code: "57014", status: 400 }).retryable, true);
+  assert.equal(Q.parseQuoteError({ message: "QUOTE_LINE_CHANGED", code: "P0001", status: 400 }).retryable, false);
+  assert.equal(Q.parseQuoteError({ message: "bad", code: "22P02", status: 400 }).retryable, false);
+  assert.equal(Q.parseQuoteError({ message: "Could not find the function public.quote_get", code: "PGRST202", status: 404 }).code, "MISSING_BACKEND");
+  // English text of the server is never shown; Hebrew of the edge function is.
+  assert.doesNotMatch(Q.quoteErrorText({ code: "OTHER", value: null, message: "null value in column", retryable: false }), /[a-z]/);
+  assert.equal(Q.quoteErrorText({ code: "QUOTE_RESOLVE_MISMATCH", value: null, message: "יש לבטל ברווחית את הצעה 7750 ואז לסמן שטופל", retryable: false }), "יש לבטל ברווחית את הצעה 7750 ואז לסמן שטופל");
+});
+
+// ----------------------------------------------------------------- money ---
+await t("lineTotal: integers, half away from zero, no float drift", () => {
+  assert.equal(Q.lineTotal(3, 19.9), 59.7);
+  assert.equal(Q.lineTotal(0.5, 0.01), 0.01, "0.005 → 0.01");
+  assert.equal(Q.lineTotal(-0.5, 0.01), -0.01, "away from zero, not towards +∞");
+  assert.equal(Q.lineTotal(1.15, 1.1), 1.27, "1.265 → 1.27");
+  assert.equal(Q.lineTotal(1_000_000, 999_999.99), 999_999_990_000);
+  assert.equal(Q.lineTotal(5, null), 0);
+  assert.ok(Object.is(Q.lineTotal(-1, 0), 0), "never -0");
+  assert.equal(Q.toCents(1.005), 101, "like Postgres round(1.005, 2)");
+  assert.equal(Q.toCents(-1.005), -101);
+  // Against exact integer arithmetic on random values.
+  let seed = 7;
+  const rnd = (m) => (seed = (seed * 48271) % 2147483647) % m;
+  for (let i = 0; i < 5000; i++) {
+    const q = rnd(500_000), p = rnd(2_000_000);
+    const exact = Number((BigInt(q) * BigInt(p) + 50n) / 100n) / 100;
+    assert.equal(Q.lineTotal(q / 100, p / 100), exact, `${q} × ${p}`);
+  }
+});
+await t("quantity and price fields: nothing is guessed", () => {
+  assert.deepEqual(Q.parseQuantity("12"), { ok: true, value: 12 });
+  assert.deepEqual(Q.parseQuantity(" 1.5 "), { ok: true, value: 1.5 });
+  assert.deepEqual(Q.parseQuantity("1,5"), { ok: true, value: 1.5 });
+  for (const bad of ["", "0", "-3", "1,000", "1.234", "abc", "1e3", "1000001", "٣"]) assert.equal(Q.parseQuantity(bad).ok, false, bad);
+  assert.equal(Q.parseQuotePrice("0", false).ok, true);
+  assert.equal(Q.parseQuotePrice("0", true).ok, false, "an added line needs a price");
+});
+
+// ------------------------------------------------------------------ scan ---
+await t("matchScan: sku, barcode, UPC/EAN zero, several lines, free text never", () => {
+  const lines = [L(1, 11, 5, 2), L(2, 12, 1, 3), L(3, 0, 1, 0), L(4, 11, 7, 2), L(5, 13, 2, 1, { catalog_number: "" })];
+  const products = { 11: P(11), 12: P(12, { barcode: "071234567892" }), 13: P(13, { sku: "", barcode: null }) };
+  assert.deepEqual(Q.matchScan(lines[0].catalog_number, lines, products).map((l) => l.line), [1, 4]);
+  assert.deepEqual(Q.matchScan("0071234567892", lines, products).map((l) => l.line), [2]);
+  assert.deepEqual(Q.matchScan("00071234567892", lines, products), [], "two zeros are another code");
+  assert.deepEqual(Q.matchScan("", lines, products), []);
+  assert.deepEqual(Q.matchScan("  7290000000012\r\n", lines, products).map((l) => l.line), [2]);
+  assert.deepEqual(Q.matchScan("0000", lines, products), [], "a line without a code matches nothing");
+});
+
+// ------------------------------------------------------------- lines -------
+const base = [L(1, 11, 10, 2.5), L(2, 12, 4, 10), L(3, 0, 1, 0), L(4, 13, 6, 1)];
+await t("applyPicking: partial → picked quantity, missing → out, the rest stays", () => {
+  const edit = [...Q.baseToEdit(base), { src_line: null, item_id: 99, quantity: 2, price_nis: null, description: "חדש", catalog_number: "" }];
+  const out = Q.applyPicking(edit, [
+    { line: 1, item_id: 11, state: "partial", picked_qty: 7 }, { line: 2, item_id: 12, state: "missing", picked_qty: 0 }, { line: 4, item_id: 777, state: "missing", picked_qty: 0 },
+  ]);
+  assert.deepEqual(out.map((l) => [l.src_line, l.quantity]), [[1, 7], [3, 1], [4, 6], [null, 2]], "a mark of another item is ignored");
+  assert.equal(edit[0].quantity, 10, "the input is not changed");
+});
+await t("diffLines: only changes, old and new totals", () => {
+  const edit = Q.baseToEdit(base).filter((l) => l.src_line !== 2).map((l) => (l.src_line === 1 ? { ...l, quantity: 8 } : l));
+  edit.push({ src_line: null, item_id: 50, quantity: 3, price_nis: null, description: "חדש", catalog_number: "x" });
+  const d = Q.diffLines(base, edit, { 50: P(50, { price: 1.005 }) });
+  assert.deepEqual(d.changes.map((c) => c.kind), ["changed", "removed", "added"]);
+  assert.equal(d.old_total, 71);
+  assert.equal(d.new_total, 20 + 6 + 3.03);
+  assert.equal(d.same_count, 2);
+  assert.equal(d.changes[2].new_price, 1.01, "the catalogue price rounded to 2 decimals");
+  assert.deepEqual(Q.diffLines(base, Q.baseToEdit(base)).changes, []);
+  const manual = Q.diffLines(base, Q.baseToEdit(base).map((l) => (l.src_line === 4 ? { ...l, price_nis: 0.9 } : l)));
+  assert.equal(manual.changes[0].manual_price, true);
+  const none = Q.diffLines([], [{ src_line: null, item_id: 5, quantity: 1, price_nis: null, description: "", catalog_number: "" }], { 5: P(5, { price: 0 }) });
+  assert.equal(none.changes[0].missing_price, true);
+});
+await t("diffLines on the server's stored lines: price_source decides", () => {
+  const stored = [
+    { src_line: 1, item_id: 11, quantity: 10, price_nis: 2.5, price_source: "quote", description: "", catalog_number: "" },
+    { src_line: null, item_id: 50, quantity: 1, price_nis: 9, price_source: "catalog", description: "", catalog_number: "" },
+    { src_line: null, item_id: 51, quantity: 1, price_nis: null, price_source: "missing", description: "", catalog_number: "" },
+  ];
+  // The catalogue moved on to 10 since: a catalogue price is still not "manual".
+  const d = Q.diffLines([base[0]], stored, { 50: P(50), 51: P(51) });
+  assert.deepEqual(d.changes.map((c) => [c.manual_price, c.missing_price, c.new_price]), [[false, false, 9], [false, true, null]]);
+  assert.equal(Q.storedToEdit(stored)[1].price_nis, null, "saved again at the server's price");
+});
+await t("toClientLines: an untouched price is sent as null, never as a number", () => {
+  const products = { 50: P(50, { price: 10 }) };
+  const edit = [...Q.baseToEdit(base).map((l) => (l.src_line === 1 ? { ...l, price_nis: 2.5 } : l.src_line === 2 ? { ...l, price_nis: 9 } : l)),
+    { src_line: null, item_id: 50, quantity: 1, price_nis: 10, description: "x", catalog_number: "" }];
+  assert.deepEqual(Q.toClientLines(edit, base, products).map((l) => l.price_nis), [null, 9, null, null, null]);
+  assert.deepEqual(Object.keys(Q.toClientLines(edit, base, products)[0]).sort(), ["item_id", "price_nis", "quantity", "src_line"]);
+});
+
+// ---------------------------------------------------------------- rebase ---
+await t("rebaseLines: edits follow the content, not the line number", () => {
+  const edit = Q.baseToEdit(base).filter((l) => l.src_line !== 4).map((l) => (l.src_line === 1 ? { ...l, quantity: 7 } : l));
+  edit.push({ src_line: null, item_id: 50, quantity: 3, price_nis: null, description: "חדש", catalog_number: "" });
+  // A line was put first in Rivhit, everything moved by one, and item 12 changed 4 → 5.
+  const next = [L(1, 77, 1, 1), L(2, 11, 10, 2.5), L(3, 12, 5, 10), L(4, 0, 1, 0), L(5, 13, 6, 1)];
+  const r = Q.rebaseLines(base, next, edit);
+  assert.deepEqual(r.lines.map((l) => [l.src_line, l.item_id, l.quantity]), [[1, 77, 1], [2, 11, 7], [3, 12, 5], [4, 0, 1], [null, 50, 3]]);
+  assert.deepEqual(r.unmatched, [], "the worker had not touched item 12");
+});
+await t("rebaseLines: an edit on a line that changed is listed, not guessed", () => {
+  const edit = Q.baseToEdit(base).filter((l) => l.src_line !== 4).map((l) => (l.src_line === 2 ? { ...l, quantity: 1 } : l));
+  const next = [base[0], L(2, 12, 5, 10), base[2], L(4, 13, 8, 1)];
+  const r = Q.rebaseLines(base, next, edit);
+  assert.deepEqual(r.unmatched.map((u) => [u.action, u.item_id, u.old_quantity, u.new_quantity]), [["changed", 12, 4, 1], ["removed", 13, 6, null]]);
+  assert.deepEqual(r.lines.map((l) => l.quantity), [10, 5, 1, 8], "the new document as it is");
+});
+await t("rebaseLines: equal lines move in order; when their number changed, nobody guesses", () => {
+  const twins = [L(1, 11, 5, 2), L(2, 11, 5, 3), L(3, 12, 1, 1)];
+  const edit = Q.baseToEdit(twins).map((l) => (l.src_line === 2 ? { ...l, quantity: 4 } : l));
+  const same = Q.rebaseLines(twins, [L(1, 12, 1, 1), L(2, 11, 5, 2), L(3, 11, 5, 3)], edit);
+  assert.deepEqual(same.lines.map((l) => l.quantity), [1, 5, 4]);
+  const fewer = Q.rebaseLines(twins, [L(1, 11, 5, 2), L(2, 12, 1, 1)], edit);
+  assert.deepEqual(fewer.lines.map((l) => l.quantity), [5, 1]);
+  assert.equal(fewer.unmatched.length, 1);
+});
+await t("rebaseLines: a manual price survives; one equal to the new price does not", () => {
+  const edit = Q.baseToEdit(base).map((l) => (l.src_line === 1 ? { ...l, price_nis: 2 } : l.src_line === 2 ? { ...l, price_nis: 9 } : l));
+  const r = Q.rebaseLines(base, [L(1, 11, 10, 2), { ...base[1] }, base[2], base[3]], edit);
+  assert.deepEqual(r.lines.map((l) => l.price_nis), [null, 9, null, null]);
+});
+
+// ----------------------------------------------------------------- queue ---
+const val = (state, picked_qty = 0, note = "") => ({ state, picked_qty, note });
+const put = (line, want, more = {}) => ({ type: "put", line, item_id: 10 + line, line_quantity: 24, description: `פריט ${line}`, want, base: val(null), expected_version: 0, ...more });
+const run = (...actions) => actions.reduce(Q.queueReducer, Q.emptyQueue());
+await t("queue: one entry per line, the last value wins, the order stays", () => {
+  const q = run(put(1, val("partial", 1)), put(2, val("missing")), put(1, val("partial", 2)));
+  assert.deepEqual(q.entries.map((e) => [e.line, e.want.picked_qty, e.expected_version]), [[1, 2, 0], [2, 0, 0]]);
+  assert.deepEqual(run(put(1, val("partial", 1)), put(1, val(null))).entries, [], "undone before it was sent");
+});
+await t("queue: a change during the send waits with the new version", () => {
+  let q = run(put(1, val("partial", 1)));
+  const first = q.entries[0];
+  q = Q.queueReducer(q, { type: "sending", line: 1, seq: first.seq });
+  q = Q.queueReducer(q, put(1, val("partial", 2)));
+  q = Q.queueReducer(q, { type: "ack", line: 1, seq: first.seq, sent: first.want, version: 1 });
+  assert.equal(q.entries.length, 1);
+  assert.deepEqual([q.entries[0].want.picked_qty, q.entries[0].expected_version, q.entries[0].base.picked_qty], [2, 1, 1]);
+  // Undoing now must still be sent: the server holds 1.
+  assert.equal(Q.queueReducer(q, put(1, val(null))).entries.length, 1);
+});
+await t("queue: settle — our own lost answer is not a conflict, someone else's value is", () => {
+  let q = run(put(1, val("partial", 1)));
+  q = Q.queueReducer(q, { type: "sending", line: 1, seq: q.entries[0].seq });
+  q = Q.queueReducer(q, put(1, val("partial", 3)));
+  const ours = Q.queueReducer(q, { type: "settle", line: 1, theirs: val("partial", 1), name: "אני", version: 1 });
+  assert.equal(ours.entries[0].conflict, null);
+  assert.equal(ours.entries[0].expected_version, 1);
+  assert.equal(Q.queueReducer(q, { type: "settle", line: 1, theirs: val("partial", 3), name: "x", version: 2 }).entries.length, 0, "already what we want");
+  const c = Q.queueReducer(q, { type: "settle", line: 1, theirs: val("missing"), name: "דנה", version: 4 });
+  assert.equal(c.entries[0].conflict.name, "דנה");
+  const mine = Q.queueReducer(c, { type: "resolve", line: 1, choice: "mine" });
+  assert.deepEqual([mine.entries[0].expected_version, mine.entries[0].conflict], [4, null]);
+  assert.equal(Q.queueReducer(c, { type: "resolve", line: 1, choice: "theirs" }).entries.length, 0);
+  // A server that keeps refusing cannot spin forever.
+  let loop = q;
+  for (let i = 0; i < 6; i++) loop = Q.queueReducer(loop, { type: "settle", line: 1, theirs: val("partial", 1), name: null, version: 1 });
+  assert.ok(loop.entries[0].conflict);
+});
+await t("queue: refused marks are listed with their value; a changed line does not swallow the new mark", () => {
+  const q = run(put(1, val("partial", 5)), put(2, val("picked", 24)), { type: "fail", line: "all", code: "QUOTE_REPLACED", value: "7750" });
+  assert.equal(q.entries.length, 0);
+  assert.deepEqual(q.failed.map((f) => [f.line, f.want.picked_qty, f.code]), [[1, 5, "QUOTE_REPLACED"], [2, 24, "QUOTE_REPLACED"]]);
+  const r = run(put(1, val("partial", 5)), put(1, val("picked", 6), { item_id: 99, line_quantity: 6 }));
+  assert.deepEqual([r.failed[0].want.picked_qty, r.entries[0].item_id, r.entries[0].want.state], [5, 99, "picked"]);
+});
+await t("queue: damaged storage is an empty queue, never a crash", () => {
+  for (const raw of [null, "", "{", "[]", '{"v":2}', '{"v":1,"entries":[null,{"line":1}],"failed":[{}]}']) {
+    const q = Q.parseQueue(raw);
+    assert.deepEqual([q.entries, q.failed], [[], []], String(raw));
+  }
+});
+
+// ----------------------------------------------- the store and a server ----
+class Storage {
+  m = new Map();
+  get length() { return this.m.size; }
+  key(i) { return [...this.m.keys()][i] ?? null; }
+  getItem(k) { return this.m.get(k) ?? null; }
+  setItem(k, v) { this.m.set(k, v); }
+  removeItem(k) { this.m.delete(k); }
+}
+const tickMs = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const okR = (data) => ({ ok: true, data });
+const errR = (message, status = 400) => ({ ok: false, err: Q.parseQuoteError({ message, code: message.startsWith("QUOTE_") ? "P0001" : "", status }) });
+const NET = () => ({ ok: false, err: Q.networkError() });
+
+/** The rules of quote_mark_line / quote_set_note / quote_get. */
+class Server {
+  marks = new Map(); version = 1; pick = "new"; note = null; replaced = null; cancelled = false; writes = 0; last = new Map();
+  constructor(lines, products) { this.lines = lines; this.products = products; }
+  guard() { return this.replaced ? `QUOTE_REPLACED:${this.replaced}` : this.cancelled ? "QUOTE_CANCELLED" : null; }
+  mark(line, item, lineQty, state, qty, note, ev, who = "אני") {
+    const g = this.guard();
+    if (g) return errR(g);
+    const l = this.lines.find((x) => x.line === line);
+    if (!l || l.item_id !== item || l.quantity !== lineQty) return errR("QUOTE_LINE_CHANGED");
+    if (state === "partial" && !(qty > 0 && qty < l.quantity)) return errR("QUOTE_BAD_INPUT:picked_qty");
+    const picked = state === "picked" ? l.quantity : state === "missing" ? 0 : qty;
+    const m = this.marks.get(line);
+    const ans = (v) => okR({ version: v, pick_status: this.pick, quote_version: this.version });
+    if ((!m && !state) || (m && m.state === state && m.picked_qty === picked && (m.note ?? "") === (note || ""))) return ans(m?.version ?? 0);
+    if (ev !== (m?.version ?? 0)) return errR(`QUOTE_CONFLICT:${m?.version ?? 0}`);
+    this.writes++;
+    if (!state) { this.marks.delete(line); return ans(0); }
+    const v = (this.last.get(line) ?? 0) + 1;
+    this.last.set(line, v);
+    this.marks.set(line, { line, item_id: item, state, picked_qty: picked, note: note || null, marked_name: who, marked_at: "2026-12-22T10:00:00Z", version: v });
+    if (this.pick === "new") { this.pick = "picking"; this.version++; }
+    return ans(v);
+  }
+  setNote(note, ev) {
+    const g = this.guard();
+    if (g) return errR(g);
+    if ((this.note ?? "") === note) return okR({ version: this.version });
+    if (ev !== this.version) return errR(`QUOTE_CONFLICT:${this.version}`);
+    this.note = note; this.version++;
+    return okR({ version: this.version });
+  }
+  get() {
+    return structuredClone({
+      quote: { number: 7741, version: this.version, pick_status: this.pick, note: this.note, is_cancelled: this.cancelled, replaced_by: this.replaced },
+      lines: this.lines, details: {}, marks: [...this.marks.values()], products: this.products, customer: null, correction: null, corrections_history: [], alerts: [], events: [],
+      settings: { writes_enabled: false, approval_required: true },
+    });
+  }
+}
+/** `fault()` → "ok" | "lost_request" | "lost_answer"; `delay()` in ms. */
+async function open(server, { storage = new Storage(), delay = () => 0, fault = () => "ok", fetchFault = () => "ok" } = {}) {
+  const call = async (fn, f) => {
+    await tickMs(delay());
+    const kind = f();
+    if (kind === "lost_request") return NET();
+    const r = fn();
+    await tickMs(delay());
+    return kind === "lost_answer" ? NET() : r;
+  };
+  const sent = [];
+  const store = new Q.PickStore({
+    key: Q.queueKey("u1", 7741), userName: "אני", storage,
+    sendMark: (e) => { sent.push(structuredClone(e)); return call(() => server.mark(e.line, e.item_id, e.line_quantity, e.want.state, e.want.picked_qty, e.want.note, e.expected_version), fault); },
+    sendNote: (note, v) => call(() => server.setNote(note, v), fault),
+    fetchQuote: () => call(() => okR(server.get()), fetchFault),
+    setTimer: (fn, ms) => setTimeout(fn, Math.min(ms, 3)), clearTimer: (x) => clearTimeout(x),
+  });
+  store.setCanPick(true);
+  store.setServer(server.get(), store.beginFetch());
+  return { store, storage, sent };
+}
+async function settled(store, max = 5000) {
+  const end = Date.now() + max;
+  while (store.getSnapshot().waiting > store.getSnapshot().conflicts) {
+    assert.ok(Date.now() < end, "the queue did not empty");
+    await tickMs(1);
+  }
+  await tickMs(5);
+}
+const prods = { 11: P(11), 12: P(12), 13: P(13) };
+const code = (id) => P(id).sku;
+
+await t("store: quantity 1 is picked by one scan; 24 counts one by one until full", async () => {
+  const srv = new Server([L(1, 11, 1, 2), L(2, 12, 24, 3)], prods);
+  const { store } = await open(srv, { delay: () => 1 });
+  assert.equal(store.scan(code(11)).done, true);
+  const first = store.scan(code(12));
+  assert.deepEqual([first.picked, first.done], [1, false], "one scan never fills a line of 24");
+  assert.equal(store.getSnapshot().active, 2);
+  for (let i = 2; i <= 24; i++) assert.equal(store.scan(code(12)).picked, i, "counted at once, without waiting for the server");
+  assert.equal(store.valueOf(2).state, "picked");
+  assert.equal(store.scan(code(12)).kind, "full");
+  assert.equal(store.scan("9999999").kind, "none");
+  assert.equal(store.scan("קוד").kind, "invalid");
+  await settled(store);
+  assert.deepEqual([srv.marks.get(1).state, srv.marks.get(2).state, srv.marks.get(2).picked_qty], ["picked", "picked", 24]);
+  assert.equal(store.getSnapshot().handled, 2);
+  assert.equal(store.getSnapshot().data.quote.pick_status, "picking");
+});
+await t("store: quantities with a fraction, and marks by hand", async () => {
+  const srv = new Server([L(1, 11, 2.5, 2), L(2, 12, 0.5, 3), L(3, 0, 1, 0)], prods);
+  const { store } = await open(srv);
+  assert.deepEqual([1, 2, 3].map(() => store.scan(code(11)).picked), [1, 2, 2.5]);
+  assert.equal(store.scan(code(12)).done, true);
+  assert.equal(store.mark(3, "picked"), false, "a free-text line is never marked");
+  assert.equal(store.mark(1, "partial", 2.5), true);
+  assert.equal(store.valueOf(1).state, "picked", "all of it is not partial");
+  store.mark(1, "partial", 1, "שבור אחד");
+  store.addUnits(1, 1);
+  assert.equal(store.valueOf(1).note, "שבור אחד", "counting keeps the note");
+  store.mark(1, "missing");
+  assert.equal(store.valueOf(1).picked_qty, 0);
+  await settled(store);
+  assert.deepEqual([srv.marks.get(1).state, srv.marks.get(1).note], ["missing", "שבור אחד"]);
+  assert.equal(store.getSnapshot().total, 2);
+});
+await t("store: a barcode in the number field is a scan, also behind a typed digit", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const { store } = await open(srv);
+  assert.equal(store.scanFromField(code(11)).picked, 1);
+  assert.equal(store.scanFromField(`5${code(11)}`).picked, 2);
+  assert.equal(store.scanFromField("51234567890128").kind, "none");
+  await settled(store);
+});
+await t("store: the item is on two lines — ask once, count every scan meanwhile, spill to the other", async () => {
+  const srv = new Server([L(1, 11, 2, 2), L(2, 12, 1, 3), L(3, 11, 3, 2)], prods);
+  const { store } = await open(srv);
+  assert.equal(store.scan(code(11)).kind, "choose");
+  assert.equal(store.scan(code(11)).count, 2);
+  assert.equal(store.scan(code(12)).kind, "counted", "another item is not held up by the question");
+  assert.equal(store.scan(code(11)).count, 3);
+  assert.equal(store.getSnapshot().choices.length, 1);
+  const o = store.choose(code(11), 1);
+  assert.deepEqual([o.kind, o.count], ["choose", 1], "2 fit, the third asks again");
+  assert.deepEqual(store.getSnapshot().choices[0].lines, [3, 1], "unfinished first");
+  assert.equal(store.choose(code(11), 3).picked, 1);
+  assert.equal(store.scan(code(11)).picked, 2, "the open line goes on without asking");
+  assert.equal(store.scan(code(11)).done, true);
+  assert.equal(store.scan(code(11)).kind, "full");
+  await settled(store);
+  assert.deepEqual([...srv.marks.values()].map((m) => m.picked_qty).sort(), [1, 2, 3]);
+});
+await t("store: offline marks are kept, survive a reload, and go out when the network is back", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3), L(3, 13, 5, 1)], prods);
+  const storage = new Storage();
+  let net = "lost_request";
+  const a = await open(srv, { storage, fault: () => net });
+  for (let i = 0; i < 7; i++) a.store.scan(code(11));
+  a.store.mark(3, "missing");
+  a.store.setNote("ארגז 3");
+  await tickMs(20);
+  assert.equal(a.store.getSnapshot().stuck, true);
+  assert.equal(a.store.getSnapshot().waiting, 3);
+  assert.equal(srv.writes, 0);
+  a.store.stop();
+  assert.deepEqual(Q.listQueues(storage, "u1"), [{ number: 7741, waiting: 3, conflicts: 0, failed: 0 }]);
+  assert.deepEqual(Q.listQueues(storage, "u2"), [], "another user does not see or send them");
+  net = "ok";
+  const b = await open(srv, { storage });
+  assert.equal(b.store.valueOf(1).picked_qty, 7, "shown before it is sent");
+  b.store.kick();
+  await settled(b.store);
+  assert.deepEqual([srv.marks.get(1).picked_qty, srv.marks.get(3).state, srv.note], [7, "missing", "ארגז 3"]);
+  assert.equal(storage.length, 0, "nothing is left behind");
+});
+await t("store: the answer is lost AFTER the server saved, then more scans — no false conflict", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  let k = 0;
+  const { store } = await open(srv, { delay: () => 1, fault: () => (k++ < 2 ? "lost_answer" : "ok") });
+  store.scan(code(11));
+  await tickMs(4);
+  assert.equal(srv.marks.get(1).picked_qty, 1);
+  store.scan(code(11)); store.scan(code(11));
+  await settled(store);
+  assert.deepEqual([srv.marks.get(1).picked_qty, store.getSnapshot().conflicts, store.getSnapshot().views.get(1).pending], [3, 0, false]);
+});
+await t("store: an old quote_get answer does not undo a mark confirmed meanwhile", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const { store } = await open(srv);
+  const old = srv.get();
+  const since = store.beginFetch();
+  store.scan(code(11));
+  await settled(store);
+  store.setServer(old, since);
+  assert.equal(store.valueOf(1).picked_qty, 1);
+  assert.equal(store.getSnapshot().data.quote.pick_status, "picking");
+  store.scan(code(11));
+  await settled(store);
+  assert.deepEqual([srv.marks.get(1).picked_qty, store.getSnapshot().conflicts], [2, 0]);
+});
+await t("store: another person's mark is a real conflict: both values, the user decides, others go on", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3)], prods);
+  const { store } = await open(srv);
+  srv.mark(1, 11, 24, "partial", 9, "", 0, "דנה");
+  store.scan(code(11));
+  store.scan(code(12));
+  await settled(store);
+  const v = store.getSnapshot().views.get(1);
+  assert.deepEqual([v.picked_qty, v.conflict.theirs.picked_qty, v.conflict.name], [1, 9, "דנה"]);
+  assert.equal(srv.marks.get(1).picked_qty, 9, "nothing was overwritten");
+  assert.equal(srv.marks.get(2).state, "picked", "one conflict does not block the queue");
+  store.resolve(1, "mine");
+  await settled(store);
+  assert.equal(srv.marks.get(1).picked_qty, 1);
+});
+await t("store: the note is not in conflict only because marks moved the version", async () => {
+  const srv = new Server([L(1, 11, 1, 2)], prods);
+  const { store } = await open(srv, { delay: () => 1 });
+  store.scan(code(11));
+  store.setNote("לארוז בנפרד");
+  await settled(store);
+  assert.deepEqual([srv.note, store.getSnapshot().conflicts, store.getSnapshot().note.text], ["לארוז בנפרד", 0, "לארוז בנפרד"]);
+  srv.note = "של דנה"; srv.version++;
+  store.setNote("שלי");
+  await settled(store);
+  assert.equal(store.getSnapshot().note.conflict.theirs.note, "של דנה");
+});
+await t("store: line changed / quote replaced — listed, never put on another line", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3)], prods);
+  const { store } = await open(srv);
+  srv.lines = [L(1, 11, 20, 2), L(2, 12, 1, 3)];
+  store.scan(code(11));
+  await settled(store);
+  assert.deepEqual([store.getSnapshot().failed[0].code, srv.marks.size], ["QUOTE_LINE_CHANGED", 0]);
+  assert.equal(store.getSnapshot().data.lines[0].quantity, 20, "the screen shows the new document");
+  assert.equal(store.valueOf(1).state, null);
+  store.dismissFailed();
+  srv.replaced = 7750;
+  store.scan(code(11)); store.scan(code(12));
+  await settled(store);
+  assert.equal(store.getSnapshot().failed.length, 2);
+  assert.equal(store.getSnapshot().data.quote.replaced_by, 7750);
+  assert.equal(store.scan(code(12)).kind, "blocked");
+  assert.equal(srv.marks.size, 0);
+});
+await t("store: no pick access, or storage that refuses", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const a = await open(srv);
+  a.store.setCanPick(false);
+  assert.equal(a.store.scan(code(11)).kind, "blocked");
+  const full = new Storage();
+  full.setItem = () => { throw new Error("QuotaExceededError"); };
+  const b = await open(srv, { storage: full, delay: () => 1 });
+  b.store.scan(code(11)); b.store.scan(code(11));
+  assert.equal(b.store.getSnapshot().unsaved, true, "the user is warned");
+  await settled(b.store);
+  assert.equal(srv.marks.get(1).picked_qty, 2, "and the marks still go out from memory");
+});
+await t("store: two tabs of the same user share one queue", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 24, 2)], prods);
+  const storage = new Storage();
+  const a = await open(srv, { storage, delay: () => 2 });
+  const b = await open(srv, { storage, delay: () => 2 });
+  for (let i = 0; i < 5; i++) { a.store.scan(code(11)); b.store.scan(code(12)); }
+  a.store.syncFromStorage(); b.store.syncFromStorage();
+  await settled(a.store); b.store.syncFromStorage(); await settled(b.store);
+  assert.deepEqual([srv.marks.get(1).picked_qty, srv.marks.get(2).picked_qty], [5, 5]);
+});
+await t("store: unchanged lines keep their identity, so only touched lines are drawn again", async () => {
+  const lines = Array.from({ length: 163 }, (_, i) => L(i + 1, 11 + i, 24, 2));
+  const srv = new Server(lines, Object.fromEntries(lines.map((l) => [l.item_id, P(l.item_id)])));
+  const { store } = await open(srv);
+  const before = store.getSnapshot();
+  store.scan(code(20));
+  store.setServer(srv.get(), store.beginFetch());
+  const after = store.getSnapshot();
+  assert.equal(after.data.lines, before.data.lines);
+  assert.equal(after.data.products, before.data.products);
+  const changed = [...after.views].filter(([k, v]) => v !== before.views.get(k)).map(([k]) => k);
+  assert.deepEqual(changed, [10]);
+  await settled(store);
+});
+await t("store: 163 lines, a very fast scanner, a slow and broken network — every unit arrives once", async () => {
+  let seed = 20261222;
+  const rnd = (m) => (seed = (seed * 48271) % 2147483647) % m;
+  for (let round = 0; round < 2; round++) {
+    const lines = Array.from({ length: 163 }, (_, i) => L(i + 1, 11 + i, 1 + rnd(30), 2));
+    const srv = new Server(lines, Object.fromEntries(lines.map((l) => [l.item_id, P(l.item_id)])));
+    const { store } = await open(srv, { delay: () => rnd(2), fault: () => ["ok", "ok", "ok", "lost_request", "lost_answer"][rnd(5)], fetchFault: () => (rnd(4) ? "ok" : "lost_answer") });
+    const want = new Map();
+    let full = 0;
+    for (let i = 0; i < 900; i++) {
+      const l = lines[rnd(163)];
+      const o = store.scan(P(l.item_id).sku);
+      const have = want.get(l.line) ?? 0;
+      if (have >= l.quantity) { assert.equal(o.kind, "full"); full++; } else { want.set(l.line, have + 1); assert.equal(o.picked, have + 1); }
+      if (i % 40 === 0) await tickMs(1);
+      if (i % 97 === 0) void store.refresh();
+    }
+    await settled(store, 20_000);
+    assert.equal(store.getSnapshot().conflicts, 0, "alone on the quote there is no conflict");
+    assert.equal(store.getSnapshot().failed.length, 0);
+    for (const l of lines) assert.equal(srv.marks.get(l.line)?.picked_qty ?? 0, want.get(l.line) ?? 0, `round ${round}, line ${l.line}`);
+    assert.ok(full >= 0);
+    await store.refresh();
+    for (const l of lines) assert.equal(store.valueOf(l.line).picked_qty, want.get(l.line) ?? 0);
+    store.stop();
+  }
+});
+
+console.log(`\n${n} quotes tests passed`);

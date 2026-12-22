@@ -7,6 +7,7 @@ import { noteRoute } from "../../lib/catalogReturn";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
 import { tokens } from "../../lib/ui";
+import { supabase } from "../../lib/supabaseClient";
 import { getMinOrderTotal } from "../../lib/siteSettings";
 import { BUSINESS_TAGLINE, MIN_ORDER_FALLBACK, PHONE_DISPLAY } from "../../lib/config";
 import styles from "./SiteHeader.module.css";
@@ -86,10 +87,55 @@ function MenuIcon({ open }: { open: boolean }) {
 // trailingSlash: true → usePathname() may return "/catalog/"; compare without it.
 const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : p || "/");
 
+/** The answer of my_quote_access().view, once per user and page load. */
+const quoteViewAsked = new Map<string, Promise<boolean | null>>();
+const quoteHintKey = (uid: string) => `kt_quotes_menu:${uid}`;
+const quoteAskedKey = (uid: string) => `kt_quotes_asked:${uid}`;
+
+/**
+ * May this person see the price quotes? Managers always may, and nothing is
+ * asked. A worker may have quote access without any other staff right, so from
+ * the outside he looks like an ordinary customer. So everyone signed in is asked
+ * about once per browser tab; stock-count staff, people on the quotes screen and
+ * people who were let in before on this device are asked on every page load.
+ * This only shows a link; the screen and the database check for themselves.
+ */
+function useQuotesLink(uid: string | null, isManager: boolean, isStaff: boolean, onQuotes: boolean): boolean {
+  const [seen, setSeen] = useState<{ uid: string; view: boolean } | null>(null);
+  useEffect(() => {
+    if (!featureFlags.ff_quotes || !uid || isManager) return;
+    let live = true;
+    const key = quoteHintKey(uid);
+    let hint = false;
+    try { hint = window.localStorage.getItem(key) === "1"; } catch { /* storage blocked */ }
+    if (!isStaff && !onQuotes && !hint) {
+      try {
+        if (window.sessionStorage.getItem(quoteAskedKey(uid)) === "1") return;
+        window.sessionStorage.setItem(quoteAskedKey(uid), "1");
+      } catch { return; /* cannot remember it: do not ask on every page */ }
+    }
+    let ask = quoteViewAsked.get(uid);
+    if (!ask) {
+      ask = Promise.resolve(supabase.rpc("my_quote_access")).then(
+        ({ data, error }) => (error ? null : (data as { view?: unknown } | null)?.view === true), () => null);
+      quoteViewAsked.set(uid, ask);
+    }
+    void ask.then((view) => {
+      if (view === null) quoteViewAsked.delete(uid); // no answer: ask again on the next screen
+      else try { if (view) window.localStorage.setItem(key, "1"); else window.localStorage.removeItem(key); } catch { /* storage blocked */ }
+      if (live) setSeen({ uid, view: view ?? hint });
+    });
+    return () => { live = false; };
+  }, [uid, isManager, isStaff, onQuotes]);
+  return featureFlags.ff_quotes && !!uid && (isManager || (seen?.uid === uid && seen.view));
+}
+
 export default function SiteHeader() {
   const { session, isManager, signOut, loading, isAgent, staff } = useAuth();
   const router = useRouter();
   const pathname = norm(usePathname());
+  const onQuotes = pathname === "/admin/quotes";
+  const showQuotes = useQuotesLink(loading ? null : session?.user?.id ?? null, isManager, !!staff?.view, onQuotes);
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); }, [pathname]);
 
@@ -174,7 +220,8 @@ export default function SiteHeader() {
   const navItem = (href: string, label: string, opts: { accent?: boolean; also?: string[] } = {}) => {
     const roots = [href, ...(opts.also || [])];
     const exact = pathname === href;
-    const inSection = exact || roots.some((r) => pathname === r || pathname.startsWith(r + "/"));
+    // The quotes screen has its own entry; do not light up "ניהול" as well.
+    const inSection = exact || !(onQuotes && href === "/admin") && roots.some((r) => pathname === r || pathname.startsWith(r + "/"));
     const cls = [styles.navLink, opts.accent ? styles.navLinkAccent : "", inSection ? styles.navLinkActive : ""]
       .filter(Boolean)
       .join(" ");
@@ -262,6 +309,7 @@ export default function SiteHeader() {
               {session && !isManager && staff?.view && featureFlags.ff_inventory_count && (
                 navItem("/admin/inventory", "ספירת מלאי", { accent: true })
               )}
+              {showQuotes && navItem("/admin/quotes", "הצעות מחיר", { accent: true })}
 
               {loading ? null : session ? (
                 <li className={`${styles.navItem} ${styles.navItemAction}`}>

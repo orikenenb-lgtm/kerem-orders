@@ -47,61 +47,101 @@ A manager approves; the server writes to Rivhit. Workers can also draft a new qu
 - `Document.Cancel` request: `{document_type, document_number, comments, request_reference}` →
   `{status, cancel_document_type, cancel_document_number}`.
 - NOT yet verified live (the orchestrator does it on test customer 367, never the teams):
-  that check_only creates nothing, that a copied quote keeps prices/discounts/free-text lines,
-  that cancelling works, and that a quote never moves stock.
+  check_only creates nothing and does not use up a request_reference; a copied quote keeps
+  prices, discounts, descriptions, comments (incl. line breaks) and free-text lines; `order` comes back
+  unchanged in both List and Details; an added line keeps the price we send (no automatic customer
+  discount) and `products.price` includes VAT like the quote prices; leaving out `due_date` is accepted;
+  Cancel works; a quote never moves stock. Sending stays off until all of these pass.
+
+## Words used below
+
+- **source**: the quote being corrected. **new document**: the quote we create.
+- **user with `prices`**: `quotes_can('prices')`. Same wording for the other actions.
+- **live claim**: `claim_token` is not null and `claimed_at` is less than 10 minutes old.
+- **open correction**: status not in (`done`, `rejected`, `cancelled`, `failed`).
+- **item line**: `item_id > 0`. **Free-text line**: `item_id = 0`; never marked, never counted in progress.
+- **line total** = quantity (in hundredths) × price (in agorot) / 100, in integers, rounded half away from zero.
+- Text is compared after `\r\n` → `\n` and trimming both ends; null equals ''.
 
 ## Safety rules (binding)
 
-- **S1** Nothing is sent unless `quote_settings.writes_enabled` is true AND the quote's customer
-  is in `allowed_customer_ids` (null = everyone). Checked in the engine right before EACH write
-  (New and Cancel). Ships as `false` and `{367}`.
-- **S2** Every write is preceded by a stored full snapshot of the source quote.
-- **S3** The source must be unchanged: right before New, Details is re-read and its hash must equal
-  `base_hash`; re-checked again right before Cancel. Changed / closed / cancelled → stop.
-- **S4** Order: check_only → New → read back and compare → Cancel the old → read back. The old
-  quote is NEVER cancelled before the new one was read back and matched exactly.
-- **S5** Comparison covers customer_id, agent_id, sort_code, price_include_vat, comments, every line
-  in order (item_id, quantity, price_nis, bruto_price_nis, description, storage_id, total_line)
-  and document_total, to the agora. Any difference → `needs_attention`; both documents stay.
-- **S6** One `request_ref` per send, saved BEFORE the call, never regenerated while a document may
-  exist. Timeout/network → `unknown` path: look for the document by its `order` marker before
-  anything is resent, and a resend uses the SAME ref.
-- **S7** Prices are never taken from the client for existing lines (always from the snapshot),
-  except an explicit price change by a user with `prices`. `send_mail:false`, `create_customer:false`,
-  `create_items:false`, `no_update_inventory:true` always.
-- **S8** The token, JWTs and cron secret are never logged or returned.
-- **S9** Every state change writes a `quote_events` row (who, when, what, before/after).
+- **S1** Nothing is sent unless ALL are true: env `QUOTES_RIVHIT_WRITES` is unset or `on` (anything else, also a typo, stops sending);
+  `quote_settings.writes_enabled === true`; the customer is in `allowed_customer_ids` (null = everyone,
+  `{}` = nobody). Settings are read fresh from the DB before check_only and right before EACH New and EACH
+  Cancel, never cached. A read error or a missing row = do not send. The customer checked is the one inside
+  the payload (New) or inside the just re-read source Details (Cancel); it must also equal
+  `quote_corrections.customer_id`. Ships as `false` and `{367}`. An S1 refusal is not a failure: `attempts` does
+  not grow, `last_error = SENDING_OFF`, and the row is released to `approved` (New never started),
+  `unknown` (New started, no number) or `created` (number known).
+- **S2** Every write is preceded by a stored full snapshot of the source.
+- **S3** The source must be unchanged: its Details are re-read live right before New and right before Cancel;
+  the hash must equal `base_hash`, and is_cancelled / is_closed are checked separately (they are not in the hash).
+- **S4** Order: preflight → check_only → New → read back and compare → Cancel the source → read back. The source
+  is NEVER cancelled before the new document was read back in the same run and matched exactly.
+- **S5** Comparison covers customer_id, agent_id, sort_code, price_include_vat, comments, order (= marker), every line in
+  order (item_id, quantity, price_nis, bruto_price_nis, description, storage_id, total_line) and document_total, to the
+  agora. Any difference → `needs_attention`; both documents stay.
+- **S6** Proof before the call: `request_ref`, `order_marker`, `new_payload`, `expected` and `new_started_at` are saved in one
+  claim-guarded update BEFORE New. From then on we always search for the document by its marker before
+  anything else, and a resend is the stored `new_payload` byte for byte with the SAME ref. jsonb does not keep key order, so every
+  payload is sent with sorted keys, the first time too. A resend moves `new_started_at` forward; marker searches therefore start at `created_at`.
+  **`failed` always means: no document exists in Rivhit** (table CHECK below).
+- **S7** The client never decides a price or a text unless the user has `prices`:
+  - The *server price* of a line is the snapshot price (`src_line` set) or `products.price` rounded to 2 decimals (added line).
+  - A non-null `price_nis` that differs from the server price, on ANY line of any kind, needs `prices`; otherwise
+    `QUOTE_PRICE_FORBIDDEN`. Removing a line and adding the same item again is an added line: catalogue price.
+  - `description` from the client is ignored: snapshot text, or `products.name` for an added line.
+  - `send_mail:false`, `create_customer:false`, `create_items:false`, `no_update_inventory:true`, `prevent_duplicates:true` always.
+- **S8** The token, JWTs and cron secret are never logged or returned. `customer_id_number` and `customer_address`
+  never leave the server (removed from every answer; kept in snapshots).
+- **S9** Every state change writes a `quote_events` row (who, when, what, before/after) in the same transaction. Event detail
+  never holds snapshots or customer ID numbers. A button press is named also inside an engine run (`triggered_by`, `p_by`); the cron is `מערכת`.
+  Lock and unlock events are stored but are not part of `quote_get`.
+- **S10** What was approved is what is sent. Prices, descriptions and the total are fixed in the row when it is saved; every save
+  bumps `version`; approval is bound to `p_expected_version`. The engine never reads `products`.
 
 ## Access
 
 Separate from stock-count levels (`staff_level` is untouched). Manager tiers
 (`staff_level() in owner, manager_full, manager`) have everything except `settings`, which is
-owner only. Others need a `quote_access` row.
+owner only. Others need a `quote_access` row (a stock-count level alone gives nothing).
 
-`quotes_can(p_action)`:
+| action | worker | approver | manager tiers | owner | RPCs |
+|---|---|---|---|---|---|
+| `view` | ✓ | ✓ | ✓ | ✓ | quotes_search, quote_get, quote_correction_get, quotes_pending |
+| `pick` | ✓ | ✓ | ✓ | ✓ | quote_mark_line, quote_set_pick_status, quote_set_note |
+| `correct` | ✓ | ✓ | ✓ | ✓ | quote_lock, quote_unlock, quote_save_correction, quote_submit, quote_rebase, quote_reopen, quote_cancel_correction, quotes_mine, quotes_customers, quotes_products |
+| `approve` | | ✓ | ✓ | ✓ | quote_approve, quote_reject, quote_retry, quote_resolve_alert; edge `send`, `resolve` |
+| `prices` | | ✓ | ✓ | ✓ | (checked inside save and submit) |
+| `stop` | | ✓ | ✓ | ✓ | quotes_stop |
+| `settings` | | | | ✓ | quotes_set_settings, quotes_set_access, quotes_access_list |
 
-| action | worker | approver | manager tiers | owner |
-|---|---|---|---|---|
-| `view` see quotes | ✓ | ✓ | ✓ | ✓ |
-| `pick` marks, notes, pick status | ✓ | ✓ | ✓ | ✓ |
-| `correct` draft / submit corrections and new quotes | ✓ | ✓ | ✓ | ✓ |
-| `approve` approve, reject, send, resolve | | ✓ | ✓ | ✓ |
-| `prices` change prices | | ✓ | ✓ | ✓ |
-| `stop` turn sending OFF | | ✓ | ✓ | ✓ |
-| `settings` turn sending ON, allowed customers, approval_required, access | | | | ✓ |
-
-`my_quote_access()` → jsonb `{level, view, pick, correct, approve, prices, stop, settings}`.
-`quotes_set_access(p_user_id uuid, p_level text)` owner only, `worker|approver|none`.
-`quotes_access_list()` owner only → `(user_id, level)`.
-`quote_can_for(p_uid uuid, p_action text)` service_role only, for the edge function.
+- `quote_can_for(p_uid uuid, p_action text) → boolean` holds the one rule (uses `staff_level_for`); service_role only.
+  `quotes_can(p_action) → boolean` = `quote_can_for(auth.uid(), p_action)`. Both ALWAYS return true or false, never null:
+  `coalesce(case … else false end, false)`; unknown action, null action or null uid = false.
+- Every RPC in the table starts with `if public.quotes_can('<action>') is not true then raise exception 'QUOTE_FORBIDDEN'`.
+  The edge function requires `=== true`; an RPC error there = 403.
+- **Ownership**: save, submit, rebase, reopen and cancel on an existing correction: its creator, or a user with `approve`; anyone
+  else gets `QUOTE_NOT_YOURS`. `created_by` never changes.
+- `my_quote_access()` → jsonb `{level, view, pick, correct, approve, prices, stop, settings}`; any signed-in user may call it (a
+  customer gets level null and all false). level: `owner|manager|approver|worker|null`.
+- `quotes_set_access(p_user_id uuid, p_level text)`: `worker|approver|none`. `quotes_access_list()` → `(user_id, level)`;
+  the settings screen gets names from the existing owner-only `team_list()`.
 
 ## Database: `supabase/2026-12-quotes.sql` (additive, idempotent, rollback in header)
 
-RLS on everywhere, `revoke all from anon, authenticated`, SELECT for `quotes_can('view')`, no
-direct writes; RPCs are SECURITY DEFINER with `set search_path to 'public'` and
-`revoke execute from public, anon`. Policies wrap calls in `(select …)`.
+RLS on everywhere, `revoke all … from anon, authenticated` on every table, NO policies and NO table grants: the browser reads
+and writes only through RPCs. service_role gets what the engine needs. All functions are SECURITY DEFINER with
+`set search_path to 'public'`. Supabase grants every new function to `authenticated` by name, so:
 
-- **quote_settings** (id=1): `writes_enabled bool default false`, `approval_required bool default true`,
+- UI RPCs (the table above, `my_quote_access`, `quotes_can`): `revoke all on function … from public, anon; grant execute … to authenticated`.
+- Everything else (`quote_can_for`, `quotes_upsert_list`, `quotes_store_details`, `quotes_due`, `quotes_claim`,
+  `quotes_engine_update`, `quotes_finish_correction`, `quotes_raise_alert`, `quotes_live_slot`, `quotes_cron_tick`, every `_quote*` helper):
+  `revoke all … from public, anon, authenticated`, then grant to service_role only where the edge function calls it.
+
+Tables:
+
+- **quote_settings** (id=1): `writes_enabled bool not null default false`, `approval_required bool not null default true`,
   `allowed_customer_ids int[] default '{367}'`, `updated_at, updated_by`.
 - **quote_access**: `user_id pk → auth.users on delete cascade, level check(worker, approver), granted_by, granted_at`.
 - **quotes** (cache + our own state): `number int pk, customer_id int, customer_name text, phone text,
@@ -110,111 +150,299 @@ direct writes; RPCs are SECURITY DEFINER with `set search_path to 'public'` and
   details_hash text, details_at timestamptz, line_count int, pick_status text default 'new'
   check(new, picking, picked, packed, delivered), note text, lock_user uuid, lock_name text,
   lock_until timestamptz, replaced_by int, replaces int, version int default 1`.
-  Index on doc_date desc and on customer_id.
+  Index on doc_date desc and on customer_id. `version` is bumped only by pick_status and note changes.
 - **quote_line_marks**: `quote_number int, line int, item_id int, state text check(picked, partial, missing),
-  picked_qty numeric, note text, marked_by uuid, marked_name text, marked_at, version int;
-  pk(quote_number, line)`.
-- **quote_corrections**: `id uuid pk, kind text check(correction, new), source_number int null,
-  customer_id int not null, customer_name text, base_hash text, base_snapshot jsonb, lines jsonb not null,
-  comments text, reason text, status text default 'draft', request_ref uuid, order_marker text unique,
-  cancel_ref uuid, new_number int, claim_token uuid, claimed_at timestamptz, attempts int default 0,
-  last_error text, expected jsonb, new_snapshot jsonb, created_by, created_name, created_at,
-  submitted_at, approved_by, approved_name, approved_at, finished_at, version int default 1`.
-  Status: `draft, submitted, approved, sending, created, done, needs_attention, unknown, failed, rejected, cancelled`.
-  Unique index: one open correction per source (`status not in (done, rejected, cancelled, failed)`).
-  `lines` element: `{src_line:int|null, item_id:int, quantity:number, price_nis:number|null, description?:string}`.
-  `src_line` set → an existing line (only quantity, and price when allowed, may differ);
-  null → an added item, and `item_id` must be a known product. A source line that is absent = removed.
-  `price_nis` null = keep the snapshot price / the catalogue price for added items.
+  picked_qty numeric, note text, marked_by uuid, marked_name text, marked_at, version int default 1;
+  pk(quote_number, line)`. picked_qty: the line quantity for `picked`, 0 for `missing`.
+- **quote_corrections**: `id uuid pk (made by the client), kind text check(correction, new), source_number int null,
+  customer_id int not null, customer_name text, base_hash text, base_snapshot jsonb, lines jsonb not null, total_nis numeric(12,2),
+  comments text, reason text, reject_reason text, resolve_note text, status text default 'draft', request_ref uuid,
+  order_marker text unique, new_payload jsonb, new_started_at timestamptz, new_number int, cancel_ref uuid,
+  cancel_started_at timestamptz, claim_token uuid, claimed_at timestamptz, attempts int default 0, last_error text,
+  expected jsonb, new_snapshot jsonb, audited_at timestamptz, created_by, created_name, created_at, updated_at, submitted_at,
+  approved_by, approved_name, approved_at, finished_at, version int default 1`.
+  - Unique index: one open correction per source.
+  - CHECK: status in (`draft, submitted, approved, rejected, failed`) ⇒ `new_started_at` and `new_number` are null;
+    status in (`unknown, created, needs_attention`) ⇒ `new_started_at` is not null; `created` ⇒ `new_number` is not null;
+    kind `new` ⇒ source_number, base_hash, base_snapshot are null; kind `correction` ⇒ none of them is null.
+  - `kind, source_number, customer_id` never change after insert; base_hash/base_snapshot change only in quote_rebase.
+  - Stored `lines` element: `{src_line:int|null, item_id:int, quantity:number, price_nis:number|null,
+    price_source:'quote'|'catalog'|'manual'|'missing', description:string, catalog_number:string}`. The client sends only
+    `{src_line, item_id, quantity, price_nis}` and sends `price_nis: null` for every price it did not change.
+    A source line that is absent = removed.
 - **quote_events**: `id identity, at, actor uuid, actor_name, quote_number int, correction_id uuid, kind text, detail jsonb`.
 - **quote_alerts**: `id identity, at, quote_number int, correction_id uuid, kind text, message text, detail jsonb,
-  resolved_at, resolved_by`; unique open alert per (correction_id, kind).
+  resolved_at, resolved_by, resolve_note`; unique open alert per (correction_id, kind).
+- **quote_live_calls**: `user_id uuid, minute timestamptz, calls int; pk(user_id, minute)`; rows older than a day are deleted by the nightly cron.
 
-### RPCs (raise `QUOTE_*` codes; the UI translates)
+### Correction statuses
 
-- `quotes_search(p_q text, p_from date, p_to date, p_filter text, p_limit int default 50, p_offset int default 0)` →
-  setof quote rows (no details). q matches number exactly/prefix, customer_name, phone, comments. Filter:
-  `open` (not cancelled, not replaced), `all`, `picking`, `picked`, `cancelled`. Newest first. Limit ≤ 100.
-- `quote_get(p_number int)` → jsonb `{quote, marks[], correction (open one), corrections_history[], alerts[], settings:{writes_enabled, approval_required}}`.
-- `quote_mark_line(p_number int, p_line int, p_state text|null, p_picked_qty numeric, p_note text, p_expected_version int)`
-  null state clears. `picked` → full quantity. `partial` needs 0 ≤ qty < line quantity. Conflict: `QUOTE_CONFLICT:<version>`.
-  First mark moves pick_status new→picking.
-- `quote_set_pick_status(p_number, p_status, p_expected_version)`, `quote_set_note(p_number, p_note, p_expected_version)`.
+| status | meaning | who moves it on |
+|---|---|---|
+| `draft` | being edited | creator / approver: submit, cancel |
+| `submitted` | waits for approval | approve, reject, reopen, cancel; an approver may edit it (stays submitted) |
+| `rejected` | sent back with a reason | reopen, cancel, rebase |
+| `approved` | will be sent; New never started | engine; an approver may reopen or cancel |
+| `sending` | claimed by an engine run; every UI RPC on it raises `QUOTE_SENDING` | engine; after 10 minutes another run takes over |
+| `unknown` | New was called, answer unknown, no number | engine; edge `resolve` |
+| `created` | new document exists, source not yet cancelled: TWO open quotes | engine; edge `resolve` |
+| `needs_attention` | New was called and a person must decide | quote_retry, edge `resolve` |
+| `failed` | stopped, and NO document exists | quote_retry, reopen, rebase, cancel |
+| `done` / `cancelled` | final | nobody |
+
+Once `new_started_at` is set, the only ways out are `unknown`, `created`, `needs_attention`, `done`, `cancelled` (only through edge
+`resolve`), or `failed` in the single case of a definite Rivhit refusal (engine step 7).
+
+### Answer shapes (field names are binding for SQL, `lib/quotes.ts` and the e2e mock)
+
+```ts
+QuoteRow = { number, customer_id, customer_name, phone, doc_date, doc_time, amount, is_closed, is_cancelled, line_count,
+  pick_status, note, lock_name, lock_until, replaced_by, replaces, version, list_synced_at, details_at,
+  open_correction: { id, status, created_name } | null, marked_count }           // lock_* null when expired
+QuoteLine = { line, item_id, catalog_number, description, quantity, price_nis, bruto_price_nis, total_line }
+Mark = { line, item_id, state, picked_qty, note, marked_name, marked_at, version }
+ProductInfo = { rivhit_id, name, sku, barcode, price, stock_quantity, picture_link, rotation_override, is_active }
+Correction = { id, kind, source_number, customer_id, customer_name, status, lines, total_nis, comments, reason, reject_reason,
+  resolve_note, last_error, attempts, new_number, two_open: boolean, created_by, created_name, created_at, submitted_at,
+  approved_name, approved_at, finished_at, version }                              // two_open = new_number set, not done/cancelled
+QuoteGet = { quote: QuoteRow & { details_hash, comments, order_ref, agent_id }, lines: QuoteLine[] | null,
+  details,          // full Details minus customer_id_number and customer_address; null when not cached
+  marks: Mark[], products: { [item_id]: ProductInfo }, customer: { discount_percent, price_list_id } | null,
+  correction: Correction | null, corrections_history: Correction[], alerts: Alert[], events: Event[],   // events: last 50
+  settings: { writes_enabled, approval_required } }
+CorrectionGet = { correction: Correction, base_hash, base_lines: QuoteLine[], source_changed: boolean,
+  products, customer, duplicate_of: uuid | null }
+```
+
+`products` covers every item line of the quote / correction. `source_changed` = the cached details_hash differs from base_hash, or the source
+is cancelled, closed or replaced. `duplicate_of` (kind `new` only) = another `new` correction of the same customer from the last 24
+hours with the same items and quantities, not rejected or cancelled.
+
+### UI RPCs
+
+Errors are raised as `CODE` or `CODE:<value>`; the UI translates. Codes: `QUOTE_FORBIDDEN, QUOTE_NOT_YOURS, QUOTE_NOT_FOUND,
+QUOTE_BAD_INPUT:<field>, QUOTE_CONFLICT:<version>, QUOTE_BAD_STATUS:<status>, QUOTE_SENDING, QUOTE_LOCKED:<name>, QUOTE_NO_DETAILS,
+QUOTE_LINE_CHANGED, QUOTE_REPLACED:<new_number>, QUOTE_CANCELLED, QUOTE_CLOSED, QUOTE_OPEN_CORRECTION:<id>, QUOTE_SOURCE_CHANGED,
+QUOTE_PRICE_FORBIDDEN:<item_id>, QUOTE_PRICE_MISSING:<item_id>, QUOTE_PRICES_CHANGED, QUOTE_NO_CHANGE`; edge only:
+`QUOTE_RESOLVE_MISMATCH, QUOTE_TOO_MANY_CALLS, QUOTE_RIVHIT_ERROR`.
+
+**Safe to repeat.** The phone retries after a lost answer, so: if the stored state already equals exactly what is asked, the RPC returns success
+with the current version, whatever `p_expected_version` says, and writes no event. This holds for marks, note, pick status, save
+(same creator/approver, same content), submit, approve, reject, reopen and cancel. Otherwise a wrong version raises `QUOTE_CONFLICT:<version>`.
+RPCs that change a correction return `{id, status, version}`.
+
+- `quotes_search(p_q text, p_from date, p_to date, p_filter text default 'open', p_limit int default 50, p_offset int default 0)` → setof jsonb
+  (QuoteRow). q matches number exactly/prefix, customer_name, phone, comments. Filter: `open` (not cancelled, not
+  replaced), `all`, `picking`, `picked`, `cancelled`. Newest first. Limit ≤ 100.
+- `quote_get(p_number int)` → QuoteGet. `quote_correction_get(p_id uuid)` → CorrectionGet.
+- `quote_mark_line(p_number int, p_line int, p_item_id int, p_line_quantity numeric, p_state text, p_picked_qty numeric, p_note text, p_expected_version int)`
+  → `{version, pick_status, quote_version}`. Null state clears. `picked` = the full quantity; `partial` needs 0 < qty < line quantity;
+  `missing` = 0. `p_expected_version` is the version of THAT mark, 0 = no mark yet. The cached line must still have that item and
+  quantity, otherwise `QUOTE_LINE_CHANGED` (this is what makes queued marks safe). First mark moves pick_status new→picking.
+- `quote_set_pick_status(p_number, p_status, p_expected_version)`, `quote_set_note(p_number, p_note, p_expected_version)` → `{version}`; the
+  version is `quotes.version`.
+- These three, quote_lock, and saving a correction for a source lock the quote row first and raise `QUOTE_REPLACED:<n>` when replaced_by is set,
+  `QUOTE_CANCELLED` when cancelled. Save, submit and rebase also raise `QUOTE_CLOSED`.
 - `quote_lock(p_number)` → `{ok, lock_name, lock_until}`; 3 minutes, renewed by the UI every minute; another
-  person's live lock → ok:false. `quote_unlock(p_number)`. `quote_save_correction` requires no foreign live lock.
-- `quote_save_correction(p_id uuid|null, p_kind, p_source_number, p_customer_id, p_lines jsonb, p_comments, p_reason, p_expected_version)`
-  → `{id, version}`. Draft only (or an approver editing a `submitted` one). For `correction`: details must be cached,
-  base_hash/base_snapshot are taken from the cache at first save. Validation: 1–300 lines, integer line ids that exist in
-  the snapshot and are used at most once, quantity 0–1,000,000 with ≤ 2 decimals (0 only on free-text lines that were 0),
-  price 0–1,000,000 with ≤ 2 decimals, price changes need `prices`, comments ≤ 500, at least one real difference.
-- `quote_submit(p_id, p_expected_version)` → status. `approval_required=false` → goes straight to `approved`.
-- `quote_approve(p_id, p_expected_version)`, `quote_reject(p_id, p_reason, p_expected_version)`,
-  `quote_cancel_correction(p_id, p_expected_version)` (draft/submitted/rejected/failed; creator or approver),
-  `quote_retry(p_id, p_expected_version)` (`failed` → `approved` with a NEW ref only when no document exists;
-  `unknown|needs_attention` → `approved` keeping the ref), `quote_resolve(p_id, p_note, p_expected_version)`
-  (close a needs_attention one by hand: note required, → `done` when new_number is set, else `cancelled`).
-- `quote_resolve_alert(p_id, p_note)`, `quotes_stop(p_reason)`,
-  `quotes_set_settings(p_writes_enabled, p_approval_required, p_allowed_customer_ids)`.
-- `quotes_customers(p_q)` → `(rivhit_id, name, city, phone)` active, limit 20. `quotes_products(p_q)` →
-  `(rivhit_id, name, sku, barcode, price, stock_quantity, picture_link, rotation_override)` by name / code incl. the
-  UPC/EAN zero rule (see inv_lookup), limit 20.
-- `quotes_pending()` → corrections in submitted / approved / sending / unknown / needs_attention / failed + open alerts.
-- Service-role only: `quotes_upsert_list(p_rows jsonb)`, `quotes_store_details(p_number int, p_details jsonb, p_hash text)`
-  (when the hash changed: keep a mark only when that line number still has the same item_id and quantity, otherwise
-  drop it and log `marks_dropped`), `quotes_due()` → corrections the runner must continue.
-- Cron: `inv`-style `quotes_cron_tick()` through pg_net with header `x-inventory-cron` =
-  `public._get_inventory_cron_secret()`, same URL pattern and anon key as `supabase/2026-12-inventory-server-sync.sql`:
-  `quotes-sync-5m` (`sync_list` last 14 days), `quotes-send-2m` (`run_due`, only when something is due),
-  `quotes-nightly` 01:30 UTC (`sync_list` full + `audit`).
+  person's live lock → ok:false. `quote_unlock(p_number)`: own lock; `approve` may release any.
+- `quote_save_correction(p_id uuid, p_kind text, p_source_number int, p_customer_id int, p_lines jsonb, p_comments text, p_reason text, p_base_hash text, p_expected_version int)`.
+  `p_id` is required and made by the client BEFORE the first call. `p_expected_version = 0` = create; an unknown id with another version is
+  `QUOTE_NOT_FOUND`. Status must be `draft`, or `submitted` when the caller has `approve`. A foreign live lock → `QUOTE_LOCKED`.
+  - `correction`: details must be cached (`QUOTE_NO_DETAILS`). `p_base_hash` is required on every save: on create it must equal
+    `quotes.details_hash`, later it must equal `base_hash`; otherwise `QUOTE_SOURCE_CHANGED` and nothing is saved. customer_id and name come from
+    the snapshot; a non-null p_customer_id that differs → `QUOTE_BAD_INPUT:customer`. Another open correction → `QUOTE_OPEN_CORRECTION:<id>`.
+  - `new`: p_source_number and p_base_hash must be null; the customer must be an active `customers.rivhit_id`, name from there.
+  - Lines: 1–300; src_line exists in the snapshot, same item_id, used at most once; an added line's item_id > 0 exists in `products`;
+    quantity > 0 and ≤ 1,000,000 with ≤ 2 decimals (free-text lines: quantity and price must equal the snapshot); price
+    ≥ 0, ≤ 1,000,000, ≤ 2 decimals, added lines > 0; comments ≤ 500. `p_comments` null = keep the source's comments.
+  - The server then fills every line (S7): price_source `quote` / `catalog` when the price is the server price, `manual` when a user with `prices`
+    set another one, and `missing` with a null price when an added product has no usable price (null or ≤ 0) and none was set. Catalogue
+    prices are read again on every save. A save by someone without `prices` therefore resets a manual price; the UI says so. `total_nis` is computed (missing = 0).
+  - For `correction` with no real difference from the snapshot (lines or comments) → `QUOTE_NO_CHANGE`.
+- `quote_submit(p_id, p_expected_version)`: from `draft`. Refuses a `missing` price (`QUOTE_PRICE_MISSING`), a `manual` price when the caller lacks `prices`
+  (`QUOTE_PRICE_FORBIDDEN`), a changed source (`QUOTE_SOURCE_CHANGED`), and a catalogue price that changed since the last save
+  (`QUOTE_PRICES_CHANGED`; nothing is written: the UI saves again, which refreshes the prices, and shows the review again).
+  → `submitted`; with `approval_required=false` → `approved` (approved_by null, approved_name `ללא אישור`).
+- `quote_approve(p_id, p_expected_version)`: from `submitted`; a changed source → `QUOTE_SOURCE_CHANGED`; a missing price → `QUOTE_PRICE_MISSING`
+  (an approver may have added an unpriced item; `quote_retry` checks it too). Prices are not looked up again.
+- `quote_reject(p_id, p_reason, p_expected_version)`: from `submitted`, reason required.
+- `quote_reopen(p_id, p_expected_version)`: `submitted|rejected|failed` → `draft` (creator or approver); `approved` → `submitted` (approver only,
+  one conditional update that also requires no live claim). Clears the approval, last_error, attempts, refs and marker; keeps the lines. Another open
+  correction for the source → `QUOTE_OPEN_CORRECTION`.
+- `quote_rebase(p_id, p_lines jsonb, p_base_hash text, p_expected_version int, p_comments text default null)`: kind `correction`, from `draft|submitted|rejected|failed`. `p_base_hash` must equal
+  the current `quotes.details_hash`. Replaces base_snapshot/base_hash with the current cache, validates and fills `p_lines` exactly like a save, sets `draft`,
+  clears what reopen clears, logs `rebased`. `p_comments` null = keep the stored comments; otherwise they are set as in a save. A source that moved to another
+  customer → `QUOTE_BAD_INPUT:customer`: cancel and start again. `reject_reason` stays until the next submit. The client builds `p_lines` with `rebaseLines` (below) and shows the result to the user first.
+- `quote_cancel_correction(p_id, p_expected_version)`: `draft|submitted|rejected|failed` by creator or approver; `approved` by approver with no live claim.
+- `quote_retry(p_id, p_expected_version)`: attempts := 0. `failed` → `approved` with the refs and marker cleared (a new ref is made at
+  send), refused with `QUOTE_SOURCE_CHANGED` when the source changed. `needs_attention` → `created` when new_number is set, else `unknown`; keeps ref,
+  marker and payload.
+- `quote_resolve_alert(p_id bigint, p_note text)`, `quotes_stop(p_reason text)` (writes_enabled := false).
+- `quotes_set_settings(p_writes_enabled bool, p_approval_required bool, p_allowed_customer_ids int[], p_allow_all bool default false)`: null in any of the first three = leave
+  unchanged. Everyone is allowed only by `p_allow_all = true`; `{}` = nobody. Logs before/after. Returns the settings.
+- `quotes_customers(p_q)` → `(rivhit_id, name, city, phone, discount_percent, price_list_id)` active, limit 20. `quotes_products(p_q)` → setof jsonb (ProductInfo)
+  by name / code incl. the UPC/EAN zero rule (see inv_lookup), limit 20; products hidden on the site are included.
+- `quotes_mine(p_limit int default 50)` → setof jsonb (Correction): the caller's own, last 30 days, every status, newest first.
+- `quotes_pending()` → jsonb `{corrections: Correction[], alerts: Alert[]}`: submitted, approved, sending, unknown, created, needs_attention, failed + open alerts.
+
+### Service-role functions (the engine)
+
+- `quotes_upsert_list(p_rows jsonb)`: writes list fields only. When amount or comments differ from the row, `details_at := null`.
+- `quotes_store_details(p_number int, p_details jsonb, p_hash text)` → jsonb `{dropped_marks: Mark[]}`. Inserts the `quotes` row from Details when it is missing.
+  When the hash changed, marks are re-matched by content, not by line number: key = (item_id, description, quantity). If a key appears the same
+  number of times in the old and the new document, its marks move in order; otherwise they are dropped (never guess). Logs `marks_dropped`.
+- `quotes_due()` → ids the runner must continue: `approved|unknown|created` with no live claim, only when `writes_enabled` and the customer is allowed;
+  plus `sending` without a live claim ALWAYS (so a crashed run is released even when sending is off). Oldest first.
+- `quotes_claim(p_id uuid, p_token uuid, p_for text, p_by uuid default null)` → full row jsonb or null. `send`: `approved|unknown|created`, or `sending` without a live claim → `sending`.
+  `resolve`: `unknown|created|needs_attention` → status and version unchanged. Both only without a live claim, as one conditional update. `p_by` = who pressed the button; it
+  only names the person in the history and gives no right.
+- `quotes_engine_update(p_id uuid, p_token uuid, p_patch jsonb, p_event text, p_detail jsonb)` → boolean. Whitelisted columns only; renews `claimed_at`;
+  bumps `version`; `p_patch.claim_token = null` releases; writes the event. False = the claim was lost: stop at once, no more Rivhit calls. EVERY engine write to a
+  correction goes through this function or the next one. Once New has started, ref, marker and payload are frozen, and `new_number` never changes. The one call without a token:
+  `{audited_at}` on a `done` row (the nightly audit).
+- `quotes_finish_correction(p_id uuid, p_token uuid, p_new_details jsonb, p_new_hash text, p_source_details jsonb, p_source_hash text, p_expected jsonb default null, p_note text default null, p_by uuid default null)` →
+  boolean. ONE transaction, `done` last. Refused while the source is still open or the new document is cancelled. Source parameters are null for kind `new`. It stores both documents in the cache, new_snapshot, `expected` when given,
+  replaced_by/replaces, and moves the picking work (below).
+- `quotes_raise_alert(p_correction_id uuid, p_quote_number int, p_kind text, p_message text, p_detail jsonb)`: nothing is raised when the same (correction, kind) was already
+  resolved with the same `detail.hash`.
+- `quotes_live_slot(p_uid uuid)` → boolean: counts one live call, false above 30 per user per minute.
+
+**Moving the picking work** (inside quotes_finish_correction; correction lines map to the new document by position; when the item at that position is
+not the same, that mark is dropped and logged). Units picked = picked_qty.
+
+- units = new quantity → `picked`; 0 < units < new quantity → `partial` with the same units; units > new quantity → `picked`, and the mark note gets
+  `להחזיר למדף: <difference>`; `missing` stays `missing`.
+- Removed line with units > 0 → event `return_to_shelf` and a line `להחזיר למדף: <description> × <units>` added to the new quote's note.
+- pick_status and note are copied. `picked`/`packed` goes back to `picking` when the correction added a line or raised a quantity.
+
+### Cron
+
+`inv`-style `quotes_cron_tick(p_action text)` through pg_net with header `x-inventory-cron` =
+`public._get_inventory_cron_secret()`, same URL pattern and anon key as `supabase/2026-12-inventory-server-sync.sql`:
+`quotes-sync-5m` (`sync_list` last 14 days), `quotes-send-2m` (`run_due`, only when quotes_due() is not empty),
+`quotes-nightly` 01:30 UTC (`sync_list` full, and `audit` as a second call).
 
 ## Edge function `quotes` (`supabase/functions/quotes/{index,access,engine,rivhit,db}.ts`)
 
 Same conventions as `inventory-sync` (verify_jwt true, no Deno APIs outside index.ts, injected adapters, node tests by
-transpiling, one JSON log line per request). Self-contained: do not import from inventory-sync.
+transpiling, one JSON log line per request). Self-contained: do not import from inventory-sync. Errors: `{error: '<CODE>', message: '<Hebrew>'}`.
 
-- User actions: `status`; `details {number}` (live Details → quotes_store_details → returns the fresh quote; needs `view`);
-  `refresh_list` (view; last 14 days; at most once per 30 s globally, using list_synced_at); `send {correction_id}` (approve).
-- Cron actions (secret header only): `sync_list {full?}`, `run_due`, `audit`.
-- `hashDetails(details)`: stable SHA-256 of the canonical S5 fields + is_cancelled/is_closed excluded.
-- `buildNewDoc(correction, snapshot, products)`: pure, gives payload + `expected`. Header copied from the snapshot
-  (customer_id, last_name = customer_name, agent_id, sort_code, price_include_vat, comments). `order` = order_marker
-  (`KT-` + 8 upper-case base32 chars). Line order = snapshot order, then the added ones. All money in integer agorot.
-  Payload over 60 KB → `failed` with a clear message. A `new` quote: agent_id from customers.agent_id or 0, sort_code 993.
-- `sendCorrection(deps, id)`: claim (`approved|unknown|created` → `sending` with claim_token, conditional update; a claim
-  older than 10 minutes may be taken over) → S1 → S3 → check_only → New → store new_number, status `created` →
-  read back + compare (S5) → S1 + S3 → Cancel with cancel_ref → read back is_cancelled → `done`, set
-  replaced_by/replaces, move the marks to the new quote by src_line, refresh both caches. kind `new` stops after the compare.
-  A resume with new_number set never calls New. After a timeout or -107: find the document with Document.List
-  (that customer, the last 3 days) by `order` = marker; found → continue as created; not found after a timeout →
-  `unknown` (the runner retries with the same ref after 2 minutes, at most 5 attempts, then needs_attention).
-- `audit`: for each correction `done` in the last 90 days: Details(new) must equal `expected`, and the source must be cancelled;
-  a difference → quote_alerts (`changed_in_rivhit` | `source_not_cancelled` | `missing`). A new quote itself cancelled or replaced
-  later by our own correction is not an alert. Spread the calls under the rate limit and stop at the 110 s budget
-  (continue with the oldest-checked next time; column `audited_at`).
+User actions:
+- `status` (view) → `{writes_enabled, approval_required, allowed: 'all'|'list', env_off}`.
+- `details {number}` (view): positive integer only. Returns `{quote: QuoteGet, correctable: {ok, reason}, dropped_marks: Mark[]}`. The cached copy is used when details_at is under 15 seconds old;
+  otherwise one `quotes_live_slot` (`QUOTE_TOO_MANY_CALLS`), live Details, `quotes_store_details`. Rivhit has no such quote → `QUOTE_NOT_FOUND`.
+  `correctable` = the preflight below. QuoteGet needs auth.uid(), so the function calls `quote_get` with the user's JWT.
+- `refresh_list` (view; last 14 days; at most once per 30 s globally, using max(list_synced_at)) → `{ok, refreshed}`; `refreshed: false` = the list is under 30 s old. Counts as one live call.
+- `send {correction_id}` (approve): runs sendCorrection now. The UI calls it right after an approval; the cron is the safety net. → `{id, status, last_error, new_number, stopped?}` with HTTP 200
+  also when nothing was sent: look at `status`. Never sendable (draft, submitted, rejected, cancelled) → `QUOTE_BAD_STATUS:<status>`.
+- `resolve {correction_id, outcome, note, expected_version}` (approve): see below.
+
+No session → 401 `AUTH`. A missing Rivhit token → `QUOTE_RIVHIT_ERROR` before anything is claimed.
+
+Cron actions (secret header only, and the secret allows nothing else): `sync_list {full?}`, `run_due`, `audit`. With the env switch off, `run_due` only frees crashed `sending` rows.
+`full` = all type 6 documents from 2025-01-01 in monthly from/to windows. Older quotes are reachable by number only (`details`).
+
+Pure functions:
+- `hashDetails(details)`: stable SHA-256 of the canonical S5 fields plus order, discount_amount, discount_percent, currency_id, project_id. NOT in it: is_cancelled, is_closed,
+  dates, customer address/phone.
+- `preflight(snapshot)` → `{ok, reason}` (Hebrew reason): price_include_vat true, currency NIS, no document discount, project_id and price_mtc
+  empty or 0, not closed or cancelled, every quantity and price has ≤ 2 decimals, and the source rebuilt UNCHANGED through buildNewDoc equals the snapshot on every S5 field
+  except `order` and the order note in comments.
+- `buildNewDoc(correction, snapshot | null, marker, agentId)` → `{payload, expected}` (snapshot null and agentId used only for kind `new`). Header copied from the snapshot
+  (customer_id, last_name = customer_name, agent_id, sort_code, price_include_vat, comments unless the correction has its own). `order` = marker
+  (`KT-` + 8 upper-case base32 chars). A source `order` that is not empty and does not start with `KT-` is added to the comments as a last line
+  `הזמנה: <value>` (comments over 500 → failed). Lines: snapshot order, then the added ones in `lines` order. An unchanged price keeps bruto_price_nis from the snapshot;
+  a manual or added price has bruto_price_nis = price_nis. storage_id from the source line, 1 for added lines. All money in integer agorot. No `due_date`. A `new` quote:
+  agentId = customers.agent_id or 0 (read by the db adapter), sort_code 993, price_include_vat true.
+
+`sendCorrection(deps, id)`. Every "stop" releases the claim. Statuses are written only as listed here.
+
+1. `quotes_claim(send)`; null → stop.
+2. `new_number` set → step 9. `new_started_at` set → step 8.
+3. S1 (refused → `approved`). kind `correction`: `preflight` on base_snapshot. Build; the payload must be ≤ 60 KB and document_total must equal `total_nis`.
+   Any miss → `failed` (`PREFLIGHT` / `TOO_LARGE` / `TOTAL_MISMATCH` / `CUSTOMER_MISMATCH`), nothing was called.
+4. check_only New, WITHOUT request_reference and prevent_duplicates. Refused → `failed` with Rivhit's message.
+5. S3 for corrections: → `failed` with `SOURCE_CHANGED` / `SOURCE_CLOSED` / `SOURCE_CANCELLED` (the fresh Details are stored in the cache, so the UI can rebase). S1 again.
+   A network error in steps 3–5 → `approved`, attempts + 1; at 5 attempts → `failed` (`RIVHIT_UNREACHABLE`).
+6. Save the proof (S6) with `quotes_engine_update`; false → stop.
+7. New. OK → save new_number with status `created`, go to step 9. A *definite refusal* (HTTP 200, valid JSON, error_code not 0 and not -107) → clear new_started_at, `failed`.
+   Anything else (timeout, network, 5xx, 429, bad JSON, -107) → search once by marker; one match → save new_number, `created`, step 9; none →
+   `unknown`, attempts + 1 (`NEW_TIMEOUT` or `DUPLICATE_REF`). Never resend in the same run.
+8. Resume without a number: FIRST search by marker (Document.List type 6, that customer, document date from new_started_at − 1 day to today + 1, Asia/Jerusalem;
+   cancelled documents count). One match → save new_number, step 9. More than one → `needs_attention` (`SEVERAL_FOUND`). None: attempts ≥ 5 → `needs_attention`;
+   last_error `DUPLICATE_REF` → stay `unknown`, attempts + 1, never resend; S1 refused → `unknown`; S3 fails → `needs_attention`; all fine → renew the claim
+   and resend the stored payload with the same ref; answers as in step 7, except that a definite refusal here → `needs_attention`.
+9. Read the NEW document and compare (S5); it must not be cancelled or closed. Difference → `needs_attention` (`COMPARE_DIFF`, the fields in the event). kind `new` → step 11.
+10. Read the source. Cancelled and cancel_started_at set → our Cancel worked, step 11. Cancelled without it → `needs_attention`. S3 fails otherwise → `needs_attention`. S1
+   refused → `created`. Else save cancel_ref (kept when it exists) and cancel_started_at, false → stop; Cancel; read the source again. Cancelled → step 11. Still live or
+   unreadable → `created`, attempts + 1, at 5 → `needs_attention`.
+11. `quotes_finish_correction` → `done`.
+
+A read failure in steps 8–10 → `unknown` / `created`, attempts + 1, at 5 → `needs_attention`. Only the outcomes that say "attempts + 1" count.
+
+`resolve`: `quotes_claim(resolve)`, reads Rivhit, NEVER writes to it. Note required; a row version other than `expected_version` → `QUOTE_CONFLICT`. If new_number is null it searches by marker first and saves a number it finds (status → `created`, or stays `needs_attention`).
+- `keep_new`: the new document exists and is not cancelled, and (for corrections) the source is cancelled → `quotes_finish_correction` with `p_expected` = the current new document in `expected` form.
+- `keep_old` (corrections): the source is not cancelled, and the new document is cancelled, or none is found and New started more than 10 minutes ago → `cancelled`.
+- `none` (kind `new`): the document is cancelled, or none is found and New started more than 10 minutes ago → `cancelled`.
+- Anything else → release, status unchanged, `QUOTE_RESOLVE_MISMATCH` + `{source: {number, live}, new: {number, live}|null}` and a plain instruction, e.g.
+  `יש לבטל ברווחית את הצעה 7750 ואז לסמן שטופל`.
+
+`audit`: for each correction `done` in the last 90 days: Details(new) must equal `expected`, and the source must be cancelled;
+the new document must not be cancelled;
+a difference → quotes_raise_alert (`changed_in_rivhit` | `source_not_cancelled` | `missing`). The new document is skipped when our own later correction replaced it
+(`replaced_by` set). About 130 calls a minute (the nightly list sync runs at the same time), 110 s budget, at most 400 a night, oldest `audited_at` first.
+
+`last_error` is `CODE` or `CODE:<text>`: `SENDING_OFF, PREFLIGHT, TOO_LARGE, TOTAL_MISMATCH, CUSTOMER_MISMATCH, SOURCE_CHANGED, SOURCE_CLOSED, SOURCE_CANCELLED, RIVHIT_UNREACHABLE,
+RIVHIT_REFUSED, NEW_TIMEOUT, DUPLICATE_REF, SEVERAL_FOUND, COMPARE_DIFF, PROOF_MISMATCH, CANCEL_REFUSED, CANCEL_FAILED`. Hebrew: `lastErrorText` in ApprovalsView.tsx.
+`DUPLICATE_REF` is kept through later read failures, so such a correction is never resent.
 
 ## UI: `/admin/quotes/` (flag `ff_quotes: true`; Hebrew RTL; phone first)
 
-Files: `landing/lib/quotes.ts` (pure helpers + Hebrew error texts), `landing/app/admin/quotes/{page,layout}.tsx`,
+Files: `landing/lib/quotes.ts` (types above, pure helpers, Hebrew error texts), `landing/app/admin/quotes/{page,layout}.tsx`,
 `landing/app/admin/quotes/components/*`. Follow the inventory screen's patterns (query-string views, `styles.ts`,
-Scanner/WedgeInput may be imported from `../inventory/components`). Auth: load `my_quote_access()`; no `view` → redirect.
+Scanner/WedgeInput may be imported from `../inventory/components`). Auth: load `my_quote_access()`; no `view` → redirect. The last yes is kept per user on the device, only so that
+saved marks and drafts open while the server cannot be reached; a clear no removes it. It opens screens, never data.
+
+Pure helpers in `lib/quotes.ts` (tested): `matchScan(code, lines, products)` (sku/barcode with the UPC/EAN zero rule), `applyPicking(lines, marks)`, `diffLines(base, lines)`, `lineTotal`,
+`rebaseLines(oldBase, newBase, lines)` → `{lines, unmatched}` (same key and same-count rule as quotes_store_details; edits that cannot be matched are listed, never guessed),
+the mark queue reducer, and error translation.
 
 - **List** (default): search box, filters, date range, "רענון מרווחית", cards: number, customer, date, amount, pick status,
-  "בעריכה אצל …", "הוחלפה ב-…". Pages of 50.
-- **Quote** `?q=<number>`: opens from the cache at once and refreshes with `details`. Lines with description, code, quantity,
-  price, line total; big tap targets: לוקט / חלקי / חסר. Barcode scan marks the matching line (several matches →
-  chooser; no match → loud "הפריט לא בהצעה"). Progress "42/73". Note, pick status buttons.
-- **Correct** `?q=<number>&view=edit`: takes the lock; quantity per line, remove/restore, add an item; "החלת כמויות מהליקוט" turns
-  partial/missing marks into quantities; price fields only with `prices`. Drafts survive refresh (localStorage until the server
-  confirms). Before submit: the **before/after screen** (only changed lines, old→new, old total → new total).
+  "בעריכה אצל …", "הוחלפה ב-…". Pages of 50. A numeric search with no exact match offers `חפש ברווחית` (`details`), and says that quotes from before 2025 are found by number only.
+- **Quote** `?q=<number>`: opens from quote_get at once and refreshes with `details`; quote_get again every 20 seconds while visible and on focus. Lines with description, code, quantity,
+  price, line total; big tap targets: לוקט / חלקי / חסר. Progress "42/73" counts item lines. Note, pick status buttons. dropped_marks → `סימונים שנמחקו כי ההצעה השתנתה` with the list.
+  - Scan: matched locally. Quantity 1 → `picked`. More than 1 → scroll to the line and open a panel with `כל הכמות (24)`, `+1` and a number field; the scan itself counts 1, and every further
+    scan of the item adds 1 until the line is full (→ `picked`). It never marks a multi-unit line as full on one scan. Already full → loud `השורה כבר לוקטה במלואה`. Several matching lines →
+    chooser, unfinished first. No match → loud "הפריט לא בהצעה".
+  - Marks and notes are applied at once and go through a localStorage queue (per user and quote; one waiting entry per line, the last wins), replayed in order when the network is back,
+    with a visible `N סימונים ממתינים לשליחה`. A real conflict shows both values and asks. `QUOTE_LINE_CHANGED` / `QUOTE_REPLACED` / `QUOTE_CANCELLED`: the entry leaves the queue and is listed
+    under `סימונים שלא נשמרו`; for a replaced quote the user is moved to the new one with a notice. Queued marks are never re-applied to another document automatically.
+- **Correct** `?q=<number>&view=edit`: takes the lock; a live `details` must succeed before the first edit; offline, editing is allowed with a warning and the hash decides at save. `correctable.ok = false` → the reason and no editing.
+  Quantity per line, remove/restore, add an item; "החלת כמויות מהליקוט" sets partial lines to the picked quantity and removes missing ones (unmarked lines stay as they are); price fields only with `prices`.
+  The localStorage draft holds `{id, base_hash, base_lines, lines, comments, reason, version}`; the id is made before the first save; the draft is cleared only after the server confirmed that exact content.
+  Before submit: the **before/after screen** (only changed lines, old→new, old total → new total).
+  - `QUOTE_SOURCE_CHANGED` → the draft stays, and the rebase screen shows what moved over and what did not, then a new review and submit. A never-saved draft is rebased locally and saved with the new hash.
+  - `QUOTE_OPEN_CORRECTION` → who started it and its status; an approver can open it, a worker is told to ask a manager.
 - **New** `?view=new`: customer search, products by scan/search, quantities, same review and submit.
-- **Approvals** `?view=approvals`: waiting, sending, problems, alerts; before/after; approve / reject with a reason; status texts;
-  retry/resolve. Red "עצירת כל השליחות" button for `stop`.
-- **Settings** `?view=settings` (owner): sending on/off, approval required, allowed customers (all / list), who has access.
-- Admin home gets a "הצעות מחיר" card; SiteHeader menu shows the entry for anyone with `view`.
-- Sending stopped is always visible: "השליחה לרווחית כבויה — תיקונים נשמרים וממתינים".
+- **Mine** `?view=mine`: quotes_mine with reject reason and new number; badge for rejected, failed, needs_attention; `תקן ושלח שוב` (reopen, or rebase when the source changed).
+- **Approvals** `?view=approvals`: waiting, sending, problems, alerts. Opening an item calls `details` for its source first. Before/after; approve / reject with a reason; withdraw an approval; retry; resolve. `source_changed` → `ההצעה השתנתה ברווחית` and no approve button.
+  `two_open` items are red: `שתי הצעות פתוחות`, with both numbers. After `SOURCE_*` errors with a document, only resolve is offered. Red "עצירת כל השליחות" button for `stop`.
+- Review and approval screens mark each added line `מחיר מחירון כללי`, highlight it when the same item has another price in the quote, show products hidden on the site as `לא מוצג באתר`, warn when the customer has a discount or a price list, and warn on `duplicate_of`.
+- **Settings** `?view=settings` (owner): sending on/off (turning on first shows how many approved corrections will go out, with the list), approval required, allowed customers (all / list), who has access.
+- Admin home gets a "הצעות מחיר" card; SiteHeader menu shows the entry for anyone with `view` (managers without a request; other signed-in users are asked about once per browser tab).
+- The floating "עדכון תוכנה" button stands at the end of the page on these screens, because it covered buttons.
+- Sending stopped (settings or `env_off`) is always visible: "השליחה לרווחית כבויה — תיקונים נשמרים וממתינים".
 
 ## Tests
 
-`landing/tests/quotes.test.mjs` (lib), `landing/tests/quotesEngine.test.mjs` (engine with a fake Rivhit incl. faults), both added to
-`npm test`; `supabase/tests/quotes.test.sql` (scenario test, local Postgres 16 in /usr/lib/postgresql/16);
+`landing/tests/quotes.test.mjs` (lib), `landing/tests/quotesEngine.test.mjs` (engine with a fake Rivhit incl. faults), `landing/tests/quotesEdge.test.mjs`
+(index.ts and db.ts against the migration), all in `npm test`; `supabase/tests/quotes.test.sql` (scenario test, local Postgres 16 in /usr/lib/postgresql/16);
 `landing/e2e/mockQuotes.ts` + `landing/e2e/quotes.offline.spec.ts`. CI: eslint `--max-warnings 33`, 0 errors, `tsc --noEmit`.
+
+Must be covered:
+- **SQL**: with the replica's default privileges, walk pg_proc for `quote*`, `my_quote_access`, `_quote*`: anon executes nothing, authenticated only the listed UI RPCs, no table is readable by either. Every UI RPC as a plain
+  customer → QUOTE_FORBIDDEN. Price forgery on existing, added, removed-and-re-added and `new` lines. Customer mismatch. Repeated save/submit/approve/mark. Stale base hash. Rebase. Every CHECK. Mark moves with
+  duplicates. Finish: more, less, removed, added. Settings nulls never widen.
+- **Engine**: crash or timeout after EACH step and resume → never two documents from one correction, never a cancelled source without a matched new document. Source edited between New and Cancel; lost claim; -107 with and
+  without a document; several matches; S1 flipping between New and Cancel; env off; each resolve outcome and mismatch; `failed` never with a document.
+- **e2e**: answer lost after commit then retry (save and mark), offline marks and replay, scan on a multi-unit line, source changed → rebase, replaced quote, reject → fix → submit again.

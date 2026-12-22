@@ -753,6 +753,15 @@ function ProductsTab() {
             <Link href="/admin/inventory" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת ספירת מלאי ←</Link>
           </div>
         )}
+        {featureFlags.ff_quotes && (
+          <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+            <div>
+              <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>הצעות מחיר</div>
+              <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מחפשים הצעה מרווחית, מלקטים אותה בסריקה, מתקנים כמויות ושולחים לאישור. כאן גם מאשרים את התיקונים של העובדים.</div>
+            </div>
+            <Link href="/admin/quotes" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת הצעות המחיר ←</Link>
+          </div>
+        )}
         {staff?.owner && (
           <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
             <div>
