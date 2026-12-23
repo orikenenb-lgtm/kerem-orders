@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
+import { SUPABASE_URL } from "../../lib/supabaseUrl";
 
 const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 const MY_BUILD = process.env.NEXT_PUBLIC_BUILD_ID ?? "dev";
@@ -27,8 +28,10 @@ export default function AutoUpdate() {
       try {
         const r = await fetch(`${BASE}/build-id.json?t=${Date.now()}`, { cache: "no-store" });
         if (!r.ok) return;
-        const { id } = (await r.json()) as { id?: string };
-        if (!id || id === MY_BUILD || typing()) return;
+        const { id, db } = (await r.json()) as { id?: string; db?: string };
+        // The site moved to another database: whatever is typed here can never be saved from this page.
+        const moved = !!db && db !== SUPABASE_URL;
+        if (!id || id === MY_BUILD || (typing() && !moved)) return;
         const last = Number(sessionStorage.getItem("kt-auto-reload") ?? "0");
         if (Date.now() - last < 60_000) return;
         sessionStorage.setItem("kt-auto-reload", String(Date.now()));
