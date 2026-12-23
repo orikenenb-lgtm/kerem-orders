@@ -24,14 +24,10 @@ added item, plus one new quote, and correct one of the new quotes again. In Rivh
 not doubled**, the old one is cancelled **once** (one `ביטול הצעת מחיר מספר …` for it), stock did not move. Then add a few
 real customers, and only after some quiet days "all customers".
 
-Not seen in the real Rivhit yet. The system is safe either way, but look at it on customer 367:
-
-| do | look at |
-|---|---|
-| In Rivhit, change nothing and let one correction run to the end | No alert `… שונתה ברווחית אחרי שהתיקון הוכן …` may appear. (Read on 2026-12-23: a cancel changes nothing else in the old quote.) |
-| Write a quote in Rivhit with an emoji in the comments, then correct a quantity here | Both must end with one open quote. Here nobody can type an emoji; whether Rivhit keeps one is not known. |
-| Correct a quote that has a delivery address, phone or reference (אסמכתא) different from the customer card | The alert `לא הכול עבר …` says what is missing in the new quote. Add it in Rivhit. |
-| Before the first real customers | Checked on 2026-12-23: 2 of 36 recent open quotes have an address of their own, none a phone or reference. So this alert will be rare. |
+Run on 2026-12-23 on customer 367 with the live system (quotes 7755-7762): a new quote; a correction with fewer, more, a removed and an added item; a
+correction of a quote written in Rivhit with discounts, a double item, a text line, an order number and an address of its own; sending off; the stop button;
+a customer who is not allowed; a quote cancelled in Rivhit after the approval; the night check. All as designed, one cancel each, stock did not move.
+Done through the database and the server, not by tapping the screens: the first person on a real phone should repeat one correction on 367.
 
 ## Stop and start
 
@@ -92,7 +88,7 @@ Two of them for one quote mean that it was cancelled twice, e.g. by a person and
 | אי אפשר להעתיק את ההצעה הזאת | The quote has something we do not copy (discount on the whole quote, other currency). Correct it in Rivhit. |
 | A correction cannot move to a changed quote because its customer changed | Cancel it and start again. |
 | Alert `… שונתה ברווחית אחרי שהתיקון הוכן …` | The office changed the old quote in the last moment before it was cancelled. The new quote does not have that change. **מה שונה** shows it; add it to the new quote if it is needed. |
-| Alert `לא הכול עבר …` | The old quote had an address, phone or reference of its own. Look at the old quote in Rivhit and add it to the new one there. |
+| Alert `לא הכול עבר …` | The old quote had a reference (אסמכתא) of its own, or Rivhit did not take its address or phone. Look at the old quote in Rivhit and add it to the new one there. |
 | Alert `נמצאה ברווחית הצעה פתוחה …` | The customer may have two quotes. Cancel the one that is not needed, in Rivhit. |
 | Alert after the night check | Someone changed or cancelled the new quote in Rivhit, or the old one is open again. Check, fix, tap **טופל** with a note. |
 | סימונים ממתינים לשליחה | The phone has no connection. Keep the browser data; they go out by themselves when the quotes page is open and online. |
