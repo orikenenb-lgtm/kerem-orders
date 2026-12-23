@@ -82,6 +82,19 @@ const opt = (v: unknown, max = 200): string | null => {
 type CaptchaOutcome =
   | { verdict: 'ok' | 'bad_token' | 'unconfigured' | 'unreachable' | 'misconfigured'; codes?: string[] }
 
+/** The secret key of the captcha: a setting of the edge functions or, in a project
+ *  that got its secrets database to database, the vault (supabase/2026-12-captcha-key.sql).
+ *  null = there is none. Never logged, never in an answer. */
+async function captchaSecret(): Promise<string | null> {
+  const set = Deno.env.get('TURNSTILE_SECRET')
+  if (set) return set
+  try {
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const { data } = await admin.rpc('_get_turnstile_secret')
+    return typeof data === 'string' && data ? data : null
+  } catch { return null }
+}
+
 /** Check the Turnstile token with Cloudflare and report WHY, not just yes/no.
  *  A signup is refused ONLY on evidence a key mismatch could not have produced.
  *  A missing secret, a secret paired with the wrong site key, a malformed
@@ -90,7 +103,7 @@ type CaptchaOutcome =
  *  error codes are logged (they name the problem and are not sensitive); the
  *  secret and the token never are. */
 async function checkTurnstile(token: unknown, remoteIp: string | null): Promise<CaptchaOutcome> {
-  const secret = Deno.env.get('TURNSTILE_SECRET')
+  const secret = await captchaSecret()
   if (!secret) return { verdict: 'unconfigured' }
   if (typeof token !== 'string' || token === '') return { verdict: 'bad_token' }
   const allowTest = Deno.env.get('TURNSTILE_ENV') === 'test'
