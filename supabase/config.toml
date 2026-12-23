@@ -23,3 +23,9 @@ verify_jwt = false
 # input validation + Supabase Auth's per-IP signup rate limits — NOT a JWT.
 [functions.signup]
 verify_jwt = false
+
+# quotes is NOT public. Its caller is a signed-in worker, or pg_cron with the
+# anon key plus a secret header. true is the default; it is written down so a
+# deploy can never open the function by accident.
+[functions.quotes]
+verify_jwt = true

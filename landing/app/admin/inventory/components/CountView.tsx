@@ -17,7 +17,7 @@ import { captureBaseline, fetchLines, fetchProduct, lookup, openCount, reopenCou
 import ItemCard, { CategoryTag, type SaveMode } from "./ItemCard";
 import ItemEdit from "./ItemEdit";
 import Scanner from "./Scanner";
-import WedgeInput, { type WedgeHandle } from "./WedgeInput";
+import WedgeInput, { SCAN_MISSED, type WedgeHandle } from "./WedgeInput";
 import { bigBtn, card, field, labelStyle, msgStyle, note, secondaryBtn, WARN } from "./styles";
 
 type Msg = { ok: boolean; text: string; retry?: () => void; retryLabel?: string; lineId?: string } | null;
@@ -476,7 +476,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, in
           <button type="button" onClick={() => { setMsg(null); setCamera(true); }} disabled={saving} style={bigBtn(saving)}>
             <span aria-hidden="true">📷 </span>סריקת ברקוד
           </button>
-          <WedgeInput ref={wedgeRef} onScan={(c) => void handleCode(c)} disabled={saving} listenGlobally={!camera && !editing} />
+          <WedgeInput ref={wedgeRef} onScan={(c) => void handleCode(c)} onMissed={() => setMsg({ ok: false, text: SCAN_MISSED })} disabled={saving} listenGlobally={!camera && !editing} />
           {busy && <p role="status" style={note}>מחפש…</p>}
 
           {notFound && (

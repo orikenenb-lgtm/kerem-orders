@@ -85,6 +85,12 @@ t("needsConfirm: manager tiers and removals ask first", () => {
   assert.match(sa.confirmText("דני", "viewer", "none"), /להסיר/);
   assert.match(sa.confirmText("דני", null, "owner"), /בעלים/);
 });
+t("whoever is removed loses the price quotes too, and the question says so", () => {
+  assert.equal(sa.confirmText("דני", "count_only", "none"), "להסיר את כל ההרשאות של דני (ספירת מלאי בלבד)?");
+  assert.equal(sa.confirmText("דני", "count_only", "none", "approver"), "להסיר את כל ההרשאות של דני (ספירת מלאי בלבד, הצעות מחיר: מאשר)?");
+  assert.match(sa.confirmText("דני", "manager", "count_only", "worker"), /וגם הגישה להצעות המחיר/);
+  assert.equal(sa.staffErrorText("QUOTE_FORBIDDEN"), sa.staffErrorText("לבעלים בלבד"));
+});
 
 t("staffErrorText maps server errors to Hebrew", () => {
   assert.equal(sa.staffErrorText("STAFF_LAST_OWNER"), "אי אפשר להסיר את הבעלים האחרון");

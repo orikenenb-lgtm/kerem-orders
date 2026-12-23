@@ -187,6 +187,15 @@ export const featureFlags = {
    *  Rollback = set to false: the admin row and the page both disappear (the
    *  route redirects to /admin); data already in the tables stays. */
   ff_inventory_count: true,
+  /** Price quotes for workers (הצעות מחיר): /admin/quotes/ and its entries in
+   *  the menu and in ניהול. Search Rivhit's quotes, pick them (tap or scan),
+   *  correct quantities and send the correction for a manager's approval.
+   *  Depends on supabase/2026-12-quotes.sql and the `quotes` edge function
+   *  (docs/quotes/CONTRACT.md); without them the page says it is not active
+   *  yet. Sending to Rivhit is a separate switch in the database
+   *  (quote_settings.writes_enabled, off until the owner turns it on).
+   *  Rollback = false: the entries disappear and the route redirects away. */
+  ff_quotes: true,
 } as const;
 
 export type FeatureFlag = keyof typeof featureFlags;

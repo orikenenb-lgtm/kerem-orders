@@ -80,6 +80,10 @@ export function parseStaffAccess(raw: unknown, isManager: boolean): StaffAccess 
   return { level, view: b("view"), count: b("count"), approve: b("approve"), report: b("report"), manage: b("manage"), cost: b("cost"), owner: b("owner") };
 }
 
+/** Price quotes have levels of their own (quote_access, supabase/2026-12-quotes.sql). */
+export type QuotesLevel = "worker" | "approver";
+export const quotesLevelText = (l: QuotesLevel): string => `הצעות מחיר: ${l === "approver" ? "מאשר" : "עובד"}`;
+
 /** A change that needs an explicit "are you sure?" on the team page. */
 const MANAGER_TIERS = ["owner", "manager_full", "manager"];
 export function needsConfirm(from: string | null | undefined, to: StaffChoice): boolean {
@@ -89,11 +93,12 @@ export function needsConfirm(from: string | null | undefined, to: StaffChoice): 
   return !!from && MANAGER_TIERS.includes(from);
 }
 
-export function confirmText(name: string, from: string | null | undefined, to: StaffChoice): string {
+/** `quotes`: his price-quote level. The server removes it together with the staff level, and with the manager role. */
+export function confirmText(name: string, from: string | null | undefined, to: StaffChoice, quotes: QuotesLevel | null = null): string {
   const who = name || "המשתמש";
-  if (to === "none") return `להסיר את כל ההרשאות של ${who} (${levelLabel(from)})?`;
+  if (to === "none") return `להסיר את כל ההרשאות של ${who} (${[levelLabel(from), quotes && quotesLevelText(quotes)].filter(Boolean).join(", ")})?`;
   if (from && MANAGER_TIERS.includes(from) && !MANAGER_TIERS.includes(to)) {
-    return `להוריד את ${who} מ${levelLabel(from)} ל${LEVEL_HE[to]}? הגישה לכל מסכי הניהול באתר תוסר.`;
+    return `להוריד את ${who} מ${levelLabel(from)} ל${LEVEL_HE[to]}? הגישה לכל מסכי הניהול באתר תוסר${quotes ? ", וגם הגישה להצעות המחיר" : ""}.`;
   }
   if (to === "owner") return `לתת ל${who} הרשאת בעלים? בעלים רואים מחיר עלות ויכולים לשנות הרשאות של כולם.`;
   return `לתת ל${who} הרשאת ${LEVEL_HE[to]}? זו גישה לכל מסכי הניהול באתר.`;
@@ -103,7 +108,7 @@ export function confirmText(name: string, from: string | null | undefined, to: S
 export function staffErrorText(message: string | null | undefined): string {
   const m = String(message ?? "");
   if (m.includes("STAFF_LAST_OWNER")) return "אי אפשר להסיר את הבעלים האחרון";
-  if (m.includes("לבעלים בלבד")) return "רק בעלים יכולים לשנות הרשאות.";
+  if (m.includes("לבעלים בלבד") || m.includes("QUOTE_FORBIDDEN")) return "רק בעלים יכולים לשנות הרשאות.";
   if (m.includes("INV_BAD_INPUT")) return "רמת ההרשאה לא תקינה.";
   if (m.includes("INV_NOT_FOUND")) return "המשתמש לא נמצא.";
   if (/fetch|network|Failed/i.test(m)) return "אין חיבור לשרת. נסו שוב.";

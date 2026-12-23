@@ -63,6 +63,17 @@ const times = (n, gap, start = 1000) => Array.from({ length: n }, (_, i) => star
 t("isWedgeBurst: a scanner (13 chars, 10 ms apart) is a burst", () => {
   assert.equal(inv.isWedgeBurst(times(13, 10), "7290000000017"), true);
 });
+t("isWedgeBurst: a slow Bluetooth scanner (40–60 ms) is a burst too", () => {
+  for (const ms of [36, 40, 50, 60]) assert.equal(inv.isWedgeBurst(times(13, ms), "7290000000017"), true, String(ms));
+  // One key that got stuck for a moment on its way.
+  const ts = times(13, 30);
+  for (let i = 7; i < ts.length; i++) ts[i] += 80;
+  assert.equal(inv.isWedgeBurst(ts, "7290000000017"), true);
+});
+t("isBrokenScan: a barcode without its rhythm is announced; words and quantities are not", () => {
+  for (const s of ["7290000000017", "D-10244", "00000017", "729000"]) assert.equal(inv.isBrokenScan(s), true, s);
+  for (const s of ["", "120", "12345", "הצעה", "abcdef", "1/12"]) assert.equal(inv.isBrokenScan(s), false, s);
+});
 t("isWedgeBurst: a person typing (150 ms) is not", () => {
   assert.equal(inv.isWedgeBurst(times(13, 150), "7290000000017"), false);
 });

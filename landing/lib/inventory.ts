@@ -38,19 +38,24 @@ export function codeMatchesProduct(code: string | null | undefined, sku: string 
   return same(sku) || same(barcode);
 }
 
-/** Max average gap between keystrokes (ms) for input to count as a scanner. */
-export const WEDGE_MAX_AVG_MS = 35;
+/** Max average gap between keystrokes (ms) for input to count as a scanner.
+ *  Bluetooth scanners often need 40–60 ms per key. */
+export const WEDGE_MAX_AVG_MS = 60;
 /** Max single gap (ms) inside a scanner burst. */
-export const WEDGE_MAX_GAP_MS = 80;
+export const WEDGE_MAX_GAP_MS = 120;
 /** Shortest burst treated as a scan. Shorter = a person typing a quantity. */
 export const WEDGE_MIN_LEN = 6;
+/** After this long without a key, the next key belongs to something new. */
+export const WEDGE_IDLE_MS = 1000;
 
 /**
  * Was this text typed by a keyboard-wedge scanner (a fast burst) rather than
- * a person? `timestamps` are the keydown times (ms) of each character in
- * `text`. People type at ~100–300 ms per key; scanners at ≤ 30 ms. A burst
- * needs ≥ minLen characters, an average gap ≤ 35 ms and no gap above 80 ms —
- * so a person typing "120" in the quantity field is never a scan.
+ * a person? `timestamps` are the times (ms) at which each key of `text` was
+ * PRESSED (event.timeStamp). The time at which the page got round to the event
+ * will not do: a slow phone handles the keys late and unevenly. People type at
+ * ~100–300 ms per key. A burst needs ≥ minLen characters, an average gap
+ * ≤ 60 ms and no gap above 120 ms — so a person typing "120" in the quantity
+ * field is never a scan.
  */
 export function isWedgeBurst(timestamps: readonly number[], text: string, minLen = WEDGE_MIN_LEN): boolean {
   if (!text || text.length < minLen) return false;
@@ -63,6 +68,17 @@ export function isWedgeBurst(timestamps: readonly number[], text: string, minLen
   }
   const avg = (timestamps[timestamps.length - 1] - timestamps[0]) / (timestamps.length - 1);
   return avg <= WEDGE_MAX_AVG_MS && max <= WEDGE_MAX_GAP_MS;
+}
+
+/**
+ * Keys that were typed with nothing focused, closed by Enter, and are no clean
+ * burst: is it a barcode that came too slowly or with a hole? Nobody types six
+ * code characters, four digits among them, onto a page. Part of a code may be
+ * missing, so it is never used; the user is asked to scan again.
+ */
+export function isBrokenScan(text: string): boolean {
+  const code = text.replace(/[^0-9A-Za-z-]/g, "");
+  return code.length >= WEDGE_MIN_LEN && code.replace(/\D/g, "").length >= 4;
 }
 
 // ------------------------------------------------------------- quantity ----
