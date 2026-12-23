@@ -123,6 +123,10 @@ export interface NewDocBody {
   /** Both or neither (splitName). Without them Rivhit takes the name from the customer card. */
   last_name?: string
   first_name?: string
+  /** What the old quote says. A field it does not have is not sent, and Rivhit takes it from the customer card. */
+  address?: string
+  city?: string
+  phone?: string
   agent_id: number
   sort_code: number
   comments: string
@@ -588,7 +592,7 @@ export function buildNewDoc(
     payload: {
       document_type: QUOTE_DOC_TYPE,
       ...head,
-      ...(snapshot ? splitName(snapshot.customer_name) : {}),
+      ...(snapshot ? { ...splitName(snapshot.customer_name), ...ownContact(snapshot) } : {}),
       items,
       send_mail: false,
       create_customer: false,
@@ -600,6 +604,12 @@ export function buildNewDoc(
   }
 }
 
+/** Checked live: Document.New keeps these three on the document and leaves the customer card alone. */
+function ownContact(d: RivhitDetails): Pick<NewDocBody, 'address' | 'city' | 'phone'> {
+  const all = { address: normText(d.customer_address), city: normText(d.customer_city), phone: normText(d.customer_phone) }
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== ''))
+}
+
 const LOST_FIELDS: [string, string, (v: unknown) => string][] = [
   ['customer_address', 'הכתובת', normName],
   ['customer_city', 'העיר', normName],
@@ -607,8 +617,9 @@ const LOST_FIELDS: [string, string, (v: unknown) => string][] = [
   ['reference', 'האסמכתא', (v) => normText(v).replace(/^0+$/, '')],
 ]
 /**
- * Document.New takes these from the customer card. Whatever the old quote had of
- * its own is not in the new one. Only names: an address never leaves the server (S8).
+ * What the old quote had of its own and the new one does not have: a reference,
+ * or a contact field that Rivhit did not take. Only names: an address is never
+ * shown or logged (S8).
  */
 export function notCopied(source: RivhitDetails, fresh: RivhitDetails): string[] {
   return LOST_FIELDS.filter(([k, , norm]) => norm(source[k]) !== '' && norm(source[k]) !== norm(fresh[k])).map(([, name]) => name)

@@ -76,8 +76,10 @@ Read again after the cancels: a Cancel changes no hashed field of the old quote 
 Of 36 recent open quotes 2 have an address of their own; none had another phone, city or name than the card, a reference, a discount on the whole
 quote or closed lines.
 
-Not checked live yet (the pilot in OPERATIONS.md does it), and written so that both answers are safe: whether Rivhit keeps an emoji or an invisible
-direction mark in comments; whether an error answer of New always means that nothing was made; what address, phone and reference a new document gets.
+Not checked live, and written so that both answers are safe: whether Rivhit keeps an invisible direction mark in comments; whether an error answer of New always means that nothing was made.
+
+Seen in the full live run of the same day (documents 7755-7762): Rivhit stores an emoji in comments as `??`; Document.New keeps `address`, `city` and
+`phone` on the document and does not change the customer card, so a correction sends the old quote's own; the reference stays a `not_copied` alert.
 
 ## Words used below
 

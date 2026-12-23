@@ -165,6 +165,8 @@ function makeRivhit(clock) {
       const d = details(number, items, {
         agent_id: b.agent_id, sort_code: b.sort_code, comments: b.comments, order: b.order, customer_id: b.customer_id, customer_name: nameOf(b),
         price_include_vat: b.price_include_vat,
+        // like the name: what is not sent comes from the card (the defaults of details())
+        ...(b.address ? { customer_address: b.address } : {}), ...(b.city ? { customer_city: b.city } : {}), ...(b.phone ? { customer_phone: b.phone.replace(/\D/g, "") } : {}),
       });
       if (srv.corrupt) srv.corrupt(d);
       docs.set(number, { d, order: b.order, created: clock.now(), viaApi: true });
@@ -1217,14 +1219,25 @@ await test("the old quote is changed while our Cancel is on its way: done, and a
   assert.deepEqual(h.db.alerts.map((a) => a.kind), ["source_changed_late"]);
 });
 
-await test("what Rivhit fills from the customer card and not from the old quote: a person is told, without the address itself", async () => {
+await test("a quote with its own address, city and phone keeps them; what still does not arrive is told to a person, without the address itself", async () => {
   const own = { customer_address: "סניף סודי 5", customer_city: "אילת", customer_phone: "08-6300000", reference: 4455 };
   const w = await world({ source: details(SOURCE, smallItems(), own) });
   assert.equal((await w.send()).status, "done");
+  const made = w.srv.docs.get(7742).d;
+  assert.deepEqual([made.customer_address, made.customer_city, made.customer_phone], ["סניף סודי 5", "אילת", "086300000"]);
   assert.deepEqual(w.db.alerts.map((a) => [a.kind, a.n]), [["not_copied", 7742]]);
-  assert.match(w.db.alerts[0].message, /הכתובת, העיר, הטלפון, האסמכתא/);
-  assert.ok(!/סניף|אילת|6300000|4455/.test(JSON.stringify(w.db.alerts)));
+  assert.match(w.db.alerts[0].message, /מה ששונה: האסמכתא\./);
   checkInvariants(w, "own address");
+  // Rivhit takes the document but not these fields.
+  const x = await world({ source: details(SOURCE, smallItems(), own) });
+  x.srv.corrupt = (d) => Object.assign(d, { customer_address: "רחוב 1", customer_city: "חיפה", customer_phone: "" });
+  assert.equal((await x.send()).status, "done");
+  assert.match(x.db.alerts[0].message, /הכתובת, העיר, הטלפון, האסמכתא/);
+  for (const { db } of [w, x]) assert.ok(!/סניף|אילת|6300000|4455/.test(JSON.stringify(db.alerts)));
+  // Nothing of its own: the fields are not sent at all, so that an empty text cannot wipe what the card has.
+  const y = await world({ source: details(SOURCE, smallItems(), { customer_address: " ", customer_city: null, customer_phone: "" }) });
+  assert.equal((await y.send()).status, "done");
+  assert.ok(["address", "city", "phone"].every((k) => !(k in y.srv.newBodies.at(-1))));
   const base = details(SOURCE, smallItems());
   assert.deepEqual(E.notCopied(base, { ...base, customer_phone: "04 0000000", customer_address: " רחוב  1" }), [], "written differently, but the same");
   assert.deepEqual(E.notCopied({ ...base, customer_address: "", reference: "0" }, base), [], "the old quote had none of its own");
