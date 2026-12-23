@@ -75,8 +75,21 @@ const ALREADY = 'לכרטיס הזה כבר יש חשבון באתר. התחבר
 
 type Express = { rivhit_id: number; at: string; revoked?: boolean; revoked_at?: string; revoked_by?: string }
 
+/** The secret key of the captcha: a setting of the edge functions or, in a project
+ *  that got its secrets database to database, the vault (supabase/2026-12-captcha-key.sql).
+ *  null = there is none. Never logged, never in an answer. */
+async function captchaSecret(): Promise<string | null> {
+  const set = Deno.env.get('TURNSTILE_SECRET')
+  if (set) return set
+  try {
+    const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!)
+    const { data } = await admin.rpc('_get_turnstile_secret')
+    return typeof data === 'string' && data ? data : null
+  } catch { return null }
+}
+
 async function captchaOk(token: unknown, remoteIp: string | null): Promise<{ ok: boolean; why: string }> {
-  const secret = Deno.env.get('TURNSTILE_SECRET')
+  const secret = await captchaSecret()
   if (!secret) return { ok: false, why: 'unconfigured' }
   if (typeof token !== 'string' || token === '') return { ok: false, why: 'no_token' }
   try {
