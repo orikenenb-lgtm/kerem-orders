@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import PasswordInput from "../PasswordInput";
 import Turnstile from "../Turnstile";
 import { supabase } from "../../../lib/supabaseClient";
+import { SUPABASE_KEY, SUPABASE_URL } from "../../../lib/supabaseUrl";
 import { useAuth } from "../../../lib/auth";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
@@ -297,20 +298,14 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     } catch {
       /* fall through to direct fetch */
     }
-    const base =
-      process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      "https://mcdchalyzeqjkkgfeznd.supabase.co";
     // The functions gateway requires the (public) anon key — same one the SDK
     // sends. Without it the fallback would always be rejected with a 401.
-    const anonKey =
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      "sb_publishable_ie1SyncNyRabOTCWTxt8pw_AsESY6F9";
-    const res = await fetch(`${base}/functions/v1/signup`, {
+    const res = await fetch(`${SUPABASE_URL}/functions/v1/signup`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        apikey: anonKey,
-        Authorization: `Bearer ${anonKey}`,
+        apikey: SUPABASE_KEY,
+        Authorization: `Bearer ${SUPABASE_KEY}`,
       },
       body: JSON.stringify(body),
     });

@@ -1506,7 +1506,7 @@ export async function mockQuotes(context: BrowserContext, s: QuotesState, who: W
     if (f) return json(route, f.body ?? { message: "" }, f.status);
     const denied = (what: string) => json(route, { code: "42501", message: `permission denied for ${what}`, details: null, hint: null }, 403);
     if (isTable || !who || name in SERVICE) return denied(name);
-    // Far from the database every call takes seconds (EDGE_REGION in components/api.ts).
+    // Far from the database every call takes seconds (SUPABASE_REGION in lib/supabaseUrl.ts).
     if (isEdge && new URL(req.url()).searchParams.get("forceFunctionRegion") !== "ap-southeast-2") return json(route, { error: "INTERNAL", message: "no region" }, 500);
     let answer: { status: number; body: unknown };
     if (isEdge) answer = await s.callEdge(who, args);

@@ -1,7 +1,8 @@
 // Unit tests for lib/imageFallback.ts (+ the lib/images.ts URL builder it
 // wraps) — run with `npm test` (plain node, no deps). Same on-the-fly TS
-// transpile as tests/quantity.test.mjs; imageFallback imports images, so both
-// are transpiled into one temp dir and the relative import keeps working.
+// transpile as tests/quantity.test.mjs; imageFallback imports images, which
+// imports supabaseUrl, so all three go into one temp dir and the relative
+// imports keep working.
 import { strict as assert } from "node:assert";
 import { readFileSync, writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -15,9 +16,10 @@ const transpile = (name) => {
   const src = readFileSync(join(here, "..", "lib", `${name}.ts`), "utf8");
   const js = ts.transpileModule(src, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText.replace(/from "\.\/images"/g, 'from "./images.mjs"');
+  }).outputText.replace(/from "\.\/(\w+)"/g, 'from "./$1.mjs"');
   writeFileSync(join(tmp, `${name}.mjs`), js);
 };
+transpile("supabaseUrl");
 transpile("images");
 transpile("imageFallback");
 const { rivhitImg, isSitePhoto } = await import(pathToFileURL(join(tmp, "images.mjs")).href);
