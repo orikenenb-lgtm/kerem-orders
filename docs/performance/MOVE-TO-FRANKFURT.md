@@ -127,6 +127,7 @@ Changes nothing on the live site. OLD gets the schema `move` with a few function
 
 ```sql
 create extension if not exists http with schema extensions;      -- NEW; and OLD only if Q2 does not show it
+create extension if not exists pg_cron with schema pg_catalog;   -- NEW: without it one line of R3 says "schema cron does not exist"
 ```
 `node scripts/move/load.mjs move.sql answers.sql` prints a short statement. Run it on both: the database fetches the files from GitHub at this commit and checks their checksum.
 (Pasting the whole file works too. It is one string.) Then:
@@ -140,7 +141,7 @@ select move.setup('new', 'vpfyrbkczmdkbzezwwpb', 'mcdchalyzeqjkkgfeznd', 'rivhit
 **Main:**
 ```sql
 select * from move.preflight();             -- OLD and NEW: 9 lines, all ok. It tries each thing for real and undoes it at once
-select * from move.not_supported();         -- OLD: must be empty
+select * from move.not_supported();         -- OLD: must be empty (the role cli_login_postgres is Supabase's own, ignore it)
 select * from move.busy();                  -- OLD: any line, but none with "may not look"
 ```
 *A line that is not ok:* stop here. It is a right that hosted Supabase does not give, and the plan needs a change. One exception: if only the session tables (`auth.sessions`, `auth.refresh_tokens`,
@@ -463,3 +464,27 @@ a grant too many, a missing index, two schedulers, two tokens, a write in the se
 
 **Only the rehearsal can prove** what hosted Supabase adds: the rights of `postgres`, the real vault, pg_cron and pg_net, Postgres 17, the gate of the edge functions with the new keys, the photo files, the
 time of the copy between the real projects, and that a phone in Israel really gets faster.
+
+---
+
+## 11. The rehearsal of 23 December 2026
+
+Done by main between 17:50 and 18:15 UTC, with the tools of commit `9912984`, on the living OLD. Every step of part 4 except R10 and R14.
+
+| step | result |
+|---|---|
+| R1 | nobody but the site, its build and its own functions calls OLD. All passwords bcrypt, all cron jobs belong to `postgres`, the tables of other apps are empty or untouched since September. Waiting for Rivhit: 4 stock lines that must be counted again |
+| R3 | 9 of 9 on both sides, also the triggers on `auth.sessions` and its sisters |
+| R4 | both connections work, also OLD to NEW (the way back) |
+| R5 | 731 of 731 definitions, first try |
+| R6 | everything in 33 s, of which 9 s for `image_sheets`. A second call with nothing new: 7 s; with two changed tables: 13 s |
+| R7, R8 | `sync_trigger_secret` is there, 10 cron jobs, all off. No Rivhit token |
+| R9 | NEW has the old names of the keys too (`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_ANON_KEY`), so no function has to change and `verify_jwt` stays as on OLD. `rivhit-img`, `rivhit-push` and `rivhit-audit` were deployed with the code of OLD, letter by letter; the others import a pinned commit with the same code |
+| R11 | 3 photo files, the same bytes |
+| R12 | 7 of 7: 49 tables, 44,634 rows. `move.answers()`: 81 answers, the same hash on both sides |
+| R13 | 19 of 20. Missing is only `TURNSTILE_SECRET` (part 9, step 1). **A copied session goes on. The public sign-in settings are the same.** `probe_order()`: ok |
+
+Also measured: Rivhit answers NEW in about 75 ms and OLD in 500 to 1,700 ms. The same three searches take 9, 15 and 2 ms on NEW and 10, 19 and 2 ms on OLD: the size of the server is no reason to wait.
+
+**Still to do before the move:** `TURNSTILE_SECRET` on NEW; `supabase/2026-12-rocket.sql` on OLD, then R5 again with `true`, R6, R8, R12; the draft pull request of R14, which needs `lib/supabaseUrl.ts`
+of the fast site on `main`; the owner's day and hour.
