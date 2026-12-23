@@ -280,7 +280,7 @@ async function call(body, { jwt, cron, method = "POST", raw } = {}) {
   assert.ok(!/לקוח סודי|jwt-/.test(logged), `a name or a JWT in the log: ${logged}`);
   if (problems.length) throw problems.splice(0)[0];
   assert.equal(res.headers.get("access-control-allow-origin"), "*");
-  return { status: res.status, body: text.startsWith("{") ? JSON.parse(text) : text, log: logged ? JSON.parse(logged) : null };
+  return { status: res.status, headers: res.headers, body: text.startsWith("{") ? JSON.parse(text) : text, log: logged ? JSON.parse(logged) : null };
 }
 const worker = { jwt: "jwt-worker" };
 const approver = { jwt: "jwt-approver" };
@@ -306,6 +306,9 @@ const CRON_ACTIONS = ["sync_list", "run_due", "audit"];
 await test("method and body", async () => {
   const o = await call(null, { method: "OPTIONS" });
   assert.equal(o.status, 200);
+  // Everything supabase-js sends from the page. One missing name and the browser blocks every call.
+  const allowed = o.headers.get("access-control-allow-headers").split(/\s*,\s*/);
+  for (const h of ["authorization", "apikey", "content-type", "x-client-info", "x-region"]) assert.ok(allowed.includes(h), h);
   assert.equal((await call(null, { method: "GET" })).status, 405);
   for (const raw of ["", "{", "null", "[]", "3", '"status"']) refused(await call(null, { ...worker, raw }), 400, "QUOTE_BAD_INPUT:body");
 });

@@ -18,6 +18,9 @@ The binding spec is `docs/quotes/CONTRACT.md`. The schema is `supabase/2026-12-q
 3. Apply `2026-12-quotes.sql`. Its cron jobs start at once: list sync every 5 minutes, sender every 2, nightly full sync and audit at 01:30 UTC.
    The first time it also asks for the full list at once, so the function must already be there (step 2).
 
+The page asks for the region of the database (Sydney, `EDGE_REGION` in `landing/app/admin/quotes/components/api.ts`). Started near the phone, in Europe,
+the function made about seven trips to Sydney to open one quote. A new request header must be allowed here (`cors` in `index.ts`) **before** the site sends it.
+
 Sending ships **off**, and only customer 367 is allowed. Turn it on in the settings screen, as `docs/quotes/OPERATIONS.md` says.
 
 ## What Rivhit does that you would not expect

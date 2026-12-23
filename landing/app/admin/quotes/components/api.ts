@@ -3,6 +3,7 @@
 // access to the tables: reads and writes go only through the RPCs and the
 // `quotes` edge function.
 
+import { FunctionRegion } from "@supabase/supabase-js";
 import { supabase } from "../../../../lib/supabaseClient";
 import {
   networkError, parseQuoteAccess, parseQuoteError, PickStore, queueKey,
@@ -56,6 +57,12 @@ const RPC_TIMEOUT_MS = 20_000;
 const EDGE_TIMEOUT_MS = 45_000;
 /** send and resolve talk to Rivhit several times in one run. */
 const SEND_TIMEOUT_MS = 150_000;
+/**
+ * The database is in Sydney. Left alone, the function starts near the phone, in
+ * Europe, and goes to Sydney and back for every single query: 3 to 7 seconds to
+ * open a quote. Next to the database only the phone's own request makes that trip.
+ */
+const EDGE_REGION = FunctionRegion.ApSoutheast2;
 
 const bad = (err: QuoteError): { ok: false; err: QuoteError } => ({ ok: false, err });
 const unexpected = () => bad({ code: "SERVER", value: null, message: "", retryable: true });
@@ -80,7 +87,7 @@ const hasVersion = (d: unknown) => typeof (d as { version?: unknown } | null)?.v
 
 async function edge<T>(body: Record<string, unknown>, timeout = EDGE_TIMEOUT_MS): Promise<QuoteResult<T>> {
   try {
-    const { data, error } = await supabase.functions.invoke("quotes", { body, timeout });
+    const { data, error } = await supabase.functions.invoke("quotes", { body, timeout, region: EDGE_REGION });
     if (error) {
       const name = (error as { name?: string }).name ?? "";
       if (name === "FunctionsFetchError" || name === "FunctionsRelayError") return bad(networkError());
