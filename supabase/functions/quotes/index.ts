@@ -27,8 +27,11 @@ import { cronMayRun, granted, requiredPermission } from './access.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  // x-region: the page asks for the region of the database (components/api.ts). Without it here the browser blocks every call.
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-region',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  // Otherwise the browser asks "may I?" again before each call, and that is one more trip.
+  'Access-Control-Max-Age': '7200',
 }
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, 'Content-Type': 'application/json' } })
