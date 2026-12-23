@@ -21,7 +21,7 @@ import type { BrowserContext, Route } from "@playwright/test";
  *  using. supabase-js reads only its own key; the spare entry is inert. */
 export const KNOWN_REFS = [
   "ahptrtlnrpmevlpgqeac", // staging
-  "mcdchalyzeqjkkgfeznd", // production
+  "vpfyrbkczmdkbzezwwpb", // production
 ];
 
 export function projectRef(): string {

@@ -23,7 +23,7 @@
 
 import { writeFileSync, mkdirSync } from "node:fs";
 
-const SUPABASE_URL = (process.env.SUPABASE_URL || "https://mcdchalyzeqjkkgfeznd.supabase.co").replace(/\/$/, "");
+const SUPABASE_URL = (process.env.SUPABASE_URL || "https://vpfyrbkczmdkbzezwwpb.supabase.co").replace(/\/$/, "");
 const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY || "";
 const arg = (name, dflt) => {
   const i = process.argv.indexOf(`--${name}`);
