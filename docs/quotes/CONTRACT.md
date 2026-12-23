@@ -46,12 +46,30 @@ A manager approves; the server writes to Rivhit. Workers can also draft a new qu
   answers `-107` and creates nothing.
 - `Document.Cancel` request: `{document_type, document_number, comments, request_reference}` →
   `{status, cancel_document_type, cancel_document_number}`.
-- NOT yet verified live (the orchestrator does it on test customer 367, never the teams):
-  check_only creates nothing and does not use up a request_reference; a copied quote keeps
-  prices, discounts, descriptions, comments (incl. line breaks) and free-text lines; `order` comes back
-  unchanged in both List and Details; an added line keeps the price we send (no automatic customer
-  discount) and `products.price` includes VAT like the quote prices; leaving out `due_date` is accepted;
-  Cancel works; a quote never moves stock. Sending stays off until all of these pass.
+
+### Verified live on test customer 367 (2026-12-23). These beat anything else in this file.
+
+OK as assumed: `check_only` creates nothing; `order` comes back unchanged in List and Details; prices, bruto, negative
+discounts, own descriptions, two-line comments, duplicate items and free-text lines survive a copy to the agora; no due_date is fine;
+`currency_id` is 1; an empty List is `{document_list: []}`; number filter with a wide range works; a resend of New with
+the same request_reference answers -107; Cancel works; New and Cancel never moved stock (3 items checked).
+
+WRONG in the first build, must be handled:
+
+- **L1 customer name.** The document's `customer_name` is `last_name + ' ' + first_name`, and a first_name that is missing or
+  empty is filled from the customer card. Sending `last_name = snapshot.customer_name` doubles the first name ("... קובי קובי");
+  292 of 299 recent quotes have a first name. Rule: split the snapshot name at its LAST whitespace run and send both `last_name` and
+  `first_name` (verified: exact name, card untouched). A one-word name, and every `new` quote: send neither field (the card's name is used,
+  verified). `customer_name` (whitespace collapsed) joins the S5 comparison for corrections.
+- **L2 Cancel makes a reversal document.** Cancelling N creates another document of type 6 with the next number: same customer, same
+  `order` (so also OUR MARKER), same lines with negative prices, `is_closed: true`, `is_cancelled: false`, comments
+  `ביטול הצעת מחיר מספר N\n<cancel comment>` (API) or `ביטול הצעת מחיר 00N; ` (Rivhit's own screen). N itself becomes `is_cancelled: true` AND
+  `is_closed: true`. A reversal can itself be cancelled (then a positive one appears).
+  Reversal = comments start with `ביטול הצעת מחיר ` AND is_closed. Do NOT use the sign: quote 6867 is a real open quote of -799.
+  Marker searches must ignore reversals; workers' lists, search, picking and corrections must not offer them.
+- **L3 Cancel is not idempotent.** A second Cancel of a cancelled document succeeds and creates a SECOND reversal, also with the same
+  `request_reference` (it is ignored for Cancel). So Cancel may be sent only after a fresh read shows the source live, and after an unclear answer
+  (timeout) never again until the source was re-read at least 2 minutes after `cancel_started_at`, whoever triggers it (cron, button, two runs).
 
 ## Words used below
 
