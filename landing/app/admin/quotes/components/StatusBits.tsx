@@ -29,6 +29,9 @@ export function ErrorBox({ text, onRetry, busy = false }: { text: string; onRetr
   );
 }
 
+/** Approved, sending is on, and it still will not go out by itself. */
+export const NOT_ALLOWED_TEXT = "הלקוח עוד לא ברשימת הלקוחות שמותר לשלוח אליהם, ולכן התיקון ממתין. הבעלים מוסיף לקוחות במסך ההגדרות.";
+
 /** Always visible while nothing is sent to Rivhit. Unknown = nothing is claimed. */
 export function SendingNotice({ sending }: { sending: Pick<SendingStatus, "writes_enabled" | "env_off"> | null }) {
   if (!sending || (sending.writes_enabled && !sending.env_off)) return null;

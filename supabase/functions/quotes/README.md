@@ -16,9 +16,14 @@ The binding spec is `docs/quotes/CONTRACT.md`. The schema is `supabase/2026-12-q
 1. `2026-11-staff-access.sql` and `2026-12-inventory-server-sync.sql` must already be live.
 2. Deploy the function with JWT verification **on**: `supabase functions deploy quotes`.
 3. Apply `2026-12-quotes.sql`. Its cron jobs start at once: list sync every 5 minutes, sender every 2, nightly full sync and audit at 01:30 UTC.
+   The first time it also asks for the full list at once, so the function must already be there (step 2).
 
-Sending ships **off**, and only customer 367 is allowed. Turn it on in the settings screen, after the live
-checks listed in the contract under "NOT yet verified live" have passed.
+Sending ships **off**, and only customer 367 is allowed. Turn it on in the settings screen, as `docs/quotes/OPERATIONS.md` says.
+
+## What Rivhit does that you would not expect
+
+Checked live, contract "Verified live": the customer's name must be sent in two parts (L1), cancelling a quote makes another document
+that is not a quote (L2, `isReversal`), and a second cancel is accepted and makes one more (L3, `CANCEL_SETTLE_MS`).
 
 ## Environment
 
@@ -35,7 +40,8 @@ The Rivhit token comes from `_get_rivhit_token()`, and the cron secret from `_ge
 - `update public.quote_settings set writes_enabled = false where id = 1;`, or
 - `QUOTES_RIVHIT_WRITES=off` in the function's secrets.
 
-The switches are read again right before every New and every Cancel. A correction stopped halfway stays
+The two database switches are read again right before every New and every Cancel. The secret is read once, at the start of a request: a run that is
+already going (up to two minutes) goes on. So press the red button first. A correction stopped halfway stays
 `unknown` or `created` and goes on when sending is back. `created` means two open quotes, so look at those first:
 
 ```sql
@@ -53,7 +59,7 @@ A signed-in user:
 | `details {number}` | view | `{quote: QuoteGet, correctable: {ok, reason}, dropped_marks}`. Under 15 s old = no call to Rivhit. |
 | `refresh_list` | view | `{ok, refreshed}`. `refreshed: false` = the list is under 30 s old. |
 | `send {correction_id}` | approve | `{id, status, last_error, new_number, stopped?}` |
-| `resolve {correction_id, outcome, note, expected_version}` | approve | `{id, status, new_number}`. Never writes to Rivhit. |
+| `resolve {correction_id, outcome, note, expected_version, searched?}` | approve | `{id, status, new_number}`. Never writes to Rivhit. An error with `confirm: "searched"` = ask the person to search, then call again with `searched: true`. |
 
 `send` answers 200 whenever the run ended in an orderly way, also when nothing was sent: look at `status` and
 `last_error`. `stopped: 'not_claimed'` = another run has it, or it is already finished. Asking twice is safe.

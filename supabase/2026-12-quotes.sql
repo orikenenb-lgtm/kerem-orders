@@ -2,9 +2,15 @@
 -- December 2026: price quotes for workers (הצעות מחיר).
 -- Binding contract: docs/quotes/CONTRACT.md.
 --
--- ADDITIVE and safe to run again: new tables and functions only. No existing
--- table, policy, function or level (staff_level, inv_can) is changed. Needs
+-- ADDITIVE and safe to run again. No existing column, policy, function or level
+-- (staff_level, inv_can) is changed. Two existing tables get one trigger each
+-- (part 3): whoever loses his staff level loses the quotes too. Needs
 -- 2026-11-staff-access.sql and 2026-12-inventory-server-sync.sql.
+--
+-- Apply it as ONE transaction (the Supabase editor and migrations do; psql: -1).
+-- Run it again only in a quiet moment, with sending stopped: it locks each table
+-- for a moment, and people who work right then can meet it in a deadlock. After
+-- `deadlock detected` nothing was changed, so just run it once more.
 --
 -- * RLS is on everywhere with NO policies and NO grants for anon/authenticated:
 --   the browser reads and writes only through the RPCs below, and each of them
@@ -18,7 +24,7 @@
 --
 -- Errors are raised as CODE or CODE:<value>; the list is in the contract.
 -- QUOTE_BAD_INPUT fields: id, kind, version, source_number, customer, base_hash,
---   lines, src_line, item_id, quantity, price, comments, reason, note, total,
+--   lines, src_line, item_id, quantity, price, comments, comments_emoji, reason, note, total,
 --   line, state, picked_qty, status, filter, level, allowed_customer_ids,
 --   action, for, patch.<key>, new_number, new_details, source_details.
 --
@@ -64,8 +70,11 @@ create table if not exists public.quote_access (
   user_id    uuid primary key references auth.users(id) on delete cascade,
   level      text not null constraint quote_access_level_check check (level in ('worker', 'approver')),
   granted_by uuid,
-  granted_at timestamptz not null default now()
+  granted_at timestamptz not null default now(),
+  -- his name when the owner let him in: he can change the one in his profile
+  name       text
 );
+alter table public.quote_access add column if not exists name text;
 
 create table if not exists public.quotes (
   number         integer primary key,
@@ -95,9 +104,11 @@ create table if not exists public.quotes (
   replaced_by    integer,
   replaces       integer,
   version        integer not null default 1
+  -- + is_reversal, a computed column: part 2, because its rule is a function
 );
 create index if not exists quotes_doc_date_idx on public.quotes (doc_date desc);
 create index if not exists quotes_customer_idx on public.quotes (customer_id);
+create index if not exists quotes_order_ref_idx on public.quotes (order_ref);   -- our marker
 
 create table if not exists public.quote_line_marks (
   quote_number integer not null references public.quotes(number) on delete cascade,
@@ -185,6 +196,7 @@ create table if not exists public.quote_events (
 );
 create index if not exists quote_events_quote_idx on public.quote_events (quote_number, id desc);
 create index if not exists quote_events_correction_idx on public.quote_events (correction_id, id desc);
+create index if not exists quote_events_marker_idx on public.quote_events ((detail->>'order_marker')) where kind = 'new_started';   -- quotes_upsert_list
 
 create table if not exists public.quote_alerts (
   id            bigint generated always as identity primary key,
@@ -236,6 +248,21 @@ create or replace function public._quote_text(p text)
 returns text language sql immutable set search_path to 'public'
 as $$ select regexp_replace(replace(coalesce(p, ''), E'\r\n', E'\n'), '^\s+|\s+$', '', 'g') $$;
 
+-- Comments a person typed. A phone adds invisible marks (direction, zero width)
+-- that nobody sees and that Rivhit may not give back, so they are taken out.
+create or replace function public._quote_clean_comments(p text)
+returns text language sql immutable set search_path to 'public'
+as $$
+  select public._quote_text(regexp_replace(translate(p, E'\t\u2028\u2029', E' \n\n'),
+    '[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]', '', 'g'))
+$$;
+
+-- Nobody has seen yet whether Rivhit keeps an emoji. If it does not, the new
+-- quote differs from what was approved and two quotes stay open.
+create or replace function public._quote_has_emoji(p text)
+returns boolean language sql immutable set search_path to 'public'
+as $$ select coalesce(p ~ '[\u20E3\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE00-\uFE0F\U00010000-\U0010FFFF]', false) $$;
+
 -- Rivhit sends 'DD/MM/YYYY'; ISO is accepted too. Anything else is null.
 create or replace function public._quote_date(p text)
 returns date language plpgsql immutable set search_path to 'public'
@@ -251,6 +278,17 @@ $$;
 create or replace function public._quote_bool(p text)
 returns boolean language sql immutable set search_path to 'public'
 as $$ select coalesce(lower(p) in ('true', '1', 't'), false) $$;
+
+-- Cancelling a quote makes Rivhit write another type 6 document: same customer,
+-- order and lines, negative prices, closed and not cancelled. It is not a quote
+-- (contract, L2). The sign decides nothing: a real quote can be negative.
+create or replace function public._quote_is_reversal(p_comments text, p_closed boolean)
+returns boolean language sql immutable set search_path to 'public'
+as $$ select coalesce(p_closed and public._quote_text(p_comments) like 'ביטול הצעת מחיר %', false) $$;
+-- Computed by the database on every write, so rows from before this column and
+-- every sync are classified alike and no writer can forget it.
+alter table public.quotes add column if not exists is_reversal boolean
+  generated always as (public._quote_is_reversal(comments, is_closed)) stored;
 
 -- A quantity without trailing zeros, for people to read.
 create or replace function public._quote_qty(p numeric)
@@ -300,13 +338,6 @@ as $$
     from public._quote_lines(p_new) l
   )
   select o.line, w.line from o join w using (item_id, d, quantity, rn, n)
-$$;
-
-create or replace function public._quote_actor_name(p_uid uuid)
-returns text language sql stable security definer set search_path to 'public'
-as $$
-  select case when p_uid is null then 'מערכת'
-    else coalesce((select nullif(btrim(p.full_name), '') from public.profiles p where p.id = p_uid), 'צוות') end
 $$;
 
 -- S8/S9: private customer fields and whole documents never reach an event, an
@@ -360,6 +391,26 @@ as $$
   end
 $$;
 
+-- A name fit for the history: one line, and never one of the names this system
+-- uses for itself. Null = no usable name.
+create or replace function public._quote_safe_name(p text)
+returns text language sql immutable set search_path to 'public'
+as $$
+  select case when n in ('', 'מערכת', 'ללא אישור', 'צוות') then null else n end
+  from (select btrim(left(regexp_replace(public._quote_clean_comments(p), '\s+', ' ', 'g'), 80)) as n) x
+$$;
+
+-- S9. People may edit their own profile, so a worker or approver goes by the
+-- name he had when the owner let him in. Null uid = the cron or the engine.
+create or replace function public._quote_actor_name(p_uid uuid)
+returns text language sql stable security definer set search_path to 'public'
+as $$
+  select case when p_uid is null then 'מערכת' else coalesce(
+    case when public._quote_level(p_uid) in ('worker', 'approver') then
+      (select public._quote_safe_name(a.name) from public.quote_access a where a.user_id = p_uid) end,
+    (select public._quote_safe_name(p.full_name) from public.profiles p where p.id = p_uid), 'צוות') end
+$$;
+
 create or replace function public.quote_can_for(p_uid uuid, p_action text)
 returns boolean language sql stable security definer set search_path to 'public'
 as $$
@@ -386,19 +437,22 @@ $$;
 create or replace function public.quotes_set_access(p_user_id uuid, p_level text)
 returns text language plpgsql security definer set search_path to 'public'
 as $$
-declare v_old text;
+declare
+  v_old  text;
+  v_name text;
 begin
   if public.quotes_can('settings') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
   if p_level is null or p_level not in ('worker', 'approver', 'none') then raise exception 'QUOTE_BAD_INPUT:level'; end if;
-  perform 1 from public.profiles p where p.id = p_user_id for update;
+  select coalesce(public._quote_safe_name(p.full_name), public._quote_safe_name(p.business_name)) into v_name
+    from public.profiles p where p.id = p_user_id for update;
   if not found then raise exception 'QUOTE_NOT_FOUND'; end if;
   select a.level into v_old from public.quote_access a where a.user_id = p_user_id;
   if coalesce(v_old, 'none') = p_level then return p_level; end if;
   if p_level = 'none' then
     delete from public.quote_access a where a.user_id = p_user_id;
   else
-    insert into public.quote_access (user_id, level, granted_by) values (p_user_id, p_level, auth.uid())
-    on conflict (user_id) do update set level = excluded.level, granted_by = excluded.granted_by, granted_at = now();
+    insert into public.quote_access (user_id, level, granted_by, name) values (p_user_id, p_level, auth.uid(), v_name)
+    on conflict (user_id) do update set level = excluded.level, granted_by = excluded.granted_by, granted_at = now(), name = excluded.name;
   end if;
   perform public._quote_log(null, null, 'access_changed',
     jsonb_build_object('user_id', p_user_id, 'from', coalesce(v_old, 'none'), 'to', p_level));
@@ -406,20 +460,61 @@ begin
 end;
 $$;
 
-create or replace function public.quotes_access_list()
-returns table (user_id uuid, level text)
+drop function if exists public.quotes_access_list();   -- an older version returned fewer columns
+create function public.quotes_access_list()
+returns table (user_id uuid, level text, name text)
 language plpgsql stable security definer set search_path to 'public'
 as $$
 begin
   if public.quotes_can('settings') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
-  return query select a.user_id, a.level from public.quote_access a order by a.granted_at, a.user_id;
+  return query select a.user_id, a.level, a.name from public.quote_access a order by a.granted_at, a.user_id;
 end;
 $$;
+
+-- The team screen says "remove all permissions of X". So whoever loses his staff
+-- level (staff_access row deleted) or stops being a manager loses the quotes in
+-- the same transaction, whichever screen or old browser tab did it. Without this
+-- a former manager could fall back to a forgotten approver row.
+create or replace function public._quote_access_ended()
+returns trigger language plpgsql security definer set search_path to 'public'
+as $$
+declare
+  v_uid uuid := (to_jsonb(old)->>tg_argv[0])::uuid;
+  v_old text;
+begin
+  delete from public.quote_access a where a.user_id = v_uid returning a.level into v_old;
+  if found then
+    perform public._quote_log(null, null, 'access_changed',
+      jsonb_build_object('user_id', v_uid, 'from', v_old, 'to', 'none', 'because', 'staff_level'));
+  end if;
+  return null;
+end;
+$$;
+drop trigger if exists trg_quote_access_staff_ended on public.staff_access;
+create trigger trg_quote_access_staff_ended after delete on public.staff_access
+  for each row execute function public._quote_access_ended('user_id');
+drop trigger if exists trg_quote_access_manager_ended on public.profiles;
+create trigger trg_quote_access_manager_ended after update of role on public.profiles
+  for each row when (old.role = 'manager' and new.role is distinct from 'manager')
+  execute function public._quote_access_ended('id');
 
 
 -- ---------------------------------------------------------------------------
 -- 4. ANSWER SHAPES (internal)
 -- ---------------------------------------------------------------------------
+
+-- The unfinished correction (or new quote) that made this document. It is found
+-- by its number, or by our marker in the order field: the list may bring the
+-- document before its number is saved. Until that correction is finished the
+-- quote it replaces may still be open, and nobody has confirmed the copy.
+create or replace function public._quote_made_by(p_number integer, p_order text)
+returns setof public.quote_corrections language sql stable security definer set search_path to 'public'
+as $$
+  select c.* from public.quote_corrections c
+  where (c.new_number = p_number or c.order_marker = nullif(public._quote_text(p_order), ''))
+    and c.status not in ('done', 'cancelled') and c.source_number is distinct from p_number
+  order by c.created_at desc limit 1
+$$;
 
 create or replace function public._quote_row_json(q public.quotes)
 returns jsonb language sql stable security definer set search_path to 'public'
@@ -427,15 +522,23 @@ as $$
   select jsonb_build_object(
     'number', q.number, 'customer_id', q.customer_id, 'customer_name', q.customer_name, 'phone', q.phone,
     'doc_date', q.doc_date, 'doc_time', q.doc_time, 'amount', q.amount, 'is_closed', q.is_closed,
-    'is_cancelled', q.is_cancelled, 'line_count', q.line_count, 'pick_status', q.pick_status, 'note', q.note,
+    'is_cancelled', q.is_cancelled, 'is_reversal', q.is_reversal, 'line_count', q.line_count, 'pick_status', q.pick_status, 'note', q.note,
     'lock_name', case when q.lock_until > now() then q.lock_name end,
     'lock_until', case when q.lock_until > now() then q.lock_until end,
     'replaced_by', q.replaced_by, 'replaces', q.replaces, 'version', q.version,
     'list_synced_at', q.list_synced_at, 'details_at', q.details_at,
-    'open_correction', (select jsonb_build_object('id', c.id, 'status', c.status, 'created_name', c.created_name)
+    -- new_number: this quote AND that one are open now
+    'open_correction', (select jsonb_build_object('id', c.id, 'status', c.status, 'created_name', c.created_name,
+                          'new_number', coalesce(c.new_number, (select min(d.number) from public.quotes d
+                            where d.order_ref = c.order_marker and d.number <> q.number and not d.is_reversal and not d.is_cancelled)))
                         from public.quote_corrections c
                         where c.source_number = q.number and c.status not in ('done', 'rejected', 'cancelled', 'failed')),
-    'marked_count', (select count(*) from public.quote_line_marks m where m.quote_number = q.number))
+    'made_by', (select jsonb_build_object('id', m.id, 'status', m.status, 'kind', m.kind, 'source_number', m.source_number,
+                  'source_open', coalesce((select not s.is_cancelled from public.quotes s where s.number = m.source_number), false))
+                from public._quote_made_by(q.number, q.order_ref) m))
+    || (select jsonb_build_object('marked_count', count(*), 'missing_count', count(*) filter (where m.state = 'missing'),
+                                  'partial_count', count(*) filter (where m.state = 'partial'))
+        from public.quote_line_marks m where m.quote_number = q.number)
 $$;
 
 create or replace function public._quote_correction_json(c public.quote_corrections)
@@ -446,7 +549,11 @@ as $$
     'customer_name', c.customer_name, 'status', c.status, 'lines', c.lines, 'total_nis', c.total_nis,
     'comments', c.comments, 'reason', c.reason, 'reject_reason', c.reject_reason, 'resolve_note', c.resolve_note,
     'last_error', c.last_error, 'attempts', c.attempts, 'new_number', c.new_number,
-    'two_open', c.new_number is not null and c.status not in ('done', 'cancelled'),
+    -- both quotes are there now, as far as we know: the old one was not seen cancelled
+    'two_open', c.kind = 'correction' and c.new_number is not null and c.status not in ('done', 'cancelled')
+      and not exists (select 1 from public.quotes s where s.number = c.source_number and s.is_cancelled),
+    'customer_allowed', exists (select 1 from public.quote_settings s
+      where s.id = 1 and (s.allowed_customer_ids is null or c.customer_id = any (s.allowed_customer_ids))),
     'created_by', c.created_by, 'created_name', c.created_name, 'created_at', c.created_at,
     'submitted_at', c.submitted_at, 'approved_name', c.approved_name, 'approved_at', c.approved_at,
     'finished_at', c.finished_at, 'version', c.version)
@@ -592,9 +699,10 @@ begin
       v_source := case when v_server is null then 'missing' else 'catalog' end;
     end if;
 
-    if r.item_id = 0 then
-      if r.quantity <> r.b_quantity then raise exception 'QUOTE_BAD_INPUT:quantity'; end if;
-    elsif r.quantity <= 0 or r.quantity > 1000000 or scale(trim_scale(r.quantity)) > 2 then
+    -- A quantity nobody touched stays, also a return line (-2) or 0.
+    if r.src_line is not null and r.quantity = r.b_quantity then
+      null;
+    elsif r.item_id = 0 or r.quantity <= 0 or r.quantity > 1000000 or scale(trim_scale(r.quantity)) > 2 then
       raise exception 'QUOTE_BAD_INPUT:quantity';
     end if;
 
@@ -639,9 +747,20 @@ returns text language sql immutable set search_path to 'public'
 as $$
   select case
     when p_comments is null then null
-    when p_snapshot is null then nullif(public._quote_text(p_comments), '')
-    when public._quote_text(p_comments) = public._quote_text(p_snapshot->>'comments') then null
-    else public._quote_text(p_comments) end
+    when p_snapshot is null then nullif(public._quote_clean_comments(p_comments), '')
+    when public._quote_clean_comments(p_comments) = public._quote_clean_comments(p_snapshot->>'comments') then null
+    else public._quote_clean_comments(p_comments) end
+$$;
+
+-- p_comments from _quote_own_comments. An emoji that Rivhit gave us is fine.
+create or replace function public._quote_guard_comments(p_comments text, p_snapshot jsonb)
+returns void language plpgsql immutable set search_path to 'public'
+as $$
+begin
+  if public._quote_has_emoji(p_comments) and not public._quote_has_emoji(p_snapshot->>'comments') then
+    raise exception 'QUOTE_BAD_INPUT:comments_emoji';
+  end if;
+end;
 $$;
 
 -- p_lines in stored form, p_comments from _quote_own_comments.
@@ -706,9 +825,22 @@ create or replace function public._quote_guard(q public.quotes, p_closed boolean
 returns void language plpgsql immutable set search_path to 'public'
 as $$
 begin
+  if q.is_reversal then raise exception 'QUOTE_REVERSAL'; end if;
   if q.replaced_by is not null then raise exception 'QUOTE_REPLACED:%', q.replaced_by; end if;
   if q.is_cancelled then raise exception 'QUOTE_CANCELLED'; end if;
   if p_closed and q.is_closed then raise exception 'QUOTE_CLOSED'; end if;
+end;
+$$;
+
+-- Work on a quote whose own correction is not finished ends with two live quotes
+-- at one customer: the old one of that correction, and whatever is made here.
+create or replace function public._quote_guard_unfinished(p_number integer)
+returns void language plpgsql stable security definer set search_path to 'public'
+as $$
+declare r record;
+begin
+  select m.id, m.source_number into r from public.quotes q, public._quote_made_by(q.number, q.order_ref) m where q.number = p_number;
+  if found then raise exception 'QUOTE_UNFINISHED:%', coalesce(r.source_number::text, ''); end if;
 end;
 $$;
 
@@ -814,27 +946,36 @@ declare
   v_q      text := left(btrim(regexp_replace(coalesce(p_q, ''), '\s+', ' ', 'g')), 64);
   v_like   text := '%' || replace(replace(replace(v_q, '\', '\\'), '%', '\%'), '_', '\_') || '%';
   v_digits text := regexp_replace(v_q, '\D', '', 'g');
+  -- The exact number of a quote finds it whatever the filter says: the paper in
+  -- the worker's hand may show the old number of a quote that was replaced.
+  v_number integer := case when v_q ~ '^\d{1,9}$' then v_q::integer end;
 begin
   if public.quotes_can('view') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
   if v_filter not in ('open', 'all', 'picking', 'picked', 'cancelled') then raise exception 'QUOTE_BAD_INPUT:filter'; end if;
   return query
     select public._quote_row_json(q)
-    from public.quotes q
-    where (p_from is null or q.doc_date >= p_from)
-      and (p_to is null or q.doc_date <= p_to)
-      and case v_filter
-            when 'all' then true
-            when 'cancelled' then q.is_cancelled
-            when 'open' then not q.is_cancelled and q.replaced_by is null
-            else q.pick_status = v_filter and not q.is_cancelled and q.replaced_by is null end
-      and (v_q = ''
-           or (v_q ~ '^\d{1,9}$' and q.number::text like v_q || '%')
-           or q.customer_name ilike v_like or q.phone ilike v_like or q.comments ilike v_like
-           -- 054-1234567 finds 0541234567 and the other way round
-           or (v_q ~ '^[\d\s()+-]+$' and length(v_digits) >= 5
-               and regexp_replace(coalesce(q.phone, ''), '\D', '', 'g') like '%' || v_digits || '%'))
-    order by q.doc_date desc nulls last, q.number desc
-    limit least(greatest(coalesce(p_limit, 50), 1), 100) offset greatest(coalesce(p_offset, 0), 0);
+    from (   -- the page first: sorting whole rows would unpack the document of every match
+      select x.number as n, (x.number is not distinct from v_number) as is_it, x.doc_date as d
+      from public.quotes x
+      where not x.is_reversal
+        and (x.number is not distinct from v_number
+          or ((p_from is null or x.doc_date >= p_from)
+            and (p_to is null or x.doc_date <= p_to)
+            and case v_filter
+                  when 'all' then true
+                  when 'cancelled' then x.is_cancelled
+                  when 'open' then not x.is_cancelled and x.replaced_by is null
+                  else x.pick_status = v_filter and not x.is_cancelled and x.replaced_by is null end
+            and (v_q = ''
+                 or (v_number is not null and x.number::text like v_q || '%')
+                 or x.customer_name ilike v_like or x.phone ilike v_like or x.comments ilike v_like
+                 -- 054-1234567 finds 0541234567 and the other way round
+                 or (v_q ~ '^[\d\s()+-]+$' and length(v_digits) >= 5
+                     and regexp_replace(coalesce(x.phone, ''), '\D', '', 'g') like '%' || v_digits || '%'))))
+      order by is_it desc, x.doc_date desc nulls last, x.number desc
+      limit least(greatest(coalesce(p_limit, 50), 1), 100) offset greatest(coalesce(p_offset, 0), 0)) k
+    join public.quotes q on q.number = k.n
+    order by k.is_it desc, k.d desc nulls last, k.n desc;
 end;
 $$;
 
@@ -846,10 +987,12 @@ declare
   c     public.quote_corrections%rowtype;
   v_has boolean;
   v_ids integer[];
+  v_mine uuid[];   -- every correction of this quote, or that made it
 begin
   if public.quotes_can('view') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
   select * into q from public.quotes x where x.number = p_number;
   if not found then raise exception 'QUOTE_NOT_FOUND'; end if;
+  v_mine := array(select x.id from public.quote_corrections x where x.source_number = q.number or x.new_number = q.number);
   select * into c from public.quote_corrections x
   where x.source_number = q.number and x.status not in ('done', 'rejected', 'cancelled', 'failed');
   v_has := found;
@@ -871,16 +1014,20 @@ begin
               where (x.source_number = q.number or x.new_number = q.number) and x.id is distinct from c.id
               order by x.created_at desc limit 20) h), '[]'::jsonb),
     'alerts', coalesce((select jsonb_agg(public._quote_alert_json(a) order by a.id desc) from public.quote_alerts a
-        where a.resolved_at is null and (a.quote_number = q.number or a.correction_id in (
-          select x.id from public.quote_corrections x where x.source_number = q.number or x.new_number = q.number))), '[]'::jsonb),
-    -- edit locks are left out: they would push the real history off the list
+        where a.resolved_at is null and (a.quote_number = q.number or a.correction_id = any (v_mine))), '[]'::jsonb),
+    -- Edit locks are left out, and marks have a limit of their own: 160 picked
+    -- lines would push the corrections off the list. `= any (array)` lets both
+    -- indexes work; `in (select ...)` read the whole table.
     'events', coalesce((select jsonb_agg(jsonb_build_object('id', e.id, 'at', e.at, 'actor_name', e.actor_name,
           'quote_number', e.quote_number, 'correction_id', e.correction_id, 'kind', e.kind, 'detail', e.detail) order by e.id desc)
-        from (select * from public.quote_events x
-              where (x.quote_number = q.number or x.correction_id in (
-                      select k.id from public.quote_corrections k where k.source_number = q.number or k.new_number = q.number))
-                and x.kind not in ('locked', 'unlocked')
-              order by x.id desc limit 50) e), '[]'::jsonb),
+        from ((select * from public.quote_events x
+               where (x.quote_number = q.number or x.correction_id = any (v_mine))
+                 and x.kind not in ('locked', 'unlocked', 'line_marked', 'line_cleared')
+               order by x.id desc limit 50)
+              union all
+              (select * from public.quote_events x
+               where x.quote_number = q.number and x.kind in ('line_marked', 'line_cleared')
+               order by x.id desc limit 30)) e), '[]'::jsonb),
     'settings', (select jsonb_build_object('writes_enabled', coalesce(bool_or(s.writes_enabled), false),
                    'approval_required', coalesce(bool_or(s.approval_required), true))
                  from public.quote_settings s where s.id = 1));
@@ -1032,13 +1179,18 @@ begin
 
   q := public._quote_lock_row(p_number);
   perform public._quote_guard(q, false);
+  perform public._quote_guard_unfinished(p_number);
   if q.details is null then raise exception 'QUOTE_NO_DETAILS'; end if;
+  -- The list sync saw that the quote changed in Rivhit, and its new lines are not
+  -- here yet. The phone keeps the mark and sends it again when they are.
+  if q.details_at is null then raise exception 'QUOTE_STALE'; end if;
   select x.item_id, x.quantity into l from public._quote_lines(q.details) x where x.line = p_line;
   if not found or l.item_id <> p_item_id or l.quantity is distinct from p_line_quantity then
     raise exception 'QUOTE_LINE_CHANGED';
   end if;
 
-  v_qty := case p_state when 'picked' then l.quantity when 'missing' then 0 when 'partial' then p_picked_qty end;
+  -- a return line (-2) that was dealt with: nothing came off the shelf
+  v_qty := case p_state when 'picked' then greatest(l.quantity, 0) when 'missing' then 0 when 'partial' then p_picked_qty end;
   if p_state = 'partial' and (v_qty is null or not (v_qty > 0 and v_qty < l.quantity) or scale(trim_scale(v_qty)) > 2) then
     raise exception 'QUOTE_BAD_INPUT:picked_qty';
   end if;
@@ -1096,6 +1248,7 @@ begin
   end if;
   q := public._quote_lock_row(p_number);
   perform public._quote_guard(q, false);
+  perform public._quote_guard_unfinished(p_number);
   if q.pick_status = p_status then return jsonb_build_object('version', q.version); end if;
   if p_expected_version is distinct from q.version then raise exception 'QUOTE_CONFLICT:%', q.version; end if;
   update public.quotes x set pick_status = p_status, version = x.version + 1 where x.number = p_number;
@@ -1139,6 +1292,7 @@ begin
   if public.quotes_can('correct') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
   q := public._quote_lock_row(p_number);
   perform public._quote_guard(q, false);
+  perform public._quote_guard_unfinished(p_number);
   if q.lock_until > now() and q.lock_user is distinct from auth.uid() then
     return jsonb_build_object('ok', false, 'lock_name', q.lock_name, 'lock_until', q.lock_until);
   end if;
@@ -1195,7 +1349,7 @@ begin
   if p_kind = 'new' and p_source_number is not null then raise exception 'QUOTE_BAD_INPUT:source_number'; end if;
   if p_kind = 'new' and p_base_hash is not null then raise exception 'QUOTE_BAD_INPUT:base_hash'; end if;
   if p_kind = 'new' and p_customer_id is null then raise exception 'QUOTE_BAD_INPUT:customer'; end if;
-  if length(public._quote_text(p_comments)) > 500 then raise exception 'QUOTE_BAD_INPUT:comments'; end if;
+  if length(public._quote_clean_comments(p_comments)) > 500 then raise exception 'QUOTE_BAD_INPUT:comments'; end if;
   if length(v_reason) > 500 then raise exception 'QUOTE_BAD_INPUT:reason'; end if;
   v_req := public._quote_parse_lines(p_lines);
 
@@ -1229,6 +1383,7 @@ begin
   if p_kind = 'correction' then
     q := public._quote_lock_row(p_source_number);
     perform public._quote_guard(q, true);
+    perform public._quote_guard_unfinished(p_source_number);
     if q.details is null or q.details_hash is null then raise exception 'QUOTE_NO_DETAILS'; end if;
     perform public._quote_guard_lock(q);
     if p_base_hash <> (case when v_has then c.base_hash else q.details_hash end) then raise exception 'QUOTE_SOURCE_CHANGED'; end if;
@@ -1249,6 +1404,7 @@ begin
   end if;
 
   v_comments := public._quote_own_comments(p_comments, v_snap);
+  perform public._quote_guard_comments(v_comments, v_snap);
   v_lines := public._quote_fill_lines(v_req, v_snap, public.quotes_can('prices'));
   v_total := public._quote_total(v_lines);
   if p_kind = 'correction' and public._quote_no_change(v_lines, v_comments, v_snap) then raise exception 'QUOTE_NO_CHANGE'; end if;
@@ -1298,9 +1454,9 @@ begin
   if c.kind = 'correction' then
     q := public._quote_lock_row(c.source_number);
     perform public._quote_guard(q, true);
+    perform public._quote_guard_unfinished(c.source_number);
     if public._quote_source_changed(c) then raise exception 'QUOTE_SOURCE_CHANGED'; end if;
   end if;
-  perform public._quote_guard_missing(c.lines);
   if public.quotes_can('prices') is not true then
     select x->>'item_id' into v_item from jsonb_array_elements(c.lines) e(x) where x->>'price_source' = 'manual' limit 1;
     if found then raise exception 'QUOTE_PRICE_FORBIDDEN:%', v_item; end if;
@@ -1312,8 +1468,11 @@ begin
     raise exception 'QUOTE_PRICES_CHANGED';
   end if;
 
-  -- only an explicit false skips the approval; a missing row does not
-  v_auto := exists (select 1 from public.quote_settings s where s.id = 1 and s.approval_required = false);
+  -- Only an explicit false skips the approval; a missing row does not. An item
+  -- without a price always goes to a person: nothing is approved or sent before
+  -- someone with `prices` set one (_quote_guard_missing).
+  v_auto := exists (select 1 from public.quote_settings s where s.id = 1 and s.approval_required = false)
+    and not exists (select 1 from jsonb_array_elements(c.lines) e(x) where x->>'price_source' = 'missing' or x->>'price_nis' is null);
   update public.quote_corrections x
      set status = case when v_auto then 'approved' else 'submitted' end, submitted_at = now(), reject_reason = null,
          approved_by = null, approved_name = case when v_auto then 'ללא אישור' end, approved_at = case when v_auto then now() end,
@@ -1336,6 +1495,7 @@ begin
   if c.status = 'approved' then return public._quote_result(c); end if;
   if c.version is distinct from p_expected_version then raise exception 'QUOTE_CONFLICT:%', c.version; end if;
   if c.status <> 'submitted' then raise exception 'QUOTE_BAD_STATUS:%', c.status; end if;
+  if c.kind = 'correction' then perform public._quote_guard_unfinished(c.source_number); end if;
   if public._quote_source_changed(c) then raise exception 'QUOTE_SOURCE_CHANGED'; end if;
   perform public._quote_guard_missing(c.lines);
   update public.quote_corrections x
@@ -1427,7 +1587,7 @@ declare
 begin
   if public.quotes_can('correct') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
   if p_base_hash is null then raise exception 'QUOTE_BAD_INPUT:base_hash'; end if;
-  if length(public._quote_text(p_comments)) > 500 then raise exception 'QUOTE_BAD_INPUT:comments'; end if;
+  if length(public._quote_clean_comments(p_comments)) > 500 then raise exception 'QUOTE_BAD_INPUT:comments'; end if;
   v_req := public._quote_parse_lines(p_lines);
   c := public._quote_lock_correction(p_id);
   perform public._quote_guard_owner(c);
@@ -1443,6 +1603,7 @@ begin
   if c.status not in ('draft', 'submitted', 'rejected', 'failed') then raise exception 'QUOTE_BAD_STATUS:%', c.status; end if;
   q := public._quote_lock_row(c.source_number);
   perform public._quote_guard(q, true);
+  perform public._quote_guard_unfinished(c.source_number);
   if q.details is null or q.details_hash is null then raise exception 'QUOTE_NO_DETAILS'; end if;
   perform public._quote_guard_lock(q);
   if q.details_hash <> p_base_hash then raise exception 'QUOTE_SOURCE_CHANGED'; end if;
@@ -1451,6 +1612,7 @@ begin
   if (q.details->>'customer_id')::numeric::int is distinct from c.customer_id then raise exception 'QUOTE_BAD_INPUT:customer'; end if;
 
   v_comments := public._quote_own_comments(coalesce(p_comments, c.comments), q.details);
+  perform public._quote_guard_comments(v_comments, q.details);
   v_lines := public._quote_fill_lines(v_req, q.details, public.quotes_can('prices'));
   v_total := public._quote_total(v_lines);
   if public._quote_no_change(v_lines, v_comments, q.details) then raise exception 'QUOTE_NO_CHANGE'; end if;
@@ -1510,6 +1672,7 @@ begin
   if c.version is distinct from p_expected_version then raise exception 'QUOTE_CONFLICT:%', c.version; end if;
   v_from := c.status;
   if c.status = 'failed' then
+    if c.kind = 'correction' then perform public._quote_guard_unfinished(c.source_number); end if;
     if public._quote_source_changed(c) then raise exception 'QUOTE_SOURCE_CHANGED'; end if;
     if c.kind = 'correction' then perform public._quote_guard_one_open(c); end if;
     perform public._quote_guard_missing(c.lines);
@@ -1632,7 +1795,9 @@ $$;
 create or replace function public.quotes_upsert_list(p_rows jsonb)
 returns integer language plpgsql security definer set search_path to 'public'
 as $$
-declare n integer;
+declare
+  n        integer;
+  v_orphan record;
 begin
   if p_rows is null or jsonb_typeof(p_rows) <> 'array' then raise exception 'QUOTE_BAD_INPUT:rows'; end if;
   insert into public.quotes as t (number, customer_id, customer_name, phone, doc_date, doc_time, amount, agent_id, sort_code,
@@ -1658,10 +1823,38 @@ begin
          doc_time = coalesce(excluded.doc_time, t.doc_time), amount = excluded.amount, agent_id = excluded.agent_id,
          sort_code = excluded.sort_code, comments = excluded.comments, order_ref = excluded.order_ref,
          is_closed = excluded.is_closed, is_cancelled = excluded.is_cancelled, list_synced_at = excluded.list_synced_at,
-         details_at = case when excluded.amount is distinct from t.amount
+         details_at = case when excluded.amount is distinct from t.amount or excluded.customer_id is distinct from t.customer_id
                              or public._quote_text(excluded.comments) <> public._quote_text(t.comments)
                            then null else t.details_at end;
   get diagnostics n = row_count;
+
+  -- The last safety net against two live quotes: an open document with the marker
+  -- of a correction that was closed without it (ten minutes: the list may be a
+  -- little older than the closing), or of an earlier try that Rivhit refused.
+  -- Sending again makes a new marker, and only the history keeps the old one, so
+  -- nothing else would ever recognise that document. Nothing should ever get here.
+  for v_orphan in
+    select q.number, c.id, c.source_number, c.earlier
+    from jsonb_array_elements(p_rows) e(x)
+    join public.quotes q on q.number = case when coalesce(x->>'number', x->>'document_number') ~ '^\d{1,9}$' then coalesce(x->>'number', x->>'document_number')::int end
+    cross join lateral (
+      select k.id, k.source_number, false as earlier from public.quote_corrections k
+      where k.order_marker = public._quote_text(q.order_ref) and k.updated_at < now() - interval '10 minutes'
+        and (k.status in ('cancelled', 'failed') or (k.status = 'done' and k.new_number is distinct from q.number))
+      union
+      select k.id, k.source_number, true from public.quote_events h join public.quote_corrections k on k.id = h.correction_id
+      where h.kind = 'new_started' and h.detail->>'order_marker' = public._quote_text(q.order_ref)
+        and k.order_marker is distinct from h.detail->>'order_marker'
+    ) c
+    where not q.is_reversal and not q.is_cancelled
+  loop
+    perform public.quotes_raise_alert(v_orphan.id, v_orphan.number, 'orphan',
+      format('נמצאה ברווחית הצעה פתוחה %s, מ%s. ייתכן שללקוח יש שתי הצעות. בדקו ברווחית ובטלו את המיותרת.', v_orphan.number,
+        case when v_orphan.earlier then format('ניסיון קודם לשלוח את %s, אחרי שרווחית ענתה שלא יצרה אותה',
+               case when v_orphan.source_number is null then 'ההצעה החדשה' else 'התיקון של הצעה ' || v_orphan.source_number end)
+             else format('תיקון%s שכבר נסגר בלי הצעה כזאת', coalesce(' של הצעה ' || v_orphan.source_number, '')) end),
+      jsonb_build_object('hash', 'orphan:' || v_orphan.number));
+  end loop;
   return n;
 end;
 $$;
@@ -1719,6 +1912,12 @@ begin
   return jsonb_build_object('dropped_marks', v_dropped);
 end;
 $$;
+
+-- For the engine, right before New: is this quote itself the unfinished copy of
+-- another one? p_order is the order field as Rivhit has it now. Null = no.
+create or replace function public.quotes_made_by(p_number integer, p_order text)
+returns jsonb language sql stable security definer set search_path to 'public'
+as $$ select jsonb_build_object('id', m.id, 'source_number', m.source_number, 'status', m.status) from public._quote_made_by(p_number, p_order) m $$;
 
 create or replace function public.quotes_due()
 returns setof uuid language sql stable security definer set search_path to 'public'
@@ -1880,7 +2079,10 @@ begin
   end if;
   if c.new_number is null then raise exception 'QUOTE_BAD_INPUT:new_number'; end if;
   v_new := c.new_number;
-  if p_new_details is null or public._quote_bool(p_new_details->>'is_cancelled') then raise exception 'QUOTE_BAD_INPUT:new_details'; end if;
+  if p_new_details is null or public._quote_bool(p_new_details->>'is_cancelled')
+     or public._quote_is_reversal(p_new_details->>'comments', public._quote_bool(p_new_details->>'is_closed')) then
+    raise exception 'QUOTE_BAD_INPUT:new_details';
+  end if;
   -- S4, checked once more here: never `done` while the source is still open.
   if c.kind = 'correction' and (p_source_details is null or not public._quote_bool(p_source_details->>'is_cancelled')) then
     raise exception 'QUOTE_BAD_INPUT:source_details';
@@ -1932,11 +2134,11 @@ begin
       v_units := r.picked_qty;
       if r.state = 'missing' then
         v_state := 'missing'; v_units := 0;
-      elsif v_units >= r.new_qty then
+      elsif v_units >= greatest(r.new_qty, 0) then   -- a return line has nothing to pick
         v_state := 'picked';
-        if v_units > r.new_qty then
-          v_mnote := concat_ws(' · ', nullif(r.note, ''), format('להחזיר למדף: %s', public._quote_qty(v_units - r.new_qty)));
-          v_units := r.new_qty;
+        if v_units > greatest(r.new_qty, 0) then
+          v_mnote := concat_ws(' · ', nullif(r.note, ''), format('להחזיר למדף: %s', public._quote_qty(v_units - greatest(r.new_qty, 0))));
+          v_units := greatest(r.new_qty, 0);
         end if;
       elsif v_units > 0 then
         v_state := 'partial';
@@ -2092,7 +2294,7 @@ to authenticated;
 
 grant execute on function
   public.quote_can_for(uuid, text), public.quotes_upsert_list(jsonb), public.quotes_store_details(integer, jsonb, text),
-  public.quotes_due(), public.quotes_claim(uuid, uuid, text, uuid), public.quotes_engine_update(uuid, uuid, jsonb, text, jsonb),
+  public.quotes_made_by(integer, text), public.quotes_due(), public.quotes_claim(uuid, uuid, text, uuid), public.quotes_engine_update(uuid, uuid, jsonb, text, jsonb),
   public.quotes_finish_correction(uuid, uuid, jsonb, text, jsonb, text, jsonb, text, uuid),
   public.quotes_raise_alert(uuid, integer, text, text, jsonb), public.quotes_live_slot(uuid)
 to service_role;
@@ -2108,4 +2310,7 @@ begin
   perform cron.schedule('quotes-sync-5m', '*/5 * * * *', $c$select public.quotes_cron_tick('sync_list')$c$);
   perform cron.schedule('quotes-send-2m', '*/2 * * * *', $c$select public.quotes_cron_tick('run_due')$c$);
   perform cron.schedule('quotes-nightly', '30 1 * * *', $c$select public.quotes_cron_tick('nightly')$c$);
+  -- The first time: the five-minute job reads only the last 14 days, and the
+  -- older quotes would be missing from the search until the first night.
+  if not exists (select 1 from public.quotes) then perform public.quotes_cron_tick('nightly'); end if;
 end $$;

@@ -6,7 +6,7 @@
 import { supabase } from "../../../../lib/supabaseClient";
 import {
   networkError, parseQuoteAccess, parseQuoteError, PickStore, queueKey,
-  type ClientLine, type Correction, type CorrectionAck, type CorrectionGet, type Mark, type MarkAck, type MarkState, type PickStatus,
+  type ClientLine, type Correction, type CorrectionAck, type CorrectionGet, type LiveQuote, type MarkAck, type MarkState, type PickStatus,
   type ProductInfo, type QuoteAccess, type QuoteAlert, type QuoteCustomer, type QuoteError, type QuoteFilter, type QuoteGet, type QuoteResult,
   type QuoteRow, type QuoteSettings,
 } from "../../../../lib/quotes";
@@ -21,6 +21,8 @@ export type NavTarget = {
   c?: string | null;
   /** The replaced quote the user was moved from. */
   from?: number | null;
+  /** Open a replaced quote as it is, to look at it, instead of moving to the new one. */
+  old?: boolean;
 };
 export type Navigate = (to: NavTarget) => void;
 
@@ -32,19 +34,20 @@ export type ViewProps = {
   access: QuoteAccess;
   user: { id: string; name: string };
   navigate: Navigate;
-  /** null = not known yet. The page itself shows the "sending is off" notice. */
+  /** null = not known: no answer yet, or the last one is too old to rely on. The page itself shows the "sending is off" notice. */
   sending: SendingStatus | null;
-  /** Call after changing a setting or stopping the sending. */
-  refreshSending: () => void;
+  /** Ask now: after changing a setting or stopping the sending, and before a decision that depends on it. */
+  refreshSending: () => Promise<SendingStatus | null>;
 };
+export type PendingList = { corrections: Correction[]; alerts: QuoteAlert[] };
 /** `?q=<number>&view=edit` and optionally `&c=<correction id>`. */
 export type EditViewProps = ViewProps & { number: number; correctionId: string | null };
 /** `?view=new` and optionally `&c=<correction id>`. */
 export type NewViewProps = ViewProps & { correctionId: string | null };
 /** `?view=approvals` and optionally `&c=<correction id>`. */
-export type ApprovalsViewProps = ViewProps & { correctionId: string | null };
+export type ApprovalsViewProps = ViewProps & { correctionId: string | null; onPending: (p: PendingList) => void };
 export type SettingsViewProps = ViewProps;
-export type QuoteViewProps = ViewProps & { number: number; from: number | null };
+export type QuoteViewProps = ViewProps & { number: number; from: number | null; old: boolean };
 
 // ------------------------------------------------------------- plumbing ----
 
@@ -115,7 +118,7 @@ export const searchQuotes = (p: SearchParams) => rpc<QuoteRow[]>("quotes_search"
 export const fetchQuote = (number: number) => rpc<QuoteGet>("quote_get", { p_number: number }, (d) => !!(d as QuoteGet | null)?.quote);
 export const fetchCorrection = (id: string) => rpc<CorrectionGet>("quote_correction_get", { p_id: id }, (d) => !!(d as CorrectionGet | null)?.correction);
 export const fetchMine = (limit = 50) => rpc<Correction[]>("quotes_mine", { p_limit: limit }, isList);
-export const fetchPending = () => rpc<{ corrections: Correction[]; alerts: QuoteAlert[] }>("quotes_pending", {}, (d) => isList((d as { corrections?: unknown } | null)?.corrections));
+export const fetchPending = () => rpc<PendingList>("quotes_pending", {}, (d) => isList((d as { corrections?: unknown } | null)?.corrections));
 export const searchCustomers = (q: string) => rpc<QuoteCustomer[]>("quotes_customers", { p_q: q.trim().slice(0, 64) }, isList);
 export const searchProducts = (q: string) => rpc<ProductInfo[]>("quotes_products", { p_q: q.trim().slice(0, 64) }, isList);
 
@@ -177,7 +180,7 @@ export const saveSettings = (p: { writes_enabled?: boolean | null; approval_requ
     p_writes_enabled: p.writes_enabled ?? null, p_approval_required: p.approval_required ?? null,
     p_allowed_customer_ids: p.allowed_customer_ids ?? null, p_allow_all: p.allow_all === true,
   });
-export type AccessRow = { user_id: string; level: "worker" | "approver" };
+export type AccessRow = { user_id: string; level: "worker" | "approver"; name: string | null };
 export const fetchAccessList = () => rpc<AccessRow[]>("quotes_access_list", {}, isList);
 export const setAccess = (userId: string, level: "worker" | "approver" | "none") => rpc<unknown>("quotes_set_access", { p_user_id: userId, p_level: level }, () => true);
 export type TeamRow = { user_id: string; full_name: string | null; business_name: string | null; email: string | null; role: string | null; level: string | null };
@@ -186,7 +189,7 @@ export const fetchTeam = () => rpc<TeamRow[]>("team_list", {}, isList);
 
 // --------------------------------------------------------- edge function ---
 
-export type DetailsAnswer = { quote: QuoteGet; correctable: { ok: boolean; reason: string | null }; dropped_marks: Mark[] };
+export type DetailsAnswer = LiveQuote;
 export const fetchSending = () => edge<SendingStatus>({ action: "status" });
 /** The live quote from Rivhit (or a copy under 15 seconds old). */
 export async function fetchDetails(number: number): Promise<QuoteResult<DetailsAnswer>> {
@@ -200,8 +203,9 @@ export type SendAnswer = { id: string; status: Correction["status"] | null; last
 /** After an approval. A lost answer is fine: the server goes on by itself. */
 export const sendCorrection = (id: string) => edge<SendAnswer>({ action: "send", correction_id: id }, SEND_TIMEOUT_MS);
 export type ResolveOutcome = "keep_new" | "keep_old" | "none";
-export const resolveCorrection = (id: string, outcome: ResolveOutcome, note: string, expectedVersion: number) =>
-  edge<SendAnswer>({ action: "resolve", correction_id: id, outcome, note, expected_version: expectedVersion }, SEND_TIMEOUT_MS);
+/** `searched` = the person looked for the missing quote in Rivhit himself (asked for with `confirm: "searched"`). */
+export const resolveCorrection = (id: string, outcome: ResolveOutcome, note: string, expectedVersion: number, searched = false) =>
+  edge<SendAnswer>({ action: "resolve", correction_id: id, outcome, note, expected_version: expectedVersion, ...(searched ? { searched: true } : {}) }, SEND_TIMEOUT_MS);
 
 // ------------------------------------------------------- the pick stores ---
 
@@ -225,6 +229,7 @@ export function getPickStore(user: { id: string; name: string }, number: number)
         ? markLine({ number, line: e.line, item_id: e.item_id, line_quantity: e.line_quantity, ...e.want, expected_version: e.expected_version }) : unexpected(),
       sendNote: async (note, v) => (await mine()) ? setNote(number, note, v) : unexpected(),
       fetchQuote: () => fetchQuote(number),
+      fetchLive: () => fetchDetails(number),
     });
     stores.set(key, s);
   }

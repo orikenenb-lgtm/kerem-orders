@@ -12,13 +12,14 @@ import ts from "../node_modules/typescript/lib/typescript.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const tmp = mkdtempSync(join(tmpdir(), "quotes-"));
-for (const name of ["inventory", "quotes"]) {
+for (const name of ["inventory", "quotesDevice", "quotes"]) {
   const js = ts.transpileModule(readFileSync(join(root, "lib", `${name}.ts`), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
-  }).outputText.replace('from "./inventory"', 'from "./inventory.mjs"');
+  }).outputText.replace(/from "\.\/(inventory|quotesDevice)"/g, 'from "./$1.mjs"');
   writeFileSync(join(tmp, `${name}.mjs`), js);
 }
 const Q = await import(pathToFileURL(join(tmp, "quotes.mjs")).href);
+const D = await import(pathToFileURL(join(tmp, "quotesDevice.mjs")).href);
 
 let n = 0;
 const t = async (name, fn) => { await fn(); n++; console.log("✓", name); };
@@ -252,16 +253,32 @@ const NET = () => ({ ok: false, err: Q.networkError() });
 
 /** The rules of quote_mark_line / quote_set_note / quote_get. */
 class Server {
-  marks = new Map(); version = 1; pick = "new"; note = null; replaced = null; cancelled = false; writes = 0; last = new Map();
+  marks = new Map(); version = 1; pick = "new"; note = null; replaced = null; cancelled = false; reversal = false; writes = 0; last = new Map();
+  /** What Rivhit has now, when it is not what we have: the list sync saw a change and nobody read the quote again. */
+  newLines = null; unfinished = null;
   constructor(lines, products) { this.lines = lines; this.products = products; }
-  guard() { return this.replaced ? `QUOTE_REPLACED:${this.replaced}` : this.cancelled ? "QUOTE_CANCELLED" : null; }
+  guard() { return this.reversal ? "QUOTE_REVERSAL" : this.replaced ? `QUOTE_REPLACED:${this.replaced}` : this.cancelled ? "QUOTE_CANCELLED" : null; }
+  /** Edge `details`: Rivhit's lines into the server's copy; marks of lines that changed are dropped. */
+  live() {
+    const dropped = [];
+    if (this.newLines) {
+      for (const [k, m] of this.marks) {
+        const a = this.lines.find((l) => l.line === k);
+        const b = this.newLines.find((l) => l.line === k);
+        if (!b || a.item_id !== b.item_id || a.quantity !== b.quantity) { dropped.push(m); this.marks.delete(k); }
+      }
+      this.lines = this.newLines;
+      this.newLines = null;
+    }
+    return { quote: this.get(), correctable: { ok: true, reason: null }, dropped_marks: dropped };
+  }
   mark(line, item, lineQty, state, qty, note, ev, who = "אני") {
-    const g = this.guard();
+    const g = this.guard() ?? (this.unfinished ? `QUOTE_UNFINISHED:${this.unfinished}` : this.newLines ? "QUOTE_STALE" : null);
     if (g) return errR(g);
     const l = this.lines.find((x) => x.line === line);
     if (!l || l.item_id !== item || l.quantity !== lineQty) return errR("QUOTE_LINE_CHANGED");
     if (state === "partial" && !(qty > 0 && qty < l.quantity)) return errR("QUOTE_BAD_INPUT:picked_qty");
-    const picked = state === "picked" ? l.quantity : state === "missing" ? 0 : qty;
+    const picked = state === "picked" ? Math.max(l.quantity, 0) : state === "missing" ? 0 : qty;
     const m = this.marks.get(line);
     const ans = (v) => okR({ version: v, pick_status: this.pick, quote_version: this.version });
     if ((!m && !state) || (m && m.state === state && m.picked_qty === picked && (m.note ?? "") === (note || ""))) return ans(m?.version ?? 0);
@@ -284,14 +301,15 @@ class Server {
   }
   get() {
     return structuredClone({
-      quote: { number: 7741, version: this.version, pick_status: this.pick, note: this.note, is_cancelled: this.cancelled, replaced_by: this.replaced },
+      quote: { number: 7741, version: this.version, pick_status: this.pick, note: this.note, is_cancelled: this.cancelled, is_reversal: this.reversal, replaced_by: this.replaced,
+        details_at: this.newLines ? null : "2026-12-22T10:00:00Z", made_by: this.unfinished ? { id: "c1", status: "created", kind: "correction", source_number: this.unfinished, source_open: true } : null },
       lines: this.lines, details: {}, marks: [...this.marks.values()], products: this.products, customer: null, correction: null, corrections_history: [], alerts: [], events: [],
       settings: { writes_enabled: false, approval_required: true },
     });
   }
 }
 /** `fault()` → "ok" | "lost_request" | "lost_answer"; `delay()` in ms. */
-async function open(server, { storage = new Storage(), delay = () => 0, fault = () => "ok", fetchFault = () => "ok" } = {}) {
+async function open(server, { storage = new Storage(), delay = () => 0, fault = () => "ok", fetchFault = () => "ok", liveFault = () => "ok" } = {}) {
   const call = async (fn, f) => {
     await tickMs(delay());
     const kind = f();
@@ -301,16 +319,18 @@ async function open(server, { storage = new Storage(), delay = () => 0, fault = 
     return kind === "lost_answer" ? NET() : r;
   };
   const sent = [];
+  const asked = { live: 0 };
   const store = new Q.PickStore({
     key: Q.queueKey("u1", 7741), userName: "אני", storage,
     sendMark: (e) => { sent.push(structuredClone(e)); return call(() => server.mark(e.line, e.item_id, e.line_quantity, e.want.state, e.want.picked_qty, e.want.note, e.expected_version), fault); },
     sendNote: (note, v) => call(() => server.setNote(note, v), fault),
     fetchQuote: () => call(() => okR(server.get()), fetchFault),
+    fetchLive: () => { asked.live++; return call(() => okR(server.live()), liveFault); },
     setTimer: (fn, ms) => setTimeout(fn, Math.min(ms, 3)), clearTimer: (x) => clearTimeout(x),
   });
   store.setCanPick(true);
   store.setServer(server.get(), store.beginFetch());
-  return { store, storage, sent };
+  return { store, storage, sent, asked };
 }
 async function settled(store, max = 5000) {
   const end = Date.now() + max;
@@ -431,6 +451,21 @@ await t("store: an old quote_get answer does not undo a mark confirmed meanwhile
   await settled(store);
   assert.deepEqual([srv.marks.get(1).picked_qty, store.getSnapshot().conflicts], [2, 0]);
 });
+await t("store: a quote_get that was overtaken by the live details does not empty the screen", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const answer = (lines, at, amount) => { const g = srv.get(); return { ...g, lines, details: lines && {}, quote: { ...g.quote, details_at: at, amount } }; };
+  const { store } = await open(srv);
+  const amount = () => store.getSnapshot().data.quote.amount;
+  store.setServer(answer([L(1, 11, 20, 2)], "2026-12-22T10:00:05Z", 40), store.beginFetch());
+  for (const old of [answer(null, null, 1), answer([L(1, 11, 24, 2)], "2026-12-22T10:00:01+00:00", 2)]) {
+    store.setServer(old, store.beginFetch());
+    assert.deepEqual([store.getSnapshot().data.lines[0].quantity, amount()], [20, 40]);
+  }
+  store.setServer(answer([L(1, 11, 20, 2)], null, 50), store.beginFetch()); // the list sync saw another amount: this one is newer
+  assert.equal(amount(), 50);
+  store.setServer(answer([L(1, 11, 25, 2)], "2026-12-22T10:00:09Z", 60), store.beginFetch());
+  assert.deepEqual([store.getSnapshot().data.lines[0].quantity, amount()], [25, 60]);
+});
 await t("store: another person's mark is a real conflict: both values, the user decides, others go on", async () => {
   const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3)], prods);
   const { store } = await open(srv);
@@ -476,6 +511,16 @@ await t("store: line changed / quote replaced — listed, never put on another l
   assert.equal(store.scan(code(12)).kind, "blocked");
   assert.equal(srv.marks.size, 0);
 });
+await t("store: a reversal of Rivhit is not picked; marks that waited for it are listed", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3)], prods);
+  const { store } = await open(srv);
+  srv.reversal = true;
+  store.scan(code(11)); store.scan(code(12));
+  await settled(store);
+  assert.deepEqual(store.getSnapshot().failed.map((f) => f.code), ["QUOTE_REVERSAL", "QUOTE_REVERSAL"]);
+  assert.equal(store.scan(code(12)).kind, "blocked");
+  assert.equal(srv.marks.size, 0);
+});
 await t("store: no pick access, or storage that refuses", async () => {
   const srv = new Server([L(1, 11, 24, 2)], prods);
   const a = await open(srv);
@@ -513,6 +558,132 @@ await t("store: unchanged lines keep their identity, so only touched lines are d
   assert.deepEqual(changed, [10]);
   await settled(store);
 });
+await t("store: the quote changed in Rivhit and our lines are old: nothing is marked by the old quantity, and nothing is lost", async () => {
+  // The phone still shows 24 and 12. In Rivhit it is 6 and 12 now, and the server knows only that something changed.
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 12, 3)], prods);
+  const { store, asked } = await open(srv);
+  srv.newLines = [L(1, 11, 6, 2), L(2, 12, 12, 3)];
+  assert.equal(store.mark(1, "picked"), true, "the phone does not know yet");
+  assert.equal(store.mark(2, "picked"), true);
+  await settled(store);
+  assert.equal(asked.live, 1, "it asked Rivhit's copy by itself, once");
+  assert.equal(srv.marks.has(1), false, "24 was not written on a line of 6");
+  assert.deepEqual([srv.marks.get(2).state, srv.marks.get(2).picked_qty], ["picked", 12], "the line that did not change got its mark");
+  assert.deepEqual(store.getSnapshot().failed.map((f) => [f.line, f.code]), [[1, "QUOTE_LINE_CHANGED"]], "and the other one is listed");
+  assert.equal(store.getSnapshot().data.lines[0].quantity, 6);
+
+  // The poll brings the news first: marking waits for the new lines.
+  srv.newLines = [L(1, 11, 7, 2), L(2, 12, 12, 3)];
+  store.setServer(srv.get(), store.beginFetch());
+  assert.equal(store.getSnapshot().stale, true);
+  assert.equal(store.mark(1, "picked"), false);
+  assert.equal(store.scan(code(11)).kind, "blocked");
+  await store.refreshLive();
+  assert.equal(store.getSnapshot().stale, false);
+  assert.equal(store.mark(1, "picked"), true);
+  await settled(store);
+  assert.equal(srv.marks.get(1).picked_qty, 7);
+
+  // Rivhit does not answer: the marks wait on the phone.
+  let down = true;
+  const far = new Server([L(1, 11, 24, 2)], prods);
+  const x = await open(far, { liveFault: () => (down ? "lost_request" : "ok") });
+  far.newLines = [L(1, 11, 24, 2.5)];
+  x.store.mark(1, "partial", 5);
+  await tickMs(30);
+  assert.deepEqual([x.store.getSnapshot().waiting, x.store.getSnapshot().failed.length, far.marks.size], [1, 0, 0]);
+  down = false;
+  await settled(x.store);
+  assert.equal(far.marks.get(1).picked_qty, 5);
+});
+await t("store: two questions to Rivhit at once are one, and dropped marks stay listed until they were read", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const { store, asked } = await open(srv, { delay: () => 2 });
+  store.mark(1, "partial", 3);
+  await settled(store);
+  srv.newLines = [L(1, 11, 6, 2)];
+  await Promise.all([store.refreshLive(), store.refreshLive()]);
+  assert.equal(asked.live, 1);
+  assert.deepEqual(store.getSnapshot().dropped.map((m) => [m.line, m.picked_qty]), [[1, 3]]);
+  await store.refresh();
+  assert.equal(store.getSnapshot().dropped.length, 1);
+  store.dismissDropped();
+  assert.equal(store.getSnapshot().dropped.length, 0);
+});
+await t("store: the new quote of an unfinished correction takes no marks, and waiting ones are listed", async () => {
+  const srv = new Server([L(1, 11, 24, 2)], prods);
+  const { store } = await open(srv);
+  srv.unfinished = 7741;
+  store.mark(1, "picked"); // the phone does not know yet
+  await settled(store);
+  assert.deepEqual(store.getSnapshot().failed.map((f) => [f.line, f.code, f.value]), [[1, "QUOTE_UNFINISHED", "7741"]]);
+  await store.refresh();
+  assert.equal(store.mark(1, "picked"), false);
+  assert.equal(store.scan(code(11)).kind, "blocked");
+  assert.equal(srv.writes, 0);
+});
+await t("store: a return line (-2) can be ticked off, with nothing taken from the shelf; the counts say what was not found", async () => {
+  const srv = new Server([L(1, 11, -2, 5), L(2, 12, 10, 3), L(3, 13, 4, 1)], prods);
+  const { store } = await open(srv);
+  store.mark(1, "picked");
+  store.mark(2, "partial", 4);
+  store.mark(3, "missing");
+  await settled(store);
+  assert.deepEqual([srv.marks.get(1).state, srv.marks.get(1).picked_qty], ["picked", 0]);
+  const s = store.getSnapshot();
+  assert.deepEqual([s.failed.length, s.handled, s.missing, s.partial], [0, 2, 1, 1]);
+});
+
+// ------------------------------------------- what is only on this phone ---
+await t("device: whose marks and drafts wait here, and the question before a logout", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 5, 1)], prods);
+  const { store, storage } = await open(srv, { fault: () => "lost_request" });
+  store.mark(1, "picked");
+  store.mark(2, "missing");
+  assert.deepEqual(D.marksOnDevice(storage), [{ user: "u1", name: "אני", number: 7741, waiting: 2 }]);
+  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו/);
+  assert.equal(D.logoutQuestion(storage, "u2"), null, "another user's work is not his");
+  store.stop();
+
+  const key = (user, id) => `${D.DRAFT_PREFIX}:${user}:${id}`;
+  storage.setItem(key("u1", 7741), JSON.stringify({ v: 1, id: "a", kind: "correction", number: 7741, customer: null, version: 0, lines: [], dirty: true }));
+  storage.setItem(key("u1", 7740), JSON.stringify({ v: 1, id: "b", kind: "correction", number: 7740, customer: null, version: 2, lines: [], dirty: false }));
+  storage.setItem(key("u1", "x"), "{broken");
+  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו ו-תיקון אחד שלא שלחתם/);
+  assert.deepEqual(D.draftsOnDevice(storage).map((d) => [d.id, d.dirty]), [["a", true], ["b", false]]);
+
+  // Sent from another device meanwhile: b is no longer waiting here. c was saved and never sent.
+  const mine = [{ id: "b", status: "submitted" }, { id: "c", status: "draft", kind: "new", source_number: null, customer_name: "דני" }, { id: "d", status: "done" }];
+  assert.deepEqual(Q.unsentDrafts(D.draftsOnDevice(storage), mine).map((x) => x.id), ["a", "c"]);
+  assert.deepEqual(Q.unsentDrafts(D.draftsOnDevice(storage), null).map((x) => x.id), ["a", "b"], "no answer from the server: everything that is here");
+  assert.equal(D.logoutQuestion(null, "u1"), null);
+  assert.equal(D.logoutQuestion({ get length() { throw new Error("blocked"); } }, "u1"), null);
+});
+
+// ------------------------------------------------ comments and two quotes ---
+await t("comments: invisible marks are taken out; an emoji is seen, ordinary Hebrew is not", () => {
+  assert.equal(Q.cleanComments("\u200fלהתקשר\u200e לפני\u202c\r\nשורה\u00a02 "), "להתקשר לפני\nשורה\u00a02");
+  for (const s of ["תודה 😀", "👍", "❤", "✓ נבדק", "1\u20e3"]) assert.equal(Q.hasEmoji(s), true, s);
+  for (const s of ["", null, "קרטון 1/12 – ₪5.50 \"דחוף\" בע״מ, 50% (בערך) 054-1234567", "Café No. 5"]) assert.equal(Q.hasEmoji(s), false, String(s));
+});
+await t("two open quotes: the words are on both of them, and an ordinary quote has none", () => {
+  const q = (more) => ({ number: 7750, is_cancelled: false, made_by: null, open_correction: null, ...more });
+  assert.equal(Q.openPairText(q({})), null);
+  assert.equal(Q.openPairText(q({ open_correction: { id: "c", status: "submitted", created_name: null, new_number: null } })), null, "a correction that made nothing yet");
+  const by = { id: "c", status: "created", kind: "correction", source_number: 7741, source_open: true };
+  assert.match(Q.openPairText(q({ made_by: by })), /שתי הצעות פתוחות.*7741.*7750/);
+  assert.match(Q.openPairText({ ...q({}), number: 7741, open_correction: { id: "c", status: "created", created_name: null, new_number: 7750 } }), /שתי הצעות פתוחות.*7741.*7750/);
+  assert.doesNotMatch(Q.openPairText(q({ made_by: { ...by, source_open: false } })), /שתי הצעות/);
+  assert.match(Q.openPairText(q({ made_by: { ...by, kind: "new", source_number: null, source_open: false } })), /לא הסתיימה/);
+  assert.equal(Q.openPairText(q({ made_by: by, is_cancelled: true })), null);
+});
+await t("pendingCount: what waits, what is wrong, and which customers hold two quotes", () => {
+  const c = (id, status, two_open = false) => ({ id, status, two_open });
+  assert.deepEqual(Q.pendingCount(null), { all: 0, urgent: 0, pairs: [] });
+  const p = Q.pendingCount({ corrections: [c(1, "submitted"), c(2, "approved"), c(3, "needs_attention", true), c(4, "failed"), c(5, "sending", true)], alerts: [{}] });
+  assert.deepEqual([p.all, p.urgent, p.pairs.map((x) => x.id)], [5, 4, [3, 5]]);
+});
+
 await t("store: 163 lines, a very fast scanner, a slow and broken network — every unit arrives once", async () => {
   let seed = 20261222;
   const rnd = (m) => (seed = (seed * 48271) % 2147483647) % m;

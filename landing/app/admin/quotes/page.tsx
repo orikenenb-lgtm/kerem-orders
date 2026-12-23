@@ -4,7 +4,7 @@
 //
 // One static route, /admin/quotes/, with its views in the query string:
 //   (none)                       search and list
-//   ?q=<number>                  one quote: pick it
+//   ?q=<number>                  one quote: pick it (&old=1: stay on a replaced one)
 //   ?q=<number>&view=edit        correct it
 //   ?view=new                    a new quote
 //   ?view=mine                   my corrections
@@ -15,17 +15,17 @@
 // The screens hide what a level may not do, but the protection is in the
 // database: every RPC checks quotes_can() and the tables are closed.
 
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
-import { listQueues, parseQuoteAccess, quoteErrorText, type QuoteAccess, type QuoteError } from "../../../lib/quotes";
+import { listQueues, parseQuoteAccess, pendingCount, quoteErrorText, type Correction, type QuoteAccess, type QuoteError } from "../../../lib/quotes";
 import {
-  browserStorage, dropOtherStores, fetchAccess, fetchMine, fetchSending, getPickStore, kickAllStores, syncStoreFromStorage,
-  type NavTarget, type QuotesView, type SendingStatus,
+  browserStorage, dropOtherStores, fetchAccess, fetchMine, fetchPending, fetchSending, getPickStore, kickAllStores, syncStoreFromStorage,
+  type NavTarget, type PendingList, type QuotesView, type SendingStatus,
 } from "./components/api";
 import ListView, { MineView } from "./components/ListView";
 import QuoteView from "./components/QuoteView";
@@ -33,8 +33,8 @@ import EditView from "./components/EditView";
 import NewView from "./components/NewView";
 import ApprovalsView from "./components/ApprovalsView";
 import SettingsView from "./components/SettingsView";
-import { ErrorBox, SendingNotice } from "./components/StatusBits";
-import { choiceBtn, note, stack } from "./components/styles";
+import { ErrorBox, Notice, SendingNotice } from "./components/StatusBits";
+import { choiceBtn, note, row, smallBtn, stack } from "./components/styles";
 
 const ff = featureFlags.ff_quotes;
 const NAV_EVT = "kt-quotes-nav";
@@ -57,6 +57,7 @@ function hrefOf(to: NavTarget): string {
   if (to.view && to.view !== "quote") qs.set("view", to.view);
   if (to.c) qs.set("c", to.c);
   if (to.from) qs.set("from", String(to.from));
+  if (to.old) qs.set("old", "1");
   const s = qs.toString();
   return s ? `?${s}` : window.location.pathname;
 }
@@ -69,7 +70,14 @@ function navigate(to: NavTarget): void {
 }
 const positiveInt = (s: string | null): number | null => (s && /^\d{1,9}$/.test(s) && Number(s) > 0 ? Number(s) : null);
 
-type Route = { view: QuotesView | "list"; q: number | null; c: string | null; from: number | null };
+/** The site menu changes the address through Next, which sends neither of the two events above. */
+function MenuNavigation() {
+  const params = useSearchParams();
+  useEffect(() => { window.dispatchEvent(new Event(NAV_EVT)); }, [params]);
+  return null;
+}
+
+type Route = { view: QuotesView | "list"; q: number | null; c: string | null; from: number | null; old: boolean };
 function parseRoute(search: string): Route {
   const p = new URLSearchParams(search);
   const q = positiveInt(p.get("q"));
@@ -77,7 +85,7 @@ function parseRoute(search: string): Route {
   const c = p.get("c");
   const view: Route["view"] = raw === "new" || raw === "mine" || raw === "approvals" || raw === "settings" ? raw
     : q ? (raw === "edit" ? "edit" : "quote") : "list";
-  return { view, q, c: c && UUID.test(c) ? c : null, from: positiveInt(p.get("from")) };
+  return { view, q, c: c && UUID.test(c) ? c : null, from: positiveInt(p.get("from")), old: p.get("old") === "1" };
 }
 
 const ACCESS_RETRY_MS = 30_000;
@@ -127,6 +135,7 @@ export default function QuotesPage() {
   return (
     <>
       <SiteHeader />
+      <Suspense fallback={null}><MenuNavigation /></Suspense>
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 900, margin: "0 auto", padding: "clamp(0.8rem,3vw,2rem) clamp(0.7rem,3vw,2rem) 6rem", boxSizing: "border-box", overflowX: "clip", minHeight: "70vh" }}>
         {mine?.access ? (
           <Screens key={uid} access={mine.access} userId={uid} userName={profile?.full_name || profile?.business_name || ""} isManager={isManager} />
@@ -140,25 +149,53 @@ export default function QuotesPage() {
   );
 }
 
+/** Runs now, when `on` changes, every `ms` while the page is on the screen, and when the user comes back to it. */
+function useAgain(run: () => void, ms: number, on: unknown): void {
+  useEffect(() => {
+    run();
+    const again = () => { if (document.visibilityState === "visible") run(); };
+    const t = setInterval(again, ms);
+    window.addEventListener("focus", again);
+    window.addEventListener("online", again);
+    document.addEventListener("visibilitychange", again);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener("focus", again);
+      window.removeEventListener("online", again);
+      document.removeEventListener("visibilitychange", again);
+    };
+  }, [run, ms, on]);
+}
+
 function Screens({ access, userId, userName, isManager }: { access: QuoteAccess; userId: string; userName: string; isManager: boolean }) {
   const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
   const r = parseRoute(search);
   const user = useMemo(() => ({ id: userId, name: userName }), [userId, userName]);
 
+  // Someone else may turn the sending on or off at any moment. Whoever may stop
+  // it gets a fresh answer all the time; when none comes, the old one is
+  // forgotten, so the screen never says "off" (and hides the red button) from memory.
   const [sending, setSending] = useState<SendingStatus | null>(null);
-  const [sendingNo, setSendingNo] = useState(0);
-  const refreshSending = useCallback(() => setSendingNo((n) => n + 1), []);
+  const mayStop = access.stop || access.approve;
+  const refreshSending = useCallback(async () => {
+    const x = await fetchSending();
+    if (!x.ok) return null;
+    setSending(x.data);
+    return x.data;
+  }, []);
+  const askSending = useCallback(() => { void refreshSending(); }, [refreshSending]);
+  useAgain(askSending, mayStop ? 30_000 : 300_000, r.view);
   useEffect(() => {
-    let live = true;
-    void fetchSending().then((x) => { if (live && x.ok) setSending(x.data); });
-    return () => { live = false; };
-  }, [sendingNo]);
+    if (!sending || !mayStop) return;
+    const t = setTimeout(() => setSending(null), 75_000);
+    return () => clearTimeout(t);
+  }, [sending, mayStop]);
 
   // Marks that were waiting when the page was last closed go out from any view.
   useEffect(() => {
     dropOtherStores(user.id);
     for (const q of listQueues(browserStorage(), user.id)) if (q.waiting > q.conflicts) getPickStore(user, q.number).kick();
-    const onOnline = () => { kickAllStores(); refreshSending(); };
+    const onOnline = () => kickAllStores();
     const onVisible = () => { if (document.visibilityState === "visible") kickAllStores(); };
     const onStorage = (e: StorageEvent) => syncStoreFromStorage(e.key);
     window.addEventListener("online", onOnline);
@@ -169,17 +206,27 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
       window.removeEventListener("storage", onStorage);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [user, refreshSending]);
+  }, [user]);
 
-  // How many of my corrections wait for me.
-  const [todo, setTodo] = useState(0);
+  // My corrections: how many wait for me, and which I started and did not send.
+  const [mineRows, setMineRows] = useState<Correction[] | null>(null);
+  const todo = (mineRows ?? []).filter((c) => ["rejected", "failed", "needs_attention"].includes(c.status)).length;
   const onMain = r.view === "list" || r.view === "mine";
   useEffect(() => {
     if (!access.correct || !onMain) return;
     let live = true;
-    void fetchMine().then((x) => { if (live && x.ok) setTodo(x.data.filter((c) => ["rejected", "failed", "needs_attention"].includes(c.status)).length); });
+    void fetchMine().then((x) => { if (live && x.ok) setMineRows(x.data); });
     return () => { live = false; };
   }, [access.correct, onMain]);
+
+  // What waits for whoever approves. The approvals list itself asks more often and passes its answer on.
+  const [pending, setPending] = useState<PendingList | null>(null);
+  const listOpen = r.view === "approvals" && !r.c;
+  const askPending = useCallback(() => {
+    if (access.approve && !listOpen) void fetchPending().then((x) => { if (x.ok) setPending(x.data); });
+  }, [access.approve, listOpen]);
+  useAgain(askPending, 60_000, search);
+  const waiting = pendingCount(access.approve ? pending : null);
 
   const allowed: Record<Route["view"], boolean> = {
     list: true, quote: true, edit: access.correct, new: access.correct, mine: access.correct, approvals: access.approve, settings: access.settings,
@@ -211,18 +258,29 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
             <button key={t.label} type="button" aria-current={t.on ? "page" : undefined} onClick={() => navigate({ view: t.v })} style={{ ...choiceBtn(t.on), fontSize: "0.9rem" }}>
               {t.label}
               {t.v === "mine" && todo > 0 && <span data-testid="q-mine-badge" aria-label={`${todo} לטיפול`} style={badge}>{todo}</span>}
+              {t.v === "approvals" && waiting.all > 0 && (
+                <span data-testid="q-approvals-badge" data-urgent={waiting.urgent > 0 || undefined} aria-label={`${waiting.all} לטיפול`} style={{ ...badge, ...(waiting.urgent ? {} : { background: "#B45309" }) }}>{waiting.all}</span>
+              )}
             </button>
           ))}
         </nav>
       )}
       <SendingNotice sending={sending} />
 
-      {view === "list" && <ListView {...common} />}
-      {view === "quote" && r.q && <QuoteView key={r.q} {...common} number={r.q} from={r.from} />}
+      {view === "list" && access.approve && waiting.pairs.map((c) => (
+        <Notice key={c.id} tone="bad" alert testId="q-two-open-first">
+          <span style={row}>
+            <span style={{ flex: "1 1 180px", minWidth: 0 }}><strong>שתי הצעות פתוחות לאותו לקוח: {c.source_number} ו-{c.new_number}.</strong> {c.customer_name}</span>
+            <button type="button" onClick={() => navigate({ view: "approvals", c: c.id })} style={smallBtn}>לטיפול</button>
+          </span>
+        </Notice>
+      ))}
+      {view === "list" && <ListView {...common} mine={mineRows} />}
+      {view === "quote" && r.q && <QuoteView key={`${r.q}:${r.old}`} {...common} number={r.q} from={r.from} old={r.old} />}
       {view === "edit" && r.q && <EditView key={`${r.q}:${r.c ?? ""}`} {...common} number={r.q} correctionId={r.c} />}
       {view === "new" && <NewView key={r.c ?? "new"} {...common} correctionId={r.c} />}
       {view === "mine" && <MineView {...common} />}
-      {view === "approvals" && <ApprovalsView {...common} correctionId={r.c} />}
+      {view === "approvals" && <ApprovalsView {...common} correctionId={r.c} onPending={setPending} />}
       {view === "settings" && <SettingsView {...common} />}
     </div>
   );

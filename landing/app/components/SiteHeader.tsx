@@ -9,6 +9,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { tokens } from "../../lib/ui";
 import { supabase } from "../../lib/supabaseClient";
 import { getMinOrderTotal } from "../../lib/siteSettings";
+import { logoutQuestion } from "../../lib/quotesDevice";
 import { BUSINESS_TAGLINE, MIN_ORDER_FALLBACK, PHONE_DISPLAY } from "../../lib/config";
 import styles from "./SiteHeader.module.css";
 
@@ -317,6 +318,10 @@ export default function SiteHeader() {
                     type="button"
                     className={styles.signOut}
                     onClick={async () => {
+                      // Work on price quotes that is still only on this phone.
+                      let ask: string | null = null;
+                      try { ask = logoutQuestion(window.localStorage, session.user.id); } catch { /* storage blocked */ }
+                      if (ask && !window.confirm(ask)) return;
                       await signOut();
                       router.push("/");
                     }}

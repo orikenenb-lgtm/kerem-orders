@@ -10,11 +10,12 @@ import { ils, tokens } from "../../../../lib/ui";
 import { codeMatchesProduct, normalizeCode } from "../../../../lib/inventory";
 import { quoteErrorText, toCents, type ProductInfo, type Products, type QuoteError } from "../../../../lib/quotes";
 import Scanner from "../../inventory/components/Scanner";
-import WedgeInput from "../../inventory/components/WedgeInput";
+import WedgeInput, { SCAN_MISSED } from "../../inventory/components/WedgeInput";
 import { searchProducts } from "./api";
 import { ErrorBox, feedback, Pill } from "./StatusBits";
 import { choiceBtn, field, labelStyle, muted, row, smallBtn, stack, toneBox } from "./styles";
 
+/** The answer to a scan or a tap. The editor shows it next to its fixed bar: a scan is made from anywhere on the page. */
 export type Said = { tone: "ok" | "warn" | "bad"; text: string };
 
 export type ScanFn = (code: string) => void;
@@ -57,13 +58,13 @@ export function useProductScan({ known, onPick, say, onSeveral }: {
   return scan;
 }
 
-export default function ProductPicker({ scan, several, onClearSeveral, onPick, said, autoFocus = false }: {
+export default function ProductPicker({ scan, say, several, onClearSeveral, onPick, autoFocus = false }: {
   scan: ScanFn;
+  say: (m: Said) => void;
   /** One code, several products: the user chooses. */
   several: { code: string; rows: ProductInfo[] } | null;
   onClearSeveral: () => void;
   onPick: (p: ProductInfo, by: "scan" | "tap") => void;
-  said: Said | null;
   autoFocus?: boolean;
 }) {
   const [camera, setCamera] = useState(false);
@@ -85,11 +86,11 @@ export default function ProductPicker({ scan, several, onClearSeveral, onPick, s
   return (
     <div style={stack("0.6rem")}>
       <div style={{ display: "flex", gap: "0.45rem", alignItems: "end" }}>
-        <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput onScan={scan} listenGlobally={!camera} /></div>
+        <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput onScan={scan} onMissed={() => { feedback("bad"); say({ tone: "bad", text: SCAN_MISSED }); }} listenGlobally={!camera} /></div>
         <button type="button" onClick={() => { setCamErr(""); setCamera(true); }} aria-label="סריקה במצלמה" style={{ ...smallBtn, minHeight: 48, padding: "0.4rem 0.7rem", flex: "0 0 auto" }}>מצלמה</button>
       </div>
       {camErr && <p role="alert" style={{ ...toneBox("warn") }}>{camErr}</p>}
-      {said && <div role={said.tone === "bad" ? "alert" : "status"} data-testid="q-add-msg" style={{ ...toneBox(said.tone), fontWeight: 700 }}>{said.text}</div>}
+
       {several && (
         <div style={stack("0.4rem")} data-testid="q-several">
           <strong style={{ fontFamily: tokens.rubik, color: tokens.text }}>לקוד {several.code} יש כמה מוצרים:</strong>

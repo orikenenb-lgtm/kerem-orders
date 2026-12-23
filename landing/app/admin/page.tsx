@@ -13,6 +13,7 @@ import { useAuth } from "../../lib/auth";
 import { tokens, ils, discountPct } from "../../lib/ui";
 import { featureFlags } from "../../lib/featureFlags";
 import { stepOf } from "../../lib/quantity";
+import { pendingCount } from "../../lib/quotes";
 import { sanitizeQuery } from "../../lib/searchRank";
 
 type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
@@ -66,6 +67,8 @@ export default function AdminPage() {
           ניהול
         </h1>
 
+        {featureFlags.ff_quotes && <QuotesWaiting />}
+
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "2rem", flexWrap: "wrap" }}>
           <TabBtn active={tab === "orders"} onClick={() => setTab("orders")}>הזמנות</TabBtn>
           <TabBtn active={tab === "products"} onClick={() => setTab("products")}>קטלוג</TabBtn>
@@ -75,6 +78,41 @@ export default function AdminPage() {
         {tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
       </main>
     </>
+  );
+}
+
+/** Price-quote corrections that wait for a manager. Nothing is shown when there are none, or when the list cannot be read. */
+function QuotesWaiting() {
+  const [n, setN] = useState({ all: 0, urgent: 0, pairs: 0 });
+  useEffect(() => {
+    let live = true;
+    const ask = () => {
+      if (document.visibilityState !== "visible") return;
+      void Promise.resolve(supabase.rpc("quotes_pending")).then(({ data }) => {
+        const d = data as Parameters<typeof pendingCount>[0];
+        if (!live || !d || !Array.isArray(d.corrections) || !Array.isArray(d.alerts)) return;
+        const c = pendingCount(d);
+        setN({ all: c.all, urgent: c.urgent, pairs: c.pairs.length });
+      }, () => undefined);
+    };
+    ask();
+    const t = setInterval(ask, 60_000);
+    window.addEventListener("focus", ask);
+    return () => { live = false; clearInterval(t); window.removeEventListener("focus", ask); };
+  }, []);
+  if (!n.all) return null;
+  const bad = n.urgent > 0;
+  return (
+    <Link href="/admin/quotes/?view=approvals" data-testid="admin-quotes-waiting" style={{
+      display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", minHeight: 44, padding: "0.6rem 0.9rem", marginBottom: "1.2rem", borderRadius: 12, textDecoration: "none",
+      fontFamily: tokens.assistant, fontWeight: 700, border: `1px solid ${bad ? "#F3B4C2" : "#F0D9A8"}`, background: bad ? "#FFF1F4" : "#FFF9EC", color: bad ? "#A10F33" : "#8A4B00",
+    }}>
+      <span>
+        הצעות מחיר: {n.all === 1 ? "אחת מחכה לטיפול שלך" : `${n.all} מחכות לטיפול שלך`}
+        {n.pairs > 0 && `. ${n.pairs === 1 ? "ללקוח אחד יש שתי הצעות פתוחות" : `ל-${n.pairs} לקוחות יש שתי הצעות פתוחות`}`}
+      </span>
+      <span style={{ textDecoration: "underline" }}>לטיפול ←</span>
+    </Link>
   );
 }
 

@@ -14,7 +14,8 @@ import { KNOWN_REFS, mockSupabase, PROFILE, projectRef, SESSION, USER } from "./
 //
 // State lives in this Node process: a spec can read it, change it "behind the
 // user's back" (another worker, someone in Rivhit) and move the server's clock.
-// Nothing reaches a real Supabase or Rivhit.
+// Nothing reaches a real Supabase or Rivhit. The fake Rivhit does what the real
+// one did on 2026-12-23 (CONTRACT.md, L1-L3).
 
 type J = Record<string, unknown>;
 
@@ -118,6 +119,11 @@ const CUSTOMERS: readonly CustomerRow[] = [
   { rivhit_id: 401, name: "חנות סגורה", city: "חיפה", phone: "04-8222222", discount_percent: 0, price_list_id: null, agent_id: 3, is_active: false },
 ];
 
+/** Rivhit's customer cards: it joins the two parts, and fills a part that a new document leaves out. */
+const CARDS: Record<number, { last_name: string; first_name: string; phone: string }> = {
+  367: { last_name: "לקוח בדיקה", first_name: "בע״מ", phone: "054-1234567" }, 400: { last_name: "צעצועי", first_name: "הצפון", phone: "04-8111111" },
+};
+
 const clone = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)) as T);
 /** Hundredths, half away from zero, from the decimal text (as Postgres numeric does it). */
 function cents(n: number): number {
@@ -166,8 +172,8 @@ const bigItems = (): Item[] => BIG_PRODUCTS.map((p, i) =>
 // ----------------------------------------------------------------- Rivhit ---
 
 export type RivhitMethod = "Document.New:check" | "Document.New" | "Document.Cancel" | "Document.Details" | "Document.List";
-/** lost_after: it was done, but the answer never came. ignore: "OK", and nothing was done. */
-export type Fault = "refuse" | "lost_before" | "lost_after" | "ignore";
+/** lost_after: it was done, but the answer never came. late: no answer, and it is done 100 seconds after it was sent. ignore: "OK", and nothing was done. */
+export type Fault = "refuse" | "lost_before" | "lost_after" | "late" | "ignore";
 export type FakeRivhit = {
   docs: Map<number, Details>; refs: Set<string>; next: number; calls: { method: RivhitMethod; body: J }[];
   faults: Partial<Record<RivhitMethod, Fault>>;
@@ -177,16 +183,41 @@ export type FakeRivhit = {
   corrupt: ((d: Details) => void) | null;
   /** Milliseconds per call. */
   delay: number;
+  /** Requests with the fault `late` that are still on their way. */
+  inFlight: { at: number; run: () => void }[];
 };
 
 const ddmmyyyy = (at: number) => new Date(at).toLocaleDateString("en-GB", { timeZone: "Asia/Jerusalem" });
 const dayOf = (s: string) => s.split("/").reverse().join("-");
+
+/**
+ * What Rivhit does when a quote is cancelled: one more document with the next number, the same customer, order and lines, and negative
+ * prices. It is closed and not cancelled. Nothing stops a second cancel of the same quote: that makes one more.
+ */
+function reverse(s: QuotesState, number: number, comments: string): number {
+  const d = s.rivhit.docs.get(number)!;
+  const n = s.rivhit.next++;
+  const minus = (v: number) => (v ? -v : 0);
+  s.rivhit.docs.set(n, {
+    ...clone(d), document_number: `06/${String(n).padStart(6, "0")}`, document_date: ddmmyyyy(s.now()), document_total: minus(d.document_total), comments, is_closed: true, is_cancelled: false,
+    items: d.items.map((i) => ({ ...i, price_nis: minus(i.price_nis), bruto_price_nis: minus(i.bruto_price_nis), total_line: minus(i.total_line) })),
+  });
+  Object.assign(d, { is_cancelled: true, is_closed: true });
+  return n;
+}
+/** What was on its way and has arrived by now. */
+function land(s: QuotesState): void {
+  const due = s.rivhit.inFlight.filter((x) => x.at <= s.now());
+  s.rivhit.inFlight = s.rivhit.inFlight.filter((x) => !due.includes(x));
+  for (const x of due) x.run();
+}
 
 function rivhitFetch(s: QuotesState): typeof fetch {
   const r = s.rivhit;
   return (async (url: string, init: { body: string }) => {
     const b = JSON.parse(init.body) as J;
     const method = (url.split("/").pop() + (b.check_only ? ":check" : "")) as RivhitMethod;
+    land(s);
     r.calls.push({ method, body: b });
     if (r.delay) await new Promise((ok) => setTimeout(ok, r.delay));
     const answer = (error_code: number, data: unknown, client_message = "") => ({ status: 200, text: async () => JSON.stringify({ error_code, client_message, data }) });
@@ -201,8 +232,9 @@ function rivhitFetch(s: QuotesState): typeof fetch {
         r.refs.add(ref);
         const number = r.next++;
         const items = (b.items as Item[]).map((i, n) => item(n + 1, i.item_id, i.description, i.quantity, i.price_nis, i.bruto_price_nis, i.catalog_number));
+        const card = CARDS[Number(b.customer_id)];
         const d = document(number, items, {
-          customer_id: Number(b.customer_id), customer_name: String(b.last_name), agent_id: Number(b.agent_id), sort_code: Number(b.sort_code),
+          customer_id: Number(b.customer_id), customer_name: `${b.last_name || card.last_name} ${b.first_name || card.first_name}`, customer_phone: card.phone, agent_id: Number(b.agent_id), sort_code: Number(b.sort_code),
           comments: String(b.comments), order: String(b.order), document_date: ddmmyyyy(s.now()),
         });
         r.corrupt?.(d);
@@ -215,14 +247,15 @@ function rivhitFetch(s: QuotesState): typeof fetch {
           return day >= dayOf(String(b.from_date)) && day <= dayOf(String(b.to_date))
             && (!b.from_customer_id || d.customer_id === b.from_customer_id) && (!b.from_document_number || n === b.from_document_number);
         });
-        return answer(0, rows.map(([n, d]) => listRow(n, d)));
+        return answer(0, { document_list: rows.map(([n, d]) => listRow(n, d)) });
       }
       const d = r.docs.get(Number(b.document_number));
       if (!d) return answer(-30, null, "המסמך לא קיים");
       if (method === "Document.Details") return answer(0, d);
-      if (fault !== "ignore") d.is_cancelled = true;
-      return answer(0, { status: 1, cancel_document_type: 6, cancel_document_number: b.document_number });
+      const n = fault === "ignore" ? null : reverse(s, Number(b.document_number), `ביטול הצעת מחיר מספר ${b.document_number}\n${b.comments}`);
+      return answer(0, { status: 1, cancel_document_type: 6, cancel_document_number: n });
     };
+    if (fault === "late") { r.inFlight.push({ at: s.now() + 100_000, run }); throw new TypeError("fetch failed"); }
     const res = run();
     if (fault === "lost_after") throw new TypeError("socket closed");
     return res;
@@ -239,6 +272,8 @@ const listRow = (n: number, d: Details): J => ({
 export class QuotesState {
   settings: SettingsRow = { id: 1, writes_enabled: false, approval_required: true, allowed_customer_ids: [TEST_CUSTOMER], updated_at: new Date().toISOString(), updated_by: null };
   access = new Map<string, "worker" | "approver">([[PEOPLE.approver.id, "approver"], [PEOPLE.worker.id, "worker"], [PEOPLE.worker2.id, "worker"]]);
+  /** Staff levels (staff_access). */
+  staff = new Map<string, string | null>(Object.values(PEOPLE).map((p) => [p.id, p.staff]));
   quotes = new Map<number, QuoteDbRow>();
   marks: MarkRow[] = [];
   corrections: CorrectionRow[] = [];
@@ -247,7 +282,7 @@ export class QuotesState {
   products: ProductRow[] = clone([...PRODUCTS, ...BIG_PRODUCTS]);
   customers: CustomerRow[] = clone([...CUSTOMERS]);
   liveCalls = new Map<string, number>();
-  rivhit: FakeRivhit = { docs: new Map(), refs: new Set(), next: 7750, calls: [], faults: {}, down: false, corrupt: null, delay: 0 };
+  rivhit: FakeRivhit = { docs: new Map(), refs: new Set(), next: 7750, calls: [], faults: {}, down: false, corrupt: null, delay: 0, inFlight: [] };
   /** env QUOTES_RIVHIT_WRITES */
   env = "";
   /** Every call from every browser, in order. */
@@ -285,6 +320,17 @@ export class QuotesState {
     d.document_total = totalOf(d.items);
     this.forgetCopy(number);
   }
+  /** Someone cancels the quote on Rivhit's own screen. Returns the number of the reversal. */
+  cancelInRivhit(number: number): number {
+    const n = reverse(this, number, `ביטול הצעת מחיר ${String(number).padStart(6, "0")}; `);
+    this.forgetCopy(number);
+    return n;
+  }
+  /** How many times the quote was cancelled in Rivhit. */
+  reversalsOf(number: number): number {
+    land(this);
+    return [...this.rivhit.docs.values()].filter((d) => new RegExp(`^ביטול הצעת מחיר (מספר )?0*${number}\\b`).test(d.comments)).length;
+  }
   /** The cached copy is old: the next look goes to Rivhit. */
   forgetCopy(number: number): void {
     const q = this.quotes.get(number);
@@ -313,6 +359,9 @@ const FINAL = ["done", "rejected", "cancelled", "failed"];
 const isOpen = (c: CorrectionRow) => !FINAL.includes(c.status);
 /** _quote_text */
 const text = (v: unknown): string => String(v ?? "").replace(/\r\n/g, "\n").trim();
+/** _quote_clean_comments: without the invisible marks a phone adds. */
+const cleaned = (v: unknown): string => text(String(v ?? "").replace(/\t/g, " ").replace(/[\u2028\u2029]/g, "\n").replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, ""));
+const emoji = (v: unknown): boolean => /[\u20E3\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE00-\uFE0F\u{10000}-\u{10FFFF}]/u.test(String(v ?? ""));
 const orNull = (v: string): string | null => v || null;
 const isoDate = (s: unknown): string | null => {
   const m = String(s ?? "").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -338,7 +387,7 @@ function log(s: QuotesState, uid: string | null, quote: number | null, correctio
 }
 
 export function levelOf(s: QuotesState, uid: string | null): string | null {
-  const staff = byId(uid)?.staff;
+  const staff = uid && s.staff.get(uid);
   if (staff === "owner") return "owner";
   if (staff === "manager_full" || staff === "manager") return "manager";
   return (uid && s.access.get(uid)) || null;
@@ -366,24 +415,40 @@ function matchLines(a: Details | null, b: Details | null): Map<number, number> {
 
 // ------------------------------------------------ the database: the answers --
 
+/** _quote_is_reversal; in the database it is a computed column of `quotes`. */
+const isReversal = (comments: unknown, closed: boolean) => closed && text(comments).startsWith("ביטול הצעת מחיר ");
 const live = (s: QuotesState, until: string | null) => !!until && Date.parse(until) > s.now();
 const claimLive = (s: QuotesState, c: CorrectionRow) => !!c.claim_token && !!c.claimed_at && Date.parse(c.claimed_at) > s.now() - 600_000;
+/** _quote_made_by: the unfinished correction that made this document. */
+function madeBy(s: QuotesState, number: number, order: unknown): CorrectionRow | undefined {
+  return s.corrections.filter((c) => (c.new_number === number || (c.order_marker !== null && c.order_marker === text(order)))
+    && !["done", "cancelled"].includes(c.status) && c.source_number !== number).sort((x, y) => y.created_at.localeCompare(x.created_at))[0];
+}
+/** The document an open correction of this quote already made: by its number, or by our marker in the list. */
+const madeFrom = (s: QuotesState, q: QuoteDbRow, c: CorrectionRow): number | null => c.new_number ?? [...s.quotes.values()]
+  .filter((d) => c.order_marker !== null && d.order_ref === c.order_marker && d.number !== q.number && !isReversal(d.comments, d.is_closed) && !d.is_cancelled).map((d) => d.number).sort((x, y) => x - y)[0] ?? null;
 function rowJson(s: QuotesState, q: QuoteDbRow): J {
   const open = s.corrections.find((c) => c.source_number === q.number && isOpen(c));
   const locked = live(s, q.lock_until);
+  const maker = madeBy(s, q.number, q.order_ref);
+  const source = maker?.source_number == null ? undefined : s.quotes.get(maker.source_number);
+  const marks = s.marks.filter((m) => m.quote_number === q.number);
   return {
     number: q.number, customer_id: q.customer_id, customer_name: q.customer_name, phone: q.phone, doc_date: q.doc_date, doc_time: q.doc_time, amount: q.amount,
-    is_closed: q.is_closed, is_cancelled: q.is_cancelled, line_count: q.line_count, pick_status: q.pick_status, note: q.note,
+    is_closed: q.is_closed, is_cancelled: q.is_cancelled, is_reversal: isReversal(q.comments, q.is_closed), line_count: q.line_count, pick_status: q.pick_status, note: q.note,
     lock_name: locked ? q.lock_name : null, lock_until: locked ? q.lock_until : null, replaced_by: q.replaced_by, replaces: q.replaces, version: q.version,
     list_synced_at: q.list_synced_at, details_at: q.details_at,
-    open_correction: open ? { id: open.id, status: open.status, created_name: open.created_name } : null,
-    marked_count: s.marks.filter((m) => m.quote_number === q.number).length,
+    open_correction: open ? { id: open.id, status: open.status, created_name: open.created_name, new_number: madeFrom(s, q, open) } : null,
+    made_by: maker ? { id: maker.id, status: maker.status, kind: maker.kind, source_number: maker.source_number, source_open: !!source && !source.is_cancelled } : null,
+    marked_count: marks.length, missing_count: marks.filter((m) => m.state === "missing").length, partial_count: marks.filter((m) => m.state === "partial").length,
   };
 }
-const correctionJson = (c: CorrectionRow): J => ({
+const correctionJson = (s: QuotesState) => (c: CorrectionRow): J => ({
   id: c.id, kind: c.kind, source_number: c.source_number, customer_id: c.customer_id, customer_name: c.customer_name, status: c.status, lines: c.lines,
   total_nis: c.total_nis, comments: c.comments, reason: c.reason, reject_reason: c.reject_reason, resolve_note: c.resolve_note, last_error: c.last_error,
-  attempts: c.attempts, new_number: c.new_number, two_open: c.new_number !== null && !["done", "cancelled"].includes(c.status), created_by: c.created_by,
+  attempts: c.attempts, new_number: c.new_number,
+  two_open: c.kind === "correction" && c.new_number !== null && !["done", "cancelled"].includes(c.status) && !s.quotes.get(c.source_number!)?.is_cancelled,
+  customer_allowed: s.settings.allowed_customer_ids === null || s.settings.allowed_customer_ids.includes(c.customer_id), created_by: c.created_by,
   created_name: c.created_name, created_at: c.created_at, submitted_at: c.submitted_at, approved_name: c.approved_name, approved_at: c.approved_at,
   finished_at: c.finished_at, version: c.version,
 });
@@ -445,8 +510,8 @@ function fillLines(s: QuotesState, lines: readonly ClientLine[], snapshot: Detai
       server = p.price !== null && round2(p.price) > 0 ? round2(p.price) : null;
       source = server === null ? "missing" : "catalog";
     }
-    if (l.item_id === 0) { if (l.quantity !== b!.quantity) raise("QUOTE_BAD_INPUT:quantity"); }
-    else if (!(l.quantity > 0) || l.quantity > 1_000_000 || !isTwoDecimals(l.quantity)) raise("QUOTE_BAD_INPUT:quantity");
+    // A quantity nobody touched stays, also a return line (-2) or 0.
+    if (!(b && l.quantity === b.quantity) && (l.item_id === 0 || !(l.quantity > 0) || l.quantity > 1_000_000 || !isTwoDecimals(l.quantity))) raise("QUOTE_BAD_INPUT:quantity");
     let price = server;
     if (l.price_nis !== null && l.price_nis !== server) {
       if (!canPrice) raise(`QUOTE_PRICE_FORBIDDEN:${l.item_id}`);
@@ -468,8 +533,11 @@ function linesTotal(lines: readonly { quantity: number; price_nis: number | null
 /** null = keep the source's comments; '' = cleared on purpose. */
 function ownComments(comments: unknown, snapshot: Details | null): string | null {
   if (comments === null || comments === undefined) return null;
-  if (!snapshot) return orNull(text(comments));
-  return text(comments) === text(snapshot.comments) ? null : text(comments);
+  if (!snapshot) return orNull(cleaned(comments));
+  return cleaned(comments) === cleaned(snapshot.comments) ? null : cleaned(comments);
+}
+function guardComments(comments: string | null, snapshot: Details | null): void {
+  if (emoji(comments) && !emoji(snapshot?.comments)) raise("QUOTE_BAD_INPUT:comments_emoji");
 }
 const noChange = (lines: readonly StoredLine[], comments: string | null, snapshot: Details) => comments === null && lines.length === snapshot.items.length
   && lines.every((l) => { const b = snapshot.items.find((i) => i.line === l.src_line); return !!b && b.quantity === l.quantity && b.price_nis === l.price_nis; });
@@ -496,9 +564,16 @@ const itemsKey = (lines: readonly { item_id: number; quantity: number }[]) => li
 
 const lockRow = (s: QuotesState, n: unknown): QuoteDbRow => s.quotes.get(Number(n)) ?? raise("QUOTE_NOT_FOUND");
 function guard(q: QuoteDbRow, closed: boolean): void {
+  if (isReversal(q.comments, q.is_closed)) raise("QUOTE_REVERSAL");
   if (q.replaced_by !== null) raise(`QUOTE_REPLACED:${q.replaced_by}`);
   if (q.is_cancelled) raise("QUOTE_CANCELLED");
   if (closed && q.is_closed) raise("QUOTE_CLOSED");
+}
+/** Work on a quote whose own correction is not finished ends with two live quotes at one customer. */
+function guardUnfinished(s: QuotesState, number: number): void {
+  const q = s.quotes.get(number);
+  const c = q && madeBy(s, number, q.order_ref);
+  if (c) raise(`QUOTE_UNFINISHED:${c.source_number ?? ""}`);
 }
 function guardLock(s: QuotesState, uid: string, q: QuoteDbRow): void { if (live(s, q.lock_until) && q.lock_user !== uid) raise(`QUOTE_LOCKED:${q.lock_name ?? ""}`); }
 const lockCorrection = (s: QuotesState, id: unknown): CorrectionRow => s.corrections.find((c) => c.id === id) ?? raise("QUOTE_NOT_FOUND");
@@ -552,11 +627,12 @@ const RPCS: Record<string, Rpc> = {
       const d = digits(q);
       const from = a.p_from as string | null;
       const to = a.p_to as string | null;
-      const rows = [...s.quotes.values()].filter((x) => (!from || (x.doc_date ?? "") >= from) && (!to || (x.doc_date !== null && x.doc_date <= to))
+      const exact = /^\d{1,9}$/.test(q) ? Number(q) : null;
+      const rows = [...s.quotes.values()].filter((x) => !isReversal(x.comments, x.is_closed) && (x.number === exact || ((!from || (x.doc_date ?? "") >= from) && (!to || (x.doc_date !== null && x.doc_date <= to))
         && (filter === "all" || (filter === "cancelled" ? x.is_cancelled : !x.is_cancelled && x.replaced_by === null && (filter === "open" || x.pick_status === filter)))
-        && (!q || (/^\d{1,9}$/.test(q) && String(x.number).startsWith(q)) || ilike(x.customer_name, q) || ilike(x.phone, q) || ilike(x.comments, q)
-          || (/^[\d\s()+-]+$/.test(q) && d.length >= 5 && digits(x.phone).includes(d))));
-      rows.sort((x, y) => (y.doc_date ?? "").localeCompare(x.doc_date ?? "") || y.number - x.number);
+        && (!q || (exact !== null && String(x.number).startsWith(q)) || ilike(x.customer_name, q) || ilike(x.phone, q) || ilike(x.comments, q)
+          || (/^[\d\s()+-]+$/.test(q) && d.length >= 5 && digits(x.phone).includes(d))))));
+      rows.sort((x, y) => Number(y.number === exact) - Number(x.number === exact) || (y.doc_date ?? "").localeCompare(x.doc_date ?? "") || y.number - x.number);
       const limit = Math.min(Math.max(Number(a.p_limit ?? 50), 1), 100);
       const offset = Math.max(Number(a.p_offset ?? 0), 0);
       return rows.slice(offset, offset + limit).map((x) => rowJson(s, x));
@@ -570,17 +646,19 @@ const RPCS: Record<string, Rpc> = {
       const c = s.corrections.find((x) => x.source_number === q.number && isOpen(x));
       const related = s.corrections.filter((x) => x.source_number === q.number || x.new_number === q.number);
       const ids = new Set(related.map((x) => x.id));
+      const isMark = (e: EventRow) => e.kind === "line_marked" || e.kind === "line_cleared";
+      const newest = s.events.filter((e) => e.quote_number === q.number || (e.correction_id && ids.has(e.correction_id))).sort((x, y) => y.id - x.id);
+      const events = [...newest.filter((e) => !isMark(e) && !["locked", "unlocked"].includes(e.kind)).slice(0, 50), ...newest.filter((e) => isMark(e) && e.quote_number === q.number).slice(0, 30)];
       return {
         quote: { ...rowJson(s, q), details_hash: q.details_hash, comments: q.comments, order_ref: q.order_ref, agent_id: q.agent_id },
         lines: linesJson(q.details), details: strip(q.details, PRIVATE),
         marks: s.marks.filter((m) => m.quote_number === q.number).sort((x, y) => x.line - y.line).map(markJson),
         products: productsMap(s, [...(q.details?.items ?? []), ...(c?.lines ?? [])].map((l) => l.item_id)),
         customer: customerJson(s, q.customer_id),
-        correction: c ? correctionJson(c) : null,
-        corrections_history: related.filter((x) => x.id !== c?.id).sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 20).map(correctionJson),
+        correction: c ? correctionJson(s)(c) : null,
+        corrections_history: related.filter((x) => x.id !== c?.id).sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 20).map(correctionJson(s)),
         alerts: s.alerts.filter((x) => !x.resolved_at && (x.quote_number === q.number || (x.correction_id && ids.has(x.correction_id)))).sort((x, y) => y.id - x.id).map(alertJson),
-        events: s.events.filter((e) => (e.quote_number === q.number || (e.correction_id && ids.has(e.correction_id))) && !["locked", "unlocked"].includes(e.kind))
-          .sort((x, y) => y.id - x.id).slice(0, 50).map((e) => ({ id: e.id, at: e.at, actor_name: e.actor_name, quote_number: e.quote_number, correction_id: e.correction_id, kind: e.kind, detail: e.detail })),
+        events: events.sort((x, y) => y.id - x.id).map((e) => ({ id: e.id, at: e.at, actor_name: e.actor_name, quote_number: e.quote_number, correction_id: e.correction_id, kind: e.kind, detail: e.detail })),
         settings: { writes_enabled: s.settings.writes_enabled, approval_required: s.settings.approval_required },
       };
     },
@@ -593,7 +671,7 @@ const RPCS: Record<string, Rpc> = {
       const twin = c.kind === "new" ? s.corrections.filter((x) => x.kind === "new" && x.id !== c.id && x.customer_id === c.customer_id && !["rejected", "cancelled"].includes(x.status)
         && Date.parse(x.created_at) > s.now() - 86_400_000 && itemsKey(x.lines) === itemsKey(c.lines)).sort((x, y) => y.created_at.localeCompare(x.created_at))[0] : undefined;
       return {
-        correction: correctionJson(c), base_hash: c.base_hash, base_lines: linesJson(c.base_snapshot) ?? [], source_changed: sourceChanged(s, c),
+        correction: correctionJson(s)(c), base_hash: c.base_hash, base_lines: linesJson(c.base_snapshot) ?? [], source_changed: sourceChanged(s, c),
         products: productsMap(s, [...(c.base_snapshot?.items ?? []), ...c.lines].map((l) => l.item_id)), customer: customerJson(s, c.customer_id), duplicate_of: twin?.id ?? null,
       };
     },
@@ -603,7 +681,7 @@ const RPCS: Record<string, Rpc> = {
     args: [], can: "view",
     run: (s) => ({
       corrections: s.corrections.filter((c) => ["submitted", "approved", "sending", "unknown", "created", "needs_attention", "failed"].includes(c.status))
-        .sort((x, y) => (x.submitted_at ?? x.created_at).localeCompare(y.submitted_at ?? y.created_at) || x.id.localeCompare(y.id)).map(correctionJson),
+        .sort((x, y) => (x.submitted_at ?? x.created_at).localeCompare(y.submitted_at ?? y.created_at) || x.id.localeCompare(y.id)).map(correctionJson(s)),
       alerts: s.alerts.filter((x) => !x.resolved_at).sort((x, y) => y.id - x.id).map(alertJson),
     }),
   },
@@ -611,7 +689,7 @@ const RPCS: Record<string, Rpc> = {
   quotes_mine: {
     args: ["p_limit"], optional: true, can: "correct",
     run: (s, uid, a) => s.corrections.filter((c) => c.created_by === uid && Date.parse(c.updated_at) > s.now() - 30 * 86_400_000)
-      .sort((x, y) => y.created_at.localeCompare(x.created_at) || x.id.localeCompare(y.id)).slice(0, Math.min(Math.max(Number(a.p_limit ?? 50), 1), 100)).map(correctionJson),
+      .sort((x, y) => y.created_at.localeCompare(x.created_at) || x.id.localeCompare(y.id)).slice(0, Math.min(Math.max(Number(a.p_limit ?? 50), 1), 100)).map(correctionJson(s)),
   },
 
   quotes_customers: {
@@ -650,12 +728,15 @@ const RPCS: Record<string, Rpc> = {
       if ((note?.length ?? 0) > 500) raise("QUOTE_BAD_INPUT:note");
       const q = lockRow(s, a.p_number);
       guard(q, false);
+      guardUnfinished(s, q.number);
       if (!q.details) return raise("QUOTE_NO_DETAILS");
+      // The list saw a change in Rivhit, and the new lines are not here yet.
+      if (q.details_at === null) return raise("QUOTE_STALE");
       const l = q.details.items.find((i) => i.line === a.p_line);
       if (!l || l.item_id !== a.p_item_id || l.quantity !== a.p_line_quantity) return raise("QUOTE_LINE_CHANGED");
       const asked = a.p_picked_qty as number | null;
       if (state === "partial" && (asked === null || !(asked > 0 && asked < l.quantity) || !isTwoDecimals(asked))) raise("QUOTE_BAD_INPUT:picked_qty");
-      const qty = state === "picked" ? l.quantity : state === "missing" ? 0 : asked ?? 0;
+      const qty = state === "picked" ? Math.max(l.quantity, 0) : state === "missing" ? 0 : asked ?? 0;
       const m = s.mark(q.number, l.line);
       const answer = (version: number) => ({ version, pick_status: q.pick_status, quote_version: q.version });
       if ((!m && state === null) || (m && m.item_id === l.item_id && m.state === state && m.picked_qty === qty && m.note === note)) return answer(m?.version ?? 0);
@@ -690,6 +771,7 @@ const RPCS: Record<string, Rpc> = {
       if (!["new", "picking", "picked", "packed", "delivered"].includes(status)) raise("QUOTE_BAD_INPUT:status");
       const q = lockRow(s, a.p_number);
       guard(q, false);
+      guardUnfinished(s, q.number);
       if (q.pick_status === status) return { version: q.version };
       if (a.p_expected_version !== q.version) raise(`QUOTE_CONFLICT:${q.version}`);
       log(s, uid, q.number, null, "pick_status", { from: q.pick_status, to: status });
@@ -718,6 +800,7 @@ const RPCS: Record<string, Rpc> = {
     run: (s, uid, a) => {
       const q = lockRow(s, a.p_number);
       guard(q, false);
+      guardUnfinished(s, q.number);
       const held = live(s, q.lock_until);
       if (held && q.lock_user !== uid) return { ok: false, lock_name: q.lock_name, lock_until: q.lock_until };
       Object.assign(q, { lock_user: uid, lock_name: nameOf(uid), lock_until: s.iso(180_000) });
@@ -752,7 +835,7 @@ const RPCS: Record<string, Rpc> = {
       if ((kind === "correction") !== (source !== null)) raise("QUOTE_BAD_INPUT:source_number");
       if ((kind === "correction") !== (hash !== null)) raise("QUOTE_BAD_INPUT:base_hash");
       if (kind === "new" && wanted === null) raise("QUOTE_BAD_INPUT:customer");
-      if (text(a.p_comments).length > 500) raise("QUOTE_BAD_INPUT:comments");
+      if (cleaned(a.p_comments).length > 500) raise("QUOTE_BAD_INPUT:comments");
       if ((reason?.length ?? 0) > 500) raise("QUOTE_BAD_INPUT:reason");
       const request = parseLines(a.p_lines);
       const c = s.corrections.find((x) => x.id === a.p_id);
@@ -776,6 +859,7 @@ const RPCS: Record<string, Rpc> = {
       if (kind === "correction") {
         const q = lockRow(s, source);
         guard(q, true);
+        guardUnfinished(s, q.number);
         if (!q.details || !q.details_hash) return raise("QUOTE_NO_DETAILS");
         guardLock(s, uid, q);
         if (hash !== (c ? c.base_hash : q.details_hash)) raise("QUOTE_SOURCE_CHANGED");
@@ -792,6 +876,7 @@ const RPCS: Record<string, Rpc> = {
         name = k.name;
       }
       const comments = ownComments(a.p_comments, snapshot);
+      guardComments(comments, snapshot);
       const lines = fillLines(s, request, snapshot, can(s, uid, "prices"));
       const total = linesTotal(lines);
       if (snapshot && noChange(lines, comments, snapshot)) raise("QUOTE_NO_CHANGE");
@@ -823,13 +908,14 @@ const RPCS: Record<string, Rpc> = {
       if (c.status !== "draft") raise(`QUOTE_BAD_STATUS:${c.status}`);
       if (c.kind === "correction") {
         guard(lockRow(s, c.source_number), true);
+        guardUnfinished(s, c.source_number!);
         if (sourceChanged(s, c)) raise("QUOTE_SOURCE_CHANGED");
       }
-      guardMissing(c.lines);
       const manual = c.lines.find((l) => l.price_source === "manual");
       if (manual && !can(s, uid, "prices")) raise(`QUOTE_PRICE_FORBIDDEN:${manual.item_id}`);
       if (c.lines.some((l) => l.price_source === "catalog" && !s.products.some((p) => p.rivhit_id === l.item_id && p.price !== null && round2(p.price) === l.price_nis))) raise("QUOTE_PRICES_CHANGED");
-      const auto = s.settings.approval_required === false;
+      // An item without a price always goes to a person.
+      const auto = s.settings.approval_required === false && !c.lines.some((l) => l.price_source === "missing" || l.price_nis === null);
       write(s, c, { status: auto ? "approved" : "submitted", submitted_at: s.iso(), reject_reason: null, approved_by: null, approved_name: auto ? "ללא אישור" : null, approved_at: auto ? s.iso() : null });
       log(s, uid, c.source_number, c.id, "submitted", { from: "draft", to: c.status, version: c.version, total: c.total_nis });
       return result(c);
@@ -844,6 +930,7 @@ const RPCS: Record<string, Rpc> = {
       if (c.status === "approved") return result(c);
       if (c.version !== a.p_expected_version) raise(`QUOTE_CONFLICT:${c.version}`);
       if (c.status !== "submitted") raise(`QUOTE_BAD_STATUS:${c.status}`);
+      if (c.kind === "correction") guardUnfinished(s, c.source_number!);
       if (sourceChanged(s, c)) raise("QUOTE_SOURCE_CHANGED");
       guardMissing(c.lines);
       write(s, c, { status: "approved", approved_by: uid, approved_name: nameOf(uid), approved_at: s.iso(), attempts: 0, last_error: null });
@@ -897,7 +984,7 @@ const RPCS: Record<string, Rpc> = {
     args: ["p_id", "p_lines", "p_base_hash", "p_expected_version", "p_comments"], can: "correct",
     run: (s, uid, a) => {
       if (a.p_base_hash === null) raise("QUOTE_BAD_INPUT:base_hash");
-      if (text(a.p_comments).length > 500) raise("QUOTE_BAD_INPUT:comments");
+      if (cleaned(a.p_comments).length > 500) raise("QUOTE_BAD_INPUT:comments");
       const request = parseLines(a.p_lines);
       const c = lockCorrection(s, a.p_id);
       guardOwner(s, uid, c);
@@ -911,12 +998,14 @@ const RPCS: Record<string, Rpc> = {
       if (!["draft", "submitted", "rejected", "failed"].includes(c.status)) raise(`QUOTE_BAD_STATUS:${c.status}`);
       const q = lockRow(s, c.source_number);
       guard(q, true);
+      guardUnfinished(s, q.number);
       if (!q.details || !q.details_hash) return raise("QUOTE_NO_DETAILS");
       guardLock(s, uid, q);
       if (q.details_hash !== a.p_base_hash) raise("QUOTE_SOURCE_CHANGED");
       guardOneOpen(s, c);
       if (q.details.customer_id !== c.customer_id) raise("QUOTE_BAD_INPUT:customer");
       const comments = ownComments(a.p_comments ?? c.comments, q.details);
+      guardComments(comments, q.details);
       const lines = fillLines(s, request, q.details, can(s, uid, "prices"));
       const total = linesTotal(lines);
       if (noChange(lines, comments, q.details)) raise("QUOTE_NO_CHANGE");
@@ -961,6 +1050,7 @@ const RPCS: Record<string, Rpc> = {
       if (c.version !== a.p_expected_version) raise(`QUOTE_CONFLICT:${c.version}`);
       const from = c.status;
       if (from === "failed") {
+        if (c.kind === "correction") guardUnfinished(s, c.source_number!);
         if (sourceChanged(s, c)) raise("QUOTE_SOURCE_CHANGED");
         if (c.kind === "correction") guardOneOpen(s, c);
         guardMissing(c.lines);
@@ -1028,13 +1118,31 @@ const RPCS: Record<string, Rpc> = {
       return level;
     },
   },
-  quotes_access_list: { args: [], can: "settings", run: (s) => [...s.access].map(([user_id, level]) => ({ user_id, level })) },
+  quotes_access_list: { args: [], can: "settings", run: (s) => [...s.access].map(([user_id, level]) => ({ user_id, level, name: byId(user_id)!.full_name })) },
   team_list: {
     args: [],
-    run: (_s, uid) => {
-      if (byId(uid)?.staff !== "owner") raise("לבעלים בלבד");
-      return Object.values(PEOPLE).map((p) => ({ user_id: p.id, full_name: p.full_name, business_name: "", email: p.email, role: p.role, level: p.staff }))
+    run: (s, uid) => {
+      if (s.staff.get(uid) !== "owner") raise("לבעלים בלבד");
+      return Object.values(PEOPLE).map((p) => ({ user_id: p.id, full_name: p.full_name, business_name: "", email: p.email, role: p.role, level: s.staff.get(p.id) ?? null }))
         .sort((x, y) => Number(x.level === null) - Number(y.level === null) || x.full_name.localeCompare(y.full_name));
+    },
+  },
+  /** supabase/2026-11-staff-access.sql, with the two triggers of the quotes on top of it. */
+  set_staff_level: {
+    args: ["p_user_id", "p_level"],
+    run: (s, uid, a) => {
+      if (s.staff.get(uid) !== "owner") raise("לבעלים בלבד");
+      const id = String(a.p_user_id);
+      const was = s.staff.get(id) ?? null;
+      const now = a.p_level === "none" ? null : String(a.p_level);
+      const boss = (l: string | null) => l === "owner" || l === "manager_full" || l === "manager";
+      s.staff.set(id, now);
+      const old = s.access.get(id);
+      if (old && ((was !== null && now === null) || (boss(was) && !boss(now)))) {
+        s.access.delete(id);
+        log(s, uid, null, null, "access_changed", { user_id: id, from: old, to: "none", because: "staff_level" });
+      }
+      return now;
     },
   },
 };
@@ -1075,12 +1183,27 @@ function upsertList(s: QuotesState, rows: readonly J[]): number {
       doc_date: isoDate(r.document_date) ?? old?.doc_date ?? null, doc_time: (r.document_time as string) ?? old?.doc_time ?? null, amount, agent_id: Number(r.agent_id),
       sort_code: Number(r.sort_code), comments: (r.comments as string) ?? null, order_ref: (r.order as string) ?? null, is_closed: r.is_closed === true, is_cancelled: r.is_cancelled === true, list_synced_at: s.iso(),
     };
-    if (old) Object.assign(old, list, amount !== old.amount || text(list.comments) !== text(old.comments) ? { details_at: null } : {});
+    if (old) Object.assign(old, list, amount !== old.amount || list.customer_id !== old.customer_id || text(list.comments) !== text(old.comments) ? { details_at: null } : {});
     else {
       s.quotes.set(number, {
         number, ...list, details: null, details_hash: null, details_at: null, line_count: null, pick_status: "new", note: null, lock_user: null, lock_name: null,
         lock_until: null, replaced_by: null, replaces: null, version: 1,
       });
+    }
+  }
+  // The last safety net: an open document of a correction that was closed without it, or of an earlier try that Rivhit refused.
+  for (const r of rows) {
+    const q = s.quotes.get(Number(r.document_number))!;
+    if (isReversal(q.comments, q.is_closed) || q.is_cancelled) continue;
+    const marker = text(q.order_ref);
+    for (const c of s.corrections) {
+      const closed = c.order_marker !== null && c.order_marker === marker && Date.parse(c.updated_at) < s.now() - 600_000
+        && (["cancelled", "failed"].includes(c.status) || (c.status === "done" && c.new_number !== q.number));
+      const earlier = c.order_marker !== marker && s.events.some((e) => e.kind === "new_started" && e.correction_id === c.id && e.detail.order_marker === marker);
+      if (!closed && !earlier) continue;
+      const from = earlier ? `ניסיון קודם לשלוח את ${c.source_number === null ? "ההצעה החדשה" : `התיקון של הצעה ${c.source_number}`}, אחרי שרווחית ענתה שלא יצרה אותה`
+        : `תיקון${c.source_number === null ? "" : ` של הצעה ${c.source_number}`} שכבר נסגר בלי הצעה כזאת`;
+      raiseAlert(s, c.id, q.number, "orphan", `נמצאה ברווחית הצעה פתוחה ${q.number}, מ${from}. ייתכן שללקוח יש שתי הצעות. בדקו ברווחית ובטלו את המיותרת.`, { hash: `orphan:${q.number}` });
     }
   }
   return rows.length;
@@ -1151,7 +1274,7 @@ function finish(s: QuotesState, a: J): boolean {
   const fresh = a.p_new_details as Details | null;
   const source = a.p_source_details as Details | null;
   if (c.new_number === null) return raise("QUOTE_BAD_INPUT:new_number");
-  if (!fresh || fresh.is_cancelled) return raise("QUOTE_BAD_INPUT:new_details");
+  if (!fresh || fresh.is_cancelled || isReversal(fresh.comments, fresh.is_closed)) return raise("QUOTE_BAD_INPUT:new_details");
   if (c.kind === "correction" && source?.is_cancelled !== true) raise("QUOTE_BAD_INPUT:source_details");
   const number = c.new_number;
   storeDetails(s, number, fresh, String(a.p_new_hash));
@@ -1190,10 +1313,11 @@ function movePicking(s: QuotesState, c: CorrectionRow, number: number, fresh: De
     let units = 0;
     let note = m.note;
     if (m.state !== "missing") {
-      units = Math.min(m.picked_qty, at.quantity);
-      if (m.picked_qty > at.quantity) note = [m.note, `להחזיר למדף: ${round2(m.picked_qty - at.quantity)}`].filter(Boolean).join(" · ");
-      if (!units) continue;
-      state = m.picked_qty >= at.quantity ? "picked" : "partial";
+      const need = Math.max(at.quantity, 0); // a return line has nothing to pick
+      units = Math.min(m.picked_qty, need);
+      if (m.picked_qty > need) note = [m.note, `להחזיר למדף: ${round2(m.picked_qty - need)}`].filter(Boolean).join(" · ");
+      if (m.picked_qty < need && !units) continue;
+      state = m.picked_qty >= need ? "picked" : "partial";
     }
     if (!s.mark(number, at.line)) s.marks.push({ ...m, quote_number: number, line: at.line, state, picked_qty: units, note, version: 1 });
   }
@@ -1217,6 +1341,7 @@ const SERVICE: Record<string, (s: QuotesState, a: J) => unknown> = {
     s.liveCalls.set(k, (s.liveCalls.get(k) ?? 0) + 1);
     return s.liveCalls.get(k)! <= 30;
   },
+  quotes_made_by: (s, a) => { const c = madeBy(s, a.p_number as number, a.p_order); return c ? { id: c.id, source_number: c.source_number, status: c.status } : null; },
   quotes_due: (s) => {
     const allowed = s.settings.allowed_customer_ids;
     return s.corrections.filter((c) => !claimLive(s, c) && (c.status === "sending" || (["approved", "unknown", "created"].includes(c.status) && s.settings.writes_enabled && (allowed === null || allowed.includes(c.customer_id)))))
@@ -1364,7 +1489,7 @@ export async function mockQuotes(context: BrowserContext, s: QuotesState, who: W
       return json(r, { level: l, view: !!l, count: !!l, approve: boss, report: boss, manage: boss, cost: l === "owner", owner: l === "owner" });
     });
   }
-  await context.route(/\/rest\/v1\/rpc\/(my_quote|_?quotes?_|team_list)|\/rest\/v1\/quotes?(_|\?|$)|\/functions\/v1\/quotes/, async (route) => {
+  await context.route(/\/rest\/v1\/rpc\/(my_quote|_?quotes?_|team_list|set_staff_level)|\/rest\/v1\/quotes?(_|\?|$)|\/functions\/v1\/quotes/, async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS") return json(route, {});
     const path = new URL(req.url()).pathname;

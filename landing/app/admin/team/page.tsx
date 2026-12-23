@@ -4,6 +4,10 @@
 // (supabase/2026-11-staff-access.sql). Only owners see it; the real guard is
 // the database: team_list() and set_staff_level() raise 'לבעלים בלבד' for
 // anyone else, and the last owner can never be removed (STAFF_LAST_OWNER).
+//
+// Price quotes have a level of their own, given on the quotes settings screen.
+// It is shown here too, and can be taken away here: when someone leaves, this is
+// the screen the owner opens.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -14,8 +18,10 @@ import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { normalizeHe } from "../../../lib/searchRank";
+import { featureFlags } from "../../../lib/featureFlags";
+import { isMissingBackend } from "../../../lib/inventory";
 import {
-  confirmText, LEVEL_DESC, LEVEL_HE, levelLabel, needsConfirm, STAFF_LEVELS, staffErrorText, type StaffChoice,
+  confirmText, LEVEL_DESC, LEVEL_HE, levelLabel, needsConfirm, quotesLevelText, STAFF_LEVELS, staffErrorText, type QuotesLevel, type StaffChoice,
 } from "../../../lib/staffAccess";
 import { card, field, h2, msgStyle, note, secondaryBtn, selStyle } from "../inventory/components/styles";
 
@@ -59,25 +65,45 @@ export default function TeamPage() {
     return () => { live = false; };
   }, [allowed, reload]);
 
+  // Who has the price quotes. A change of the staff level can end it, so it is read again after every save.
+  const [quotes, setQuotes] = useState<Record<string, QuotesLevel>>({});
+  const [quotesErr, setQuotesErr] = useState(false);
+  const [quotesNo, setQuotesNo] = useState(0);
+  useEffect(() => {
+    if (!allowed || !featureFlags.ff_quotes) return;
+    let live = true;
+    void Promise.resolve(supabase.rpc("quotes_access_list")).then(({ data, error }) => {
+      if (!live) return;
+      // Not installed yet = nobody has it.
+      setQuotesErr(!!error && !isMissingBackend(error));
+      if (!error) setQuotes(Object.fromEntries(((data ?? []) as { user_id: string; level: QuotesLevel }[]).map((x) => [x.user_id, x.level])));
+    }, () => { if (live) setQuotesErr(true); });
+    return () => { live = false; };
+  }, [allowed, reload, quotesNo]);
+
   const shown = useMemo(() => {
     const words = normalizeHe(input).split(" ").filter(Boolean);
     const list = rows ?? [];
+    const has = (m: Member) => !!m.level || !!quotes[m.user_id];
     // Staff always; other accounts only up to a page (search finds the rest),
     // so a long customer list never makes the screen heavy on a phone.
-    if (!words.length) return [...list.filter((m) => m.level), ...list.filter((m) => !m.level).slice(0, 40)];
+    if (!words.length) return [...list.filter(has), ...list.filter((m) => !has(m)).slice(0, 40)];
     return list.filter((m) => {
-      const h = normalizeHe([m.full_name, m.business_name, m.email, levelLabel(m.level)].filter(Boolean).join(" "));
+      const q = quotes[m.user_id];
+      const h = normalizeHe([m.full_name, m.business_name, m.email, levelLabel(m.level), q && quotesLevelText(q)].filter(Boolean).join(" "));
       return words.every((w) => h.includes(w));
     }).slice(0, 100);
-  }, [rows, input]);
+  }, [rows, input, quotes]);
 
   const onSaved = useCallback((userId: string, level: string | null) => {
     setRows((rs) => (rs ?? []).map((r) => (r.user_id === userId ? { ...r, level } : r)));
+    setQuotesNo((n) => n + 1);
   }, []);
+  const onQuotesEnded = useCallback(() => setQuotesNo((n) => n + 1), []);
 
   if (!allowed) return null;
 
-  const staffCount = (rows ?? []).filter((r) => r.level).length;
+  const staffCount = (rows ?? []).filter((r) => r.level || quotes[r.user_id]).length;
 
   return (
     <>
@@ -125,10 +151,16 @@ export default function TeamPage() {
             <button type="button" onClick={() => { setRows(null); setReload((n) => n + 1); }} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>
           </div>
         )}
+        {rows && !err && quotesErr && (
+          <div role="alert" data-testid="team-quotes-error" style={{ ...msgStyle(false), display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginTop: "0.8rem" }}>
+            <span style={{ flex: "1 1 200px" }}>לא הצלחנו לבדוק למי יש גישה להצעות המחיר, ולכן היא לא מוצגת כאן.</span>
+            <button type="button" onClick={onQuotesEnded} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>
+          </div>
+        )}
         {rows && !err && shown.length === 0 && <p style={{ ...note, marginTop: "1rem" }}>לא נמצא אף אחד.</p>}
 
         <div style={{ display: "grid", gap: "0.6rem", marginTop: "0.8rem" }}>
-          {shown.map((m) => <MemberRow key={m.user_id} m={m} onSaved={onSaved} />)}
+          {shown.map((m) => <MemberRow key={m.user_id} m={m} quotes={quotes[m.user_id] ?? null} onSaved={onSaved} onQuotesEnded={onQuotesEnded} />)}
         </div>
       </main>
       <SiteFooter />
@@ -136,7 +168,9 @@ export default function TeamPage() {
   );
 }
 
-function MemberRow({ m, onSaved }: { m: Member; onSaved: (userId: string, level: string | null) => void }) {
+function MemberRow({ m, quotes, onSaved, onQuotesEnded }: {
+  m: Member; quotes: QuotesLevel | null; onSaved: (userId: string, level: string | null) => void; onQuotesEnded: () => void;
+}) {
   const current: StaffChoice = (m.level && (CHOICES as string[]).includes(m.level) ? m.level : "none") as StaffChoice;
   const [choice, setChoice] = useState<StaffChoice>(current);
   const [busy, setBusy] = useState(false);
@@ -149,7 +183,7 @@ function MemberRow({ m, onSaved }: { m: Member; onSaved: (userId: string, level:
 
   const save = async () => {
     if (busy || !changed) return;
-    if (needsConfirm(m.level, choice) && !window.confirm(confirmText(name, m.level, choice))) return;
+    if (needsConfirm(m.level, choice) && !window.confirm(confirmText(name, m.level, choice, quotes))) return;
     setBusy(true);
     setMsg(null);
     let res: { data: unknown; error: { message?: string } | null };
@@ -169,6 +203,17 @@ function MemberRow({ m, onSaved }: { m: Member; onSaved: (userId: string, level:
     onSaved(m.user_id, level);
     setChoice((level ?? "none") as StaffChoice);
     setMsg({ ok: true, text: `נשמר: ${levelLabel(level)}` });
+  };
+
+  const endQuotes = async () => {
+    if (busy || !window.confirm(`להסיר את הגישה של ${name} להצעות המחיר?`)) return;
+    setBusy(true);
+    setMsg(null);
+    const error = await Promise.resolve(supabase.rpc("quotes_set_access", { p_user_id: m.user_id, p_level: "none" })).then((r) => r.error, () => ({ message: "network" }));
+    if (!mountedRef.current) return;
+    setBusy(false);
+    setMsg(error ? { ok: false, text: staffErrorText(error.message) } : { ok: true, text: "הגישה להצעות המחיר הוסרה." });
+    if (!error) onQuotesEnded();
   };
 
   return (
@@ -193,6 +238,12 @@ function MemberRow({ m, onSaved }: { m: Member; onSaved: (userId: string, level:
           {busy ? "שומר…" : "שמירה"}
         </button>
       </div>
+      {quotes && (
+        <div data-testid="team-quotes" style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.text }}>
+          <strong>{quotesLevelText(quotes)}</strong>
+          <button type="button" onClick={() => void endQuotes()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>הסרת הגישה להצעות</button>
+        </div>
+      )}
       {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
     </div>
   );

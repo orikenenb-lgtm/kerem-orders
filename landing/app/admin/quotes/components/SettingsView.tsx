@@ -66,7 +66,7 @@ export default function SettingsView({ sending, refreshSending }: SettingsViewPr
     if (!alive.current) return;
     setBusy(false);
     setAsk(null);
-    if (r.ok) { setS(r.data); setSaid({ ok: true, text: "נשמר." }); refreshSending(); } else setSaid({ ok: false, text: `לא נשמר. ${quoteErrorText(r.err)}` });
+    if (r.ok) { setS(r.data); setSaid({ ok: true, text: "נשמר." }); void refreshSending(); } else setSaid({ ok: false, text: `לא נשמר. ${quoteErrorText(r.err)}` });
   };
   /** Changes that open something ask first; the rest are saved at once. */
   const change = async (c: Change, opens: boolean) => {
@@ -161,7 +161,8 @@ export default function SettingsView({ sending, refreshSending }: SettingsViewPr
 
 function Access() {
   const [team, setTeam] = useState<TeamRow[] | null>(null);
-  const [levels, setLevels] = useState<Record<string, "worker" | "approver" | undefined>>({});
+  /** name: how the person is written in approvals and in the history. Undefined = just changed here. */
+  const [levels, setLevels] = useState<Record<string, { level: "worker" | "approver"; name?: string | null } | undefined>>({});
   const [err, setErr] = useState("");
   const [no, setNo] = useState(0);
   const [q, setQ] = useState("");
@@ -175,7 +176,7 @@ function Access() {
       if (bad || !t.ok || !a.ok) { setErr(quoteErrorText(bad!)); return; }
       setErr("");
       setTeam(t.data);
-      setLevels(Object.fromEntries(a.data.map((x) => [x.user_id, x.level])));
+      setLevels(Object.fromEntries(a.data.map((x) => [x.user_id, { level: x.level, name: x.name }])));
     });
     return () => { live = false; };
   }, [no]);
@@ -191,10 +192,10 @@ function Access() {
 
   const link = useCallback(() => `${window.location.origin}${window.location.pathname}`, []);
   const set = async (m: TeamRow, level: Level) => {
-    const was: Level = levels[m.user_id] ?? "none";
+    const was: Level = levels[m.user_id]?.level ?? "none";
     if (busy || was === level) return;
     const isNewPerson = was === "none";
-    const text = level === "none" ? `להסיר את הגישה של ${nameOf(m)} להצעות המחיר?`
+    const text = level === "none" ? (isManagerTier(m.level) ? `להסיר את ההרשאה האישית של ${nameOf(m)}? הוא יישאר מנהל, ולכן ימשיך לראות הצעות.` : `להסיר את הגישה של ${nameOf(m)} להצעות המחיר?`)
       : level === "approver" ? `לתת ל${nameOf(m)} הרשאת מאשר? הוא יוכל לאשר תיקונים, לשנות מחירים ולעצור את השליחה.`
       : `לתת ל${nameOf(m)} גישת עובד? הוא יראה את הצעות המחיר של כל הלקוחות, כולל המחירים.`;
     if (!window.confirm(text)) return;
@@ -203,8 +204,8 @@ function Access() {
     const r = await setAccess(m.user_id, level);
     setBusy("");
     if (!r.ok) { setSaid({ ok: false, text: `לא נשמר. ${quoteErrorText(r.err)}` }); return; }
-    setLevels((o) => { const n = { ...o }; if (level === "none") delete n[m.user_id]; else n[m.user_id] = level; return n; });
-    setSaid({ ok: true, text: level === "none" ? `הגישה של ${nameOf(m)} הוסרה.` : `${nameOf(m)}: ${LEVEL_HE[level]}.`, link: isNewPerson });
+    setLevels((o) => { const n = { ...o }; if (level === "none") delete n[m.user_id]; else n[m.user_id] = { level }; return n; });
+    setSaid({ ok: true, text: level === "none" ? (isManagerTier(m.level) ? `ההרשאה האישית של ${nameOf(m)} הוסרה.` : `הגישה של ${nameOf(m)} הוסרה.`) : `${nameOf(m)}: ${LEVEL_HE[level]}.`, link: isNewPerson });
   };
   const [copied, setCopied] = useState(false);
 
@@ -230,14 +231,22 @@ function Access() {
       {team && !shown.length && <p style={muted}>{words.length ? "לא נמצא אף אחד." : "עוד אין מי שקיבל גישה. חפשו אדם כדי להוסיף."}</p>}
       <ul style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
         {shown.map((m) => {
-          const now: Level = levels[m.user_id] ?? "none";
+          const own = levels[m.user_id];
+          const now: Level = own?.level ?? "none";
+          const shownAs = own && own.name !== undefined && normalizeHe(own.name ?? "") !== normalizeHe(m.full_name || m.business_name || "") ? own.name || "ללא שם" : null;
           return (
             <li key={m.user_id} data-testid={`q-person-${m.user_id}`} style={{ listStyle: "none", border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.6rem 0.7rem", ...stack("0.4rem") }}>
               <span style={{ minWidth: 0 }}>
                 <strong style={{ fontFamily: tokens.assistant, color: tokens.text, overflowWrap: "anywhere" }}>{nameOf(m)}</strong>
                 {m.email && <span style={{ ...muted, display: "block", overflowWrap: "anywhere" }}><bdi dir="ltr">{m.email}</bdi></span>}
+                {shownAs && <span style={{ ...muted, display: "block", overflowWrap: "anywhere" }}>השם באישורים ובהיסטוריה: <strong>{shownAs}</strong></span>}
               </span>
-              {isManagerTier(m.level) ? <span><Pill tone="ok">{m.level === "owner" ? "בעלים: הכול" : "מנהל: הכול חוץ מהגדרות"}</Pill></span> : (
+              {isManagerTier(m.level) ? (
+                <span style={row}>
+                  <Pill tone="ok">{m.level === "owner" ? "בעלים: הכול" : "מנהל: הכול חוץ מהגדרות"}</Pill>
+                  {now !== "none" && <button type="button" data-testid="q-own-level" disabled={busy !== ""} onClick={() => void set(m, "none")} style={smallBtn}>הסרת הרשאה אישית: {LEVEL_HE[now]}</button>}
+                </span>
+              ) : (
                 <div role="group" aria-label={`גישה של ${nameOf(m)}`} style={{ display: "grid", gridTemplateColumns: "repeat(3, minmax(0, 1fr))", gap: "0.35rem" }}>
                   {(["worker", "approver", "none"] as const).map((l) => (
                     <button key={l} type="button" aria-pressed={now === l} disabled={busy !== ""} onClick={() => void set(m, l)} style={choiceBtn(now === l, l === "none" ? "neutral" : "ok")}>{busy === m.user_id ? "…" : LEVEL_HE[l]}</button>

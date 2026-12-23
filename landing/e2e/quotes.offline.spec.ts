@@ -1,101 +1,12 @@
-import { test, expect, devices, type Browser, type Locator, type Page } from "@playwright/test";
-import { item, mockQuotes, newNet, PEOPLE, PRODUCTS, QuotesState, raiseAlert, type Net, type Who } from "./mockQuotes";
+import { test, expect, type Page } from "@playwright/test";
+import { item, PEOPLE, PRODUCTS, QuotesState, raiseAlert, type Who } from "./mockQuotes";
+import {
+  btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, prepared, qty, QUOTE, scan, shot, still, submit, t, toReview, writeNote,
+} from "./quotesHarness";
 
 // Price quotes for workers (הצעות מחיר), proved OFFLINE in a real browser, on a
 // phone and on a desktop. The database is a port of the migration, the edge
 // function is the real one, Rivhit is fake: see e2e/mockQuotes.ts.
-
-const SHOTS = process.env.QUOTES_SHOTS_DIR ?? "test-results/quotes-shots";
-
-// iPhone 13 metrics on the project's Chromium (the descriptor's webkit default is dropped).
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { defaultBrowserType: _webkit, ...IPHONE_13 } = devices["iPhone 13"];
-type Device = "phone" | "desktop";
-const DEVICES: Device[] = ["phone", "desktop"];
-const IGNORED = [/favicon/i, /manifest/i, /font/i, /Failed to load resource/i];
-
-type Session = { page: Page; net: Net; dialogs: { answer: boolean; seen: string[] }; device: Device; done: () => Promise<void> };
-async function open(browser: Browser, baseURL: string | undefined, s: QuotesState, who: Who | null, device: Device = "phone"): Promise<Session> {
-  const context = await browser.newContext({ ...(device === "phone" ? IPHONE_13 : { viewport: { width: 1280, height: 900 } }), locale: "he-IL", baseURL });
-  const net = newNet();
-  await mockQuotes(context, s, who, net);
-  const page = await context.newPage();
-  const errors: string[] = [];
-  page.on("console", (m) => { if (m.type() === "error" && !IGNORED.some((re) => re.test(m.text()))) errors.push(m.text()); });
-  page.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  const dialogs = { answer: true, seen: [] as string[] };
-  page.on("dialog", (d) => { dialogs.seen.push(d.message()); void (dialogs.answer ? d.accept() : d.dismiss()); });
-  return { page, net, dialogs, device, done: async () => { expect(errors).toEqual([]); await context.close(); } };
-}
-
-const t = (p: Page, id: string) => p.getByTestId(id);
-const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
-const qty = (p: Page, line: number) => t(p, `q-e-${line}`).getByTestId("q-e-qty");
-const shot = (x: Session, name: string, fullPage = true) => x.page.screenshot({ path: `${SHOTS}/${name}-${x.device === "phone" ? 390 : 1280}.png`, fullPage });
-
-/** Nothing sticks out sideways; on a phone every control is big enough for a thumb. */
-async function layout(x: Session, where: string) {
-  const r = await x.page.evaluate((phone) => {
-    const box = (e: Element) => e.getBoundingClientRect();
-    const name = (e: Element) => `${e.tagName} ${(e.textContent || e.getAttribute("aria-label") || e.id).slice(0, 40)} ${Math.round(box(e).width)}x${Math.round(box(e).height)}`;
-    const all = [...document.querySelectorAll("#main-content *")].filter((e) => box(e).width > 0);
-    return {
-      over: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      outside: all.filter((e) => box(e).left < -1 || box(e).right > innerWidth + 1).slice(0, 5).map(name),
-      small: phone ? all.filter((e) => e.matches("button, a, summary, textarea, input:not([type=radio])") && (box(e).height < 43.5 || box(e).width < 43.5)).map(name) : [],
-    };
-  }, x.device === "phone");
-  expect.soft(r, where).toEqual({ over: 0, outside: [], small: [] });
-}
-
-/** A wedge scanner: fast keys, then Enter. Where the focus is, there it lands. */
-async function keys(page: Page, code: string) {
-  await page.keyboard.type(code, { delay: 3 });
-  await page.keyboard.press("Enter");
-}
-async function scan(page: Page, code: string) {
-  await t(page, "inv-scan-input").focus();
-  await keys(page, code);
-}
-const LIST = "admin/quotes/";
-const QUOTE = "admin/quotes/?q=7741";
-const EDIT = "admin/quotes/?q=7741&view=edit";
-const lookAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
-const drafts = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("kt_quote_draft")));
-
-async function writeNote(page: Page, text: string) {
-  const box = page.getByRole("region", { name: "הערה להצעה" });
-  await btn(box, "הוספת הערה").click();
-  await t(page, "q-note").fill(text);
-  await btn(box, "שמירה").click();
-}
-async function openEditor(page: Page, url = EDIT) {
-  await page.goto(url);
-  await expect(t(page, "q-editor")).toBeVisible();
-}
-async function toReview(page: Page) {
-  await t(page, "q-to-review").click();
-  await expect(t(page, "q-review")).toBeVisible();
-}
-async function submit(page: Page) {
-  await toReview(page);
-  await t(page, "q-submit").click();
-  await expect(t(page, "q-done")).toBeVisible();
-}
-/** A submitted correction of 7741 by the worker, made without a browser. */
-async function prepared(s: QuotesState, quantity = 20): Promise<string> {
-  await s.callEdge("worker", { action: "details", number: 7741 });
-  const q = s.quotes.get(7741)!;
-  const id = `20000000-0000-4000-8000-${String(s.nextId()).padStart(12, "0")}`;
-  s.rpc("worker", "quote_save_correction", {
-    p_id: id, p_kind: "correction", p_source_number: 7741, p_customer_id: null, p_comments: null, p_reason: "חסר במדף", p_base_hash: q.details_hash, p_expected_version: 0,
-    p_lines: q.details!.items.map((i) => ({ src_line: i.line, item_id: i.item_id, quantity: i.line === 1 ? quantity : i.quantity, price_nis: null })),
-  });
-  s.rpc("worker", "quote_submit", { p_id: id, p_expected_version: 1 });
-  return id;
-}
-const itemUrl = (id: string) => `admin/quotes/?view=approvals&c=${id}`;
-const newDocs = (s: QuotesState) => [...s.rivhit.docs.keys()].filter((n) => n >= 7750);
 
 // =========================================================================
 
@@ -377,20 +288,27 @@ for (const device of DEVICES) {
       await btn(page, "רק מה שנשאר").click();
       await expect(line(1)).toHaveCount(0);
       await expect(line(6)).toBeVisible();
+      await still(page);
       await btn(page, "להציג את כל השורות").click();
+      await still(page);
 
       await writeNote(page, "לארוז בשני קרטונים");
       await expect.poll(() => s.quotes.get(7741)!.note).toBe("לארוז בשני קרטונים");
 
-      // Two lines are not finished: it asks first.
+      // Two lines are not finished, and goods are missing: it asks first, and offers the correction.
       const states = page.getByLabel("מצב ההצעה");
-      x.dialogs.answer = false;
+      const ask = t(page, "q-status-ask");
       await btn(states, "לוקטה").click();
-      expect(x.dialogs.seen.at(-1)).toContain("נשארו 2 שורות");
+      await expect(ask).toContainText("נשארה שורה אחת שלא סומנה.");
+      await expect(ask).toContainText("שורה אחת חסרה ו-שורה אחת חלקית. ההצעה עדיין בכמויות המלאות.");
+      await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
+      await layout(x, "picked with missing goods");
+      await shot(x, "05-status-question", false);
+      await btn(ask, "חזרה").click();
       expect(s.quotes.get(7741)!.pick_status).toBe("picking");
-      x.dialogs.answer = true;
       for (const [label, value] of [["לוקטה", "picked"], ["נארזה", "packed"], ["נמסרה", "delivered"]] as const) {
         await btn(states, label).click();
+        await btn(ask, `לסמן "${label}" בלי לתקן`).click();
         await expect(btn(states, label)).toHaveAttribute("aria-pressed", "true");
         expect(s.quotes.get(7741)!.pick_status).toBe(value);
       }
@@ -428,6 +346,7 @@ for (const device of DEVICES) {
       await expect(said).toContainText("5 מתוך 24");
       await layout(x, "scan");
       await shot(x, "06-scan", false);
+      await still(page);
       await line(1).getByRole("button", { name: "כל הכמות (24)" }).click();
       await expect(line(1)).toHaveAttribute("data-state", "picked");
 
@@ -444,15 +363,18 @@ for (const device of DEVICES) {
       const chooser = t(page, "q-chooser");
       await expect(chooser.getByRole("button", { name: /שורה/ })).toHaveCount(2);
       await shot(x, "08-scan-chooser", false);
+      await still(page);
       await btn(chooser, "לא לסמן").click();
       await expect(chooser).toHaveCount(0);
       await scan(page, "6943484452030");
+      await still(page);
       await chooser.getByRole("button", { name: /שורה 6/ }).click();
       await expect(line(6)).toContainText("לוקטו 1 מתוך 6");
       for (let i = 0; i < 5; i++) await scan(page, "6943484452030"); // the open line goes on
       await expect(line(6)).toHaveAttribute("data-state", "picked");
 
       // A barcode that lands in the number field is a scan, not 6,943,484,452,030 units.
+      await still(page);
       await btn(line(5), "חלקי").click();
       await t(page, "q-qty").focus();
       await keys(page, "6943484452030");
@@ -494,9 +416,7 @@ for (const device of DEVICES) {
       await expect(qty(page, 5)).toHaveValue("7");
       await expect(t(page, "q-e-3")).toHaveAttribute("data-removed", "true");
       await qty(page, 1).fill("20");
-      await t(page, "q-e-4").getByRole("button", { name: /^הסרת/ }).click();
-      await btn(t(page, "q-e-4"), "החזרה").click();
-      await t(page, "q-e-4").getByRole("button", { name: /^הסרת/ }).click();
+      for (const name of [/^הסרת/, "החזרה", /^הסרת/]) { await still(page); await btn(t(page, "q-e-4"), name).click(); }
 
       // Added: by scan (twice = 2), and by name. Workers get no price field anywhere.
       await scan(page, "6929420705910");
@@ -504,13 +424,16 @@ for (const device of DEVICES) {
       await scan(page, "6929420705910");
       await expect(t(page, "q-e-added-201").getByTestId("q-e-qty")).toHaveValue("2");
       await t(page, "q-product-search").fill("ספוג ישנה");
+      await still(page);
       await t(page, "q-product-203").click();
       await expect(t(page, "q-e-added-203")).toContainText("לא מוצג באתר");
       await expect(btn(page, "שינוי מחיר")).toHaveCount(0);
       await expect(t(page, "q-e-price")).toHaveCount(0);
+      // In the quote already: it goes to its line by itself, and still offers a new one.
       await scan(page, "6928810168960");
-      await expect(t(page, "q-already")).toBeVisible();
-      await btn(t(page, "q-already"), "לשורה הקיימת").click();
+      await expect(t(page, "q-add-msg")).toContainText("כבר בהצעה, בשורה 1. תקנו שם את הכמות.");
+      await expect(btn(t(page, "q-already"), "להוסיף שורה חדשה")).toBeInViewport();
+      await expect(qty(page, 1)).toBeInViewport();
       await t(page, "q-reason").fill("חסר במדף");
       await t(page, "q-comments").fill("להוציא עד יום ראשון");
       await layout(w, "edited");
@@ -661,12 +584,16 @@ for (const device of DEVICES) {
       await layout(x, "new");
       await shot(x, "22-new");
       await toReview(page);
-      await expect(t(page, "q-missing-price")).toBeVisible();
-      await expect(t(page, "q-submit")).toBeDisabled();
+      await expect(t(page, "q-missing-price")).toContainText("אפשר לשלוח למנהל, והוא יקבע מחיר לפני האישור.");
+      await expect(t(page, "q-submit")).toHaveText("שליחה למנהל, שיקבע מחיר");
+      await expect(t(page, "q-submit")).toBeEnabled();
       await layout(x, "review without a price");
       await shot(x, "23-new-missing-price");
       await t(page, "q-back-to-edit").click();
       await t(page, "q-e-added-204").getByRole("button", { name: /^הסרת/ }).click();
+      // An added product leaves no line behind, so it can be taken back from here.
+      await expect(t(page, "q-gone")).toContainText(PRODUCTS[8].name);
+      await expect(t(page, "q-gone")).toBeInViewport();
 
       // The draft survives a refresh.
       await page.reload();
@@ -801,12 +728,14 @@ for (const device of DEVICES) {
       await expect(t(page, "q-progress")).toHaveText("22/162");
       await expect.poll(() => s.marks.filter((m) => m.state === "picked").length).toBe(22);
 
+      await still(page);
       await t(page, "q-edit").click();
       await expect(t(page, "q-editor")).toBeVisible();
       await t(page, "q-find-line").fill("דגם 150 ");
       await expect(page.locator('[data-testid^="q-e-"][data-testid$="0"]')).toHaveCount(1);
       await qty(page, 150).fill("20");
       await t(page, "q-find-line").fill("");
+      await still(page);
       await t(page, "q-e-2").getByRole("button", { name: /^הסרת/ }).click();
       await toReview(page);
       await expect(t(page, "q-diff")).toContainText("161 שורות בלי שינוי");
@@ -862,7 +791,7 @@ for (const device of DEVICES) {
       await expect(t(w.page, "q-stop")).toContainText("דורש טיפול");
 
       await t(page, `q-pending-${first}`).click();
-      s.rivhit.docs.get(7750)!.is_cancelled = true;
+      expect(s.cancelInRivhit(7750)).toBe(7751); // with our marker on it, like the quote it cancels
       await t(page, "q-resolve-open").click();
       await page.getByRole("radio", { name: /ההצעה הישנה \(7741\) נשארת/ }).check();
       await t(page, "q-resolve-note").fill("ביטלתי את החדשה");
@@ -876,10 +805,10 @@ for (const device of DEVICES) {
       await t(page, "q-approve").click();
       await expect(t(page, "q-two-open")).toBeVisible();
       s.rivhit.corrupt = null;
-      s.editInRivhit(7751, (d) => { d.items[0].price_nis = 12.5; });
+      s.editInRivhit(7752, (d) => { d.items[0].price_nis = 12.5; });
       await t(page, "q-retry").click();
-      await expect(t(page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7751");
-      expect(newDocs(s)).toEqual([7750, 7751]);
+      await expect(t(page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7752");
+      expect(newDocs(s)).toEqual([7750, 7752]);
       await x.done();
       await w.done();
     });
@@ -948,14 +877,15 @@ test.describe("picking without a network, and with other people", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(t(page, "q-conflict")).toHaveCount(2);
     const one = t(page, "q-line-1");
-    await expect(one).toContainText("משה פרץ סימן את השורה בינתיים");
-    await expect(one).toContainText("אצלך: לוקט");
-    await expect(one).toContainText("בשרת: 10 מתוך 24");
+    await expect(one).toContainText("גם משה פרץ סימן את השורה הזאת בינתיים. מה נכון?");
+    await expect(one).toContainText("הסימון שלך: לוקט");
+    await expect(one).toContainText("הסימון של משה פרץ: 10 מתוך 24");
+    await expect(page.locator("#main-content")).not.toContainText("שרת");
     await layout(x, "conflict");
     await shot(x, "36-mark-conflict");
     expect(s.mark(7741, 1)!.picked_qty).toBe(10); // nothing was overwritten yet
-    await btn(one, "לשמור את שלי").click();
-    await btn(t(page, "q-line-3"), "להשאיר את שבשרת").click();
+    await btn(one, "הסימון שלי נכון").click();
+    await btn(t(page, "q-line-3"), "הסימון של משה פרץ נכון").click();
     await expect.poll(() => s.mark(7741, 1)).toMatchObject({ state: "picked", picked_qty: 24, version: 2 });
     await expect(t(page, "q-line-3")).toHaveAttribute("data-state", "missing");
     expect(s.mark(7741, 3)!.marked_name).toBe("משה פרץ");
@@ -1018,8 +948,7 @@ test.describe("picking without a network, and with other people", () => {
     await layout(x, "dropped marks");
     await shot(x, "38-dropped-marks", false);
 
-    s.rivhit.docs.get(7741)!.is_cancelled = true;
-    s.forgetCopy(7741);
+    s.cancelInRivhit(7741);
     await page.reload();
     await expect(page.getByText("בוטלה", { exact: true })).toBeVisible();
     await expect(t(page, "inv-scan-input")).toHaveCount(0);
@@ -1294,6 +1223,7 @@ test.describe("odd data, small screens and impatient fingers", () => {
       await expect(t(page, "q-scan-msg")).toContainText(want);
     }
     await expect.poll(() => s.mark(7741, 3)).toMatchObject({ state: "picked", picked_qty: 2.5 });
+    await still(page);
     await btn(page, "סריקה במצלמה").click();
     await expect(page.getByText(/אפשר להמשיך עם סורק ברקודים/)).toBeVisible();
     await page.goto("admin/quotes/?q=999999");
@@ -1402,7 +1332,7 @@ test.describe("sending", () => {
     expect(newDocs(s)).toEqual([7750]);
 
     // It was not made.
-    s.addQuote(7741, { ...s.rivhit.docs.get(7741)!, is_cancelled: false });
+    s.addQuote(7741, { ...s.rivhit.docs.get(7741)!, is_cancelled: false, is_closed: false });
     s.quotes.get(7741)!.replaced_by = null;
     s.forgetCopy(7741);
     await page.goto(itemUrl(await prepared(s)));
@@ -1414,8 +1344,8 @@ test.describe("sending", () => {
     expect(s.last().status).toBe("unknown");
     s.rivhit.faults = {};
     await t(page, "q-send-now").click();
-    await expect(t(page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7751");
-    expect(newDocs(s)).toEqual([7750, 7751]);
+    await expect(t(page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7752");
+    expect(newDocs(s)).toEqual([7750, 7752]);
     await x.done();
   });
 
@@ -1458,7 +1388,7 @@ test.describe("sending", () => {
     await expect(t(x.page, "q-two-open")).toContainText("7741 ו-7750");
     expect(s.last()).toMatchObject({ status: "created", new_number: 7750 });
     // "keep the new one" by hand: cancelled in Rivhit, and only then marked here.
-    s.rivhit.docs.get(7741)!.is_cancelled = true;
+    s.cancelInRivhit(7741);
     await t(x.page, "q-resolve-open").click();
     await x.page.getByRole("radio", { name: /החדשה \(7750\) נשארת/ }).check();
     await t(x.page, "q-resolve-note").fill("ביטלתי את 7741");
@@ -1469,6 +1399,92 @@ test.describe("sending", () => {
     expect(newDocs(s)).toEqual([7750]);
     await x.done();
   });
+
+  test("no answer to the cancel: asking again and again never cancels twice, and nothing is closed too early", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    s.settings.writes_enabled = true;
+    s.rivhit.faults = { "Document.Cancel": "late" };
+    const first = await prepared(s);
+    const x = await open(browser, baseURL, s, "approver");
+    const { page } = x;
+    const cancels = () => s.rivhit.calls.filter((c) => c.method === "Document.Cancel").length;
+    await page.goto(itemUrl(first));
+    await t(page, "q-approve").click();
+    await expect(t(page, "q-two-open")).toContainText("7741 ו-7750");
+    await expect(t(page, "q-last-error")).toContainText("רווחית לא אישרה שההצעה הישנה בוטלה. ניסיון 1 מתוך 5. ננסה שוב לבד. בינתיים לא לבטל אותה ביד.");
+    for (let i = 0; i < 2; i++) {
+      await t(page, "q-send-now").click();
+      await expect(t(page, "q-item").getByText(/מחכים 2 דקות ובודקים שוב/)).toBeVisible();
+      await expect(t(page, "q-send-now")).toBeEnabled();
+      await s.cron();
+    }
+    await layout(x, "waiting for the cancel");
+    await shot(x, "51-cancel-wait");
+    expect(s.last()).toMatchObject({ status: "created", attempts: 1, last_error: "CANCEL_WAIT" });
+    s.advance(110_000); // it has arrived
+    await t(page, "q-send-now").click();
+    await expect(t(page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7750");
+    expect([cancels(), s.reversalsOf(7741)]).toEqual([1, 1]);
+
+    // The new quote is corrected as well, and this time someone cancels it by hand while our cancel is on its way.
+    const second = await prepared(s, 18, 7750);
+    await page.goto(itemUrl(second));
+    await t(page, "q-approve").click();
+    await expect(t(page, "q-two-open")).toContainText("7750 ו-7752");
+    s.cancelInRivhit(7752);
+    await t(page, "q-resolve-open").click();
+    await t(page, "q-resolve-note").fill("ביטלתי את החדשה");
+    const choose = async (name: RegExp, answer: string) => {
+      await page.getByRole("radio", { name }).check();
+      await t(page, "q-resolve-send").click();
+      await expect(t(page, "q-item-msg")).toContainText(answer);
+    };
+    await choose(/ההצעה הישנה \(7750\) נשארת/, "יש לחכות 2 דקות ולנסות שוב");
+    s.advance(130_000);
+    await choose(/ההצעה הישנה \(7750\) נשארת/, "שתי ההצעות מבוטלות ברווחית");
+    await layout(x, "both cancelled");
+    await shot(x, "52-both-cancelled");
+    await choose(/אף אחת לא נשארת/, "✓ נסגר. שתי ההצעות מבוטלות.");
+    expect(s.last()).toMatchObject({ status: "cancelled", new_number: 7752 });
+    expect([cancels(), s.reversalsOf(7750), newDocs(s)]).toEqual([2, 1, [7750, 7752]]);
+    await x.done();
+  });
+
+  for (const device of ["phone", "desktop"] as const) {
+    test(`${device}: the document a cancel leaves in Rivhit is never offered; by its number it opens as what it is`, async ({ browser, baseURL }) => {
+      const s = new QuotesState();
+      s.settings.writes_enabled = true;
+      const id = await prepared(s);
+      s.rpc("approver", "quote_approve", { p_id: id, p_expected_version: 2 });
+      await s.cron();
+      expect(s.last()).toMatchObject({ status: "done", new_number: 7750 });
+      expect(s.rivhit.docs.get(7750)!.customer_name).toBe("לקוח בדיקה בע״מ"); // not doubled
+      s.advance(60_000);
+      const x = await open(browser, baseURL, s, "worker", device);
+      const { page } = x;
+      await page.goto(LIST);
+      await btn(page, "רענון מרווחית").click();
+      await expect(page.getByText("הרשימה עודכנה מרווחית.")).toBeVisible();
+      expect(s.quotes.get(7751)).toMatchObject({ is_closed: true, is_cancelled: false });
+      for (const filter of ["פתוחות", "הכול", "בוטלו"]) {
+        await btn(page, filter).click();
+        await expect(page.getByRole("status").filter({ hasText: /הצעות|הצעה אחת/ })).toBeVisible();
+        await expect(t(page, "q-card-7751")).toHaveCount(0);
+      }
+      await t(page, "q-search").fill("7751");
+      await btn(page, "חפש ברווחית").click();
+      await expect(page).toHaveURL(/q=7751/);
+      await expect(t(page, "q-reversal")).toContainText("זו לא הצעת מחיר");
+      await expect(t(page, "q-line-1")).toBeVisible();
+      await expect(page.getByRole("status").filter({ hasText: "בודק מול רווחית" })).toHaveCount(0);
+      for (const what of [t(page, "inv-scan-input"), t(page, "q-edit"), t(page, "q-progress"), btn(page, "לוקט"), page.getByRole("region", { name: "הערה להצעה" }), page.getByRole("region", { name: "מצב ההצעה" })]) await expect(what).toHaveCount(0);
+      await layout(x, "a reversal");
+      await shot(x, "53-reversal");
+      await page.goto("admin/quotes/?q=7751&view=edit");
+      await expect(t(page, "q-stop")).toContainText("מסמך ביטול");
+      await x.done();
+    });
+  }
 
   test("without approval a worker's correction goes out by itself; the night check raises an alert", async ({ browser, baseURL }) => {
     const s = new QuotesState();

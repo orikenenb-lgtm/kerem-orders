@@ -225,7 +225,7 @@ Deno.serve(async (req) => {
         if (typeof version !== 'number' || !Number.isInteger(version)) throw new Refusal('QUOTE_BAD_INPUT:version')
         const r = await resolveCorrection(await deps(), {
           // The engine checks `outcome` against the kind of the correction.
-          id, outcome: outcome as ResolveOutcome, note, expectedVersion: version, actor: { id: uid!, name: null },
+          id, outcome: outcome as ResolveOutcome, note, expectedVersion: version, actor: { id: uid!, name: null }, searched: body.searched === true,
         })
         if (!r.ok) {
           const { ok: _ok, error, ...extra } = r

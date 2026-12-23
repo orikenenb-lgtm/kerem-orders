@@ -6,7 +6,7 @@
 //   2. cancelling the old quote without a correct new one.
 // Every order of steps below exists to rule those out. The numbered steps are
 // the ones of docs/quotes/CONTRACT.md ("sendCorrection"); S1-S10 are its safety
-// rules.
+// rules and L1-L3 its facts from the live Rivhit.
 //
 // Pure logic: Rivhit and the database are injected, there is no Deno API here,
 // and landing/tests/quotesEngine.test.mjs runs this file in node.
@@ -19,6 +19,20 @@ export const NEW_QUOTE_SORT_CODE = 993
 export const MARKER_PREFIX = 'KT-'
 /** A New that got no answer may still land. Before this much time "no document found" proves nothing. */
 export const NEW_SETTLE_MS = 10 * 60_000
+/**
+ * L3: Rivhit cancels a cancelled quote again without a word and makes a second
+ * reversal. A Cancel without a clear answer may still land, so another one is
+ * sent only when the source was read as live this long after the last one left.
+ */
+export const CANCEL_SETTLE_MS = 2 * 60_000
+/**
+ * A New or Cancel leaves at most this long after the settings were read (S1), or
+ * a stop pressed meanwhile would be missed. For Cancel the wait above is also
+ * counted from the saved cancel_started_at, so it must leave right after it.
+ */
+const WRITE_LEAVE_MS = 15_000
+/** L2: how Rivhit starts the comments of the document it makes when a quote is cancelled. */
+export const REVERSAL_PREFIX = 'ביטול הצעת מחיר '
 /** Rivhit's id for the shekel. Anything else is refused by preflight. */
 const NIS_CURRENCY = ['1', 'NIS', 'ILS']
 
@@ -78,7 +92,9 @@ export interface RivhitListRow {
   document_number: number
   customer_id?: number
   order?: string | null
+  comments?: string | null
   is_cancelled?: boolean
+  is_closed?: boolean
   [k: string]: unknown
 }
 
@@ -104,7 +120,9 @@ export interface NewDocItem {
 export interface NewDocBody {
   document_type: 6
   customer_id: number
-  last_name: string
+  /** Both or neither (splitName). Without them Rivhit takes the name from the customer card. */
+  last_name?: string
+  first_name?: string
   agent_id: number
   sort_code: number
   comments: string
@@ -162,6 +180,8 @@ export interface ExpectedLine {
 /** The S5 fields of a document. Stored in quote_corrections.expected. */
 export interface ExpectedDoc {
   customer_id: number
+  /** Not set for a `new` quote: Rivhit fills it from the customer card. */
+  customer_name?: string
   agent_id: number
   sort_code: number
   price_include_vat: boolean
@@ -234,7 +254,7 @@ export interface AuditRow {
   new_replaced: boolean
 }
 
-export type AlertKind = 'changed_in_rivhit' | 'source_not_cancelled' | 'missing'
+export type AlertKind = 'changed_in_rivhit' | 'source_not_cancelled' | 'missing' | 'source_changed_late' | 'not_copied'
 
 /** Methods throw on a database error, except where the return value says otherwise. */
 export interface Db {
@@ -244,6 +264,10 @@ export interface Db {
   customerAgentId(customerId: number): Promise<number>
   /** Plain read, no claim. */
   getCorrection(id: string): Promise<CorrectionRow | null>
+  /** quotes_made_by: the unfinished correction that made this quote, by its number or by our marker in `order`. */
+  madeBy(number: number, order: string): Promise<{ id: string; source_number: number | null } | null>
+  /** quotes.replaced_by: the quote that took the place of this one. */
+  replacedBy(number: number): Promise<number | null>
   /** quotes_claim. The row returned is the row AFTER the claim. null = not claimable now. */
   claim(id: string, token: string, purpose: 'send' | 'resolve'): Promise<CorrectionRow | null>
   /** quotes_engine_update. false = the claim was lost. */
@@ -320,6 +344,22 @@ export function normText(v: unknown): string {
   return v === null || v === undefined ? '' : String(v).replace(/\r\n/g, '\n').trim()
 }
 
+/** A customer name for comparing and hashing: a run of spaces counts as one. */
+export function normName(v: unknown): string {
+  return normText(v).replace(/\s+/g, ' ')
+}
+
+/**
+ * L1: Rivhit shows a document's customer as `last_name + ' ' + first_name` and
+ * fills a missing or empty first_name from the customer card. So the whole name
+ * in last_name would double the first name. The last word goes into first_name;
+ * a name of one word sends neither field, and the card's name is used.
+ */
+export function splitName(v: unknown): { last_name?: string; first_name?: string } {
+  const m = normText(v).match(/^([\s\S]*\S)\s+(\S+)$/)
+  return m ? { last_name: m[1], first_name: m[2] } : {}
+}
+
 /** A number as stable text for comparing and hashing. Not rounded to agorot: 12.504 is not 12.50. */
 function numText(v: unknown): string {
   if (v === null || v === undefined || v === '') return '0'
@@ -333,6 +373,15 @@ function flag(v: unknown): boolean | null {
   if (v === true || v === 1 || v === 'true' || v === '1') return true
   if (v === false || v === 0 || v === 'false' || v === '0') return false
   return null
+}
+
+/**
+ * L2: cancelling a quote makes another type 6 document with the same customer,
+ * order (so also our marker) and lines, and negative prices. It is not a quote
+ * and never counts as ours. The sign decides nothing: a real quote can be negative.
+ */
+export function isReversal(d: { comments?: unknown; is_closed?: unknown }): boolean {
+  return flag(d.is_closed) === true && normText(d.comments).startsWith(REVERSAL_PREFIX)
 }
 
 /** 7741 from 7741, '7741' or '06/007741'. */
@@ -380,7 +429,7 @@ export async function hashDetails(d: RivhitDetails): Promise<string> {
   const canon = [
     numText(d.customer_id), numText(d.agent_id), numText(d.sort_code), String(flag(d.price_include_vat)),
     normText(d.comments), normText(d.order), numText(d.discount_amount), numText(d.discount_percent),
-    normText(d.currency_id), numText(d.project_id), numText(d.document_total),
+    normText(d.currency_id), numText(d.project_id), numText(d.document_total), normName(d.customer_name),
     d.items.map((i) => [
       numText(i.item_id), numText(i.quantity), numText(i.price_nis), numText(i.bruto_price_nis),
       normText(i.description), numText(i.storage_id), numText(i.total_line),
@@ -394,7 +443,7 @@ export async function hashDetails(d: RivhitDetails): Promise<string> {
 export function expectedFromDetails(d: RivhitDetails): ExpectedDoc {
   const n = (v: unknown) => Number(v ?? 0)
   return {
-    customer_id: n(d.customer_id), agent_id: n(d.agent_id), sort_code: n(d.sort_code),
+    customer_id: n(d.customer_id), customer_name: normName(d.customer_name), agent_id: n(d.agent_id), sort_code: n(d.sort_code),
     price_include_vat: flag(d.price_include_vat) === true,
     comments: normText(d.comments), order: normText(d.order),
     lines: d.items.map((i) => ({
@@ -415,6 +464,7 @@ export function compareDoc(expected: ExpectedDoc, d: RivhitDetails, skip: string
     if (a !== b && !skip.includes(field)) out.push({ field, ...(line ? { line } : {}), expected: short(a), actual: short(b) })
   }
   check('customer_id', numText(expected.customer_id), numText(d.customer_id))
+  if (typeof expected.customer_name === 'string') check('customer_name', normName(expected.customer_name), normName(d.customer_name))
   check('agent_id', numText(expected.agent_id), numText(d.agent_id))
   check('sort_code', numText(expected.sort_code), numText(d.sort_code))
   check('price_include_vat', String(expected.price_include_vat), String(flag(d.price_include_vat)))
@@ -455,7 +505,7 @@ function withOrderNote(comments: string, sourceOrder: unknown): string {
   return normText(comments) ? `${comments.replace(/\s+$/, '')}\n${note}` : note
 }
 
-export type BuildInput = Pick<CorrectionRow, 'kind' | 'customer_id' | 'customer_name' | 'lines' | 'comments'>
+export type BuildInput = Pick<CorrectionRow, 'kind' | 'customer_id' | 'lines' | 'comments'>
 
 /**
  * Builds the document and what Rivhit must answer when it is read back. Uses
@@ -521,6 +571,10 @@ export function buildNewDoc(
 
   const comments = withOrderNote(String(c.comments ?? snapshot?.comments ?? ''), snapshot?.order)
   if (comments.length > MAX_COMMENTS) refuse('ההערות ארוכות מדי (עד 500 תווים, כולל מספר ההזמנה)')
+  // Once cancelled, such a quote could not be told from a reversal, and the search by marker would miss it.
+  if (normText(comments).startsWith(REVERSAL_PREFIX)) refuse('ההערות מתחילות במילים "ביטול הצעת מחיר", וכך רווחית מסמנת מסמכי ביטול')
+  const name = normName(snapshot?.customer_name)
+  if (snapshot && !name) refuse('חסר שם הלקוח בהצעה')
 
   const head = {
     customer_id: Number(c.customer_id),
@@ -534,7 +588,7 @@ export function buildNewDoc(
     payload: {
       document_type: QUOTE_DOC_TYPE,
       ...head,
-      last_name: String((snapshot ? snapshot.customer_name : c.customer_name) ?? ''),
+      ...(snapshot ? splitName(snapshot.customer_name) : {}),
       items,
       send_mail: false,
       create_customer: false,
@@ -542,14 +596,29 @@ export function buildNewDoc(
       no_update_inventory: true,
       prevent_duplicates: true,
     },
-    expected: { ...head, lines, document_total: total / 100 },
+    expected: { ...head, ...(snapshot ? { customer_name: name } : {}), lines, document_total: total / 100 },
   }
+}
+
+const LOST_FIELDS: [string, string, (v: unknown) => string][] = [
+  ['customer_address', 'הכתובת', normName],
+  ['customer_city', 'העיר', normName],
+  ['customer_phone', 'הטלפון', (v) => normText(v).replace(/\D/g, '')],
+  ['reference', 'האסמכתא', (v) => normText(v).replace(/^0+$/, '')],
+]
+/**
+ * Document.New takes these from the customer card. Whatever the old quote had of
+ * its own is not in the new one. Only names: an address never leaves the server (S8).
+ */
+export function notCopied(source: RivhitDetails, fresh: RivhitDetails): string[] {
+  return LOST_FIELDS.filter(([k, , norm]) => norm(source[k]) !== '' && norm(source[k]) !== norm(fresh[k])).map(([, name]) => name)
 }
 
 /** Can this quote be copied without losing anything? The reason is plain Hebrew. */
 export function preflight(d: RivhitDetails | null | undefined): { ok: boolean; reason: string | null } {
   const no = (reason: string) => ({ ok: false, reason })
   if (!d || !Array.isArray(d.items)) return no('פרטי ההצעה לא נטענו')
+  if (isReversal(d)) return no('זה מסמך ביטול של רווחית, לא הצעת מחיר')
   if (flag(d.is_cancelled) !== false) return no('ההצעה מבוטלת ברווחית')
   if (flag(d.is_closed) !== false) return no('ההצעה סגורה ברווחית')
   if (d.items.length === 0) return no('אין שורות בהצעה')
@@ -557,6 +626,8 @@ export function preflight(d: RivhitDetails | null | undefined): { ok: boolean; r
   if (!NIS_CURRENCY.includes(normText(d.currency_id).toUpperCase())) return no('ההצעה אינה בשקלים')
   if (numText(d.discount_amount) !== '0' || numText(d.discount_percent) !== '0') return no('יש בהצעה הנחה כללית')
   if (numText(d.project_id) !== '0') return no('ההצעה משויכת לפרויקט')
+  // The copy would open these lines again.
+  if (d.items.some((i) => flag(i.is_closed) === true)) return no('חלק מהשורות בהצעה כבר סגורות ברווחית')
   if (d.items.some((i) => numText(i.price_mtc) !== '0')) return no('יש בהצעה מחיר במטבע חוץ')
   for (const i of d.items) {
     if (hundredths(i.quantity) === null || hundredths(i.price_nis) === null || hundredths(i.bruto_price_nis) === null) {
@@ -565,7 +636,7 @@ export function preflight(d: RivhitDetails | null | undefined): { ok: boolean; r
   }
   try {
     const same: BuildInput = {
-      kind: 'correction', customer_id: Number(d.customer_id), customer_name: d.customer_name ?? null, comments: null,
+      kind: 'correction', customer_id: Number(d.customer_id), comments: null,
       lines: d.items.map((i) => ({ src_line: i.line, item_id: i.item_id, quantity: i.quantity, price_nis: i.price_nis })),
     }
     buildNewDoc(same, d, `${MARKER_PREFIX}AAAAAAAA`) // the length check includes the order note
@@ -628,25 +699,55 @@ async function cacheDoc(deps: Deps, number: number, doc: Doc): Promise<void> {
   try { await deps.db.storeDetails(number, doc.details, doc.hash) } catch { /* the next `details` call stores it */ }
 }
 
+/** A Cancel was sent and may still land. `lookedAt` = the moment before the source was read. */
+function cancelPending(c: CorrectionRow, lookedAt: number): boolean {
+  return !!c.cancel_started_at && !(lookedAt - Date.parse(c.cancel_started_at) >= CANCEL_SETTLE_MS)
+}
+
 /**
  * Every quote that carries our marker, cancelled ones too. null = could not search.
+ * A reversal carries the marker of the quote it cancels, but it is not a quote (L2).
  * The window starts at the creation of the correction: a resend moves
  * new_started_at forward, and a document of the first try must still be found.
+ * `anyCustomer`: when the customer has none, look at everybody's quotes. Someone
+ * may have moved ours to another customer before we found it.
  */
-async function findByMarker(deps: Deps, c: CorrectionRow, marker: string): Promise<{ number: number; cancelled: boolean }[] | null> {
+async function findByMarker(deps: Deps, c: CorrectionRow, marker: string, anyCustomer = false): Promise<{ number: number; cancelled: boolean }[] | null> {
   const starts = [c.created_at, c.new_started_at].map((t) => (t ? Date.parse(t) : NaN)).filter(Number.isFinite)
   const now = nowOf(deps)
   const from = new Date(Math.min(now.getTime(), ...starts))
-  const r = await deps.rivhit.documentList({
-    customerId: Number(c.customer_id), fromDate: israelDate(from, -1), toDate: israelDate(now, 1),
-  })
-  if (r.kind !== 'ok' || !Array.isArray(r.data)) return null
+  const dates = { fromDate: israelDate(from, -1), toDate: israelDate(now, 1) }
   const found = new Map<number, boolean>()
-  for (const row of r.data) {
-    const n = parseDocNumber(row.document_number)
-    if (n && Number(row.document_type) === QUOTE_DOC_TYPE && normText(row.order) === marker) found.set(n, flag(row.is_cancelled) === true)
+  for (const query of [{ customerId: Number(c.customer_id), ...dates }, ...(anyCustomer ? [dates] : [])]) {
+    const r = await deps.rivhit.documentList(query)
+    if (r.kind !== 'ok' || !Array.isArray(r.data)) return null
+    for (const row of r.data) {
+      const n = parseDocNumber(row.document_number)
+      if (n && Number(row.document_type) === QUOTE_DOC_TYPE && normText(row.order) === marker && !isReversal(row)) found.set(n, flag(row.is_cancelled) === true)
+    }
+    if (found.size > 0) break
   }
   return Array.from(found, ([number, cancelled]) => ({ number, cancelled }))
+}
+
+/**
+ * The correction is about to be finished. What the old quote had and the new one
+ * does not have is told to a person, never repaired. Raised before the finish, so
+ * no crash in between can swallow it; raising it twice makes one alert.
+ */
+async function tellWhatWasLost(deps: Deps, c: CorrectionRow, src: Doc, doc: Doc): Promise<void> {
+  if (src.hash !== c.base_hash) {
+    // An office edit that got in between our last look and the cancellation.
+    const diffs = c.base_snapshot ? compareDoc(expectedFromDetails(c.base_snapshot), src.details) : []
+    await deps.db.raiseAlert(c.id, c.source_number!, 'source_changed_late',
+      `הצעה ${c.source_number} שונתה ברווחית אחרי שהתיקון הוכן ולפני שבוטלה. השינוי הזה לא נמצא בהצעה החדשה ${c.new_number}. בדקו אם צריך להוסיף אותו.`,
+      { hash: src.hash, count: diffs.length, diffs: diffs.slice(0, 20) })
+  }
+  const lost = notCopied(src.details, doc.details)
+  if (lost.length > 0) {
+    await deps.db.raiseAlert(c.id, c.new_number!, 'not_copied',
+      `לא הכול עבר מהצעה ${c.source_number} להצעה החדשה ${c.new_number}. מה ששונה: ${lost.join(', ')}. בדקו ברווחית ותקנו שם אם צריך.`, { hash: `${doc.hash}:${lost.join()}` })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -677,6 +778,10 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
     return ok ? { id, status, error, new_number: c.new_number } : lost()
   }
   const off = (status: CorrectionStatus) => stop(status, 'SENDING_OFF', 'sending_off')
+  /** S1, asked again before every write. `settingsAt` = when the last yes was asked for. */
+  let settingsAt = 0
+  const allowed = (customerId: unknown): Promise<boolean> => { settingsAt = nowOf(deps).getTime(); return maySend(deps, customerId, c) }
+  const tooLate = () => nowOf(deps).getTime() - settingsAt > WRITE_LEAVE_MS
   /** A miss that may heal by itself: counted, and after 5 a person (or `failed`) takes over. */
   function miss(status: CorrectionStatus, atLimit: CorrectionStatus, error: string, detail: Record<string, unknown> = {}) {
     const n = attempts + 1
@@ -688,7 +793,7 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
   if (c.new_started_at) return await resumeWithoutNumber()
 
   // Step 3: everything we can check without calling Rivhit.
-  if (!(await maySend(deps, c.customer_id, c))) return await off('approved')
+  if (!(await allowed(c.customer_id))) return await off('approved')
   const marker = deps.marker ? deps.marker() : randomMarker()
   const requestRef = uuidOf(deps)
   let built: ReturnType<typeof buildNewDoc>
@@ -725,8 +830,11 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
       await cacheDoc(deps, c.source_number!, src)
       return await stop('failed', problem, 'send_failed')
     }
+    // The source is the new quote of a correction that is not finished: the old quote of THAT one may be open too.
+    const maker = await db.madeBy(c.source_number!, normText(src.details.order))
+    if (maker) return await stop('failed', 'SOURCE_UNFINISHED', 'send_failed', { made_by: maker.id, made_from: maker.source_number })
   }
-  if (!(await maySend(deps, payload.customer_id, c))) return await off('approved')
+  if (!(await allowed(payload.customer_id))) return await off('approved')
 
   // Step 6: the proof is on disk before the call, so no crash can lose a document.
   const startedAt = nowOf(deps).toISOString()
@@ -740,20 +848,26 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
   // ---- the steps that can also be reached by a resumed run
 
   async function callNew(resend: boolean): Promise<SendResult> {
-    const r = await rivhit.documentNew(c.new_payload!)
-    if (r.kind === 'refused') {
-      // On a resend an earlier try may have made the document after all, so only a person may close it.
-      if (resend) return await stop('needs_attention', `RIVHIT_REFUSED:${r.message}`, 'needs_attention', { rivhit_code: r.code })
-      return await stop('failed', `RIVHIT_REFUSED:${r.message}`, 'send_failed', { rivhit_code: r.code }, { new_started_at: null })
+    // The proof took long to save, so the yes is old: ask again. The row says "started" by now, so a no leaves it `unknown`.
+    if (tooLate()) {
+      if (!(await allowed(c.new_payload!.customer_id))) return await off('unknown')
+      if (tooLate()) return await miss('unknown', 'needs_attention', 'NEW_TIMEOUT', { step: 'settings', answer: 'not_sent' })
     }
+    const r = await rivhit.documentNew(c.new_payload!)
     const number = r.kind === 'ok' ? parseDocNumber(r.data?.document_number) : null
     if (number) return (await saveNumber(number, 'new_created')) ? await verifyAndReplace() : lost()
 
-    // No clear answer. The document may exist: look, but never send again in this run.
-    const error = r.kind === 'duplicate' ? 'DUPLICATE_REF' : 'NEW_TIMEOUT'
-    const found = await findByMarker(deps, c, c.order_marker!)
+    // No number. The document may exist, so look for it, but never send again in this run. Also after a refusal:
+    // nobody has checked live that an error answer always means "not made", and `failed` lets people send again.
+    const error = r.kind === 'refused' ? `RIVHIT_REFUSED:${r.message}` : r.kind === 'duplicate' ? 'DUPLICATE_REF' : 'NEW_TIMEOUT'
+    const found = await findByMarker(deps, c, c.order_marker!, r.kind === 'duplicate')
     if (found && found.length > 1) return await several(found)
     if (found && found.length === 1) return (await saveNumber(found[0].number, 'new_found')) ? await verifyAndReplace() : lost()
+    if (found && r.kind === 'refused') {
+      // On a resend an earlier try may still land, so only a person may close it.
+      if (resend) return await stop('needs_attention', error, 'needs_attention', { rivhit_code: r.code })
+      return await stop('failed', error, 'send_failed', { rivhit_code: r.code }, { new_started_at: null })
+    }
     return await miss('unknown', 'needs_attention', error, { searched: found !== null })
   }
 
@@ -776,14 +890,14 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
       || Number(p.customer_id) !== Number(c.customer_id)) {
       return await stop('needs_attention', 'PROOF_MISMATCH', 'needs_attention')
     }
-    const found = await findByMarker(deps, c, c.order_marker)
+    const found = await findByMarker(deps, c, c.order_marker, wasDuplicate)
     if (!found) return await miss('unknown', 'needs_attention', readError, { step: 'search' })
     if (found.length > 1) return await several(found)
     if (found.length === 1) return (await saveNumber(found[0].number, 'new_found')) ? await verifyAndReplace() : lost()
 
     if (attempts >= MAX_ATTEMPTS) return await stop('needs_attention', c.last_error ?? 'NEW_TIMEOUT', 'needs_attention')
     if (wasDuplicate) return await miss('unknown', 'needs_attention', 'DUPLICATE_REF', { step: 'search' })
-    if (!(await maySend(deps, p.customer_id, c))) return await off('unknown')
+    if (!(await allowed(p.customer_id))) return await off('unknown')
     if (c.kind === 'correction') {
       const src = await readDoc(deps, c.source_number!)
       if (!src) return await miss('unknown', 'needs_attention', 'RIVHIT_UNREACHABLE', { step: 'source' })
@@ -793,7 +907,7 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
         return await stop('needs_attention', problem, 'needs_attention')
       }
       // Settings are read last: a call to Rivhit just passed since the check above.
-      if (!(await maySend(deps, p.customer_id, c))) return await off('unknown')
+      if (!(await allowed(p.customer_id))) return await off('unknown')
     }
     // new_started_at moves with every real send, so `resolve` can tell when "not found" is final.
     const startedAt = nowOf(deps).toISOString()
@@ -802,46 +916,74 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
     return await callNew(true)
   }
 
-  // Steps 9-11: the number is known.
-  async function verifyAndReplace(): Promise<SendResult> {
+  /** Step 9: the new document as Rivhit has it now, exactly as approved (S5). Otherwise how this run ended. */
+  async function readNew(): Promise<{ doc: Doc } | { ended: SendResult }> {
     const number = c.new_number!
     const doc = await readDoc(deps, number)
-    if (!doc) return await miss('created', 'needs_attention', 'RIVHIT_UNREACHABLE', { step: 'new' })
-    if (!c.expected) return await stop('needs_attention', 'PROOF_MISMATCH', 'needs_attention')
+    if (!doc) return { ended: await miss('created', 'needs_attention', 'RIVHIT_UNREACHABLE', { step: 'new' }) }
+    if (!c.expected) return { ended: await stop('needs_attention', 'PROOF_MISMATCH', 'needs_attention') }
     const diffs = compareDoc(c.expected, doc.details)
     if (doc.cancelled) diffs.push({ field: 'is_cancelled', expected: 'false', actual: 'true' })
     if (doc.closed) diffs.push({ field: 'is_closed', expected: 'false', actual: 'true' })
     if (c.kind === 'correction' && number === c.source_number) diffs.push({ field: 'document_number', expected: 'new', actual: 'source' })
-    if (diffs.length > 0) {
-      await cacheDoc(deps, number, doc)
-      return await stop('needs_attention', 'COMPARE_DIFF', 'compare_diff', { new_number: number, count: diffs.length, diffs: diffs.slice(0, 20) })
+    if (diffs.length === 0) return { doc }
+    await cacheDoc(deps, number, doc)
+    // What a person has to do depends on whether the old quote is still there.
+    const src = c.kind === 'correction' ? await readDoc(deps, c.source_number!) : null
+    if (src) await cacheDoc(deps, c.source_number!, src)
+    return {
+      ended: await stop('needs_attention', src?.cancelled ? 'NEW_CHANGED' : 'COMPARE_DIFF', 'compare_diff',
+        { new_number: number, count: diffs.length, diffs: diffs.slice(0, 20) }),
     }
-    if (c.kind === 'new') return await finish(doc, null)
+  }
+
+  // Steps 9-11: the number is known.
+  async function verifyAndReplace(): Promise<SendResult> {
+    const number = c.new_number!
+    const fresh = await readNew()
+    if ('ended' in fresh) return fresh.ended
+    if (c.kind === 'new') return await finish(fresh.doc, null)
 
     // Step 10: only now may the source go.
     const sourceNumber = c.source_number!
+    const lookedAt = nowOf(deps).getTime()
     const src = await readDoc(deps, sourceNumber)
     if (!src) return await miss('created', 'needs_attention', 'RIVHIT_UNREACHABLE', { step: 'source' })
-    if (src.cancelled && c.cancel_started_at) return await finish(doc, src)
+    if (src.cancelled && c.cancel_started_at) return await finishReplaced(src)
+    // L3: the last Cancel may still land, and a second one would make a second reversal. Waiting is not a failed try.
+    if (cancelPending(c, lookedAt)) return await stop('created', 'CANCEL_WAIT', 'cancel_wait', { source_number: sourceNumber })
     const problem = sourceProblem(c, src)
     if (problem) {
       await cacheDoc(deps, sourceNumber, src)
       return await stop('needs_attention', problem, 'needs_attention', { new_number: number })
     }
-    if (!(await maySend(deps, src.details.customer_id, c))) return await off('created')
+    if (!(await allowed(src.details.customer_id))) return await off('created')
 
     const cancelRef = c.cancel_ref ?? uuidOf(deps)
-    const cancelAt = nowOf(deps).toISOString()
-    if (!(await db.engineUpdate(id, token, { cancel_ref: cancelRef, cancel_started_at: cancelAt }, 'cancel_started', { source_number: sourceNumber }))) return lost()
+    const cancelAt = nowOf(deps)
+    if (!(await db.engineUpdate(id, token, { cancel_ref: cancelRef, cancel_started_at: cancelAt.toISOString() }, 'cancel_started', { source_number: sourceNumber }))) return lost()
+    if (tooLate()) return await miss('created', 'needs_attention', 'CANCEL_FAILED', { step: 'cancel', answer: 'not_sent' })
     const r = await rivhit.documentCancel(sourceNumber, `הוחלפה בהצעה ${number}`, cancelRef)
     // Whatever Cancel answered, only the document itself says whether it worked.
     const after = await readDoc(deps, sourceNumber)
-    if (after?.cancelled) return await finish(doc, after)
+    if (after?.cancelled) return await finishReplaced(after)
     const why = r.kind === 'refused' ? `CANCEL_REFUSED:${r.message}` : after ? 'CANCEL_FAILED' : 'RIVHIT_UNREACHABLE'
     return await miss('created', 'needs_attention', why, { step: 'cancel', answer: r.kind })
   }
 
-  async function finish(doc: Doc, src: Doc | null): Promise<SendResult> { // step 11
+  /**
+   * Step 11 of a correction. The old quote is gone, so the new one must be right
+   * NOW. We read it before the Cancel, and with a slow Rivhit that is minutes
+   * ago: someone may have cancelled or changed it since.
+   */
+  async function finishReplaced(src: Doc): Promise<SendResult> {
+    const again = await readNew()
+    if ('ended' in again) return again.ended
+    await tellWhatWasLost(deps, c, src, again.doc)
+    return await finish(again.doc, src)
+  }
+
+  async function finish(doc: Doc, src: Doc | null): Promise<SendResult> {
     const ok = await db.finishCorrection({
       id, token, newDetails: doc.details, newHash: doc.hash,
       sourceDetails: src?.details ?? null, sourceHash: src?.hash ?? null, expected: null, note: null,
@@ -879,6 +1021,8 @@ export interface ResolveArgs {
   note: string
   expectedVersion: number
   actor: { id: string; name: string | null }
+  /** The person searched Rivhit himself: the quote that -107 speaks of is not there. */
+  searched?: boolean
 }
 export type ResolveResult =
   | { ok: true; id: string; status: 'done' | 'cancelled'; new_number: number | null }
@@ -890,6 +1034,8 @@ export type ResolveResult =
     message?: string
     source?: { number: number; live: boolean } | null
     new?: { number: number; live: boolean } | null
+    /** Ask the person to confirm that he searched, and call again with `searched: true`. */
+    confirm?: 'searched'
   }
 
 export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<ResolveResult> {
@@ -899,7 +1045,7 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
   if (!note || note.length > MAX_COMMENTS) return bad('QUOTE_BAD_INPUT:note')
   const seen = await db.getCorrection(a.id)
   if (!seen) return bad('QUOTE_NOT_FOUND')
-  const outcomes: ResolveOutcome[] = seen.kind === 'correction' ? ['keep_new', 'keep_old'] : ['keep_new', 'none']
+  const outcomes: ResolveOutcome[] = seen.kind === 'correction' ? ['keep_new', 'keep_old', 'none'] : ['keep_new', 'none']
   if (!outcomes.includes(a.outcome)) return bad('QUOTE_BAD_INPUT:outcome')
   if (seen.version !== a.expectedVersion) return bad(`QUOTE_CONFLICT:${seen.version}`)
   if (seen.status === 'sending') return bad('QUOTE_SENDING')
@@ -909,8 +1055,8 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
   const c = await db.claim(a.id, token, 'resolve')
   if (!c) return bad('QUOTE_SENDING')
   const by = { by: a.actor.id, by_name: a.actor.name, outcome: a.outcome }
-  const release = async (error: string, rest: Partial<Extract<ResolveResult, { ok: false }>> = {}): Promise<ResolveResult> => {
-    const ok = await db.engineUpdate(a.id, token, { claim_token: null }, 'resolve_refused', { ...by, code: error })
+  const release = async (error: string, rest: Partial<Extract<ResolveResult, { ok: false }>> = {}, patch: EnginePatch = {}): Promise<ResolveResult> => {
+    const ok = await db.engineUpdate(a.id, token, { ...patch, claim_token: null }, 'resolve_refused', { ...by, code: error })
     return ok ? { ok: false, error, ...rest } : bad('QUOTE_SENDING')
   }
   // An engine run may have finished between the read and the claim.
@@ -920,7 +1066,7 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
 
   let extraLive: number[] = []
   if (!c.new_number) {
-    const found = c.order_marker ? await findByMarker(deps, c, c.order_marker) : []
+    const found = c.order_marker ? await findByMarker(deps, c, c.order_marker, true) : []
     if (!found) return await release('QUOTE_RIVHIT_ERROR')
     const live = found.filter((f) => !f.cancelled)
     const pick = live[0] ?? found[found.length - 1]
@@ -932,6 +1078,7 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
       c.new_number = pick.number
     }
   }
+  const lookedAt = nowOf(deps).getTime()
   const src = c.kind === 'correction' ? await readDoc(deps, c.source_number!) : null
   const doc = c.new_number ? await readDoc(deps, c.new_number) : null
   if ((c.kind === 'correction' && !src) || (c.new_number && !doc)) return await release('QUOTE_RIVHIT_ERROR')
@@ -939,10 +1086,39 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
   const source = src ? { number: c.source_number!, live: !src.cancelled } : null
   const fresh = doc ? { number: c.new_number!, live: !doc.cancelled } : null
   const mismatch = (message: string) => release('QUOTE_RESOLVE_MISMATCH', { message, source, new: fresh })
-  const cancelFirst = (n: number | string) => `יש לבטל ברווחית את הצעה ${n} ואז לסמן שטופל`
+  /**
+   * The person now goes to Rivhit and cancels one of the quotes. The cron must not
+   * cancel the other one in the same minutes, so the row waits for the person.
+   */
+  const doItFirst = (message: string) => (['unknown', 'created'].includes(c.status)
+    ? release('QUOTE_RESOLVE_MISMATCH', { message: `${message}. עד אז המערכת לא ממשיכה לבד`, source, new: fresh }, { status: 'needs_attention' })
+    : mismatch(message))
+  const cancelFirst = (n: number | string) => doItFirst(`יש לבטל ברווחית את הצעה ${n} ואז לסמן שטופל`)
 
   if (extraLive.length > 0) {
-    return await mismatch(`נמצאו ברווחית כמה הצעות מהתיקון הזה: ${extraLive.join(', ')}. יש להשאיר לכל היותר אחת, לבטל את השאר ואז לסמן שטופל`)
+    return await doItFirst(`נמצאו ברווחית כמה הצעות מהתיקון הזה: ${extraLive.join(', ')}. יש להשאיר לכל היותר אחת, לבטל את השאר ואז לסמן שטופל`)
+  }
+
+  // L3: our own Cancel may still land, so "the old quote is open" may be untrue a moment later.
+  if (src && !src.cancelled && cancelPending(c, lookedAt)) {
+    return await mismatch(`המערכת ביקשה מרווחית לבטל את הצעה ${c.source_number}, ועוד לא ברור אם היא בוטלה. יש לחכות 2 דקות ולנסות שוב`)
+  }
+  if (src?.cancelled && doc?.cancelled && a.outcome !== 'none') {
+    return await mismatch('שתי ההצעות מבוטלות ברווחית, ולכן אף אחת מהן לא יכולה להישאר')
+  }
+  // Cancelled by our own later correction: then the quote that replaced it is the live one, and "the old one stays" makes two.
+  if (doc?.cancelled && src && !src.cancelled) {
+    let last = c.new_number!
+    for (let i = 0; i < 20; i++) {
+      const next = await db.replacedBy(last)
+      if (!next) break
+      last = next
+    }
+    const heir = last === c.new_number ? null : await readDoc(deps, last)
+    if (last !== c.new_number && !heir) return await release('QUOTE_RIVHIT_ERROR')
+    if (heir && !heir.cancelled) {
+      return await doItFirst(`ההצעה החדשה ${c.new_number} כבר הוחלפה בהצעה ${last}, והיא פתוחה. יש לבטל ברווחית את הצעה ${c.source_number}, ואז לבחור "אף אחת לא נשארת"`)
+    }
   }
 
   if (a.outcome === 'keep_new') {
@@ -951,9 +1127,10 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
     if (Number(doc.details.customer_id) !== Number(c.customer_id) || c.new_number === c.source_number) {
       return await mismatch(`הצעה ${c.new_number} אינה של הלקוח הזה`)
     }
-    if (src && !src.cancelled) return await mismatch(cancelFirst(c.source_number!))
+    if (src && !src.cancelled) return await cancelFirst(c.source_number!)
     // quotes_finish_correction does not know who asked, so that is logged here.
     if (!(await db.engineUpdate(a.id, token, { resolve_note: note }, 'resolved', { ...by, note }))) return bad('QUOTE_SENDING')
+    if (src) await tellWhatWasLost(deps, c, src, doc)
     const ok = await db.finishCorrection({
       id: a.id, token, newDetails: doc.details, newHash: doc.hash,
       sourceDetails: src?.details ?? null, sourceHash: src?.hash ?? null, expected: expectedFromDetails(doc.details), note,
@@ -961,10 +1138,18 @@ export async function resolveCorrection(deps: Deps, a: ResolveArgs): Promise<Res
     return ok ? { ok: true, id: a.id, status: 'done', new_number: c.new_number } : bad('QUOTE_SENDING')
   }
 
-  if (src?.cancelled) return await mismatch(`הצעה ${c.source_number} מבוטלת ברווחית, ולכן אי אפשר להשאיר אותה`)
-  if (doc && !doc.cancelled) return await mismatch(cancelFirst(c.new_number!))
+  if (a.outcome === 'none' && src && !src.cancelled) return await cancelFirst(c.source_number!)
+  if (a.outcome === 'keep_old' && src?.cancelled) return await mismatch(`הצעה ${c.source_number} מבוטלת ברווחית, ולכן אי אפשר להשאיר אותה`)
+  if (doc && !doc.cancelled) return await cancelFirst(c.new_number!)
   if (!doc && !(nowOf(deps).getTime() - Date.parse(c.new_started_at ?? '') > NEW_SETTLE_MS)) {
     return await mismatch('השליחה האחרונה הייתה לפני פחות מ-10 דקות. יש לחכות 10 דקות ולנסות שוב')
+  }
+  // -107 means that Rivhit did make it. If someone cleared its order number, only a person can find it.
+  if (!doc && c.last_error === 'DUPLICATE_REF' && a.searched !== true) {
+    return await release('QUOTE_RESOLVE_MISMATCH', {
+      message: `רווחית אומרת שההצעה החדשה כן נוצרה, אבל לא מצאנו אותה. חפשו ברווחית הצעה מ-${israelDate(new Date(c.new_started_at!))} בסכום ${Number(c.total_nis ?? 0)} ש״ח, גם אצל לקוחות אחרים. אם היא קיימת, בטלו אותה שם`,
+      source, new: null, confirm: 'searched',
+    })
   }
   const ok = await db.engineUpdate(a.id, token, {
     status: 'cancelled', resolve_note: note, finished_at: nowOf(deps).toISOString(), claim_token: null,

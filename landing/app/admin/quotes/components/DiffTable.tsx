@@ -82,8 +82,8 @@ function Row({ c, isNew, base, products }: { c: LineChange; isNew: boolean; base
 }
 
 /** What a person has to look at before sending or approving. */
-export function ReviewWarnings({ customer, duplicateOf, lines, onOpenDuplicate }: {
-  customer: CustomerTerms | null; duplicateOf: string | null; lines: readonly StoredLine[]; onOpenDuplicate?: () => void;
+export function ReviewWarnings({ customer, duplicateOf, lines, canPrice, onOpenDuplicate }: {
+  customer: CustomerTerms | null; duplicateOf: string | null; lines: readonly StoredLine[]; canPrice: boolean; onOpenDuplicate?: () => void;
 }) {
   const discount = Number(customer?.discount_percent ?? 0);
   const added = lines.some((l) => l.src_line === null && l.price_source === "catalog");
@@ -101,7 +101,7 @@ export function ReviewWarnings({ customer, duplicateOf, lines, onOpenDuplicate }
           ללקוח יש {[discount > 0 && `הנחה של ${formatQty(discount)}%`, !!customer?.price_list_id && "מחירון משלו"].filter(Boolean).join(" ו")}. הפריטים שנוספו הם במחיר המחירון הכללי, בלי ההנחה.
         </Notice>
       )}
-      {missing > 0 && <Notice tone="bad" testId="q-missing-price">{missing === 1 ? "לפריט אחד" : `ל-${missing} פריטים`} אין מחיר במחירון. מי שמורשה לשנות מחירים צריך לקבוע מחיר, או שמסירים את הפריט.</Notice>}
+      {missing > 0 && <Notice tone="bad" testId="q-missing-price">{missing === 1 ? "לפריט אחד" : `ל-${missing} פריטים`} אין מחיר במחירון. {canPrice ? "קבעו מחיר, או הסירו את הפריט. בלי מחיר אי אפשר לאשר." : "אפשר לשלוח למנהל, והוא יקבע מחיר לפני האישור."}</Notice>}
     </>
   );
 }

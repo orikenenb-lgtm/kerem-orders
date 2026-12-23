@@ -6,13 +6,14 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react
 import { ils, tokens } from "../../../../lib/ui";
 import { formatWhen } from "../../../../lib/inventory";
 import {
-  countHe, formatQuoteDate, listQueues, quoteErrorText, type Correction, type QuoteError, type QuoteFilter, type QuoteRow,
+  countHe, formatQuoteDate, listQueues, openPairText, quoteErrorText, unsentDrafts, type Correction, type QuoteError, type QuoteFilter, type QuoteRow, type Unsent,
 } from "../../../../lib/quotes";
+import { draftsOnDevice, marksOnDevice } from "../../../../lib/quotesDevice";
 import {
   browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchMine, PAGE_SIZE, refreshList, reopenCorrection, searchQuotes, type Navigate, type ViewProps,
 } from "./api";
-import { CorrectionPill, ErrorBox, Notice, PickPill, Pill } from "./StatusBits";
-import { bigBtn, card, choiceBtn, field, labelStyle, muted, row, smallBtn, stack } from "./styles";
+import { CorrectionPill, ErrorBox, NOT_ALLOWED_TEXT, Notice, PickPill, Pill } from "./StatusBits";
+import { bigBtn, card, choiceBtn, field, labelStyle, muted, row, smallBtn, stack, TONE } from "./styles";
 
 const FILTERS: { v: QuoteFilter; label: string }[] = [
   { v: "open", label: "פתוחות" }, { v: "picking", label: "בליקוט" }, { v: "picked", label: "לוקטו" }, { v: "cancelled", label: "בוטלו" }, { v: "all", label: "הכול" },
@@ -23,7 +24,7 @@ const START: Params = { q: "", from: "", to: "", filter: "open" };
 let last: { params: Params; rows: QuoteRow[]; more: boolean } | null = null;
 const keyOf = (p: Params) => JSON.stringify([p.q.trim(), p.from, p.to, p.filter]);
 
-export default function ListView({ user, navigate }: ViewProps) {
+export default function ListView({ user, navigate, mine }: ViewProps & { mine: readonly Correction[] | null }) {
   const [p, setP] = useState<Params>(last?.params ?? START);
   const [rows, setRows] = useState<QuoteRow[] | null>(last?.rows ?? null);
   const [more, setMore] = useState(last?.more ?? false);
@@ -100,6 +101,8 @@ export default function ListView({ user, navigate }: ViewProps) {
   return (
     <div style={stack("0.75rem")}>
       <WaitingMarks userId={user.id} navigate={navigate} />
+      <UnsentDrafts userId={user.id} mine={mine} navigate={navigate} />
+      <OthersMarks userId={user.id} />
       <label style={labelStyle} htmlFor="q-search">חיפוש
         <input id="q-search" data-testid="q-search" type="search" value={p.q} onChange={(e) => change({ q: e.target.value })} enterKeyHint="search" autoComplete="off"
           onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
@@ -122,20 +125,27 @@ export default function ListView({ user, navigate }: ViewProps) {
       )}
       {msg && <Notice tone={msg.ok ? "ok" : "bad"} alert={!msg.ok}>{msg.text}</Notice>}
       {err && !loading && <ErrorBox text={quoteErrorText(err)} onRetry={() => { setShown(""); setReload((n) => n + 1); }} />}
-      {offerLive && asNumber !== null && (
+      {offerLive && asNumber !== null && !rows?.length && (
         <div style={{ ...card, ...stack("0.5rem") }}>
-          <p style={muted}>הצעה {asNumber} לא ברשימה. הצעות מלפני 2025 נמצאות רק לפי מספר.</p>
+          <p style={muted}>הצעה {asNumber} לא ברשימה. הצעות מלפני 2025 ומסמכי ביטול נמצאים רק לפי מספר.</p>
           <button type="button" onClick={() => void findLive(asNumber)} disabled={live?.busy} style={bigBtn(!!live?.busy)}>{live?.busy ? "מחפש ברווחית…" : "חפש ברווחית"}</button>
           {live && !live.busy && <p role="alert" style={muted}>{live.text}</p>}
         </div>
       )}
       <p role="status" style={{ ...muted, minHeight: "1.3em" }}>
-        {loading ? "טוען…" : rows && !err ? (rows.length ? `${rows.length}${more ? "+" : ""} הצעות` : "לא נמצאו הצעות.") : ""}
+        {loading ? "טוען…" : rows && !err ? (rows.length ? (more ? `${rows.length}+ הצעות` : countHe(rows.length, "הצעה אחת", "הצעות")) : "לא נמצאו הצעות.") : ""}
       </p>
       <ul data-testid="q-list" style={{ ...stack("0.6rem"), margin: 0, padding: 0, opacity: loading ? 0.6 : 1 }}>
         {rows?.map((x) => <QuoteCard key={x.number} x={x} navigate={navigate} />)}
       </ul>
       {more && rows && !loading && <button type="button" onClick={() => void loadMore()} disabled={busyMore} style={{ ...smallBtn, minHeight: 52 }}>{busyMore ? "טוען…" : "עוד הצעות"}</button>}
+      {/* A number that only begins like the quotes above: they come first, and this is the way out. */}
+      {offerLive && asNumber !== null && !!rows?.length && (
+        <div style={stack("0.4rem")}>
+          <button type="button" onClick={() => void findLive(asNumber)} disabled={live?.busy} style={{ ...smallBtn, justifySelf: "start" }}>{live?.busy ? "מחפש ברווחית…" : `לחפש ברווחית הצעה שמספרה בדיוק ${asNumber}`}</button>
+          {live && !live.busy && <p role="alert" style={muted}>{live.text}</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -144,17 +154,21 @@ export default function ListView({ user, navigate }: ViewProps) {
 const go = (e: MouseEvent, fn: () => void) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); fn(); };
 
 function QuoteCard({ x, navigate }: { x: QuoteRow; navigate: Navigate }) {
+  const pair = openPairText(x);
   return (
     <li style={{ listStyle: "none", minWidth: 0 }}>
       <a href={`?q=${x.number}`} data-testid={`q-card-${x.number}`} onClick={(e) => go(e, () => navigate({ q: x.number }))}
-        style={{ ...card, padding: "0.75rem 0.85rem", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.35rem", textDecoration: "none", color: tokens.text, opacity: x.is_cancelled || x.replaced_by ? 0.75 : 1 }}>
+        style={{ ...card, padding: "0.75rem 0.85rem", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.35rem", textDecoration: "none", color: tokens.text, opacity: x.is_cancelled || x.replaced_by ? 0.75 : 1, ...(pair ? { borderColor: TONE.bad.fg, background: TONE.bad.bg } : {}) }}>
         <span style={{ display: "flex", justifyContent: "space-between", gap: "0.6rem", alignItems: "baseline" }}>
           <strong style={{ fontFamily: tokens.rubik, fontSize: "1.05rem", minWidth: 0, overflowWrap: "anywhere" }}>{x.customer_name || "ללא שם"}</strong>
           <span style={{ fontFamily: tokens.rubik, fontWeight: 700, whiteSpace: "nowrap" }}>{x.amount === null ? "" : ils(x.amount)}</span>
         </span>
         <span style={muted}>הצעה {x.number} · {formatQuoteDate(x.doc_date)}{x.line_count ? ` · ${countHe(x.line_count, "שורה אחת", "שורות")}` : ""}{x.marked_count ? ` · סומנו ${x.marked_count}` : ""}</span>
+        {pair && <strong data-testid="q-card-pair" style={{ ...muted, fontWeight: 700, color: TONE.bad.fg }}>{pair}</strong>}
         <span style={{ ...row, gap: "0.35rem" }}>
           <PickPill status={x.pick_status} />
+          {x.missing_count > 0 && <Pill tone="bad">{x.missing_count === 1 ? "חסרה שורה אחת" : `חסרות ${x.missing_count} שורות`}</Pill>}
+          {x.partial_count > 0 && <Pill tone="warn">{x.partial_count === 1 ? "שורה אחת חלקית" : `${x.partial_count} שורות חלקיות`}</Pill>}
           {x.is_cancelled && <Pill tone="bad">בוטלה</Pill>}
           {x.is_closed && <Pill tone="neutral">סגורה</Pill>}
           {x.replaced_by && <Pill tone="info">הוחלפה ב-{x.replaced_by}</Pill>}
@@ -164,6 +178,44 @@ function QuoteCard({ x, navigate }: { x: QuoteRow; navigate: Navigate }) {
         {x.note && <span style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x.note}</span>}
       </a>
     </li>
+  );
+}
+
+/** What the user began and did not send. A phone's "back" leaves the editor
+ *  without a word, and he would believe that it went out. */
+export function UnsentDrafts({ userId, mine, navigate, only, number }: { userId: string; mine: readonly Correction[] | null; navigate: Navigate; only?: "device"; number?: number }) {
+  const [device] = useState(() => draftsOnDevice(browserStorage()).filter((d) => d.user === userId && (number === undefined || d.number === number)));
+  const list = unsentDrafts(device, mine).filter((d) => !only || device.some((x) => x.id === d.id && x.dirty));
+  if (!list.length) return null;
+  const to = (d: Unsent) => (d.kind === "new" ? { view: "new" as const } : { q: d.number, view: "edit" as const });
+  return (
+    <div data-testid="q-unsent" style={stack("0.4rem")}>
+      {list.map((d) => (
+        <Notice key={d.id} tone="warn">
+          <span style={row}>
+            <span style={{ flex: "1 1 160px", minWidth: 0 }}>
+              <strong>{d.kind === "new" ? `התחלתם להכין הצעה חדשה${d.customer ? ` ל${d.customer}` : ""}, ועוד לא שלחתם אותה.` : `התחלתם לתקן את הצעה ${d.number}, ועוד לא שלחתם את התיקון.`}</strong>
+            </span>
+            <button type="button" onClick={() => navigate({ ...to(d), ...(mine?.some((c) => c.id === d.id) ? { c: d.id } : {}) })} style={smallBtn}>המשך</button>
+          </span>
+        </Notice>
+      ))}
+    </div>
+  );
+}
+
+/** Marks of another user of this phone. They are his, and only he can send them. */
+export function OthersMarks({ userId, number }: { userId: string; number?: number }) {
+  const [list] = useState(() => marksOnDevice(browserStorage()).filter((m) => m.user !== userId && (number === undefined || m.number === number)));
+  if (!list.length) return null;
+  return (
+    <div data-testid="q-others-marks" style={stack("0.4rem")}>
+      {list.map((m) => (
+        <Notice key={`${m.user}:${m.number}`} tone="warn">
+          במכשיר הזה יש {countHe(m.waiting, "סימון אחד", "סימונים")} של {m.name || "עובד אחר"} להצעה {m.number}, ש{m.waiting === 1 ? "עוד לא נשלח" : "עוד לא נשלחו"}. כדי לשלוח צריך להתחבר כאן שוב עם המשתמש של {m.name || "אותו עובד"}.
+        </Notice>
+      ))}
+    </div>
   );
 }
 
@@ -184,7 +236,7 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
         <Notice key={q.number} tone={q.conflicts || q.failed ? "bad" : "warn"}>
           <span style={row}>
             <span style={{ flex: "1 1 160px", minWidth: 0 }}>
-              הצעה {q.number}: {[q.waiting - q.conflicts > 0 && `${countHe(q.waiting - q.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה`, q.conflicts > 0 && `${q.conflicts} מחכים להחלטה שלך`, q.failed > 0 && `${q.failed} סימונים לא נשמרו`].filter(Boolean).join(", ")}
+              הצעה {q.number}: {[q.waiting - q.conflicts > 0 && `${countHe(q.waiting - q.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה`, q.conflicts > 0 && `${countHe(q.conflicts, "סימון אחד מחכה", "סימונים מחכים")} להחלטה שלך`, q.failed > 0 && `${countHe(q.failed, "סימון אחד לא נשמר", "סימונים לא נשמרו")}`].filter(Boolean).join(", ")}
             </span>
             <button type="button" onClick={() => navigate({ q: q.number })} style={smallBtn}>פתיחה</button>
           </span>
@@ -196,7 +248,7 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
 
 // ------------------------------------------------------------------ mine ---
 
-export function MineView({ navigate }: ViewProps) {
+export function MineView({ user, navigate }: ViewProps) {
   const [rows, setRows] = useState<Correction[] | null>(null);
   const [err, setErr] = useState<QuoteError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -244,10 +296,13 @@ export function MineView({ navigate }: ViewProps) {
     void load();
   };
 
-  if (!rows) return err ? <ErrorBox text={quoteErrorText(err)} onRetry={() => void load()} /> : <p role="status" style={muted}>טוען…</p>;
-  if (!rows.length) return <p style={muted}>אין תיקונים מ-30 הימים האחרונים.</p>;
+  // What is saved on the server as a draft has its own box below; here only what the server does not have.
+  const unsent = <UnsentDrafts userId={user.id} mine={rows} navigate={navigate} only="device" />;
+  if (!rows) return <div style={stack("0.7rem")}>{unsent}{err ? <ErrorBox text={quoteErrorText(err)} onRetry={() => void load()} /> : <p role="status" style={muted}>טוען…</p>}</div>;
+  if (!rows.length) return <div style={stack("0.7rem")}>{unsent}<p style={muted}>אין תיקונים שנשמרו או נשלחו ב-30 הימים האחרונים.</p></div>;
   return (
     <div style={stack("0.7rem")}>
+      {unsent}
       {err && <ErrorBox text={quoteErrorText(err)} onRetry={() => void load()} />}
       {rows.map((c) => (
         <section key={c.id} data-testid={`q-mine-${c.id}`} aria-label={c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`} style={{ ...card, padding: "0.8rem", ...stack("0.4rem") }}>
@@ -260,13 +315,15 @@ export function MineView({ navigate }: ViewProps) {
           {c.two_open && <Notice tone="bad">שתי הצעות פתוחות: {c.source_number ? `${c.source_number} ו-` : ""}{c.new_number}. מנהל צריך לטפל.</Notice>}
           {c.status === "needs_attention" && !c.two_open && <Notice tone="bad">מנהל צריך לטפל בתיקון הזה.</Notice>}
           {c.status === "failed" && <Notice tone="bad">השליחה לרווחית נכשלה. לא נוצר מסמך.</Notice>}
+          {c.status === "submitted" && c.lines.some((l) => l.price_source === "missing") && <Notice tone="info">יש פריט בלי מחיר. המנהל קובע לו מחיר לפני האישור.</Notice>}
+          {c.status === "approved" && !c.customer_allowed && <Notice tone="warn">{NOT_ALLOWED_TEXT}</Notice>}
           {c.new_number && <span style={muted}>מספר ההצעה החדשה: <a href={`?q=${c.new_number}`} onClick={(e) => go(e, () => navigate({ q: c.new_number }))} style={{ color: tokens.accent, fontWeight: 700, display: "inline-block", padding: "0.7rem 0.3rem" }}>{c.new_number}</a></span>}
           {msg?.id === c.id && <Notice tone="bad" alert>{msg.text}</Notice>}
           <div style={row}>
             {c.status === "draft" && <button type="button" onClick={() => open(c)} style={smallBtn}>המשך עריכה</button>}
             {(c.status === "rejected" || c.status === "failed") && <button type="button" disabled={busy !== null} onClick={() => void fix(c)} style={smallBtn}>{busy === c.id ? "פותח…" : "תקן ושלח שוב"}</button>}
             {["draft", "submitted", "rejected", "failed"].includes(c.status) && <button type="button" disabled={busy !== null} onClick={() => void cancel(c)} style={smallBtn}>ביטול התיקון</button>}
-            {c.source_number && <button type="button" onClick={() => navigate({ q: c.source_number })} style={smallBtn}>להצעה {c.source_number}</button>}
+            {c.source_number && <button type="button" onClick={() => navigate({ q: c.source_number, old: c.status === "done" })} style={smallBtn}>להצעה {c.source_number}</button>}
           </div>
         </section>
       ))}

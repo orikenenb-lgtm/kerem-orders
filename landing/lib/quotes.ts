@@ -5,6 +5,7 @@
 // in, so tests/quotes.test.mjs runs the real code, slow network included.
 
 import { codeMatchesProduct, isMissingBackend, isNetworkError, normalizeCode } from "./inventory";
+import { QUEUE_PREFIX, type DeviceDraft } from "./quotesDevice";
 
 // ---------------------------------------------------------------- shapes ---
 
@@ -21,12 +22,19 @@ export type QuoteFilter = "open" | "all" | "picking" | "picked" | "cancelled";
 export type QuoteRow = {
   number: number; customer_id: number; customer_name: string | null; phone: string | null;
   doc_date: string | null; doc_time: string | null; amount: number | null;
-  is_closed: boolean; is_cancelled: boolean; line_count: number | null;
+  is_closed: boolean; is_cancelled: boolean;
+  /** Not a quote: the document Rivhit makes when a quote is cancelled. Lists never show it. */
+  is_reversal: boolean;
+  line_count: number | null;
   pick_status: PickStatus; note: string | null; lock_name: string | null; lock_until: string | null;
   replaced_by: number | null; replaces: number | null; version: number;
   list_synced_at: string | null; details_at: string | null;
-  open_correction: { id: string; status: CorrectionStatus; created_name: string | null } | null;
-  marked_count: number;
+  /** `new_number` set = this quote and that one are both open. */
+  open_correction: { id: string; status: CorrectionStatus; created_name: string | null; new_number: number | null } | null;
+  /** The correction that made this quote is not finished: no picking and no correcting here yet.
+   *  `source_open` = the quote it replaces is open too. */
+  made_by: { id: string; status: CorrectionStatus; kind: "correction" | "new"; source_number: number | null; source_open: boolean } | null;
+  marked_count: number; missing_count: number; partial_count: number;
 };
 export type QuoteLine = {
   line: number; item_id: number; catalog_number: string; description: string;
@@ -59,6 +67,8 @@ export type Correction = {
   status: CorrectionStatus; lines: StoredLine[]; total_nis: number | null; comments: string | null;
   reason: string | null; reject_reason: string | null; resolve_note: string | null; last_error: string | null;
   attempts: number; new_number: number | null; two_open: boolean;
+  /** Sending is allowed for this customer (settings). */
+  customer_allowed: boolean;
   created_by: string | null; created_name: string | null; created_at: string; submitted_at: string | null;
   approved_name: string | null; approved_at: string | null; finished_at: string | null; version: number;
 };
@@ -118,8 +128,8 @@ export function parseQuoteAccess(raw: unknown): QuoteAccess {
 
 export const QUOTE_ERROR_CODES = [
   "QUOTE_FORBIDDEN", "QUOTE_NOT_YOURS", "QUOTE_NOT_FOUND", "QUOTE_BAD_INPUT", "QUOTE_CONFLICT", "QUOTE_BAD_STATUS",
-  "QUOTE_SENDING", "QUOTE_LOCKED", "QUOTE_NO_DETAILS", "QUOTE_LINE_CHANGED", "QUOTE_REPLACED", "QUOTE_CANCELLED",
-  "QUOTE_CLOSED", "QUOTE_OPEN_CORRECTION", "QUOTE_SOURCE_CHANGED", "QUOTE_PRICE_FORBIDDEN", "QUOTE_PRICE_MISSING",
+  "QUOTE_SENDING", "QUOTE_LOCKED", "QUOTE_NO_DETAILS", "QUOTE_STALE", "QUOTE_LINE_CHANGED", "QUOTE_REPLACED", "QUOTE_UNFINISHED", "QUOTE_CANCELLED",
+  "QUOTE_CLOSED", "QUOTE_REVERSAL", "QUOTE_OPEN_CORRECTION", "QUOTE_SOURCE_CHANGED", "QUOTE_PRICE_FORBIDDEN", "QUOTE_PRICE_MISSING",
   "QUOTE_PRICES_CHANGED", "QUOTE_NO_CHANGE", "QUOTE_RESOLVE_MISMATCH", "QUOTE_TOO_MANY_CALLS", "QUOTE_RIVHIT_ERROR",
 ] as const;
 export type QuoteErrorCode = (typeof QUOTE_ERROR_CODES)[number] | "NETWORK" | "MISSING_BACKEND" | "SERVER" | "OTHER";
@@ -149,7 +159,7 @@ export function parseQuoteError(err: RawError): QuoteError {
   if (m && known) {
     const rest = message.slice((m.index ?? 0) + m[0].length);
     const value = rest.startsWith(":") ? rest.slice(1).split("\n")[0].trim() || null : null;
-    return { code: known, value, message, retryable: known === "QUOTE_TOO_MANY_CALLS" };
+    return { code: known, value, message, retryable: known === "QUOTE_TOO_MANY_CALLS" || known === "QUOTE_STALE" };
   }
   if (isNetworkError(err)) return { ...networkError(), message };
   if (isMissingBackend(err)) return { code: "MISSING_BACKEND", value: null, message, retryable: false };
@@ -164,6 +174,7 @@ const FIELD_HE: Record<string, string> = {
   customer: "הלקוח לא תקין או לא פעיל.", quantity: "כמות לא תקינה: מספר גדול מ-0, עד 2 ספרות אחרי הנקודה.",
   price: "מחיר לא תקין: עד 2 ספרות אחרי הנקודה.", lines: "רשימת הפריטים לא תקינה (1 עד 300 שורות).",
   comments: "ההערות ארוכות מדי (עד 500 תווים).", reason: "צריך לכתוב סיבה.", note: "ההערה לא תקינה או ארוכה מדי.",
+  comments_emoji: "אי אפשר להשתמש באימוג׳י בהערות. מחקו אותו ונסו שוב.",
 };
 
 /** One short Hebrew sentence for the user. */
@@ -181,10 +192,15 @@ export function quoteErrorText(e: QuoteError): string {
     case "QUOTE_SENDING": return "התיקון נשלח עכשיו לרווחית. נסו שוב בעוד רגע.";
     case "QUOTE_LOCKED": return e.value ? `ההצעה בעריכה אצל ${e.value}.` : "ההצעה בעריכה אצל עובד אחר.";
     case "QUOTE_NO_DETAILS": return "פרטי ההצעה עוד לא נטענו מרווחית. רעננו את ההצעה ונסו שוב.";
+    case "QUOTE_STALE": return "ההצעה השתנתה ברווחית, והשורות החדשות עוד לא הגיעו.";
     case "QUOTE_LINE_CHANGED": return "השורה השתנתה ברווחית.";
+    case "QUOTE_UNFINISHED": return e.value
+      ? `ההצעה הזאת נוצרה מתיקון של הצעה ${e.value} שעוד לא הסתיים. עד שהוא יסתיים לא מלקטים ולא מתקנים אותה.`
+      : "ההצעה הזאת עוד בבדיקה מול רווחית. עד שהבדיקה תסתיים לא מלקטים ולא מתקנים אותה.";
     case "QUOTE_REPLACED": return e.value ? `ההצעה הוחלפה בהצעה ${e.value}.` : "ההצעה הוחלפה בהצעה אחרת.";
     case "QUOTE_CANCELLED": return "ההצעה בוטלה ברווחית.";
     case "QUOTE_CLOSED": return "ההצעה סגורה ברווחית ואי אפשר לתקן אותה.";
+    case "QUOTE_REVERSAL": return "זה מסמך ביטול של רווחית, לא הצעת מחיר. אי אפשר ללקט או לתקן אותו.";
     case "QUOTE_OPEN_CORRECTION": return "כבר יש תיקון פתוח להצעה הזאת.";
     case "QUOTE_SOURCE_CHANGED": return "ההצעה השתנתה ברווחית מאז שפתחתם אותה.";
     case "QUOTE_PRICE_FORBIDDEN": return "אין לכם הרשאה לשנות מחיר.";
@@ -224,7 +240,24 @@ export function correctionTone(s: CorrectionStatus): Tone {
   if (s === "submitted" || s === "approved" || s === "sending") return "info";
   return "neutral";
 }
+/** What quotes_pending holds for whoever approves. `urgent` = something went wrong; `pairs` = two quotes of one customer are open. */
+export function pendingCount(p: { corrections: readonly Correction[]; alerts: readonly unknown[] } | null): { all: number; urgent: number; pairs: Correction[] } {
+  const cs = p?.corrections ?? [];
+  const urgent = cs.filter((c) => c.two_open || c.status === "needs_attention" || c.status === "created" || c.status === "failed").length + (p?.alerts.length ?? 0);
+  return { all: urgent + cs.filter((c) => c.status === "submitted").length, urgent, pairs: cs.filter((c) => c.two_open) };
+}
 export const isOpenCorrection = (s: CorrectionStatus): boolean => !["done", "rejected", "cancelled", "failed"].includes(s);
+
+/** Red words for a quote that is one of two open ones, or a copy nobody has
+ *  confirmed yet. Null = an ordinary quote. */
+export function openPairText(q: Pick<QuoteRow, "number" | "is_cancelled" | "made_by" | "open_correction">): string | null {
+  if (q.is_cancelled) return null;
+  const m = q.made_by;
+  if (m && m.source_number !== null && m.source_open) return `שתי הצעות פתוחות לאותו לקוח: ${m.source_number} ו-${q.number}. לא ללקט ולא לספק את ${q.number} עד שהתיקון יסתיים או שמנהל יטפל.`;
+  if (m) return `ההצעה הזאת חדשה${m.source_number === null ? "" : ` (במקום ${m.source_number})`}, והבדיקה שלה מול רווחית עוד לא הסתיימה. עדיין לא ללקט אותה.`;
+  if (q.open_correction?.new_number) return `שתי הצעות פתוחות לאותו לקוח: ${q.number} ו-${q.open_correction.new_number}. לא לספק את שתיהן. מנהל צריך לטפל.`;
+  return null;
+}
 
 /** "שורה אחת" but "3 שורות". */
 export const countHe = (n: number, one: string, many: string): string => (n === 1 ? one : `${n} ${many}`);
@@ -283,6 +316,13 @@ export function formatQuoteDate(d: string | null | undefined): string {
 
 /** The contract's text rule: CRLF = LF, trimmed, null = ''. */
 export const normText = (s: string | null | undefined): string => String(s ?? "").replace(/\r\n/g, "\n").trim();
+
+/** Comments as the server keeps them (_quote_clean_comments): without the
+ *  invisible marks a phone adds, which Rivhit may not give back. */
+export const cleanComments = (s: string | null | undefined): string => normText(String(s ?? "").replace(/\t/g, " ").replace(/[\u2028\u2029]/g, "\n")
+  .replace(/[\u0001-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]/g, ""));
+/** _quote_has_emoji: nobody has seen yet whether Rivhit keeps these. */
+export const hasEmoji = (s: string | null | undefined): boolean => /[\u20E3\u2300-\u23FF\u2600-\u27BF\u2B00-\u2BFF\uFE00-\uFE0F\u{10000}-\u{10FFFF}]/u.test(String(s ?? ""));
 
 export function newUuid(): string {
   if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
@@ -555,7 +595,6 @@ export function queueReducer(q: QueueState, a: QueueAction): QueueState {
 }
 
 export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
-const QUEUE_PREFIX = "kt_quote_marks_v1";
 export const queueKey = (userId: string, number: number): string => `${QUEUE_PREFIX}:${userId}:${number}`;
 
 export function parseQueue(raw: string | null | undefined): QueueState {
@@ -587,6 +626,28 @@ export function listQueues(storage: (StorageLike & Pick<Storage, "key" | "length
   return out.sort((a, b) => b.number - a.number);
 }
 
+// ----------------------------------------------- corrections not sent yet --
+
+export type Unsent = { id: string; kind: "correction" | "new"; number: number | null; customer: string | null };
+/**
+ * What this user started and did not send: his drafts on this phone, and his
+ * drafts on the server. `mine` = quotes_mine, null = not known (no network).
+ */
+export function unsentDrafts(device: readonly DeviceDraft[], mine: readonly Correction[] | null): Unsent[] {
+  const server = new Map((mine ?? []).map((c) => [c.id, c]));
+  const here = device.filter((d) => {
+    if (d.dirty) return true;
+    const c = server.get(d.id);
+    // Saved, and sent or cancelled from another device: nothing of it waits here.
+    return c ? c.status === "draft" : mine === null || d.version === 0;
+  });
+  const seen = new Set(here.map((d) => d.id));
+  return [
+    ...here.map((d): Unsent => ({ id: d.id, kind: d.kind, number: d.number, customer: d.customer ?? server.get(d.id)?.customer_name ?? null })),
+    ...(mine ?? []).filter((c) => c.status === "draft" && !seen.has(c.id)).map((c): Unsent => ({ id: c.id, kind: c.kind, number: c.source_number, customer: c.customer_name })),
+  ];
+}
+
 // ------------------------------------------------------- the pick store ----
 
 export type LineView = MarkValue & {
@@ -613,6 +674,11 @@ export type PickSnapshot = {
   note: { text: string; pending: boolean; conflict: QueueEntry["conflict"] };
   /** Item lines, and how many of them are fully picked or reported missing. */
   total: number; handled: number;
+  missing: number; partial: number;
+  /** The quote changed in Rivhit and these are still the old lines: nothing is marked on them. */
+  stale: boolean;
+  /** Marks the server dropped because the quote changed in Rivhit. */
+  dropped: readonly Mark[];
   waiting: number; conflicts: number; failed: FailedMark[];
   /** The last attempt did not reach the server; it is tried again by itself. */
   stuck: boolean;
@@ -630,9 +696,13 @@ export type PickStoreDeps = {
   sendMark: (e: QueueEntry) => Promise<QuoteResult<MarkAck>>;
   sendNote: (note: string, expectedVersion: number) => Promise<QuoteResult<{ version: number }>>;
   fetchQuote: () => Promise<QuoteResult<QuoteGet>>;
+  /** The live quote from Rivhit, into the server's copy. */
+  fetchLive?: () => Promise<QuoteResult<LiveQuote>>;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (t: unknown) => void;
 };
+
+export type LiveQuote = { quote: QuoteGet; correctable: { ok: boolean; reason: string | null }; dropped_marks: Mark[] };
 
 const toValue = (m: Mark | undefined): MarkValue => (m ? { state: m.state, picked_qty: m.picked_qty, note: m.note ?? "" } : { state: null, picked_qty: 0, note: "" });
 const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
@@ -657,6 +727,8 @@ export class PickStore {
   private timer: unknown = null;
   private stuck = false;
   private canPick = false;
+  private dropped: Mark[] = [];
+  private asking: Promise<QuoteResult<LiveQuote>> | null = null;
   private active: number | null = null;
   private choices: ScanChoice[] = [];
   private listeners = new Set<() => void>();
@@ -684,6 +756,10 @@ export class PickStore {
 
   setServer(next: QuoteGet, since: number): void {
     const prev = this.data;
+    // The server never forgets the lines. An answer without them, or with an older copy, was overtaken on its way
+    // by the one on the screen; taking it would empty the screen until the next refresh.
+    const readAt = (g: QuoteGet) => Date.parse(g.quote.details_at ?? "");
+    if (prev?.lines && (!next.lines || readAt(next) < readAt(prev))) return;
     const quote = { ...next.quote };
     if (prev && prev.quote.version > quote.version) {
       // An answer that left the server before our last change.
@@ -712,6 +788,26 @@ export class PickStore {
     this.emit();
   }
 
+  /** Rivhit's own copy, through the server. Whoever asked: the screen, or a mark that was refused as too old. */
+  refreshLive(): Promise<QuoteResult<LiveQuote>> {
+    // One question to Rivhit at a time, however many ask.
+    this.asking ??= this.askLive().finally(() => { this.asking = null; });
+    return this.asking;
+  }
+  private async askLive(): Promise<QuoteResult<LiveQuote>> {
+    if (!this.deps.fetchLive) return { ok: false, err: networkError() };
+    const since = this.beginFetch();
+    const r = await this.deps.fetchLive().catch((): QuoteResult<LiveQuote> => ({ ok: false, err: networkError() }));
+    if (r.ok) {
+      if (r.data.dropped_marks?.length) this.dropped = [...this.dropped, ...r.data.dropped_marks];
+      this.setServer(r.data.quote, since);
+      this.emit();
+      this.kick();
+    }
+    return r;
+  }
+  dismissDropped(): void { this.dropped = []; this.emit(); }
+
   /** After a pick status change of our own. */
   patchQuote(p: { pick_status?: PickStatus; version: number }): void {
     if (!this.data || p.version < this.data.quote.version) return;
@@ -720,9 +816,10 @@ export class PickStore {
   }
 
   setCanPick(v: boolean): void { this.canPick = v; }
+  private get stale(): boolean { return !!this.data?.lines && this.data.quote.details_at === null; }
   private get open(): boolean {
     const q = this.data?.quote;
-    return this.canPick && !!q && !q.is_cancelled && !q.replaced_by;
+    return this.canPick && !!q && !q.is_cancelled && !q.is_reversal && !q.replaced_by && !q.made_by && !this.stale;
   }
 
   // -- marking
@@ -734,7 +831,8 @@ export class PickStore {
     let st = state;
     if (st === "partial") st = toCents(qty) >= toCents(l.quantity) ? "picked" : toCents(qty) <= 0 ? null : "partial";
     const want: MarkValue = st === null ? { state: null, picked_qty: 0, note: "" } : {
-      state: st, picked_qty: st === "picked" ? l.quantity : st === "missing" ? 0 : round2(qty),
+      // A return line (-2) that was dealt with: nothing came off the shelf.
+      state: st, picked_qty: st === "picked" ? Math.max(0, l.quantity) : st === "missing" ? 0 : round2(qty),
       note: normText(note ?? this.valueOf(line).note).slice(0, 500),
     };
     const m = this.marks.get(line);
@@ -872,6 +970,7 @@ export class PickStore {
     if (this.running || this.stopped) return;
     this.running = true;
     this.clear();
+    let reloads = 0;
     try {
       while (!this.stopped) {
         const e = this.queue.entries.find((x) => !x.conflict);
@@ -897,8 +996,10 @@ export class PickStore {
             : { type: "settle", line: e.line, theirs: toValue(m), name: m?.marked_name ?? null, version: m?.version ?? 0 });
           continue;
         }
+        // The lines changed in Rivhit: get the new ones, then the mark is judged again.
+        if (r.err.code === "QUOTE_STALE" && this.deps.fetchLive && reloads++ < 2 && (await this.refreshLive()).ok) continue;
         if (r.err.retryable) { this.later(); break; }
-        const all = r.err.code === "QUOTE_REPLACED" || r.err.code === "QUOTE_CANCELLED";
+        const all = ["QUOTE_REPLACED", "QUOTE_CANCELLED", "QUOTE_REVERSAL", "QUOTE_UNFINISHED"].includes(r.err.code);
         this.dispatch({ type: "fail", line: all ? "all" : e.line, code: r.err.code, value: r.err.value });
         void this.refresh();
       }
@@ -947,7 +1048,8 @@ export class PickStore {
     this.queue = queueReducer(this.load(), a);
     if (this.deps.storage) {
       try {
-        if (this.queue.entries.length || this.queue.failed.length) this.deps.storage.setItem(this.deps.key, JSON.stringify(this.queue));
+        // `who`: the next user of this phone is told whose marks wait here.
+        if (this.queue.entries.length || this.queue.failed.length) this.deps.storage.setItem(this.deps.key, JSON.stringify({ ...this.queue, who: this.deps.userName }));
         else this.deps.storage.removeItem(this.deps.key);
         this.memOnly = false;
       } catch { this.memOnly = true; }
@@ -971,6 +1073,8 @@ export class PickStore {
     const views = new Map<number, LineView>();
     let total = 0;
     let handled = 0;
+    let missing = 0;
+    let partial = 0;
     const waitingBy = new Map(this.queue.entries.map((e) => [e.line, e]));
     for (const l of this.data?.lines ?? []) {
       if (!isItemLine(l)) continue;
@@ -985,11 +1089,13 @@ export class PickStore {
         this.viewCache.set(l.line, c);
       }
       if (c.v.state === "picked" || c.v.state === "missing") handled++;
+      if (c.v.state === "missing") missing++;
+      if (c.v.state === "partial") partial++;
       views.set(l.line, c.v);
     }
     const ne = waitingBy.get(NOTE_LINE);
     return {
-      data: this.data, views, total, handled,
+      data: this.data, views, total, handled, missing, partial, stale: this.stale, dropped: this.dropped,
       note: { text: ne ? ne.want.note : this.data?.quote.note ?? "", pending: !!ne, conflict: ne?.conflict ?? null },
       waiting: this.queue.entries.length, conflicts: this.queue.entries.filter((e) => e.conflict).length, failed: this.queue.failed,
       stuck: this.stuck, unsaved: (this.memOnly || !this.deps.storage) && this.queue.entries.length > 0,

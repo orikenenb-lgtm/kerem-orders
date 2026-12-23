@@ -45,7 +45,7 @@ const serviceMay = grants("service_role");
 const userMay = grants("authenticated");
 serviceMay.add("_get_inventory_cron_secret").add("_get_rivhit_token");
 functions.set("_get_inventory_cron_secret", []).set("_get_rivhit_token", []);
-assert.ok(tables.get("quote_corrections").has("audited_at") && functions.get("quotes_finish_correction").length === 9 && serviceMay.size === 11 && userMay.has("quote_get"), "the migration could not be read");
+assert.ok(tables.get("quote_corrections").has("audited_at") && functions.get("quotes_finish_correction").length === 9 && serviceMay.size === 12 && userMay.has("quote_get"), "the migration could not be read");
 
 // ---------------------------------------------------------------------------
 // The outside world
@@ -59,6 +59,8 @@ const people = { // jwt -> user
   "jwt-worker": "aaaaaaaa-0000-4000-8000-000000000001", "jwt-approver": "aaaaaaaa-0000-4000-8000-000000000002", "jwt-customer": "aaaaaaaa-0000-4000-8000-000000000003",
 };
 const may = { [people["jwt-worker"]]: ["view", "pick", "correct"], [people["jwt-approver"]]: ["view", "pick", "correct", "approve", "prices", "stop"], [people["jwt-customer"]]: [] };
+/** The customer's card in Rivhit. Together: the name on his quotes. */
+const CARD = { last_name: "לקוח", first_name: "סודי" };
 const ID = "bbbbbbbb-0000-4000-8000-000000000001";
 const iso = (msAgo = 0) => new Date(Date.now() - msAgo).toISOString();
 
@@ -139,6 +141,7 @@ const rpcs = {
     for (const r of p_rows) w.db.quotes.push({ number: r.document_number, list_synced_at: iso() });
     return p_rows.length;
   },
+  quotes_made_by: () => null,
   quotes_due: () => w.db.quote_corrections.filter((c) => ["approved", "unknown", "created", "sending"].includes(c.status)).map((c) => c.id),
   quotes_claim: ({ p_id, p_token, p_for }) => {
     const c = row(p_id);
@@ -199,13 +202,31 @@ function rivhitServer(url, init) {
   const ok = (data) => reply(200, { error_code: 0, client_message: "", data });
   if (method === "Document.Details") return w.docs.has(b.document_number) ? ok(w.docs.get(b.document_number)) : reply(200, { error_code: -30, client_message: "המסמך לא קיים", data: null });
   if (method === "Document.List") {
-    return ok([...w.docs].filter(([n]) => !b.from_document_number || n === b.from_document_number)
-      .map(([n, d]) => ({ document_type: 6, document_number: n, customer_id: d.customer_id, order: d.order, is_cancelled: d.is_cancelled, amount: d.document_total })));
+    return ok({
+      document_list: [...w.docs].filter(([n]) => !b.from_document_number || n === b.from_document_number).map(([n, d]) => ({
+        document_type: 6, document_number: n, customer_id: d.customer_id, order: d.order, comments: d.comments, is_cancelled: d.is_cancelled, is_closed: d.is_closed, amount: d.document_total,
+      })),
+    });
+  }
+  // As the real Rivhit does it (CONTRACT.md, L2 and L3): a cancel always works, and leaves a closed document with negative prices.
+  if (method === "Document.Cancel") {
+    const d = w.docs.get(b.document_number);
+    const n = w.next++;
+    const minus = (i) => ({ ...i, price_nis: -i.price_nis, bruto_price_nis: -i.bruto_price_nis, total_line: -i.total_line });
+    w.docs.set(n, {
+      ...d, items: d.items.map(minus), document_number: `06/${n}`, document_total: -d.document_total, is_closed: true, is_cancelled: false,
+      comments: `ביטול הצעת מחיר מספר ${b.document_number}\n${b.comments}`,
+    });
+    Object.assign(d, { is_cancelled: true, is_closed: true });
+    return ok({ status: 1, cancel_document_type: 6, cancel_document_number: n });
   }
   if (method === "Document.New") {
     if (b.check_only) return ok({});
     const n = w.next++;
-    w.docs.set(n, details(n, b.items.map((i, k) => ({ ...line(k + 1, i.item_id, i.quantity, i.price_nis), ...i })), { agent_id: b.agent_id, sort_code: b.sort_code, comments: b.comments, order: b.order }));
+    w.docs.set(n, details(n, b.items.map((i, k) => ({ ...line(k + 1, i.item_id, i.quantity, i.price_nis), ...i })), {
+      agent_id: b.agent_id, sort_code: b.sort_code, comments: b.comments, order: b.order,
+      customer_name: `${b.last_name || CARD.last_name} ${b.first_name || CARD.first_name}`, // L1: the card fills what is missing
+    }));
     return ok({ document_type: 6, document_number: n });
   }
   throw new Error(`Rivhit ${method}`);
@@ -441,6 +462,7 @@ await test("send: the whole way for a new quote", async () => {
   assert.deepEqual([r.status, r.body], [200, { id: ID, status: "done", last_error: null, new_number: 8000 }]);
   assert.deepEqual(w.rivhit.map((c) => c.method), ["check", "Document.New", "Document.Details"]);
   assert.equal(w.rivhit[1].body.agent_id, 12, "the customer's own agent");
+  assert.ok(!("last_name" in w.rivhit[1].body) && !("first_name" in w.rivhit[1].body), "the name comes from the card");
   assert.ok(called("quotes_engine_update").every((c) => c.args.p_detail.triggered_by === people["jwt-approver"]), "the events name the person");
   assert.deepEqual(["quotes_claim", "quotes_finish_correction"].map((f) => called(f)[0].args.p_by), [people["jwt-approver"], people["jwt-approver"]], "the first and the last event too");
   assert.equal(background.length > 0, true, "the run survives a closed page");
@@ -448,6 +470,29 @@ await test("send: the whole way for a new quote", async () => {
   const again = await call({ action: "send", correction_id: ID }, approver);
   assert.deepEqual([again.status, again.body], [200, { id: ID, status: "done", last_error: null, new_number: 8000, stopped: "not_claimed" }]);
   assert.equal(w.rivhit.length, 3);
+});
+
+await test("send: the whole way for a correction, and what it leaves behind is not a quote", async () => {
+  const E = await import(pathToFileURL(join(tmp, "engine.mjs")).href);
+  const source = w.docs.get(7741);
+  w.db.quote_corrections.push(newQuote({
+    kind: "correction", source_number: 7741, base_hash: await E.hashDetails(source), base_snapshot: JSON.parse(JSON.stringify(source)),
+    lines: [{ src_line: 1, item_id: 501, quantity: 5, price_nis: 10, price_source: "quote", description: "פריט 501", catalog_number: "C501" }], total_nis: 50,
+  }));
+  const r = await call({ action: "send", correction_id: ID }, approver);
+  assert.deepEqual([r.status, r.body], [200, { id: ID, status: "done", last_error: null, new_number: 8000 }]);
+  assert.deepEqual(w.rivhit.map((c) => c.method), ["check", "Document.Details", "Document.New", "Document.Details", "Document.Details", "Document.Cancel", "Document.Details", "Document.Details"]);
+  assert.deepEqual(w.rivhit.slice(-2).map((c) => c.body.document_number), [7741, 8000], "the last look is at the new quote");
+  assert.deepEqual(called("quotes_made_by").map((c) => c.args), [{ p_number: 7741, p_order: "" }], "is the source itself an open end?");
+  assert.equal(called("quotes_raise_alert").length, 0);
+  assert.deepEqual([w.rivhit[2].body.last_name, w.rivhit[2].body.first_name, w.docs.get(8000).customer_name], ["לקוח", "סודי", "לקוח סודי"]);
+  assert.equal(called("quotes_finish_correction")[0].args.p_source_details.is_cancelled, true);
+
+  // The reversal, opened by its number.
+  assert.deepEqual([w.docs.get(8001).is_closed, w.docs.get(8001).document_total], [true, -20]);
+  const x = await call({ action: "details", number: 8001 }, worker);
+  assert.equal(x.body.correctable.ok, false);
+  assert.match(x.body.correctable.reason, /מסמך ביטול/);
 });
 
 await test("send: every switch stops it before Rivhit", async () => {
@@ -521,6 +566,15 @@ await test("resolve", async () => {
   const ok = await ask({ expected_version: row(ID).version });
   assert.deepEqual([ok.status, ok.body], [200, { id: ID, status: "cancelled", new_number: 7741 }]);
   assert.ok(w.rivhit.every((c) => c.method === "Document.Details"), "resolve only reads");
+
+  // Rivhit said that it exists (-107), and nobody finds it: the person has to say that he searched. Only a real true counts.
+  w.db.quote_corrections = [newQuote({ ...started, new_number: null, last_error: "DUPLICATE_REF" })];
+  for (const searched of [undefined, "true", 1, false]) {
+    const q = await ask({ expected_version: row(ID).version, searched });
+    refused(q, 409, "QUOTE_RESOLVE_MISMATCH");
+    assert.deepEqual([q.body.confirm, q.body.new], ["searched", null]);
+  }
+  assert.equal((await ask({ expected_version: row(ID).version, searched: true })).body.status, "cancelled");
 });
 
 // ---------------------------------------------------------------------------
@@ -606,10 +660,14 @@ await test("db: only true is a yes, errors throw, agent falls back to 0", async 
   assert.equal(await db.customerAgentId(5), 0);
   w.db.customers[0].agent_id = null;
   assert.equal(await db.customerAgentId(367), 0);
+  w.db.quotes = [{ number: 7741, replaced_by: 7750 }, { number: 7750, replaced_by: null }];
+  assert.deepEqual([await db.replacedBy(7741), await db.replacedBy(7750), await db.replacedBy(1)], [7750, null, null]);
+  w.rpc = { quotes_made_by: () => ({ id: ID, source_number: 7741, status: "created" }) };
+  assert.equal((await db.madeBy(7750, "KT-A")).source_number, 7741);
   const before = w.rpcs.length;
   await db.upsertList([]);
   assert.equal(w.rpcs.length, before);
-  for (const [down, run] of [["quotes_claim", () => db.claim(ID, ID, "send")], ["quote_corrections", () => db.getCorrection(ID)], ["quotes_due", () => db.due()],
+  for (const [down, run] of [["quotes_claim", () => db.claim(ID, ID, "send")], ["quotes_made_by", () => db.madeBy(1, "")], ["quotes", () => db.replacedBy(1)], ["quote_corrections", () => db.getCorrection(ID)], ["quotes_due", () => db.due()],
     ["quotes_store_details", () => db.storeDetails(1, {}, "h")], ["quote_settings", () => db.getSettings()], ["customers", () => db.customerAgentId(1)]]) {
     w.down = down;
     await assert.rejects(run(), D.DbError, down);

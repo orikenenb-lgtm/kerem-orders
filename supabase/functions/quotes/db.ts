@@ -72,6 +72,16 @@ export function supabaseDb(admin: Sb, opts: DbOpts = {}): Db {
       return (data as CorrectionRow | null) ?? null
     },
 
+    async madeBy(number, order) {
+      return ((await rpc('quotes_made_by', { p_number: number, p_order: order })) as { id: string; source_number: number | null } | null) ?? null
+    },
+
+    async replacedBy(number) {
+      const { data, error } = await admin.from('quotes').select('replaced_by').eq('number', number).maybeSingle()
+      if (error) throw new DbError('replacedBy', error)
+      return (data?.replaced_by as number | null | undefined) ?? null
+    },
+
     async claim(id, token, purpose) {
       return ((await rpc('quotes_claim', { p_id: id, p_token: token, p_for: purpose, p_by: opts.triggeredBy ?? null })) as CorrectionRow | null) ?? null
     },

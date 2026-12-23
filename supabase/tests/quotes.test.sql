@@ -37,6 +37,11 @@ returns bigint language sql as $$ insert into net.calls (url, body, headers) val
 
 -- Twice: the second run must change nothing.
 \ir ../2026-12-quotes.sql
+do $$ begin
+  if (select string_agg(body::text, ' ' order by id) from net.calls) is distinct from '{"full": true, "action": "sync_list"} {"action": "audit"}' then
+    raise exception 'FAIL: the first install loads every quote since 2025, not only the last 14 days';
+  end if;
+end $$;
 \ir ../2026-12-quotes.sql
 
 -- ------------------------------------------------------------------ helpers --
@@ -131,7 +136,7 @@ declare
     'quotes_mine', 'quotes_customers', 'quotes_products', 'quote_mark_line', 'quote_set_pick_status', 'quote_set_note', 'quote_lock',
     'quote_unlock', 'quote_save_correction', 'quote_submit', 'quote_approve', 'quote_reject', 'quote_reopen', 'quote_rebase',
     'quote_cancel_correction', 'quote_retry', 'quote_resolve_alert', 'quotes_stop', 'quotes_set_settings', 'quotes_set_access', 'quotes_access_list'];
-  svc text[] := array['quote_can_for', 'quotes_upsert_list', 'quotes_store_details', 'quotes_due', 'quotes_claim', 'quotes_engine_update',
+  svc text[] := array['quote_can_for', 'quotes_upsert_list', 'quotes_store_details', 'quotes_made_by', 'quotes_due', 'quotes_claim', 'quotes_engine_update',
     'quotes_finish_correction', 'quotes_raise_alert', 'quotes_live_slot'];
   n int := 0;
 begin
@@ -456,7 +461,7 @@ begin
   -- missing price
   perform t.run('worker', t.save(a, 7500, t.all5(t.ln(1, 101, 7)) || jsonb_build_array(t.ln(null, 105, 1)), 3));
   perform t.eq('missing', (select lines->5->>'price_source' || coalesce(lines->5->>'price_nis', '-') || total_nis from public.quote_corrections where id = a), 'missing-246.63');
-  perform t.err('submit with a missing price', 'worker', format('select public.quote_submit(%L,4)', a), 'QUOTE_PRICE_MISSING:105');
+
   -- catalogue price changes between save and submit
   perform t.run('worker', t.save(a, 7500, t.all5(t.ln(1, 101, 7)) || jsonb_build_array(t.ln(null, 103, 1)), 4, ''));
   perform t.eq('comments cleared on purpose', (select '[' || comments || ']' from public.quote_corrections where id = a), '[]');
@@ -760,6 +765,7 @@ begin
   perform t.eq('finish: source still open', t.try('service', format('select public.quotes_finish_correction(%L,%L,%L,''n'',%L,''s'')', a, k1, t.details(367, '[[1,101,"כדור",5,12.9]]'), t.details(367, '[[1,101,"כדור",10,12.9]]'))), 'QUOTE_BAD_INPUT:source_details');
   perform t.eq('finish: no source given', t.try('service', format('select public.quotes_finish_correction(%L,%L,%L,''n'',null,null)', a, k1, t.details(367, '[[1,101,"כדור",5,12.9]]'))), 'QUOTE_BAD_INPUT:source_details');
   perform t.eq('finish: new document cancelled', t.try('service', format('select public.quotes_finish_correction(%L,%L,%L,''n'',null,null)', a, k1, t.details(367, '[[1,101,"כדור",5,12.9]]', '{"is_cancelled":true}'))), 'QUOTE_BAD_INPUT:new_details');
+  perform t.eq('finish: a reversal is never the new quote', t.try('service', format('select public.quotes_finish_correction(%L,%L,%L,''n'',null,null)', a, k1, t.details(367, '[[1,101,"כדור",-5,12.9]]', '{"is_closed":true,"comments":"ביטול הצעת מחיר מספר 7600\nx"}'))), 'QUOTE_BAD_INPUT:new_details');
   perform t.eq('finish: wrong token', t.run('service', format('select public.quotes_finish_correction(%L,%L,''{}'',''n'',null,null)', a, k2)), 'false');
   perform t.eq('resolve -> cancelled', t.upd(a, k1, '{"status":"cancelled","resolve_note":"בוטל","claim_token":null}', 'resolved', '{"by":"bbbbbbbb-0000-0000-0000-000000000001"}'), 'true');
   perform t.eq('the person who resolved is in the history', (select actor_name from public.quote_events where kind = 'resolved'), 'Approver');
@@ -910,6 +916,260 @@ begin
   perform t.eq('inactive customers are hidden', t.run('worker', 'select count(*) from public.quotes_customers(''סגור'')'), '0');
 end $$;
 
+-- ============================== 10a. reversals: what a cancel leaves in Rivhit --
+do $$
+declare
+  s text := 'select string_agg(x->>''number'', '','') from public.quotes_search(%s) x'; f text; n int;
+  row_of text := '{"document_number":%s,"document_date":"22/12/2026","amount":%s,"customer_id":367,"customer_name":"לקוח הביטולים","order":"KT-AAAA7777","is_closed":%s,"is_cancelled":%s,"comments":"%s"}';
+begin
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', '[' || concat_ws(',',
+    format(row_of, 7911, -50, 'true', 'false', 'ביטול הצעת מחיר מספר 7910\nהוחלפה בהצעה 7909'),   -- through the API
+    format(row_of, 7912, -50, 'true', 'false', 'ביטול הצעת מחיר 007908; '),                         -- on Rivhit's own screen
+    format(row_of, 7913, -50, 'true', 'true', 'ביטול הצעת מחיר מספר 7910\n'),                      -- a reversal that was cancelled itself
+    format(row_of, 7914, -799, 'false', 'false', 'זיכוי'),                                          -- a real quote with a negative total
+    format(row_of, 7915, 50, 'true', 'false', 'סגורה'),
+    format(row_of, 7916, 50, 'false', 'false', 'ביטול הצעת מחיר קודמת, זאת החדשה'),
+    format(row_of, 7917, 50, 'true', 'true', 'רגילה שבוטלה')) || ']'));
+  perform t.eq('classified by the list', (select string_agg(number::text, ',' order by number) from public.quotes where is_reversal), '7911,7912,7913');
+  perform t.ok('never null', not exists (select 1 from public.quotes where is_reversal is null));
+  update public.quotes set pick_status = 'picking' where number = 7911;
+  update public.quotes set pick_status = 'picked' where number = 7912;
+  perform t.eq('open', t.run('worker', format(s, '''הביטולים'',null,null')), '7916,7915,7914');
+  perform t.eq('all', t.run('worker', format(s, '''הביטולים'',null,null,''all''')), '7917,7916,7915,7914');
+  perform t.eq('cancelled', t.run('worker', format(s, '''הביטולים'',null,null,''cancelled''')), '7917');
+  foreach f in array array['open', 'all', 'picking', 'picked', 'cancelled'] loop
+    foreach n in array array[7911, 7912, 7913] loop
+      perform t.eq(format('not offered by its number: %s/%s', f, n), t.run('worker', format(s, format('''%s'',null,null,%L', n, f))), null);
+    end loop;
+    perform t.eq('nor by the text of a cancel: ' || f, t.run('worker', format(s, format('''הוחלפה בהצעה'',null,null,%L', f))), null);
+  end loop;
+
+  -- opened by its number: shown, marked as what it is, and nothing can be done with it
+  perform t.store(7911, t.details(367, '[[1,101,"כדור",10,-5]]', '{"is_closed":true,"order":"KT-AAAA7777","comments":"ביטול הצעת מחיר מספר 7910\nהוחלפה בהצעה 7909"}'));
+  perform t.eq('quote_get says so', t.run('worker', 'select public.quote_get(7911)->''quote''->>''is_reversal'''), 'true');
+  perform t.eq('and only there', t.run('worker', 'select public.quote_get(7914)->''quote''->>''is_reversal'''), 'false');
+  perform t.err('no mark', 'worker', 'select public.quote_mark_line(7911,1,101,10,''picked'',null,null,0)', 'QUOTE_REVERSAL');
+  perform t.err('no status', 'worker', 'select public.quote_set_pick_status(7911,''picked'',1)', 'QUOTE_REVERSAL');
+  perform t.err('no note', 'worker', 'select public.quote_set_note(7911,''x'',1)', 'QUOTE_REVERSAL');
+  perform t.err('no lock', 'worker', 'select public.quote_lock(7911)', 'QUOTE_REVERSAL');
+  perform t.err('no correction', 'approver', t.save(t.u(70), 7911, jsonb_build_array(t.ln(1, 101, 5)), 0), 'QUOTE_REVERSAL');
+  perform t.err('a cancelled reversal too', 'worker', 'select public.quote_lock(7913)', 'QUOTE_REVERSAL');
+  perform t.eq('a negative quote is a quote', t.run('worker', 'select public.quote_lock(7914)->>''ok'''), 'true');
+
+  -- each write classifies again: a list row, and Details
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', '[' || format(row_of, 7916, 50, 'true', 'false', 'ביטול הצעת מחיר מספר 1') || ']'));
+  perform t.eq('became one', (select is_reversal::text from public.quotes where number = 7916), 'true');
+  perform t.store(7916, t.details(367, '[[1,101,"כדור",10,5]]', '{"comments":"רגילה"}'));
+  perform t.eq('and back', (select is_reversal::text from public.quotes where number = 7916), 'false');
+end $$;
+
+-- ============================== 10b. a correction that is not finished, and the quote it made --
+do $$
+declare
+  a uuid := t.u(110); b uuid := t.u(111); k uuid := t.u(910); src jsonb; new jsonb; h text; s text; r jsonb; no text := 'QUOTE_UNFINISHED:8000'; n int;
+begin
+  perform t.run('owner', 'select public.quotes_set_settings(true,true,''{367}'')');
+  src := t.details(367, '[[1,101,"כדור",2,12.9]]');
+  perform t.store(8000, src);
+  perform t.eq('nothing special yet', t.run('worker', 'select public.quote_get(8000)->''quote''->>''made_by'''), null);
+  perform t.run('worker', t.save(a, 8000, jsonb_build_array(t.ln(1, 101, 3)), 0));
+  perform t.run('worker', format('select public.quote_submit(%L,1)', a)); perform t.run('manager', format('select public.quote_approve(%L,2)', a));
+  perform t.run('service', format('select public.quotes_claim(%L,%L,''send'')', a, k));
+  perform t.upd(a, k, jsonb_build_object('request_ref', t.u(810), 'order_marker', 'KT-HHHH2222', 'new_payload', '{}'::jsonb, 'expected', '{}'::jsonb, 'new_started_at', now()));
+  perform t.upd(a, k, '{"status":"unknown","claim_token":null}');
+  -- The list brings the new quote before anybody knows that it is ours.
+  new := t.details(367, '[[1,101,"כדור",3,12.9]]', '{"order":"KT-HHHH2222"}');
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', '[{"document_number":8001,"document_date":"22/12/2026","amount":38.70,"customer_id":367,"customer_name":"לקוח 367","order":"KT-HHHH2222","comments":"שורה א\nשורה ב"}]'::jsonb));
+  perform t.store(8001, new);
+  h := t.hash(new);
+  foreach s in array array['unknown', 'created', 'needs_attention', 'sending', 'failed'] loop
+    -- `unknown`, `sending`, `failed`: found by our marker alone. The other two: also by the number.
+    update public.quote_corrections set status = s, new_number = case when s in ('created', 'needs_attention') then 8001 end,
+      new_started_at = case when s <> 'failed' then now() end where id = a;
+    r := t.run('worker', 'select public.quote_get(8001)->''quote''')::jsonb;
+    perform t.ok(s || ': the new quote says what made it', r->'made_by' = jsonb_build_object('id', a, 'status', s, 'kind', 'correction', 'source_number', 8000, 'source_open', true));
+    perform t.ok(s || ': the list too', t.run('worker', 'select x->''made_by''->>''source_number'' from public.quotes_search(''8001'') x') = '8000');
+    if s <> 'failed' then
+      perform t.eq(s || ': the old one names the new one', t.run('worker', 'select public.quote_get(8000)->''quote''->''open_correction''->>''new_number'''), '8001');
+    end if;
+    perform t.err(s || ': no correction of it', 'worker2', t.save(b, 8001, jsonb_build_array(t.ln(1, 101, 10)), 0, null, null, h), no);
+    perform t.err(s || ': nor by an approver', 'approver', t.save(b, 8001, jsonb_build_array(t.ln(1, 101, 10)), 0, null, null, h), no);
+    perform t.err(s || ': no lock', 'worker', 'select public.quote_lock(8001)', no);
+    perform t.err(s || ': no mark', 'worker', 'select public.quote_mark_line(8001,1,101,3,''picked'',null,null,0)', no);
+    perform t.err(s || ': no status', 'worker', 'select public.quote_set_pick_status(8001,''delivered'',1)', no);
+    perform t.eq(s || ': the engine is told', t.run('service', 'select public.quotes_made_by(8001,''KT-HHHH2222'')->>''source_number'''), '8000');
+    perform t.eq(s || ': picking the old one goes on', t.try('worker', format('select public.quote_set_note(8000,%L,(select (public.quote_get(8000)->''quote''->>''version'')::int))', s)), 'OK');
+  end loop;
+  perform t.eq('nobody made the old one', t.run('service', 'select public.quotes_made_by(8000,'''')'), null);
+
+  -- A correction of the new quote that was somehow started before: it goes no further.
+  insert into public.quote_corrections (id, kind, source_number, customer_id, base_hash, base_snapshot, lines, total_nis, status, version, created_by, created_name)
+    select b, 'correction', 8001, 367, h, new, public._quote_fill_lines(jsonb_build_array(t.ln(1, 101, 10)), new, false), 129, 'draft', 1, id, 'Worker2' from t.people where who = 'worker2';
+  update public.quote_corrections set status = 'needs_attention', new_number = 8001, new_started_at = now() where id = a;
+  perform t.err('no submit', 'worker2', format('select public.quote_submit(%L,1)', b), no);
+  perform t.err('no rebase', 'worker2', format('select public.quote_rebase(%L,%L,%L,1)', b, jsonb_build_array(t.ln(1, 101, 9)), h), no);
+  update public.quote_corrections set status = 'submitted' where id = b;
+  perform t.err('no approval', 'approver', format('select public.quote_approve(%L,1)', b), no);
+  update public.quote_corrections set status = 'failed' where id = b;
+  perform t.err('no retry', 'approver', format('select public.quote_retry(%L,1)', b), no);
+  delete from public.quote_corrections where id = b;
+
+  -- Finished: everything opens.
+  perform t.run('service', format('select public.quotes_claim(%L,%L,''resolve'')', a, k));
+  perform t.eq('finish', t.run('service', format('select public.quotes_finish_correction(%L,%L,%L,%L,%L,%L)', a, k, new, h, src || '{"is_cancelled":true}', t.hash(src))), 'true');
+  perform t.eq('finished: an ordinary quote', t.run('worker', 'select public.quote_get(8001)->''quote''->>''made_by'''), null);
+  perform t.eq('and it can be corrected', t.try('worker2', t.save(b, 8001, jsonb_build_array(t.ln(1, 101, 10)), 0)), 'OK');
+  perform t.run('worker2', format('select public.quote_cancel_correction(%L,1)', b));
+
+  -- 8000 is on the paper in the worker's hand. The number finds it, whatever the filter.
+  foreach s in array array['open', 'all', 'picking', 'picked', 'cancelled'] loop
+    perform t.eq('a replaced quote by its number: ' || s, t.run('worker', format('select x->>''replaced_by'' from public.quotes_search(''8000'',''2030-01-01'',null,%L) x where x->>''number'' = ''8000''', s)), '8001');
+  end loop;
+
+  -- An open quote with the marker of a correction that was closed without it.
+  select count(*) into n from public.quote_alerts;
+  s := '[{"document_number":8002,"amount":38.70,"customer_id":400,"order":"KT-HHHH2222","comments":""},{"document_number":8001,"amount":38.70,"customer_id":367,"order":"KT-HHHH2222","comments":"שורה א\nשורה ב"}]';
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', s));
+  perform t.eq('just finished: the list may be older', (select count(*) from public.quote_alerts)::text, n::text);
+  update public.quote_corrections set updated_at = now() - interval '11 minutes' where id = a;
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', s));
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', s));
+  perform t.eq('a second live quote of one correction: one alert, for the stranger only', (select string_agg(kind || quote_number, ',') from public.quote_alerts where correction_id = a), 'orphan8002');
+  perform t.ok('in plain words', (select message like '%8002%8000%' from public.quote_alerts where correction_id = a));
+  update public.quotes set is_cancelled = true where number = 8002;
+
+  -- Rivhit refused, the document was made all the same, and somebody sent the correction again: the row has a new
+  -- marker, and only the history knows the first one.
+  update public.quote_alerts set resolved_at = now() where correction_id = a and kind = 'orphan';
+  insert into public.quote_events (kind, correction_id, quote_number, detail) values ('new_started', a, 8000, '{"order_marker":"KT-OLDTRY22"}'), ('new_started', a, 8000, '{"order_marker":"KT-HHHH2222"}');
+  s := '[{"document_number":8003,"amount":38.70,"customer_id":367,"order":"KT-OLDTRY22","comments":""},{"document_number":8001,"amount":38.70,"customer_id":367,"order":"KT-HHHH2222","comments":"שורה א\nשורה ב"},{"document_number":8004,"amount":1,"customer_id":367,"order":"KT-NOBODY22","comments":""}]';
+  for n in 1..2 loop perform t.run('service', format('select public.quotes_upsert_list(%L)', s)); end loop;
+  perform t.eq('the document of the refused try: one alert', (select string_agg(kind || quote_number, ',') from public.quote_alerts where correction_id = a and resolved_at is null), 'orphan8003');
+  perform t.ok('in plain words', (select message like '%8003%ניסיון קודם%8000%' from public.quote_alerts where correction_id = a and resolved_at is null));
+  perform t.ok('and it is on the quote itself', t.run('worker', 'select jsonb_array_length(public.quote_get(8003)->''alerts'')') = '1');
+  delete from public.quote_events where detail->>'order_marker' in ('KT-OLDTRY22', 'KT-HHHH2222') and actor_name is null;
+  delete from public.quote_alerts where correction_id = a and resolved_at is null;
+  delete from public.quotes where number in (8003, 8004);
+end $$;
+
+-- ============================== 10c. return lines, prices, comments, a changed document --
+do $$
+declare a uuid := t.u(120); d jsonb; r jsonb; k uuid := t.u(911); new jsonb; v int;
+begin
+  -- a return line and a line of 0: untouched they pass, changed they obey the rules
+  d := t.details(367, '[[1,101,"כדור",10,12.9],[2,102,"בובה שהוחזרה",-2,9],[3,103,"מכונית",0,20]]');
+  perform t.store(8010, d);
+  perform t.eq('saved with the odd lines untouched', t.try('worker', t.save(a, 8010, jsonb_build_array(t.ln(1, 101, 8), t.ln(2, 102, -2), t.ln(3, 103, 0)), 0)), 'OK');
+  perform t.eq('stored as they were', (select string_agg(x->>'quantity', ',') || total_nis from public.quote_corrections, jsonb_array_elements(lines) x where id = a group by total_nis), '8,-2,085.20');
+  perform t.err('a changed one must be above 0', 'worker', t.save(a, 8010, jsonb_build_array(t.ln(1, 101, 8), t.ln(2, 102, -1), t.ln(3, 103, 0)), 1), 'QUOTE_BAD_INPUT:quantity');
+  perform t.err('an added one too', 'worker', t.save(a, 8010, jsonb_build_array(t.ln(1, 101, 8), t.ln(null, 102, -2)), 1), 'QUOTE_BAD_INPUT:quantity');
+  perform t.eq('a return line can be ticked off', t.mark('worker', 8010, 2, 102, -2, 'picked', null, null, 0), '1/picking/2');
+  perform t.eq('with nothing off the shelf', (select picked_qty::text from public.quote_line_marks where quote_number = 8010 and line = 2), '0');
+  perform t.mark('worker', 8010, 1, 101, 10, 'picked', null, null, 0);
+  perform t.run('worker', format('select public.quote_submit(%L,1)', a)); perform t.run('manager', format('select public.quote_approve(%L,2)', a));
+  perform t.run('service', format('select public.quotes_claim(%L,%L,''send'')', a, k));
+  perform t.upd(a, k, jsonb_build_object('request_ref', t.u(811), 'order_marker', 'KT-JJJJ2222', 'new_payload', '{}'::jsonb, 'expected', '{}'::jsonb, 'new_started_at', now(), 'new_number', 8011));
+  new := t.details(367, '[[1,101,"כדור",8,12.9],[2,102,"בובה שהוחזרה",-2,9],[3,103,"מכונית",0,20]]');
+  perform t.eq('finish', t.run('service', format('select public.quotes_finish_correction(%L,%L,%L,%L,%L,%L)', a, k, new, t.hash(new), d || '{"is_cancelled":true}', t.hash(d))), 'true');
+  perform t.eq('the mark moves, and sends nobody to the shelf', (select string_agg(line || state || picked_qty || coalesce(note, ''), ',' order by line) from public.quote_line_marks where quote_number = 8011), '1picked8להחזיר למדף: 2,2picked0');
+
+  -- an item without a price: a worker may hand it to a manager, and nothing is sent before there is a price
+  a := t.u(121);
+  perform t.run('owner', 'select public.quotes_set_settings(null,false)');
+  perform t.run('worker', t.new(a, 367, jsonb_build_array(t.ln(null, 101, 1), t.ln(null, 105, 2)), 0));
+  perform t.eq('to a person, also when no approval is needed', t.run('worker', format('select public.quote_submit(%L,1)', a))::jsonb->>'status', 'submitted');
+  perform t.eq('the manager sees it', t.run('approver', format('select x->''lines''->1->>''price_source'' from jsonb_array_elements(public.quotes_pending()->''corrections'') x where x->>''id'' = %L', a)), 'missing');
+  perform t.err('no approval without a price', 'approver', format('select public.quote_approve(%L,2)', a), 'QUOTE_PRICE_MISSING:105');
+  perform t.eq('he sets one', t.run('approver', t.new(a, 367, jsonb_build_array(t.ln(null, 101, 1), t.ln(null, 105, 2, 7)), 2))::jsonb->>'status', 'submitted');
+  perform t.eq('and approves', t.run('approver', format('select public.quote_approve(%L,3)', a))::jsonb->>'status', 'approved');
+  perform t.eq('allowed customer', t.run('worker', format('select x->>''customer_allowed'' from public.quotes_mine() x where x->>''id'' = %L', a)), 'true');
+  perform t.run('owner', 'select public.quotes_set_settings(null,true,''{400}'')');
+  perform t.eq('a customer who is not on the list', t.run('worker', format('select x->>''customer_allowed'' from public.quotes_mine() x where x->>''id'' = %L', a)), 'false');
+  perform t.run('owner', 'select public.quotes_set_settings(null,null,null,true)');
+  perform t.eq('everyone', t.run('worker', format('select x->>''customer_allowed'' from public.quotes_mine() x where x->>''id'' = %L', a)), 'true');
+  perform t.run('owner', 'select public.quotes_set_settings(null,true,''{367}'')');
+  perform t.run('approver', format('select public.quote_cancel_correction(%L,4)', a));
+
+  -- comments: no emoji, and the invisible marks of a phone are taken out
+  a := t.u(122);
+  perform t.store(8020, t.details(367, '[[1,101,"כדור",10,12.9]]', '{"comments":"תודה"}'));
+  perform t.err('emoji', 'worker', t.save(a, 8020, jsonb_build_array(t.ln(1, 101, 8)), 0, 'תודה רבה 🙏'), 'QUOTE_BAD_INPUT:comments_emoji');
+  perform t.err('a sign from the emoji keyboard', 'worker', t.save(a, 8020, jsonb_build_array(t.ln(1, 101, 8)), 0, 'דחוף ❗'), 'QUOTE_BAD_INPUT:comments_emoji');
+  perform t.err('new quote', 'worker', t.new(a, 367, jsonb_build_array(t.ln(null, 101, 8)), 0, '👍'), 'QUOTE_BAD_INPUT:comments_emoji');
+  perform t.err('only an invisible mark was added: no change', 'worker', t.save(a, 8020, jsonb_build_array(t.ln(1, 101, 10)), 0, E'\u200Fתודה\u200E'), 'QUOTE_NO_CHANGE');
+  perform t.run('worker', t.save(a, 8020, jsonb_build_array(t.ln(1, 101, 8)), 0, E'\u202Bלהתקשר\u202C:\t054-1234567 ₪5 "דחוף" – 1/2'));
+  perform t.eq('kept clean', (select comments from public.quote_corrections where id = a), 'להתקשר: 054-1234567 ₪5 "דחוף" – 1/2');
+  perform t.eq('the same save again', t.run('worker', t.save(a, 8020, jsonb_build_array(t.ln(1, 101, 8)), 0, E'\u202Bלהתקשר\u202C:\t054-1234567 ₪5 "דחוף" – 1/2'))::jsonb->>'version', '1');
+  perform t.err('rebase obeys too', 'worker', format('select public.quote_rebase(%L,%L,%L,1,%L)', a, jsonb_build_array(t.ln(1, 101, 8)), (select details_hash from public.quotes where number = 8020), '😀'), 'QUOTE_BAD_INPUT:comments_emoji');
+  perform t.run('worker', format('select public.quote_cancel_correction(%L,1)', a));
+  perform t.store(8021, t.details(367, '[[1,101,"כדור",10,12.9]]', '{"comments":"תודה 🙏"}'));
+  perform t.eq('an emoji that is already in Rivhit may stay', t.try('worker', t.save(t.u(123), 8021, jsonb_build_array(t.ln(1, 101, 8)), 0, 'תודה 🙏 ולהתקשר')), 'OK');
+
+  -- the list saw a change: the lines here are old, so no mark until the new ones came
+  perform t.store(8030, t.details(367, '[[1,101,"כדור",24,10]]'));
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', '[{"document_number":8030,"amount":60,"customer_id":367,"comments":"שורה א\nשורה ב"}]'::jsonb));
+  perform t.markerr('a mark on old lines waits', 8030, 1, 101, 24, 'picked', null, 0, 'QUOTE_STALE');
+  perform t.store(8030, t.details(367, '[[1,101,"כדור",6,10]]'));
+  perform t.markerr('and then the line is another one', 8030, 1, 101, 24, 'picked', null, 0, 'QUOTE_LINE_CHANGED');
+  perform t.eq('the new line can be marked', t.mark('worker', 8030, 1, 101, 6, 'picked', null, null, 0), '1/picking/2');
+  perform t.run('service', format('select public.quotes_upsert_list(%L)', '[{"document_number":8030,"amount":60,"customer_id":400,"comments":"שורה א\nשורה ב"}]'::jsonb));
+  perform t.ok('moved to another customer: old too', (select details_at is null from public.quotes where number = 8030));
+
+  -- the card says what is missing
+  perform t.store(8031, t.details(367, '[[1,101,"כדור",24,10],[2,102,"בובה",3,9],[3,103,"מכונית",5,20]]'));
+  perform t.mark('worker', 8031, 1, 101, 24, 'partial', 20, null, 0); perform t.mark('worker', 8031, 2, 102, 3, 'missing', null, null, 0); perform t.mark('worker', 8031, 3, 103, 5, 'picked', null, null, 0);
+  perform t.ok('counts', t.run('worker', 'select x from public.quotes_search(''8031'') x')::jsonb @> '{"marked_count": 3, "missing_count": 1, "partial_count": 1}');
+
+  -- 160 marks do not push the corrections out of the history
+  perform t.run('worker', t.save(t.u(124), 8031, jsonb_build_array(t.ln(1, 101, 20)), 0));
+  for v in 1..60 loop
+    perform t.mark('worker', 8031, 3, 103, 5, case when v % 2 = 1 then 'missing' else 'picked' end, null, null, v);
+  end loop;
+  r := t.run('worker', 'select public.quote_get(8031)->''events''')::jsonb;
+  perform t.ok('the correction is still in the history', r @> '[{"kind": "created"}]' and (select count(*) from jsonb_array_elements(r) e where e->>'kind' = 'line_marked') = 30);
+  perform t.ok('newest first', (select bool_and(x) from (select (e->>'id')::bigint < lag((e->>'id')::bigint) over (order by o) as x from jsonb_array_elements(r) with ordinality z(e, o)) y where x is not null));
+end $$;
+
+-- ================================== 10d. who did it, and who is gone --
+do $$
+declare c uuid := (select id from t.people where who = 'counter'); w uuid := (select id from t.people where who = 'worker'); m uuid := (select id from t.people where who = 'mfull'); v text;
+begin
+  perform t.eq('the name from the day he was let in', (select name from public.quote_access where user_id = w), 'Worker');
+  update public.profiles set full_name = 'Owner' where id = w;   -- anyone may edit his own profile
+  perform t.store(8040, t.details(367, '[[1,101,"כדור",10,12.9]]'));
+  perform t.run('worker', t.save(t.u(130), 8040, jsonb_build_array(t.ln(1, 101, 5)), 0));
+  perform t.eq('a new profile name does not change who made it', (select created_name from public.quote_corrections where id = t.u(130)), 'Worker');
+  perform t.eq('nor the lock', t.run('worker', 'select public.quote_lock(8040)->>''lock_name'''), 'Worker');
+  update public.profiles set full_name = E'  מער\u200Fכת ' where id in (c, m);
+  perform t.run('manager', 'select public.quote_set_note(8040,''x'',1)');
+  perform t.eq('only the system is called the system', public._quote_actor_name(null) || '/' || public._quote_actor_name(m), 'מערכת/צוות');
+  update public.profiles set full_name = 'Worker' where id = w;
+  update public.profiles set full_name = 'Mfull' where id = m;
+
+  -- "remove all permissions" on the team screen
+  update public.profiles set full_name = 'Counter' where id = c;
+  perform t.run('owner', format('select public.quotes_set_access(%L,''approver'')', c));
+  perform t.eq('in', t.run('counter', 'select public.my_quote_access()->>''level'''), 'approver');
+  perform t.eq('listed with the name', t.run('owner', format('select name from public.quotes_access_list() where user_id = %L', c)), 'Counter');
+  perform t.run('owner', format('select public.set_staff_level(%L,''count_only'')', c));
+  perform t.eq('another stock-count level changes nothing here', t.run('counter', 'select public.my_quote_access()->>''level'''), 'approver');
+  perform t.run('owner', format('select public.set_staff_level(%L,''none'')', c));
+  perform t.eq('out: nothing is left', t.run('counter', 'select (public.my_quote_access() - ''level'')::text'), '{"pick": false, "stop": false, "view": false, "prices": false, "approve": false, "correct": false, "settings": false}');
+  perform t.err('and nothing works', 'counter', 'select public.quote_get(8040)', 'QUOTE_FORBIDDEN');
+  perform t.ok('logged, by the owner', (select actor_name = 'Owner' and detail->>'from' = 'approver' and detail->>'to' = 'none' and detail->>'because' = 'staff_level'
+    from public.quote_events where kind = 'access_changed' and detail->>'user_id' = c::text order by id desc limit 1));
+  -- a manager with a forgotten row does not fall back to it, whichever level he gets
+  foreach v in array array['none', 'viewer'] loop
+    perform t.run('owner', format('select public.set_staff_level(%L,''count_only'')', c));
+    perform t.run('owner', format('select public.quotes_set_access(%L,''approver'')', c));
+    perform t.run('owner', format('select public.set_staff_level(%L,''manager_full'')', c));
+    perform t.eq('as a manager', t.run('counter', 'select public.my_quote_access()->>''level'''), 'manager');
+    perform t.run('owner', format('select public.set_staff_level(%L,%L)', c, v));
+    perform t.eq('manager -> ' || v, t.run('counter', 'select public.my_quote_access()->>''level'''), null);
+  end loop;
+  perform t.run('owner', format('select public.set_staff_level(%L,''count_approve'')', c));
+end $$;
+
 -- ==================================== 11. every UI RPC, by the people without access --
 do $$
 declare c text; w text; a text := quote_literal(t.u(20)); tab text;
@@ -989,7 +1249,9 @@ select extensions.dblink_disconnect('s1'), extensions.dblink_disconnect('s2');
 -- =============================== 13. run the file again with data, then roll back --
 create table t.before as select (select count(*) from public.quote_corrections) c, (select count(*) from public.quote_events) e, (select count(*) from public.quotes) q,
   (select to_jsonb(s) from public.quote_settings s) s;
+alter table public.quotes drop column is_reversal;   -- as if these rows were stored before the column existed
 \ir ../2026-12-quotes.sql
+select t.eq('old rows are classified', (select string_agg(number::text, ',' order by number) from public.quotes where is_reversal), '7911,7912,7913');
 select t.ok('third run keeps data and settings', b.c = (select count(*) from public.quote_corrections) and b.e = (select count(*) from public.quote_events)
   and b.q = (select count(*) from public.quotes) and b.s = (select to_jsonb(s) from public.quote_settings s)) from t.before b;
 select t.eq('jobs still once each', (select count(*) from cron.job where jobname like 'quotes%')::text, '3');

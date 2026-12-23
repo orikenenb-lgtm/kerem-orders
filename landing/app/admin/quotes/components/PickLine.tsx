@@ -56,7 +56,7 @@ function PickLine({ l, product, view, active, canPick, actions }: {
         </span>
         <span style={{ flex: 1, minWidth: 0, display: "grid", gap: "0.15rem", textAlign: "start" }}>
           <span style={{ fontFamily: tokens.assistant, fontWeight: 700, fontSize: "1rem", color: tokens.text, overflowWrap: "anywhere", lineHeight: 1.3 }}>{l.description}</span>
-          <span style={{ ...muted, fontSize: "0.84rem" }}><bdi dir="ltr">{code || "ללא קוד"}</bdi></span>
+          <span style={{ ...muted, fontSize: "0.84rem" }}>שורה {l.line} · <bdi dir="ltr">{code || "ללא קוד"}</bdi></span>
           <span style={{ ...muted, fontSize: "0.84rem" }}>{ils(l.price_nis)} ליח׳ · סה״כ {ils(l.total_line)}</span>
         </span>
         <span style={{ flex: "0 0 auto", display: "grid", justifyItems: "center", minWidth: 44 }}>
@@ -144,14 +144,15 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
 function Conflict({ l, view, onChoose }: { l: QuoteLine; view: LineView; onChoose: (c: "mine" | "theirs") => void }) {
   const t = (s: MarkState | null, q: number) => (s === null ? "ללא סימון" : s === "partial" ? `${formatQty(q)} מתוך ${formatQty(l.quantity)}` : MARK_LABEL[s]);
   const c = view.conflict!;
+  const who = c.name || "עובד אחר";
   return (
     <div role="alert" data-testid="q-conflict" style={{ ...toneBox("warn"), display: "grid", gap: "0.45rem" }}>
-      <span><strong>{c.name || "עובד אחר"} סימן את השורה בינתיים.</strong></span>
-      <span>אצלך: {t(view.state, view.picked_qty)}{view.note ? ` (${view.note})` : ""}</span>
-      <span>בשרת: {t(c.theirs.state, c.theirs.picked_qty)}{c.theirs.note ? ` (${c.theirs.note})` : ""}</span>
+      <span><strong>גם {who} סימן את השורה הזאת בינתיים. מה נכון?</strong></span>
+      <span>הסימון שלך: {t(view.state, view.picked_qty)}{view.note ? ` (${view.note})` : ""}</span>
+      <span>הסימון של {who}: {t(c.theirs.state, c.theirs.picked_qty)}{c.theirs.note ? ` (${c.theirs.note})` : ""}</span>
       <div style={row}>
-        <button type="button" onClick={() => onChoose("mine")} style={smallBtn}>לשמור את שלי</button>
-        <button type="button" onClick={() => onChoose("theirs")} style={smallBtn}>להשאיר את שבשרת</button>
+        <button type="button" onClick={() => onChoose("mine")} style={smallBtn}>הסימון שלי נכון</button>
+        <button type="button" onClick={() => onChoose("theirs")} style={smallBtn}>הסימון של {who} נכון</button>
       </div>
     </div>
   );

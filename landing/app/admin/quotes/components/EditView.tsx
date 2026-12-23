@@ -16,11 +16,12 @@ import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
 import { normalizeHe } from "../../../../lib/searchRank";
 import {
-  applyPicking, baseToEdit, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, isItemLine, lineTotal, newUuid, normText, parseQuantity, parseQuotePrice,
-  productToEdit, quoteErrorText, rebaseLines, round2, serverPrice, storedToEdit, toCents, toClientLines,
+  applyPicking, baseToEdit, cleanComments, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, hasEmoji, isItemLine, lineTotal, newUuid, normText, openPairText, parseQuantity,
+  parseQuotePrice, productToEdit, quoteErrorText, rebaseLines, round2, serverPrice, storedToEdit, toCents, toClientLines,
   type Correction, type CorrectionGet, type CorrectionStatus, type EditLine, type Mark, type PickStore, type ProductInfo, type Products, type QuoteAccess, type QuoteCustomer, type QuoteError,
   type QuoteGet, type QuoteLine, type Tone, type UnmatchedEdit,
 } from "../../../../lib/quotes";
+import { DRAFT_PREFIX } from "../../../../lib/quotesDevice";
 import { useQtyBurstGuard } from "../../inventory/components/WedgeInput";
 import {
   browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchQuote, getPickStore, lockQuote, rebaseCorrection, reopenCorrection, saveCorrection, submitCorrection, unlockQuote,
@@ -29,8 +30,9 @@ import {
 import CustomerPicker, { CustomerTermsPills } from "./CustomerPicker";
 import DiffTable, { CommentsDiff, ReviewWarnings, UnmatchedList } from "./DiffTable";
 import ProductPicker, { useProductScan, type Said } from "./ProductPicker";
-import { CorrectionPill, DroppedMarks, feedback, Notice, Pill } from "./StatusBits";
+import { CorrectionPill, DroppedMarks, feedback, NOT_ALLOWED_TEXT, Notice, Pill } from "./StatusBits";
 import { bigBtn, card, choiceBtn, field, h2, labelStyle, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
+import { useTapGuard } from "./tapGuard";
 
 const MAX_LINES = 300;
 const LOCK_RENEW_MS = 60_000;
@@ -67,7 +69,7 @@ const ordered = (d: Draft): DraftLine[] => [
   ...d.lines.filter((l) => l.src_line !== null).sort((a, b) => a.src_line! - b.src_line!), ...d.lines.filter((l) => l.src_line === null),
 ];
 const ownComments = (d: Draft): string | null =>
-  d.comments === null || normText(d.comments) === normText(d.src_comments) ? null : normText(d.comments);
+  d.comments === null || cleanComments(d.comments) === cleanComments(d.src_comments) ? null : cleanComments(d.comments);
 const clientLines = (d: Draft) => toClientLines(ordered(d), d.base_lines, d.products);
 /** The content of a draft, comparable with what the server holds. */
 const contentOf = (d: Draft): string => JSON.stringify([
@@ -106,8 +108,7 @@ function fromServer(g: CorrectionGet, q: QuoteGet | null): Draft {
   return { ...d, saved: contentOf(d) };
 }
 
-const PREFIX = "kt_quote_draft_v1";
-export const draftKey = (userId: string, what: string | number) => `${PREFIX}:${userId}:${what}`;
+export const draftKey = (userId: string, what: string | number) => `${DRAFT_PREFIX}:${userId}:${what}`;
 export function readDraft(key: string): Draft | null {
   try {
     const d = JSON.parse(browserStorage()?.getItem(key) ?? "null") as Draft | null;
@@ -120,7 +121,8 @@ function writeDraft(key: string, d: Draft | null): boolean {
   try {
     const s = browserStorage();
     if (!s) return !d;
-    if (d && !isUntouched(d)) s.setItem(key, JSON.stringify({ ...d, at: Date.now() }));
+    // `dirty` is for the other screens (lib/quotesDevice.ts): there is something here that the server does not have.
+    if (d && !isUntouched(d)) s.setItem(key, JSON.stringify({ ...d, at: Date.now(), dirty: isDirty(d) }));
     else s.removeItem(key);
     return true;
   } catch { return false; }
@@ -201,7 +203,14 @@ async function openCorrection(p: { number: number; cid: string | null; store: Pi
   }
   const q = quote?.quote;
   if (q?.replaced_by) return { kind: "stop", tone: "info", text: `ההצעה הוחלפה בהצעה ${q.replaced_by}. את התיקון עושים שם.`, go: { label: `להצעה ${q.replaced_by}`, to: { q: q.replaced_by } } };
+  if (q?.is_reversal) return { kind: "stop", tone: "bad", text: "זה מסמך ביטול של רווחית, לא הצעת מחיר. אי אפשר לתקן אותו." };
   if (q?.is_cancelled) return { kind: "stop", tone: "bad", text: "ההצעה בוטלה ברווחית ואי אפשר לתקן אותה." };
+  if (q?.made_by) {
+    return {
+      kind: "stop", tone: "bad", text: openPairText(q) ?? "", retry: true,
+      ...(p.access.approve ? { go: { label: "לטיפול בתיקון", to: { view: "approvals", c: q.made_by.id } } } : q.made_by.source_number ? { go: { label: `להצעה ${q.made_by.source_number}`, to: { q: q.made_by.source_number, old: true } } } : {}),
+    };
+  }
   if (d.ok && d.data.correctable?.ok !== true) return { kind: "stop", tone: "warn", text: `אי אפשר לתקן את ההצעה הזאת כאן: ${d.data.correctable?.reason || "היא לא מתאימה לתיקון."}` };
 
   const open = quote?.correction ?? null;
@@ -409,10 +418,10 @@ type Step =
   | { s: "conflict"; theirs: Draft }
   | { s: "rebase"; quote: QuoteGet; lines: EditLine[]; unmatched: UnmatchedEdit[] }
   | { s: "review"; g: CorrectionGet }
-  | { s: "done"; status: CorrectionStatus };
+  | { s: "done"; status: CorrectionStatus; allowed: boolean; missing: boolean };
 
 /** Codes after which the whole situation must be read again. The draft stays. */
-const REOPEN_CODES = ["QUOTE_OPEN_CORRECTION", "QUOTE_BAD_STATUS", "QUOTE_NOT_YOURS", "QUOTE_REPLACED", "QUOTE_CANCELLED", "QUOTE_CLOSED", "QUOTE_SENDING", "QUOTE_LOCKED"];
+const REOPEN_CODES = ["QUOTE_OPEN_CORRECTION", "QUOTE_BAD_STATUS", "QUOTE_NOT_YOURS", "QUOTE_REPLACED", "QUOTE_UNFINISHED", "QUOTE_CANCELLED", "QUOTE_CLOSED", "QUOTE_REVERSAL", "QUOTE_SENDING", "QUOTE_LOCKED"];
 
 const rebaseStep = (d: Draft, quote: QuoteGet): Step => ({ s: "rebase", quote, ...rebaseLines(d.base_lines, quote.lines ?? [], d.lines) });
 
@@ -468,7 +477,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     setOffline(false);
     setQuote(r.data.quote);
     const q = r.data.quote.quote;
-    if (q.replaced_by || q.is_cancelled || r.data.correctable?.ok !== true) { onReload(); return false; }
+    if (q.replaced_by || q.is_cancelled || q.made_by || r.data.correctable?.ok !== true) { onReload(); return false; }
     if (q.details_hash !== now.current.base_hash) { goStep(rebaseStep(now.current, r.data.quote)); return false; }
     return true;
   };
@@ -545,6 +554,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     if (!d.lines.length) return isNew ? "הוסיפו לפחות פריט אחד." : "אי אפשר לשלוח הצעה בלי פריטים. החזירו לפחות שורה אחת.";
     if (d.lines.length > MAX_LINES) return `אפשר עד ${MAX_LINES} שורות בהצעה.`;
     if ((ownComments(d)?.length ?? 0) > 500) return "ההערות ארוכות מדי (עד 500 תווים).";
+    if (hasEmoji(ownComments(d)) && !hasEmoji(d.src_comments)) return "אי אפשר להשתמש באימוג׳י בהערות. מחקו אותו ונסו שוב.";
     return null;
   };
   const run = async (what: typeof busy, fn: () => Promise<void>) => {
@@ -580,7 +590,8 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
       closed.current = true;
       writeDraft(storageKey, null);
       onFinished();
-      goStep({ s: "done", status: r.data.status });
+      const c = step.s === "review" ? step.g.correction : null;
+      goStep({ s: "done", status: r.data.status, allowed: c?.customer_allowed !== false, missing: !!c?.lines.some((l) => l.price_source === "missing") });
       return;
     }
     if (r.err.code === "QUOTE_PRICES_CHANGED") {
@@ -609,7 +620,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     if (isNew) { navigate({ view: "new" }); onReload(); } else navigate(back.to);
   });
 
-  if (step.s === "done") return <Done kind={draft.kind} id={draft.id} number={draft.number} status={step.status} canApprove={can.approve} off={!!sending && (!sending.writes_enabled || sending.env_off)} navigate={navigate} onReload={onReload} />;
+  if (step.s === "done") return <Done kind={draft.kind} id={draft.id} number={draft.number} status={step.status} allowed={step.allowed} missing={step.missing} canApprove={can.approve} off={!!sending && (!sending.writes_enabled || sending.env_off)} navigate={navigate} onReload={onReload} />;
   const alert = msg && <div role={msg.tone === "bad" ? "alert" : "status"} data-testid="q-edit-msg" style={{ ...toneBox(msg.tone), fontWeight: 700 }}>{msg.text}</div>;
 
   if (step.s === "conflict") {
@@ -622,7 +633,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
       <div style={stack("0.75rem")} data-testid="q-draft-conflict">
         <Notice tone="warn" alert>התיקון נשמר גם ממקום אחר (מכשיר אחר או מנהל), והוא שונה ממה שיש כאן. בחרו עם מה להמשיך.</Notice>
         <Side title="מה שיש במכשיר הזה" d={draft} label="להמשיך עם שלי" testId="q-keep-mine" onChoose={() => choose(keepMine(draft, theirs))} />
-        <Side title="מה ששמור בשרת" d={theirs} label="להמשיך עם מה שבשרת" testId="q-keep-theirs" onChoose={() => choose(theirs)} />
+        <Side title="מה שנשמר מהמקום האחר" d={theirs} label="להמשיך עם מה שנשמר שם" testId="q-keep-theirs" onChoose={() => choose(theirs)} />
       </div>
     );
   }
@@ -652,17 +663,19 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     const { g } = step;
     const c = g.correction;
     const missing = c.lines.some((l) => l.price_source === "missing");
-    const direct = sending?.approval_required === false;
+    // Whoever may set a price sets it now. A worker hands it to a manager, who cannot approve without a price.
+    const blocked = missing && can.prices;
+    const direct = sending?.approval_required === false && !missing;
     return (
       <div style={stack("0.75rem")} data-testid="q-review">
         <h2 style={h2}>{isNew ? `בדיקה לפני שליחה: ${c.customer_name ?? ""}` : "בדיקה לפני שליחה"}</h2>
-        <ReviewWarnings customer={g.customer} duplicateOf={g.duplicate_of} lines={c.lines} onOpenDuplicate={can.approve && g.duplicate_of ? () => navigate({ view: "approvals", c: g.duplicate_of }) : undefined} />
+        <ReviewWarnings customer={g.customer} duplicateOf={g.duplicate_of} lines={c.lines} canPrice={can.prices} onOpenDuplicate={can.approve && g.duplicate_of ? () => navigate({ view: "approvals", c: g.duplicate_of }) : undefined} />
         <DiffTable kind={c.kind} base={g.base_lines ?? []} lines={c.lines} products={g.products} />
         <CommentsDiff kind={c.kind} before={isNew ? null : draft.src_comments} after={c.comments} />
         {c.reason && <p style={muted}>{isNew ? "הערה למנהל" : "סיבת התיקון"}: {c.reason}</p>}
         {alert}
-        <button type="button" data-testid="q-submit" disabled={!!busy || missing || !!lostTo} onClick={() => void submit()} style={bigBtn(!!busy || missing || !!lostTo)}>
-          {busy === "submit" ? "שולח…" : c.status === "submitted" ? "שמירה והשארה לאישור" : direct ? "שליחה לרווחית" : "שליחה לאישור"}
+        <button type="button" data-testid="q-submit" disabled={!!busy || blocked || !!lostTo} onClick={() => void submit()} style={bigBtn(!!busy || blocked || !!lostTo)}>
+          {busy === "submit" ? "שולח…" : c.status === "submitted" ? "שמירה והשארה לאישור" : missing ? "שליחה למנהל, שיקבע מחיר" : direct ? "שליחה לרווחית" : "שליחה לאישור"}
         </button>
         <button type="button" data-testid="q-back-to-edit" disabled={!!busy} onClick={() => goStep({ s: "edit" })} style={{ ...smallBtn, minHeight: 50 }}>חזרה לעריכה</button>
       </div>
@@ -710,16 +723,18 @@ function Side({ title, d, label, testId, onChoose }: { title: string; d: Draft; 
   );
 }
 
-function Done({ kind, id, number, status, canApprove, off, navigate, onReload }: {
-  kind: Draft["kind"]; id: string; number: number | null; status: CorrectionStatus; canApprove: boolean; off: boolean; navigate: ViewProps["navigate"]; onReload: () => void;
+function Done({ kind, id, number, status, allowed, missing, canApprove, off, navigate, onReload }: {
+  kind: Draft["kind"]; id: string; number: number | null; status: CorrectionStatus; allowed: boolean; missing: boolean; canApprove: boolean; off: boolean; navigate: ViewProps["navigate"]; onReload: () => void;
 }) {
   const what = kind === "new" ? "ההצעה החדשה" : `התיקון להצעה ${number}`;
   return (
     <div style={stack("0.75rem")} data-testid="q-done">
       <Notice tone="ok">
         <strong>✓ {what} {status === "approved" ? "נשמר" : "נשלח לאישור"}.</strong>{" "}
-        {status !== "approved" ? "אחרי שמנהל יאשר, השינוי יעבור לרווחית." : off ? "השליחה לרווחית כבויה עכשיו, והוא ממתין." : "הוא יעבור לרווחית בדקות הקרובות."}
+        {status !== "approved" ? (missing ? "חסר מחיר לפריט שנוסף. המנהל יקבע אותו ויאשר, ואז השינוי יעבור לרווחית." : "אחרי שמנהל יאשר, השינוי יעבור לרווחית.")
+          : off ? "השליחה לרווחית כבויה עכשיו, והוא ממתין." : allowed ? "הוא יעבור לרווחית בדקות הקרובות." : ""}
       </Notice>
+      {status === "approved" && !off && !allowed && <Notice tone="warn" testId="q-not-allowed">{NOT_ALLOWED_TEXT}</Notice>}
       <div style={row}>
         {canApprove && <button type="button" onClick={() => navigate({ view: "approvals", c: id })} style={smallBtn}>{status === "approved" ? "למעקב" : "לאישור עכשיו"}</button>}
         {number !== null && <button type="button" onClick={() => navigate({ q: number })} style={smallBtn}>להצעה {number}</button>}
@@ -737,7 +752,7 @@ const CSS = `
 .kt-q-eline{content-visibility:auto;contain-intrinsic-size:auto 150px}
 .kt-q-scan #inv-scan-help{display:none}
 .kt-q-ebar{position:sticky;bottom:0;z-index:55}
-@media (max-height:480px){.kt-q-ebar{position:static}}
+@media (max-height:480px){.kt-q-ebar{position:static}.kt-q-said{position:fixed;inset-inline:8px;bottom:8px;z-index:56;background:#fff;border-radius:12px;box-shadow:0 0 0 6px #fff}}
 `;
 
 type RowActions = {
@@ -756,25 +771,34 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
 }) {
   const [said, setSaid] = useState<Said | null>(null);
   const [several, setSeveral] = useState<{ code: string; rows: ProductInfo[] } | null>(null);
-  /** The product is already in the quote: which one did the user mean? */
+  /** The product is already in the quote. We went to its line; or did the user want another one? */
   const [ask, setAsk] = useState<{ p: ProductInfo; line: number; removed: boolean } | null>(null);
+  /** The line a scan led to. */
+  const [hot, setHot] = useState<string | null>(null);
+  /** An added product that was just taken out, and where it stood. */
+  const [gone, setGone] = useState<{ l: DraftLine; at: number } | null>(null);
   const [undo, setUndo] = useState<DraftLine[] | null>(null);
   const [find, setFind] = useState("");
   const [onlyChanged, setOnlyChanged] = useState(false);
   const known = useMemo(() => ({ ...(quote?.products ?? {}), ...draft.products }), [quote, draft.products]);
+  const guard = useTapGuard(`${draft.lines.map((l) => l.k).join()}|${several?.code ?? ""}|${onlyChanged}`);
+  const { moved } = guard;
 
   const goTo = useCallback((k: string) => {
     setFind("");
     setOnlyChanged(false);
+    setHot(k);
     requestAnimationFrame(() => {
+      // Right under the site header: lower down, the bar at the bottom would cover its quantity.
       const el = document.getElementById(`q-e-${k}`);
-      el?.scrollIntoView({ block: "center" });
+      moved();
+      el?.scrollIntoView({ block: "start" });
       // The lines above get their real height only now.
-      requestAnimationFrame(() => el?.scrollIntoView({ block: "center" }));
+      requestAnimationFrame(() => { moved(); el?.scrollIntoView({ block: "start" }); });
     });
-  }, []);
+  }, [moved]);
 
-  const setLines = useCallback((lines: DraftLine[], more: Partial<Draft> = {}) => { setUndo(null); put({ ...latest(), ...more, lines }); }, [latest, put]);
+  const setLines = useCallback((lines: DraftLine[], more: Partial<Draft> = {}) => { setUndo(null); setGone(null); put({ ...latest(), ...more, lines }); }, [latest, put]);
   const addNew = useCallback((p: ProductInfo) => {
     const d = latest();
     if (d.lines.length >= MAX_LINES) { feedback("bad"); setSaid({ tone: "bad", text: `אפשר עד ${MAX_LINES} שורות בהצעה.` }); return; }
@@ -798,18 +822,29 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
     }
     const src = d.base_lines.filter((b) => b.item_id === p.rivhit_id);
     if (src.length) {
-      const there = src.find((b) => d.lines.some((l) => l.src_line === b.line));
+      const there = src.filter((b) => d.lines.some((l) => l.src_line === b.line));
       feedback("bad");
-      setSaid({ tone: "warn", text: there ? `${p.name} כבר בהצעה, בשורה ${there.line}.` : `${p.name} היה בהצעה והסרתם אותו.` });
-      setAsk({ p, line: (there ?? src[0]).line, removed: !there });
+      setSaid({
+        tone: "warn", text: !there.length ? `${p.name} היה בהצעה והסרתם אותו.`
+          : there.length === 1 ? `${p.name} כבר בהצעה, בשורה ${there[0].line}. תקנו שם את הכמות.` : `${p.name} כבר בהצעה, בשורות ${there.map((b) => b.line).join(", ")}. תקנו שם את הכמות.`,
+      });
+      const { line } = there[0] ?? src[0];
+      setAsk({ p, line, removed: !there.length });
+      // He scans it in order to correct it.
+      goTo(`s${line}`);
       return;
     }
     addNew(p);
   }, [latest, setLines, addNew, goTo]);
-  const scan = useProductScan({ known, onPick, say: setSaid, onSeveral: (code, rows) => setSeveral({ code, rows }) });
+  const scan = useProductScan({
+    known, onPick, say: setSaid,
+    onSeveral: (code, rows) => { setSeveral({ code, rows }); requestAnimationFrame(() => document.getElementById("q-add-item")?.scrollIntoView({ block: "start" })); },
+  });
 
   const actions = useMemo<RowActions>(() => {
-    const edit = (k: string, patch: Partial<EditLine>) => setLines(latest().lines.map((l) => (l.k === k ? { ...l, ...patch } : l)));
+    // What the last scan said is over once the user changes something himself.
+    const quiet = () => { setSaid(null); setAsk(null); };
+    const edit = (k: string, patch: Partial<EditLine>) => { quiet(); setLines(latest().lines.map((l) => (l.k === k ? { ...l, ...patch } : l))); };
     const clear = (k: string, is: boolean) => setBad((s) => {
       if (s.has(k) === is) return s;
       const n = new Set(s);
@@ -819,8 +854,19 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
     return {
       qty: (k, quantity) => edit(k, { quantity }),
       price: (k, price_nis) => edit(k, { price_nis }),
-      remove: (k) => { clear(`${k}:q`, false); clear(`${k}:p`, false); setLines(latest().lines.filter((l) => l.k !== k)); },
+      remove: (k) => {
+        quiet();
+        clear(`${k}:q`, false);
+        clear(`${k}:p`, false);
+        const at = latest().lines.findIndex((l) => l.k === k);
+        const l = latest().lines[at];
+        if (!l) return;
+        setLines(latest().lines.filter((x) => x.k !== k));
+        // A line of the quote stays on the screen, crossed out. An added one would be gone without a trace.
+        if (l.src_line === null) setGone({ l, at });
+      },
       restore: (line) => {
+        quiet();
         const d = latest();
         const b = d.base_lines.find((x) => x.line === line);
         if (b && !d.lines.some((l) => l.src_line === line)) setLines([...d.lines, ...withKeys(baseToEdit([b]))]);
@@ -845,7 +891,7 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
   const missing = diff.changes.some((c) => c.missing_price);
 
   return (
-    <div style={stack("0.75rem")} data-testid="q-editor">
+    <div style={stack("0.75rem")} data-testid="q-editor" onClickCapture={guard.onClickCapture}>
       <style>{CSS}</style>
       {!isNew && quote && (
         <div style={{ ...card, padding: "0.75rem 0.85rem", ...stack("0.2rem") }}>
@@ -869,18 +915,12 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
         </section>
       )}
 
-      <section aria-label="הוספת פריט" style={{ ...card, padding: "0.8rem", ...stack("0.6rem") }}>
+      <section id="q-add-item" aria-label="הוספת פריט" style={{ ...card, padding: "0.8rem", ...stack("0.6rem") }}>
         <h2 style={h2}>{isNew ? "2. הוסיפו פריטים" : "הוספת פריט"}</h2>
-        <ProductPicker scan={scan} several={several} onClearSeveral={() => setSeveral(null)} onPick={onPick} said={said} />
-        {ask && (
-          <div style={row} data-testid="q-already">
-            <button type="button" onClick={() => { if (ask.removed) actions.restore(ask.line); setAsk(null); setSaid(null); goTo(`s${ask.line}`); }} style={smallBtn}>{ask.removed ? "להחזיר את השורה" : "לשורה הקיימת"}</button>
-            <button type="button" onClick={() => { const p = ask.p; setAsk(null); addNew(p); }} style={smallBtn}>להוסיף שורה חדשה</button>
-          </div>
-        )}
+        <ProductPicker scan={scan} say={setSaid} several={several} onClearSeveral={() => setSeveral(null)} onPick={onPick} />
         {added.length > 0 && (
           <ul data-testid="q-added" aria-label="פריטים שנוספו" style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
-            {added.map((l) => <EditRow key={l.k} l={l} base={undefined} product={known[String(l.item_id)]} price={l.price_nis ?? serverPrice(l, draft.base_lines, draft.products)} canPrice={can.prices} isChanged={false} actions={actions} />)}
+            {added.map((l) => <EditRow key={l.k} l={l} base={undefined} hot={hot === l.k} product={known[String(l.item_id)]} price={l.price_nis ?? serverPrice(l, draft.base_lines, draft.products)} canPrice={can.prices} isChanged={false} actions={actions} />)}
           </ul>
         )}
         {added.length > 0 && !isNew && <p style={muted}>פריט שנוסף הוא במחיר המחירון הכללי. המחיר הסופי נקבע בשמירה.</p>}
@@ -889,13 +929,13 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
       {!isNew && (
         <section aria-label="שורות ההצעה" style={stack("0.55rem")}>
           <h2 style={h2}>שורות ההצעה</h2>
-          {store && <Picking store={store} draft={draft} undo={undo} onApply={(lines, prev) => { put({ ...latest(), lines }); setUndo(prev); setBad(() => new Set()); }} onUndo={() => { if (undo) setLines(undo); }} />}
+          {store && <Picking store={store} draft={draft} undo={undo} onApply={(lines, prev) => { put({ ...latest(), lines }); setSaid(null); setAsk(null); setGone(null); setUndo(prev); setBad(() => new Set()); }} onUndo={() => { if (undo) setLines(undo); }} />}
           <input type="search" data-testid="q-find-line" aria-label="חיפוש שורה בהצעה" value={find} onChange={(e) => setFind(e.target.value)} placeholder="חיפוש שורה לפי שם או קוד" autoComplete="off" style={field} />
           <button type="button" aria-pressed={onlyChanged} onClick={() => setOnlyChanged(!onlyChanged)} style={{ ...choiceBtn(onlyChanged), minHeight: 44 }}>{onlyChanged ? "להציג את כל השורות" : "רק מה ששיניתי"}</button>
           <ul data-testid="q-edit-lines" style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
             {shown.map((b) => {
               const l = byLine.get(b.line);
-              return <EditRow key={b.line} l={l} base={b} product={known[String(b.item_id)]} price={l?.price_nis ?? b.price_nis} canPrice={can.prices} isChanged={changed.has(b.line)} actions={actions} />;
+              return <EditRow key={b.line} l={l} base={b} hot={hot === `s${b.line}`} product={known[String(b.item_id)]} price={l?.price_nis ?? b.price_nis} canPrice={can.prices} isChanged={changed.has(b.line)} actions={actions} />;
             })}
           </ul>
           {!shown.length && <p role="status" style={muted}>{onlyChanged && !words.length ? "עוד לא שיניתם שורות." : "לא נמצאה שורה כזאת."}</p>}
@@ -913,11 +953,29 @@ function EditStep({ draft, latest, put, quote, store, can, bad, setBad, busy, is
       {below}
 
       <div className="kt-q-ebar" style={{ background: "#fff", border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "0.55rem 0.6rem", boxShadow: "0 -6px 16px rgba(26,23,48,0.12)", ...stack("0.4rem") }}>
+        {/* Always on the screen, wherever the page is scrolled to: the answer to the last scan, and what can be done about it. */}
+        {(said || gone) && (
+          <div className="kt-q-said" style={stack("0.4rem")}>
+            {said && <div role={said.tone === "bad" ? "alert" : "status"} data-testid="q-add-msg" style={{ ...toneBox(said.tone), padding: "0.45rem 0.7rem", fontWeight: 700, ...(said.tone === "bad" ? { background: TONE.bad.fg, color: "#fff" } : {}) }}>{said.text}</div>}
+            {ask && (
+              <div style={row} data-testid="q-already">
+                {ask.removed && <button type="button" onClick={() => { actions.restore(ask.line); goTo(`s${ask.line}`); }} style={smallBtn}>להחזיר את השורה</button>}
+                <button type="button" onClick={() => { const p = ask.p; setAsk(null); addNew(p); }} style={smallBtn}>להוסיף שורה חדשה</button>
+              </div>
+            )}
+            {gone && (
+              <div role="status" data-testid="q-gone" style={{ ...toneBox("neutral"), padding: "0.35rem 0.7rem", ...row, justifyContent: "space-between" }}>
+                <span style={{ flex: "1 1 140px", minWidth: 0 }}>הוסר: {gone.l.description}</span>
+                <button type="button" onClick={() => { const { l, at } = gone; const d = latest(); setLines([...d.lines.slice(0, at), l, ...d.lines.slice(at)]); }} style={smallBtn}>ביטול ההסרה</button>
+              </div>
+            )}
+          </div>
+        )}
         <div data-testid="q-edit-total" aria-live="off" style={{ ...row, justifyContent: "space-between", fontFamily: tokens.rubik, color: tokens.text }}>
           <span style={muted}>{isNew ? (draft.lines.length === 1 ? "פריט אחד" : `${draft.lines.length} פריטים`) : diff.changes.length === 1 ? "שינוי אחד" : diff.changes.length ? `${diff.changes.length} שינויים` : "אין שינויים בפריטים"}</span>
           <span>{!isNew && toCents(diff.old_total) !== toCents(diff.new_total) && <><s style={muted}>{ils(diff.old_total)}</s> ← </>}<strong>{ils(diff.new_total)}</strong></span>
         </div>
-        {missing && <span style={{ ...muted, color: TONE.bad.fg }}>יש פריט בלי מחיר.{can.prices ? " קבעו לו מחיר." : " מנהל צריך לקבוע לו מחיר לפני השליחה."}</span>}
+        {missing && <span style={{ ...muted, color: TONE.bad.fg }}>יש פריט בלי מחיר.{can.prices ? " קבעו לו מחיר." : " אפשר להמשיך ולשלוח: המנהל יקבע לו מחיר."}</span>}
         {bad.size > 0 && <span style={{ ...muted, color: TONE.bad.fg }}>יש שורות עם ערך לא תקין.</span>}
         {foot}
         {busy === "" && locked && <span style={muted}>השמירה מחכה לשחרור ההצעה.</span>}
@@ -950,16 +1008,19 @@ function Picking({ store, draft, undo, onApply, onUndo }: { store: PickStore; dr
   };
   return (
     <div style={stack("0.4rem")}>
-      <button type="button" data-testid="q-apply-picking" onClick={apply} style={{ ...choiceBtn(false), minHeight: 50, color: tokens.accent }}>החלת כמויות מהליקוט ({todo})</button>
+      <button type="button" data-testid="q-apply-picking" onClick={apply} style={{ ...choiceBtn(false), minHeight: 50, color: tokens.accent }}>לעדכן כמויות לפי מה שלוקט ({todo})</button>
       {text && <div role="status" data-testid="q-apply-msg" style={{ ...toneBox("info"), ...row }}><span style={{ flex: "1 1 160px" }}>{text}</span>{undo && <button type="button" onClick={() => { onUndo(); setText("הוחזר למה שהיה."); }} style={smallBtn}>ביטול</button>}</div>}
     </div>
   );
 }
 
 /** One line. Memoised: with 163 lines, a key press redraws only its own line. */
-const EditRow = memo(function EditRow({ l, base, product, price, canPrice, isChanged, actions }: {
+const EditRow = memo(function EditRow({ l, base, hot, product, price, canPrice, isChanged, actions }: {
   /** Undefined = the line was removed. */
-  l: DraftLine | undefined; base: QuoteLine | undefined; product: ProductInfo | undefined; price: number | null; canPrice: boolean; isChanged: boolean; actions: RowActions;
+  l: DraftLine | undefined; base: QuoteLine | undefined;
+  /** The last scan led here. */
+  hot: boolean;
+  product: ProductInfo | undefined; price: number | null; canPrice: boolean; isChanged: boolean; actions: RowActions;
 }) {
   const k = l?.k ?? `s${base!.line}`;
   const name = l?.description ?? base!.description;
@@ -970,7 +1031,7 @@ const EditRow = memo(function EditRow({ l, base, product, price, canPrice, isCha
   const qtyChanged = !!l && !!base && toCents(l.quantity) !== toCents(base.quantity);
   return (
     <li id={`q-e-${k}`} className="kt-q-eline" data-testid={base ? `q-e-${base.line}` : `q-e-added-${l!.item_id}`} data-removed={!l || undefined} data-changed={isChanged || undefined}
-      style={{ listStyle: "none", border: `1px solid ${tone ? TONE[tone].line : tokens.border}`, background: tone ? TONE[tone].bg : "#fff", borderRadius: 14, padding: "0.6rem", boxSizing: "border-box", minWidth: 0, ...stack("0.5rem") }}>
+      style={{ listStyle: "none", border: `1px solid ${tone ? TONE[tone].line : tokens.border}`, background: tone ? TONE[tone].bg : "#fff", borderRadius: 14, padding: "0.6rem", boxSizing: "border-box", minWidth: 0, ...stack("0.5rem"), ...(hot ? { borderColor: tokens.accent, boxShadow: "0 0 0 2px rgba(138,63,252,0.25)" } : {}) }}>
       <div style={{ display: "flex", gap: "0.6rem", alignItems: "center" }}>
         {!free && (
           <span style={{ width: 48, height: 48, flex: "0 0 auto", borderRadius: 10, overflow: "hidden", background: "#fff", display: "block" }}>
@@ -980,7 +1041,7 @@ const EditRow = memo(function EditRow({ l, base, product, price, canPrice, isCha
         )}
         <span style={{ flex: 1, minWidth: 0, display: "grid", gap: "0.1rem" }}>
           <span style={{ fontFamily: tokens.assistant, fontWeight: 700, color: tokens.text, overflowWrap: "anywhere", whiteSpace: free ? "pre-wrap" : undefined, lineHeight: 1.3, textDecoration: l ? undefined : "line-through" }}>{name}</span>
-          {!free && <span style={{ ...muted, fontSize: "0.84rem" }}><bdi dir="ltr">{code || "ללא קוד"}</bdi></span>}
+          {!free && <span style={{ ...muted, fontSize: "0.84rem" }}>{base ? `שורה ${base.line} · ` : ""}<bdi dir="ltr">{code || "ללא קוד"}</bdi></span>}
           {!free && <span style={{ ...muted, fontSize: "0.84rem" }}>{price === null ? "אין מחיר" : `${ils(price)} ליח׳`}{l && price !== null ? ` · סה״כ ${ils(lineTotal(l.quantity, price))}` : ""}{l && base && toCents(price) !== toCents(base.price_nis) ? ` · היה ${ils(base.price_nis)}` : ""}</span>}
           {!base && product && !product.is_active && <span><Pill tone="warn">לא מוצג באתר</Pill></span>}
         </span>
@@ -992,7 +1053,10 @@ const EditRow = memo(function EditRow({ l, base, product, price, canPrice, isCha
         </div>
       ) : (
         <div style={{ ...row, justifyContent: "space-between" }}>
-          {free ? <span style={muted}>שורת טקסט</span> : <Qty k={k} value={l.quantity} label={name} actions={actions} />}
+          {free ? <span style={muted}>שורת טקסט</span>
+            // A return line, or one of 0, came like this from Rivhit. It stays as it is or goes; it has no other legal quantity here.
+            : l.quantity <= 0 ? <span style={{ ...muted, color: tokens.text, fontWeight: 700 }}>כמות <bdi dir="ltr">{formatQty(l.quantity)}</bdi></span>
+            : <Qty k={k} value={l.quantity} label={name} actions={actions} />}
           <button type="button" onClick={() => actions.remove(k)} aria-label={`הסרת ${name}`} style={{ ...smallBtn, color: TONE.bad.fg }}>הסרה</button>
         </div>
       )}

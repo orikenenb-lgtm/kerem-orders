@@ -28,16 +28,17 @@ export interface LiveOpts {
 /**
  * `refused` is a promise that nothing was made, and the engine lets people send
  * again after it. So it needs the full proof: HTTP 200, valid JSON and an error
- * code. Everything else is `unsure`.
+ * code. Everything else is `unsure`. `clean` takes the token out of Rivhit's text,
+ * before the text is cut: half a token would no longer be recognised.
  */
-export function classify<T>(httpStatus: number, text: string): RivhitResult<T> {
+export function classify<T>(httpStatus: number, text: string, clean: (s: string) => string = (s) => s): RivhitResult<T> {
   if (httpStatus === 429) return { kind: 'unsure', why: 'rate_limited', message: 'HTTP 429' }
   let body: Record<string, unknown> | null = null
   try { body = JSON.parse(text) } catch { /* handled below */ }
   const readable = !!body && typeof body === 'object' && !Array.isArray(body)
   const raw = readable ? body!.error_code : undefined
   const code = typeof raw === 'number' || (typeof raw === 'string' && /^-?\d+$/.test(raw.trim())) ? Number(raw) : null
-  const message = readable ? String(body!.client_message || body!.debug_message || '').slice(0, 300) : ''
+  const message = readable ? clean(String(body!.client_message || body!.debug_message || '')).slice(0, 300) : ''
   const debug = readable ? String(body!.debug_message ?? '') : ''
   if (code === DUPLICATE_CODE || /REQUEST_ALREADY_PROCESSED/i.test(debug)) return { kind: 'duplicate', message }
   if (httpStatus !== 200) return { kind: 'unsure', why: 'http', message: `HTTP ${httpStatus}` }
@@ -53,6 +54,8 @@ export function liveRivhit(opts: LiveOpts): Rivhit {
   const minInterval = opts.minIntervalMs ?? 320
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
   const nowMs = opts.nowMs ?? (() => Date.now())
+  const secret = new RegExp((opts.token || '\u0000').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi')
+  const clean = (s: string) => s.replace(secret, '***')
   let nextAt = 0
 
   async function call<T>(method: string, body: object): Promise<RivhitResult<T>> {
@@ -74,8 +77,7 @@ export function liveRivhit(opts: LiveOpts): Rivhit {
         body: text,
         signal: ac.signal,
       })
-      const r = classify<T>(res.status, await res.text())
-      return r.kind === 'ok' ? r : { ...r, message: r.message.split(opts.token).join('***') }
+      return classify<T>(res.status, await res.text(), clean)
     } catch (e) {
       const name = (e as { name?: string })?.name
       if (timedOut || name === 'AbortError' || name === 'TimeoutError') return { kind: 'unsure', why: 'timeout', message: `${method}: timeout` }
