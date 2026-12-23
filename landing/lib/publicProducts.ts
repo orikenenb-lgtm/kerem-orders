@@ -21,6 +21,7 @@
 
 import { readFileSync } from "node:fs";
 import { featureFlags } from "./featureFlags";
+import { SUPABASE_KEY, SUPABASE_URL } from "./supabaseUrl";
 
 export type PublicItem = {
   id: string;
@@ -31,12 +32,6 @@ export type PublicItem = {
 };
 export type PublicCategory = { category: string; n: number };
 export type PublicCatalogData = { categories: PublicCategory[]; products: PublicItem[] };
-
-// Same values and fallbacks as lib/supabaseClient.ts (the publishable key is
-// a public, browser-shipped key; RLS and the RPCs' own SELECT list are the
-// boundary).
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://mcdchalyzeqjkkgfeznd.supabase.co";
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_ie1SyncNyRabOTCWTxt8pw_AsESY6F9";
 
 /** The id of the one page generated when there are no product pages (flag
  *  off): a static export needs at least one path per dynamic route. */

@@ -21,7 +21,8 @@ const transpile = (name, replace = (s) => s) => {
   }).outputText;
   writeFileSync(join(tmp, `${name}.mjs`), replace(js));
 };
-transpile("images");
+transpile("supabaseUrl");
+transpile("images", (js) => js.replace(/from "\.\/supabaseUrl"/, 'from "./supabaseUrl.mjs"'));
 const LINK = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/512481045/jom4r4xl";
 const LINK2 = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/512481045/AbC123";
 // The browser module, with a known list of shipped photos.

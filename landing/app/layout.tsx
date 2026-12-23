@@ -6,6 +6,7 @@ import Providers from "./providers";
 import A11yWidget from "./components/A11yWidget";
 import AutoUpdate from "./components/AutoUpdate";
 import { featureFlags } from "../lib/featureFlags";
+import { SUPABASE_URL } from "../lib/supabaseUrl";
 
 const rubik = Rubik({
   // latin-ext carries "₪" (U+20AA): every page with a price downloaded that
@@ -80,10 +81,10 @@ export default function RootLayout({
       <head>
         {/* Every page talks to Supabase (data + product images) — open the
             connection during HTML parse instead of on first fetch. */}
-        <link rel="preconnect" href="https://mcdchalyzeqjkkgfeznd.supabase.co" />
+        <link rel="preconnect" href={SUPABASE_URL} />
         {/* Data requests (REST/RPC/auth) are CORS fetches, which Chrome sends
             over a SEPARATE connection from <img> requests — warm that one too. */}
-        <link rel="preconnect" href="https://mcdchalyzeqjkkgfeznd.supabase.co" crossOrigin="anonymous" />
+        <link rel="preconnect" href={SUPABASE_URL} crossOrigin="anonymous" />
       </head>
       <body>
         {/* Keyboard users can jump past the header straight to the content.

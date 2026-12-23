@@ -1,15 +1,10 @@
 import { createClient } from "@supabase/supabase-js";
+import { adoptFormerSession, SUPABASE_KEY, SUPABASE_URL } from "./supabaseUrl";
 
-// The anon/publishable key is designed to be shipped to the browser; all access
-// is enforced server-side by Postgres Row-Level-Security. Safe to commit.
-const url =
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  "https://mcdchalyzeqjkkgfeznd.supabase.co";
-const anonKey =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  "sb_publishable_ie1SyncNyRabOTCWTxt8pw_AsESY6F9";
+// Creating the client already reads the stored session.
+adoptFormerSession();
 
-export const supabase = createClient(url, anonKey, {
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: {
     persistSession: true,
     autoRefreshToken: true,

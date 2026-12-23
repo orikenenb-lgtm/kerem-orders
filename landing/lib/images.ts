@@ -1,6 +1,5 @@
 // Build the Rivhit product image URL through our caching proxy edge function.
-const SUPA =
-  process.env.NEXT_PUBLIC_SUPABASE_URL || "https://mcdchalyzeqjkkgfeznd.supabase.co";
+import { SUPABASE_URL } from "./supabaseUrl";
 
 // w: resize width applied on the edge (Rivhit originals are ~3MB; at 480px a
 // card image is ~30-60KB). All call sites share w=480 so the CDN caches ONE
@@ -34,7 +33,7 @@ export function rivhitImg(pictureLink: string, w = 480, rot = 0): string {
   const deg = Number(rot);
   const norm = Number.isFinite(deg) ? ((Math.round(deg) % 360) + 360) % 360 : 0;
   const r = norm ? `&rot=${norm}` : "";
-  return `${SUPA}/functions/v1/rivhit-img?u=${encodeURIComponent(pictureLink)}${size}${r}`;
+  return `${SUPABASE_URL}/functions/v1/rivhit-img?u=${encodeURIComponent(pictureLink)}${size}${r}`;
 }
 
 /** Public path of the manager-uploaded product photos (Supabase Storage,
@@ -50,7 +49,7 @@ export function isSitePhoto(link: string | null | undefined): boolean {
   let own: URL;
   try {
     u = new URL((link || "").trim());
-    own = new URL(SUPA);
+    own = new URL(SUPABASE_URL);
   } catch {
     return false;
   }

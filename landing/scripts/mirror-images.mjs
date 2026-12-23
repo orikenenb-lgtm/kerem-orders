@@ -35,12 +35,11 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync, copyFileSync, readdirSync, unlinkSync, statSync, renameSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+// Node reads this file as it is (it drops the types).
+import { SUPABASE_KEY, SUPABASE_URL } from "../lib/supabaseUrl.ts";
 
 // MIRROR_ROOT: tests only — run against a temp copy instead of landing/.
 const ROOT = process.env.MIRROR_ROOT || join(dirname(fileURLToPath(import.meta.url)), "..");
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://mcdchalyzeqjkkgfeznd.supabase.co";
-// Public, browser-shipped publishable key (same fallback as lib/supabaseClient.ts).
-const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_ie1SyncNyRabOTCWTxt8pw_AsESY6F9";
 const WIDTH = 480;
 const RIVHIT_PREFIX = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/";
 
