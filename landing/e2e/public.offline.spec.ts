@@ -255,10 +255,11 @@ test("a category far along the row: it is lit and in sight, it has a name, and t
   // The word is there, but in another category.
   await search(page).fill("סביבון");
   const all = page.getByRole("button", { name: "חיפוש בכל הקטלוג" });
-  await expect(page.getByText("בקטגוריה ״קטגוריה מספר 17״").last()).toBeVisible();
+  await expect(page.getByText("לא נמצאו מוצרים בקטגוריה ״קטגוריה מספר 17״ · לצפייה בלבד")).toBeVisible(); // not "0 מוצרים": there are 15
+  await expect(page.getByText(/לא נמצאו מוצרים עבור ״סביבון״ בקטגוריה ״קטגוריה מספר 17״/)).toBeVisible();
   await all.tap();
   await expect(cards(page)).toHaveCount(1);
-  await expect(page.getByText("מוצר אחד · לצפייה בלבד")).toBeVisible();
+  await expect(page.getByText("נמצא מוצר אחד · לצפייה בלבד")).toBeVisible();
   await expect(all).toHaveCount(0);
   await expect(chip(page, "הכל")).toHaveAttribute("aria-pressed", "true");
   await inSight(chip(page, "הכל"));
@@ -270,6 +271,34 @@ test("a category far along the row: it is lit and in sight, it has a name, and t
   await page.reload();
   await expect(chip(page, "קטגוריה מספר 5")).toHaveAttribute("aria-pressed", "true");
   await expect(cards(page)).toHaveCount(15);
+  await x.done();
+});
+
+for (const [name, device] of DEVICES) test(`${name}: "קטלוג" in the menu and at the foot, pressed inside a category: all products again, from the top`, async ({ browser, baseURL }) => {
+  const x = await visit(browser, baseURL, device), { page } = x;
+  const whole = async () => {
+    await expect(chip(page, "הכל")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => cards(page).count()).toBeGreaterThan(40);
+    await expect(search(page)).toHaveValue("");
+    expect(new URL(page.url()).search).toBe("");
+    await expect.poll(() => y(page)).toBe(0);
+  };
+  await page.goto("");
+  await page.locator("main").getByRole("link", { name: /^קטגוריה מספר 7\D/ }).click();
+  await expect(cards(page)).toHaveCount(15);
+  await goDown(page, 500);
+  if (name === "phone") await press(page, page.getByRole("button", { name: "תפריט" }));
+  await press(page, page.locator("header").getByRole("link", { name: "קטלוג", exact: true }));
+  await whole();
+  // At the foot, with a search in another category.
+  await chip(page, "קטגוריה מספר 5").click();
+  await search(page).fill("לילדים");
+  await expect(cards(page)).toHaveCount(15);
+  await page.locator("footer").getByRole("link", { name: "הקטלוג", exact: true }).click();
+  await whole();
+  // It is the same page, so it is no step of its own on the way back.
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "איך מזמינים?" })).toBeVisible();
   await x.done();
 });
 
@@ -372,6 +401,31 @@ for (const [name, device] of [...DEVICES, ["small phone", SMALL]] as const) test
   await x.done();
 });
 
+test("an admin page that broke: the header is gone, and its card has the update button", async ({ browser, baseURL }) => {
+  for (const [link, title] of [["ניהול", "admin"], ["קטלוג", "catalog"]] as const) {
+    const { context, page } = await visit(browser, baseURL, COMPUTER, { shop: BOSS, signedIn: true });
+    const way = page.locator("header").getByRole("link", { name: link, exact: true });
+    await page.goto("accessibility/");
+    await expect(way).toBeVisible();
+    // No page with a header can be drawn from now on, until it is loaded again.
+    await page.evaluate(() => {
+      const real = document.createElement.bind(document);
+      document.createElement = ((name: string, more?: ElementCreationOptions) => { if (name === "header") throw new Error("broken on purpose"); return real(name, more); }) as typeof document.createElement;
+    });
+    await way.click();
+    await expect(page).toHaveURL(new RegExp(title));
+    await expect(page.getByRole("heading", { name: "משהו השתבש" })).toBeVisible();
+    const button = page.getByRole("button", { name: "עדכון תוכנה" });
+    await expect(button).toHaveCount(title === "admin" ? 1 : 0); // a customer has no use for it
+    if (title === "admin") {
+      await button.click();
+      await expect(page).toHaveURL(/_v=\d+/);
+      await expect(page.getByRole("heading", { name: "ניהול", exact: true })).toBeVisible();
+    }
+    await context.close(); // not done(): the error is in the console, as it should be
+  }
+});
+
 test("the links at the foot of the page and on the home page lead a guest and a customer to their own places", async ({ browser, baseURL }) => {
   const guest = await visit(browser, baseURL, PHONE), foot = (p: Page) => p.locator("footer");
   await guest.page.goto("");
@@ -380,6 +434,9 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   await expect(guest.page.getByRole("link", { name: /בלי צורך בחשבון/ })).toBeVisible();
   await expect(guest.page.locator("main")).toContainText("₪3,500"); // like everywhere else, not "3,500 ₪"
   await expect(guest.page.locator("main")).not.toContainText("3,500 ₪");
+  const whole = (p: Page) => p.locator("main").getByRole("link", { name: /^לקטלוג המלא/ });
+  await guest.page.goto("p/");
+  await expect(whole(guest.page)).toHaveAttribute("href", /\/view\/?$/);
   await guest.done();
 
   const customer = await visit(browser, baseURL, PHONE, { signedIn: true });
@@ -390,6 +447,8 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   // A product on the home page opens the product, where he sees his price.
   const product = customer.page.locator('main a[href*="/product/?id="]');
   if (await customer.page.locator("main a h3").count()) await expect(product.first()).toBeVisible();
+  await customer.page.goto("p/"); // the page is open to everybody, and his catalogue is the one with his prices
+  await expect(whole(customer.page)).toHaveAttribute("href", /\/catalog\/?$/);
   await customer.done();
 });
 
@@ -519,6 +578,7 @@ test("a product of the home page and its public page: a guest learns how to get 
     const box = page.getByRole("region", { name: "מחירים והזמנה" }).getByRole("link");
     await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון סיטונאי", "התחברות ללקוחות"]);
     if (signedIn) await expect(box).toHaveAttribute("href", `/kerem-orders/product/?id=${id}`);
+    await expect(page.getByRole("link", { name: /^לקטלוג המלא/ })).toHaveAttribute("href", signedIn ? /\/catalog\/?$/ : /\/view\/?$/);
     await x.done();
   }
 });
