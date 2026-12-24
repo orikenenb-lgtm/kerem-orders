@@ -106,12 +106,17 @@ try {
   await w.page.locator('[data-testid^="q-line-"]').first().waitFor();
   report.times["one quote with its lines"] = Date.now() - t; say("a quote opens with its lines", true, `${await w.page.locator('li[data-testid^="q-line-"]').count()} lines`);
   await w.page.waitForTimeout(4000); // the live answer of Rivhit
-  say("no error on the quote", await w.page.locator('[role="alert"]:visible').count() === 0);
+  // Next.js has an invisible announcer of its own with the same role: only what stands inside the page counts. Numbers are masked.
+  const alerts = async () => (await w.page.locator('#main-content [role="alert"]:visible').allInnerTexts()).map((x) => x.replace(/\d/g, "#").replace(/\s+/g, " ").slice(0, 120));
+  let a = await alerts(); say("no error on the quote", a.length === 0, a.join(" | "));
   t = Date.now(); await w.page.goto(`${SITE}admin/quotes/`); await quotes.first().waitFor(); report.times["quotes list, second visit"] = Date.now() - t;
   t = Date.now(); await w.page.goto(`${SITE}admin/inventory/`);
   await w.page.locator("#main-content").getByText(/ספיר/).first().waitFor(); await w.page.waitForTimeout(3000);
   report.times["stock count"] = Date.now() - t - 3000;
-  say("the stock count screen opens without an error", await w.page.locator('[role="alert"]:visible').count() === 0);
+  a = await alerts(); say("the stock count screen opens without an error", a.length === 0, a.join(" | "));
+  const said = (await w.page.locator("#main-content").innerText()).replace(/\s+/g, " ").replace(/\d/g, "#");
+  say("the stock count is not empty", said.length > 60, `${said.length} letters`);
+  for (const path of ["prices/", "p/", "accessibility/"]) { await w.page.goto(`${SITE}${path}`); await w.page.waitForTimeout(800); say(`the page ${path}`, (await w.page.locator("#main-content").innerText()).length > 200); }
   await w.context.close();
 } catch (e) { say("the walk came to its end", false, String(e).slice(0, 300)); }
 await browser?.close(); await kit?.done();
