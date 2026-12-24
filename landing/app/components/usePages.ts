@@ -73,12 +73,15 @@ export function usePages(question: string, total: number, density: GridDensity, 
     return () => { live = false; near.disconnect(); };
   }, [question, count, total]);
   const list = useRef("");
-  useLayoutEffect(() => { list.current = listOf(question); }, [question]);
+  useLayoutEffect(() => {
+    list.current = listOf(question);
+    // He is back: the guess for every card is its height of then, before the browser looks for his place.
+    const cards = end.current?.previousElementSibling?.children;
+    if (back && cards) left.get(list.current)?.forEach((h, i) => { if (h > 0) (cards[i] as HTMLElement | undefined)?.style.setProperty("contain-intrinsic-block-size", `auto ${h}px`); });
+  }, [question]);
   useLayoutEffect(() => {
     const grid = end.current?.previousElementSibling;
     if (!grid) return;
-    // He is back: the guess for every card is its height of then, before the browser looks for his place.
-    if (back) left.get(list.current)?.forEach((h, i) => { if (h > 0) (grid.children[i] as HTMLElement | undefined)?.style.setProperty("contain-intrinsic-block-size", `auto ${h}px`); });
     // He leaves: the cards are still there at this moment, but the address may be the new one already.
     return () => {
       const now = heightsOf(grid);
