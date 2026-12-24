@@ -7,18 +7,21 @@
 // Data lives in collections / collection_products (manager-only RLS);
 // the public page reads through the catalog_collection RPC.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame from "../components/AdminFrame";
+import Answer, { intoView, type Said } from "../components/Answer";
 import { FreshList } from "../components/freshList";
+import { useTapGuard } from "../quotes/components/tapGuard";
 import ProductImage from "../../components/ProductImage";
 import AdminProductBrowser, { fetchAllMatchingIds, type BrowserProduct, type BrowserFilter } from "../components/AdminProductBrowser";
+import { countHe, tooLow } from "../../../lib/adminLists";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
-import { tokens } from "../../../lib/ui";
+import { ils, num, tokens } from "../../../lib/ui";
 import { rivhitImg } from "../../../lib/images";
 import { featureFlags } from "../../../lib/featureFlags";
 
@@ -129,6 +132,8 @@ async function globalPrices(): Promise<Map<string, number> | null> {
   }
 }
 
+const countSaved = (n: number) => (n === 1 ? "מחיר אחד נשמר" : `${num(n)} מחירים נשמרו`);
+
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 function collectionUrl(slug: string): string {
@@ -142,8 +147,12 @@ export default function CollectionsAdminPage() {
 
   const [collections, setCollections] = useState<Collection[]>([]);
   const [busy, setBusy] = useState(true);
-  const [err, setErr] = useState("");
-  const [notice, setNotice] = useState("");
+  /** The lists could not be read: never to be told as "there are none". */
+  const [listErr, setListErr] = useState(false);
+  // What came of the last thing he did. One answer, so that a green one from before never stands beside a red one.
+  const [answer, setAnswer] = useState<Said | null>(null);
+  const setErr = (text: string) => setAnswer(text ? { text, bad: true } : null);
+  const setNotice = (text: string) => setAnswer(text ? { text, bad: false } : null);
 
   // create form
   const [newName, setNewName] = useState("");
@@ -154,6 +163,10 @@ export default function CollectionsAdminPage() {
   const [openId, setOpenId] = useState<string | null>(null);
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [membersBusy, setMembersBusy] = useState(false);
+  const [membersErr, setMembersErr] = useState(false);
+  /** Nobody knows yet what is in the open list. */
+  const unknown = members.length === 0 && (membersBusy || membersErr);
+  const [listOpen, setListOpen] = useState(false);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -175,16 +188,18 @@ export default function CollectionsAdminPage() {
   // 50-item catalogue meant paying that reset 50 times. Refreshes now update
   // the counts underneath a list that never disappears.
   const loadedOnceRef = useRef(false);
+  const listNo = useRef(0);
   const loadCollections = useCallback(async () => {
     if (!isManager) return;
     if (!loadedOnceRef.current) setBusy(true);
+    const no = ++listNo.current;
     const { data, error } = await supabase
       .from("collections")
       .select("id,slug,name,show_prices,discount_percent,is_active,created_at, collection_products(count)")
       .order("created_at", { ascending: false });
-    if (!mountedRef.current) return;
-    if (error) { setErr("טעינת הקטלוגים נכשלה."); setBusy(false); return; }
-    setErr("");
+    if (!mountedRef.current || no !== listNo.current) return; // it was asked for again meanwhile
+    setListErr(!!error);
+    if (error) { setBusy(false); return; }
     type RawRow = Collection & { collection_products?: { count: number }[] };
     setCollections(((data ?? []) as RawRow[]).map((r) => ({
       ...r,
@@ -209,7 +224,7 @@ export default function CollectionsAdminPage() {
     if (error) { setErr("יצירת הקטלוג נכשלה. נסו שוב."); return; }
     setNewName("");
     setNewPrices(false);
-    setNotice(`הקטלוג "${name}" נוצר — עכשיו מוסיפים אליו מוצרים.`);
+    setNotice(`הקטלוג ״${name}״ נוצר — עכשיו מוסיפים אליו מוצרים.`);
     loadCollections();
   };
 
@@ -218,7 +233,7 @@ export default function CollectionsAdminPage() {
       .from("collections")
       .update({ is_active: !c.is_active })
       .eq("id", c.id);
-    if (error) { setErr("העדכון נכשל."); return; }
+    if (error) { setErr("העדכון נכשל. בדקו את החיבור ונסו שוב."); return; }
     loadCollections();
   };
 
@@ -237,13 +252,13 @@ export default function CollectionsAdminPage() {
       return;
     }
     const d = Math.round(pct * 100) / 100;
-    if (d > 50 && !confirm(`הנחה של ${d}% על כל המוצרים בקטלוג "${c.name}" — זה כמעט חינם. להמשיך?`)) return;
+    if (d > 50 && !confirm(`הנחה של ${d}% על כל המוצרים בקטלוג ״${c.name}״ — זו הנחה גדולה מאוד. להמשיך?`)) return;
     setErr("");
     const { error } = await supabase.from("collections").update({ discount_percent: d }).eq("id", c.id);
-    if (error) { setErr("שמירת ההנחה נכשלה."); return; }
+    if (error) { setErr("שמירת ההנחה נכשלה. בדקו את החיבור ונסו שוב."); return; }
     setNotice(d > 0
-      ? `הנחה של ${d}% הוחלה על כל המוצרים בקטלוג "${c.name}".`
-      : `ההנחה בקטלוג "${c.name}" בוטלה.`);
+      ? `הנחה של ${d}% הוחלה על כל המוצרים בקטלוג ״${c.name}״.`
+      : `ההנחה בקטלוג ״${c.name}״ בוטלה.`);
     loadCollections();
   };
 
@@ -252,27 +267,47 @@ export default function CollectionsAdminPage() {
       .from("collections")
       .update({ show_prices: !c.show_prices })
       .eq("id", c.id);
-    if (error) { setErr("העדכון נכשל."); return; }
+    if (error) { setErr("העדכון נכשל. בדקו את החיבור ונסו שוב."); return; }
     loadCollections();
   };
 
+  /** The list whose link was copied a moment ago. */
+  const [copied, setCopied] = useState<string | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
   const copyLink = async (c: Collection) => {
     try {
       await navigator.clipboard.writeText(collectionUrl(c.slug));
-      setNotice(`הקישור של "${c.name}" הועתק — אפשר לשלוח ללקוח.`);
     } catch {
-      setNotice(`הקישור: ${collectionUrl(c.slug)}`);
+      // He copies it by hand, so it stays there until he closes it.
+      setAnswer({ text: `הקישור: ${collectionUrl(c.slug)}`, bad: false, stay: true });
+      return;
     }
+    setCopied(c.id);
+    clearTimeout(copiedTimer.current);
+    copiedTimer.current = setTimeout(() => setCopied(null), 2_000);
+    // What the customer would see is said before the link goes out to him.
+    if (!c.is_active) setErr(`הקישור של ״${c.name}״ הועתק, אבל הוא כבוי: הלקוח לא יראה כלום עד שלוחצים ״הפעלת הקישור״.`);
+    else if (!c.n) setErr(`הקישור של ״${c.name}״ הועתק, אבל אין עדיין מוצרים בקטלוג.`);
+    else setNotice(`הקישור של ״${c.name}״ הועתק — אפשר לשלוח ללקוח.`);
   };
 
   // The list stays on the screen while it is read again after every small
   // change, so an answer that is older than a change must not undo it. Another
   // collection is another list: a late answer about the one before is dropped.
   const memberList = useRef(new FreshList<MemberRow>());
-  /** The server confirmed this change: show it now. */
-  const confirmMembers = (change: (rows: MemberRow[]) => MemberRow[]) => { memberList.current.confirm(change); setMembers(change); };
+  /** Which one is open at this very moment. An answer about another one changes nothing on the screen: on a slow line
+   *  the products of the one before were shown in this one, and "save" put them and their prices into it. */
+  const openRef = useRef<string | null>(null);
+  /** The server confirmed this change in that collection: show it now. */
+  const confirmMembers = (of: string, change: (rows: MemberRow[]) => MemberRow[]) => {
+    if (openRef.current !== of) return;
+    memberList.current.confirm(change);
+    setMembers(change);
+  };
 
   const loadMembers = useCallback(async (collectionId: string) => {
+    if (openRef.current !== collectionId) return;
     const list = memberList.current;
     const no = list.begin();
     setMembersBusy(true);
@@ -301,7 +336,7 @@ export default function CollectionsAdminPage() {
         .order("product_id", { ascending: true })
         .range(from, from + STEP - 1);
       if (!mountedRef.current || list !== memberList.current) return;
-      if (error) { if (list.isLast(no)) setMembersBusy(false); setErr("טעינת מוצרי הקטלוג נכשלה."); return; }
+      if (error) { if (list.isLast(no)) setMembersBusy(false); setMembersErr(true); return; }
       const page = (data ?? []) as unknown as Joined[];
       raw.push(...page);
       if (page.length < STEP) break;
@@ -318,7 +353,7 @@ export default function CollectionsAdminPage() {
     if (!globs) {
       if (!mountedRef.current || list !== memberList.current) return;
       if (list.isLast(no)) setMembersBusy(false);
-      setErr("טעינת המחירים נכשלה. סגרו את הקטלוג ופתחו אותו שוב.");
+      setMembersErr(true);
       return;
     }
     if (!prices) for (const part of chunks(ids, READ_CHUNK)) {
@@ -333,6 +368,7 @@ export default function CollectionsAdminPage() {
     }
     if (!mountedRef.current || list !== memberList.current) return;
     if (list.isLast(no)) setMembersBusy(false);
+    setMembersErr(false);
     const shown = list.take(no, rows.map((r) => ({
       ...r.products,
       barcode: r.products.barcode ?? null,
@@ -367,6 +403,8 @@ export default function CollectionsAdminPage() {
   }, []);
   const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
   const [batchBusy, setBatchBusy] = useState(false);
+  /** The field that stopped the last save. */
+  const [badPrice, setBadPrice] = useState<string | null>(null);
 
   const draftFor = (m: MemberRow): string =>
     priceDrafts[m.id] !== undefined ? priceDrafts[m.id] : (m.col_price != null ? String(m.col_price) : "");
@@ -382,22 +420,72 @@ export default function CollectionsAdminPage() {
   };
   const changedCount = pricingMode ? members.filter(draftChanged).length : 0;
 
+  /** Both screens of the editor begin under the header. Without this he stayed as far down as he was in the other one,
+   *  which is a hundred times longer: at the bottom of the site, without one price in sight. */
+  const toEditor = () => requestAnimationFrame(() => document.getElementById(`col-editor-${openId}`)?.scrollIntoView({ block: "start" }));
+
+  // The pricing screen is a step of its own for the back button of the phone, which leaves it like "חזרה" and asks the
+  // same question. It is one step however often he goes in and out: closed by a button, it stays behind him in the
+  // history, and "back" passes over it.
+  const onStep = useRef(false);
+  const step = () => { window.history.pushState({ ktPricing: true }, ""); onStep.current = true; };
+  useEffect(() => { onStep.current = !!window.history.state?.ktPricing; }, []);
+
   const openPricing = () => {
     setPriceEditId(null);
     setPriceDrafts({});
     setPricingMode(true);
     setErr("");
+    if (!onStep.current) step();
+    toEditor();
   };
 
-  const closePricing = (force = false): boolean => {
-    if (!force && changedCount > 0 &&
-        !window.confirm(`יש ${changedCount} שינויי מחיר שלא נשמרו — לצאת בלי לשמור?`)) {
-      return false;
-    }
+  const mayLeave = (): boolean => changedCount === 0 || window.confirm(batchBusy
+    ? "השמירה עוד לא הסתיימה — לצאת בכל זאת?"
+    : `יש ${countHe(changedCount, "שינוי מחיר אחד שלא נשמר", "שינויי מחיר שלא נשמרו")} — לצאת בלי לשמור?`);
+
+  const closePricing = (): boolean => {
+    if (!mayLeave()) return false;
     setPricingMode(false);
     setPriceDrafts({});
+    toEditor();
     return true;
   };
+
+  const onBack = useEffectEvent(() => {
+    const was = onStep.current;
+    onStep.current = !!window.history.state?.ktPricing;
+    if (!was || onStep.current || !window.location.pathname.includes("/admin/collections")) return;
+    if (!pricingMode) window.history.back();
+    else if (!closePricing()) step();
+  });
+  // Listening once and for all: Next hears of the same step first and draws the page again, and a listener that is
+  // changed in the middle of an event is not called for it.
+  useEffect(() => {
+    const back = () => onBack();
+    window.addEventListener("popstate", back);
+    return () => window.removeEventListener("popstate", back);
+  }, []);
+
+  // The other ways out of the page, with typed prices: a link (the menu, "ניהול"), closing the tab, loading it again.
+  const unsaved = changedCount > 0;
+  const agrees = useEffectEvent(mayLeave);
+  useEffect(() => {
+    if (!unsaved) return;
+    let agreed = false;
+    const onUnload = (e: BeforeUnloadEvent) => { if (!agreed) { e.preventDefault(); e.returnValue = ""; } };
+    const onLink = (e: MouseEvent) => {
+      const a = (e.target as Element | null)?.closest?.<HTMLAnchorElement>("a[href]");
+      // A phone number, a new tab and a place in this page do not take him away.
+      if (!a || !/^https?:$/.test(a.protocol) || a.target === "_blank" || e.ctrlKey || e.metaKey || e.shiftKey || (a.hash && a.pathname === window.location.pathname)) return;
+      if (agrees()) { agreed = true; return; }
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("beforeunload", onUnload);
+    window.addEventListener("click", onLink, true); // before the <Link> hears of it
+    return () => { window.removeEventListener("beforeunload", onUnload); window.removeEventListener("click", onLink, true); };
+  }, [unsaved]);
 
   // Closing has to bring the manager back to the collection he was editing.
   // Opening one renders the whole 962-product catalogue with infinite scroll
@@ -412,8 +500,10 @@ export default function CollectionsAdminPage() {
     // goes through the same question as leaving the pricing screen itself.
     if (pricingMode && !closePricing()) return;
     setOpenId(null);
+    openRef.current = null;
     memberList.current = new FreshList();
     setMembersBusy(false);
+    setMembersErr(false);
     setMembers([]);
     if (!id) return;
     // After the panel unmounts, not before — otherwise we scroll to where the
@@ -432,10 +522,19 @@ export default function CollectionsAdminPage() {
 
   const openCollection = (c: Collection) => {
     if (openId === c.id) { closeCollection(c.id); return; }
+    // The prices that are typed for the open one are that customer's. They must not come along.
+    if (pricingMode && !closePricing()) return;
+    setPriceEditId(null);
+    setAnswer(null);
     setOpenId(c.id);
+    openRef.current = c.id;
     memberList.current = new FreshList();
+    setMembersErr(false);
     setMembers([]);
+    setListOpen(false);
     loadMembers(c.id);
+    // The editor of the one before may have stood above this card: all of its height is gone.
+    if (openId) requestAnimationFrame(() => document.getElementById(`col-${c.id}`)?.scrollIntoView({ block: "start" }));
   };
 
   // Escape is the other way out, and the one a keyboard user reaches for.
@@ -460,22 +559,27 @@ export default function CollectionsAdminPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** "<collection>:<product>" of every addition and removal that is on its way: its button says so, and a second press does nothing. */
+  const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
+  const move = (key: string, on: boolean) => setMoving((s) => { const n = new Set(s); if (on) n.add(key); else n.delete(key); return n; });
+
   const addProduct = async (p: ProductRow) => {
-    if (!openId) return;
-    // sort_order: append at the end.
+    const to = openId, key = `${to}:${p.id}`;
+    if (!to || moving.has(key)) return;
+    move(key, true);
+    // sort_order: append at the end, behind those that are on their way.
     const { error } = await supabase
       .from("collection_products")
-      .insert({ collection_id: openId, product_id: p.id, sort_order: members.length });
-    if (error) {
-      // duplicate insert (already in the collection) is the common case — quiet.
-      if (!/duplicate|unique/i.test(error.message)) setErr("הוספת המוצר נכשלה.");
-      return;
-    }
-    confirmMembers((m) => (m.some((x) => x.id === p.id) ? m : [...m, { ...p, barcode: null, col_price: null, glob_price: null, added_at: new Date().toISOString() }]));
+      .insert({ collection_id: to, product_id: p.id, sort_order: members.length + moving.size });
+    if (!mountedRef.current) return;
+    move(key, false);
+    // In the list already (another tab) is no failure: the read below shows it.
+    if (error && !/duplicate|unique/i.test(error.message)) { setErr(`״${p.name}״ לא נוסף. בדקו את החיבור ונסו שוב.`); return; }
+    if (!error) confirmMembers(to, (m) => (m.some((x) => x.id === p.id) ? m : [...m, { ...p, barcode: null, col_price: null, glob_price: null, added_at: new Date().toISOString() }]));
     // Refresh in the background: the count on the card, and the member's
     // glob_price (the optimistic row above assumes it has none).
     loadCollections();
-    loadMembers(openId);
+    loadMembers(to);
   };
 
   // ---- everything at once ----------------------------------------------------
@@ -490,9 +594,9 @@ export default function CollectionsAdminPage() {
     const col = collections.find((c) => c.id === openId);
     if (!openId || bulkBusy || !col) return;
     const scope = f.query.trim()
-      ? `שתואמים את החיפוש "${f.query.trim()}"`
-      : f.category !== "all" ? `בקטגוריה "${f.category}"` : "באתר";
-    if (!window.confirm(`להוסיף את כל ${f.total.toLocaleString("he-IL")} המוצרים ${scope} לקטלוג "${col.name}"?\nמוצרים שכבר בקטלוג לא ישתנו, והמחירים המותאמים שלהם נשארים.`)) return;
+      ? `שתואמים את החיפוש ״${f.query.trim()}״`
+      : f.category !== "all" ? `בקטגוריה ״${f.category}״` : "באתר";
+    if (!window.confirm(`${f.total === 1 ? "להוסיף את המוצר שנמצא" : `להוסיף את כל ${num(f.total)} המוצרים ${scope}`} לקטלוג ״${col.name}״?\nמוצרים שכבר בקטלוג לא ישתנו, והמחירים המותאמים שלהם נשארים.`)) return;
     setErr("");
     setBulkBusy("אוסף…");
     const collectionId = openId;
@@ -500,7 +604,7 @@ export default function CollectionsAdminPage() {
     try {
       ids = await fetchAllMatchingIds(f.query, f.category);
     } catch {
-      if (mountedRef.current) { setBulkBusy(null); setErr("איסוף המוצרים נכשל — לא נוסף כלום."); }
+      if (mountedRef.current) { setBulkBusy(null); setErr("איסוף המוצרים נכשל — לא נוסף כלום. בדקו את החיבור ונסו שוב."); }
       return;
     }
     if (!mountedRef.current) return;
@@ -523,7 +627,7 @@ export default function CollectionsAdminPage() {
     const added: string[] = [];
     let failed = false;
     for (const part of chunks(rows, WRITE_CHUNK)) {
-      setBulkBusy(`מוסיף ${added.length.toLocaleString("he-IL")}/${fresh.length.toLocaleString("he-IL")}…`);
+      setBulkBusy(`מוסיף ${num(added.length)}/${num(fresh.length)}…`);
       const { data, error } = await supabase
         .from("collection_products")
         .upsert(part, { onConflict: "collection_id,product_id", ignoreDuplicates: true })
@@ -537,10 +641,9 @@ export default function CollectionsAdminPage() {
     if (failed) {
       setErr(added.length === 0
         ? "ההוספה נכשלה — לא נוסף כלום."
-        : `נוספו ${added.length.toLocaleString("he-IL")} מתוך ${fresh.length.toLocaleString("he-IL")} ואז ההוספה נכשלה. אפשר ללחוץ שוב — מה שכבר נוסף לא יוכפל.`);
+        : `נוספו ${num(added.length)} מתוך ${num(fresh.length)} ואז ההוספה נכשלה. אפשר ללחוץ שוב — מה שכבר נוסף לא יוכפל.`);
     } else {
-      setErr("");
-      setNotice(`נוספו ${added.length.toLocaleString("he-IL")} מוצרים לקטלוג "${col.name}". עכשיו אפשר לעבור ל״שינוי מחירים״ ולתמחר את כולם בבת אחת.`);
+      setNotice(`${added.length === 1 ? "נוסף מוצר אחד" : `נוספו ${num(added.length)} מוצרים`} לקטלוג ״${col.name}״. עכשיו אפשר לעבור ל״שינוי מחירים״ ולתמחר את כולם בבת אחת.`);
     }
     loadCollections();
     loadMembers(collectionId);
@@ -554,8 +657,8 @@ export default function CollectionsAdminPage() {
   const undoBulkAdd = async () => {
     if (!lastBulk || bulkBusy || lastBulk.collectionId !== openId) return;
     const priced = members.filter((m) => lastBulk.ids.includes(m.id) && m.col_price != null).length;
-    const warn = priced > 0 ? `\nשים לב: ל-${priced.toLocaleString("he-IL")} מהם כבר נקבע מחיר מותאם — הוא יימחק איתם.` : "";
-    if (!window.confirm(`להסיר מהקטלוג את ${lastBulk.ids.length.toLocaleString("he-IL")} המוצרים שנוספו עכשיו?${warn}`)) return;
+    const warn = priced > 0 ? `\nשימו לב: ${priced === 1 ? "לאחד" : `ל־${num(priced)}`} מהם כבר נקבע מחיר מותאם, והוא יימחק איתם.` : "";
+    if (!window.confirm(`להסיר מהקטלוג את ${lastBulk.ids.length === 1 ? "המוצר שנוסף" : `${num(lastBulk.ids.length)} המוצרים שנוספו`} עכשיו?${warn}`)) return;
     setErr("");
     setBulkBusy("מסיר…");
     const collectionId = lastBulk.collectionId;
@@ -574,11 +677,11 @@ export default function CollectionsAdminPage() {
     }
     setBulkBusy(null);
     if (failed) {
-      setErr(removed === 0 ? "ההסרה נכשלה — הקטלוג לא השתנה." : `הוסרו ${removed.toLocaleString("he-IL")} ואז ההסרה נכשלה — אפשר ללחוץ שוב.`);
+      setErr(removed === 0 ? "ההסרה נכשלה — הקטלוג לא השתנה." : `הוסרו ${num(removed)} ואז ההסרה נכשלה — אפשר ללחוץ שוב.`);
       setLastBulk({ collectionId, ids: lastBulk.ids.slice(removed) });
     } else {
       setLastBulk(null);
-      setNotice(`הוסרו ${removed.toLocaleString("he-IL")} מוצרים — הקטלוג חזר למה שהיה לפני ההוספה.`);
+      setNotice(`${removed === 1 ? "הוסר מוצר אחד" : `הוסרו ${num(removed)} מוצרים`} — הקטלוג חזר למה שהיה לפני ההוספה.`);
     }
     loadCollections();
     loadMembers(collectionId);
@@ -608,7 +711,9 @@ export default function CollectionsAdminPage() {
     }
     return [...m.entries()].sort((a, b) => a[1].g - b[1].g || b[1].n - a[1].n).map(([name, e]) => [name, e.n] as [string, number]);
   })();
-  const inScope = (m: MemberRow) => ruleScope === "all" || (m.category || "ללא קטגוריה") === ruleScope;
+  /** The category that was chosen for the list before may not exist in this one. What the field shows is what the rule works on. */
+  const ruleOn = memberCats.some(([name]) => name === ruleScope) ? ruleScope : "all";
+  const inScope = (m: MemberRow) => ruleOn === "all" || (m.category || "ללא קטגוריה") === ruleOn;
 
   // The pricing list: newest additions first. The owner's father adds
   // products and then goes to price them; with the list in catalogue order
@@ -616,19 +721,15 @@ export default function CollectionsAdminPage() {
   // priced. Products added together (one bulk add = one timestamp) keep the
   // catalogue's order among themselves. The customer's link is untouched —
   // it still follows sort_order.
-  const pricingOrder = [...members].sort((a, b) => {
-    const ta = a.added_at ? Date.parse(a.added_at) : 0;
-    const tb = b.added_at ? Date.parse(b.added_at) : 0;
-    if (ta !== tb) return tb - ta;
-    return members.indexOf(a) - members.indexOf(b);
-  });
+  const addedAt = (m: MemberRow) => (m.added_at ? Date.parse(m.added_at) : 0);
+  const pricingOrder = [...members].sort((a, b) => addedAt(b) - addedAt(a)); // sort() keeps the order of equals
 
   const fillByRule = () => {
     const v = Number(ruleValue.trim().replace("٫", ".").replace(",", "."));
     if (ruleValue.trim() === "" || !Number.isFinite(v)) { setErr("צריך מספר בשדה הכלל — למשל 10."); return; }
-    if (ruleMode === "discount" && (v <= 0 || v >= 100)) { setErr("אחוז ההנחה חייב להיות בין 0 ל-100."); return; }
-    if (ruleMode === "markup" && (v <= 0 || v > 1000)) { setErr("אחוז התוספת חייב להיות בין 0 ל-1000."); return; }
-    if (ruleMode === "fixed" && (v <= 0 || v > 999999)) { setErr("מחיר קבוע חייב להיות גדול מאפס."); return; }
+    if (ruleMode === "discount" && (v <= 0 || v >= 100)) { setErr("אחוז ההנחה חייב להיות גדול מ־0 וקטן מ־100."); return; }
+    if (ruleMode === "markup" && (v <= 0 || v > 1000)) { setErr("אחוז התוספת חייב להיות גדול מ־0, ועד 1,000."); return; }
+    if (ruleMode === "fixed" && (v <= 0 || v > 999999)) { setErr(v > 0 ? "המחיר גבוה מדי." : "מחיר קבוע חייב להיות גדול מאפס."); return; }
     const targets = members.filter(inScope);
     if (targets.length === 0) { setErr("אין מוצרים בקטגוריה הזאת בקטלוג."); return; }
     const next: Record<string, string> = {};
@@ -638,30 +739,38 @@ export default function CollectionsAdminPage() {
       if (p == null) { skipped++; continue; }
       next[m.id] = String(p);
     }
-    setErr("");
     // Merge, never replace: a rule aimed at one category must leave the
     // fields another rule (or the manager's hand) already filled alone.
     setPriceDrafts((d) => ({ ...d, ...next }));
-    const what = ruleMode === "discount" ? `הנחה של ${v}%` : ruleMode === "markup" ? `תוספת של ${v}%` : `מחיר קבוע ₪${v.toLocaleString("he-IL")}`;
-    const where = ruleScope === "all" ? "" : ` בקטגוריה "${ruleScope}"`;
-    setNotice(`${what} מולאה ב-${Object.keys(next).length.toLocaleString("he-IL")} שדות${where} מהמחיר הרגיל${skipped > 0 ? ` (${skipped.toLocaleString("he-IL")} דולגו — יצא מחיר אפס)` : ""}. אפשר להחיל עכשיו כלל אחר על קטגוריה אחרת. עוברים על הרשימה, מתקנים מה שצריך, ושומרים בכפתור למטה. עדיין לא נשמר כלום.`);
+    const n = Object.keys(next).length;
+    const what = ruleMode === "fixed" ? `מחיר קבוע ${ils(v)} מולא` : `${ruleMode === "discount" ? "הנחה" : "תוספת"} של ${v}% מהמחיר הרגיל מולאה`;
+    const where = ruleOn === "all" ? "" : ` בקטגוריה ״${ruleOn}״`;
+    setNotice(`${what} ${n === 1 ? "בשדה אחד" : `ב־${num(n)} שדות`}${where}${skipped > 0 ? ` (${skipped === 1 ? "אחד דולג" : `${num(skipped)} דולגו`} — יצא מחיר אפס)` : ""}. עדיין לא נשמר כלום: עוברים על המחירים, מתקנים מה שצריך ושומרים.`);
   };
 
   const clearFill = () => {
-    if (changedCount > 0 && !window.confirm(`למחוק ${changedCount.toLocaleString("he-IL")} שינויים שלא נשמרו ולחזור למחירים השמורים?`)) return;
+    if (changedCount > 0 && !window.confirm(`למחוק ${countHe(changedCount, "שינוי אחד שלא נשמר", "שינויים שלא נשמרו")} ולחזור למחירים השמורים?`)) return;
     setPriceDrafts({});
     setNotice("");
   };
 
   const removeProduct = async (p: ProductRow) => {
-    if (!openId) return;
+    const from = openId, key = `${from}:${p.id}`;
+    if (!from || moving.has(key)) return;
+    const own = members.find((m) => m.id === p.id)?.col_price;
+    if (own != null && !window.confirm(`בקטלוג הזה נקבע ל״${p.name}״ מחיר ${ils(own)}, והוא יימחק יחד עם המוצר. להסיר?`)) return;
+    move(key, true);
     const { error } = await supabase
       .from("collection_products")
       .delete()
-      .eq("collection_id", openId)
+      .eq("collection_id", from)
       .eq("product_id", p.id);
-    if (error) { setErr("הסרת המוצר נכשלה."); return; }
-    confirmMembers((m) => m.filter((x) => x.id !== p.id));
+    if (!mountedRef.current) return;
+    move(key, false);
+    if (error) { setErr(`״${p.name}״ לא הוסר. בדקו את החיבור ונסו שוב.`); return; }
+    confirmMembers(from, (m) => m.filter((x) => x.id !== p.id));
+    setRemoved((n) => n + 1);
+    setNotice(`״${p.name}״ הוסר מהקטלוג.`);
     loadCollections();
   };
 
@@ -677,92 +786,96 @@ export default function CollectionsAdminPage() {
   const [priceEditId, setPriceEditId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState("");
   const [priceBusy, setPriceBusy] = useState(false);
+  /** What is wrong with the number: beside the field, because the keyboard of the phone covers the bar below. */
+  const [priceErr, setPriceErr] = useState("");
 
   const startPriceEdit = (m: MemberRow, src: "card" | "row") => {
     setPriceEditId(`${src}:${m.id}`);
+    setPriceErr("");
     setPriceDraft(m.col_price != null ? String(m.col_price) : "");
   };
 
-  // The one write path for a collection price, used by the inline editor and
-  // the pricing screen alike. .select() so we can tell "saved" from "matched
-  // no row" (product removed in another tab): PostgREST reports both as
-  // success. Returns whether the row was really written.
-  const writeColPrice = async (productId: string, value: number | null): Promise<boolean> => {
-    if (!openId) return false;
+  // .select() so we can tell "saved" from "matched no row" (product removed in
+  // another tab): PostgREST reports both as success. Returns whether the row
+  // was really written.
+  const writeColPrice = async (to: string, productId: string, value: number | null): Promise<boolean> => {
     const { data, error } = await supabase
       .from("collection_products")
       .update({ price_override: value })
-      .eq("collection_id", openId)
+      .eq("collection_id", to)
       .eq("product_id", productId)
       .select("product_id");
     if (error || !data || data.length === 0) return false;
-    confirmMembers((ms) => ms.map((x) => (x.id === productId ? { ...x, col_price: value } : x)));
+    confirmMembers(to, (ms) => ms.map((x) => (x.id === productId ? { ...x, col_price: value } : x)));
     return true;
   };
 
   const saveColPrice = async (m: MemberRow) => {
     if (!openId || priceBusy) return;
     const parsed = parsePriceInput(priceDraft);
-    if (!parsed.ok) { setErr(parsed.error); return; }
+    if (!parsed.ok) { setPriceErr(parsed.error); return; }
     const value = parsed.value;
     if (value != null) {
       const list = m.glob_price ?? m.price;
-      // A price under a tenth of the regular one is almost always a missing
+      // A tenth of the regular price or less is almost always a missing
       // digit (1.29 for 12.90). Confirm with both numbers in the question.
-      if (list > 0 && value < list * 0.1 &&
-          !window.confirm(`המחיר שהוקלד — ₪${value.toLocaleString("he-IL")} — נמוך מעשירית מהמחיר הרגיל (₪${list.toLocaleString("he-IL")}). לקבוע אותו בכל זאת?`)) {
+      if (tooLow(value, list) &&
+          !window.confirm(`המחיר שהוקלד, ${ils(value)}, הוא עשירית מהמחיר הרגיל (${ils(list)}) או פחות. לקבוע אותו בכל זאת?`)) {
         return;
       }
     }
     setPriceBusy(true);
-    const okWrite = await writeColPrice(m.id, value);
+    setPriceErr("");
+    const okWrite = await writeColPrice(openId, m.id, value);
     if (!mountedRef.current) return;
     setPriceBusy(false);
     if (!okWrite) {
-      setErr("שמירת המחיר נכשלה — המחיר הקודם נשאר כפי שהיה.");
+      setPriceErr("המחיר לא נשמר. נסו שוב.");
+      setErr(`״${m.name}״: שמירת המחיר נכשלה — המחיר הקודם נשאר כפי שהיה.`);
       return;
     }
-    setErr("");
-    setPriceEditId(null);
+    // On a slow line he may be in the field of another product by now.
+    setPriceEditId((now) => (now === priceEditId ? null : now));
     setNotice(value == null
-      ? `"${m.name}" חזר למחיר הרגיל.`
-      : `נקבע מחיר ₪${value.toLocaleString("he-IL")} ל"${m.name}" בקטלוג הזה בלבד.`);
+      ? `״${m.name}״ חזר למחיר הרגיל.`
+      : `נקבע מחיר ${ils(value)} ל״${m.name}״ בקטלוג הזה בלבד.`);
   };
 
   const saveAllPrices = async () => {
-    if (batchBusy) return;
-    type Change = { m: MemberRow; value: number | null };
+    if (batchBusy || !openId) return;
+    type Change = { m: MemberRow; value: number | null; typed: string };
     const changes: Change[] = [];
     // Validate EVERYTHING before writing ANYTHING — a batch that half-saves
     // and then errors leaves the manager guessing which prices are live.
     for (const m of members) {
       if (!draftChanged(m)) continue;
-      const parsed = parsePriceInput(priceDrafts[m.id] ?? "");
+      const typed = priceDrafts[m.id] ?? "";
+      const parsed = parsePriceInput(typed);
       if (!parsed.ok) {
-        setErr(`"${m.name}": ${parsed.error} — לא נשמר אף מחיר.`);
+        setErr(`״${m.name}״: ${parsed.error} — לא נשמר אף מחיר.`);
+        // Shown, but without the cursor: the keyboard of a phone would cover the answer.
+        setBadPrice(m.id);
+        document.getElementById(`price-${m.id}`)?.scrollIntoView({ block: "center" });
         return;
       }
-      changes.push({ m, value: parsed.value });
+      changes.push({ m, value: parsed.value, typed });
     }
     if (changes.length === 0) return;
-    const cheap = changes.filter(({ m, value }) => {
-      const list = m.glob_price ?? m.price;
-      return value != null && list > 0 && value < list * 0.1;
-    });
+    const cheap = changes.filter(({ m, value }) => value != null && tooLow(value, m.glob_price ?? m.price));
     if (cheap.length > 0) {
-      const lines = cheap.map(({ m, value }) =>
-        `${m.name}: ₪${(value as number).toLocaleString("he-IL")} (רגיל ₪${(m.glob_price ?? m.price).toLocaleString("he-IL")})`).join("\n");
-      if (!window.confirm(`${cheap.length === 1 ? "מחיר אחד נמוך" : cheap.length + " מחירים נמוכים"} מעשירית מהמחיר הרגיל:\n${lines}\nלשמור בכל זאת?`)) return;
+      // Eight of them: a phone cuts a long question off, and the question itself is its last line.
+      const lines = cheap.slice(0, 8).map(({ m, value }) => `${m.name}: ${ils(value!)} (רגיל ${ils(m.glob_price ?? m.price)})`);
+      if (cheap.length > 8) lines.push(cheap.length === 9 ? "ועוד אחד" : `ועוד ${num(cheap.length - 8)}`);
+      if (!window.confirm(`${cheap.length === 1 ? "מחיר אחד הוא" : `${num(cheap.length)} מחירים הם`} עשירית מהמחיר הרגיל או פחות:\n${lines.join("\n")}\nלשמור בכל זאת?`)) return;
     }
     setBatchBusy(true);
-    let saved = 0;
-    const failed: string[] = [];
-    const collectionId = openId as string;
+    const saved = new Set<string>();
+    const collectionId = openId;
     // Chunked upserts, in order. This used to be one PATCH per product,
     // sequential — fine for the tens of rows a hand-built catalogue had, and
     // minutes for the 856 a rule fills. An upsert on the primary key updates
     // the row's price and touches nothing else; the returned ids say exactly
-    // which rows were written, so a failed chunk is reported by name.
+    // which rows were written, so whatever was not saved is reported by name.
     for (const part of chunks(changes, WRITE_CHUNK)) {
       const { data, error } = await supabase
         .from("collection_products")
@@ -770,33 +883,40 @@ export default function CollectionsAdminPage() {
         .select("product_id");
       if (!mountedRef.current) return;
       const written = new Set(error ? [] : ((data ?? []) as { product_id: string }[]).map((r) => r.product_id));
-      for (const { m, value } of part) {
-        if (written.has(m.id)) {
-          saved++;
-          confirmMembers((ms) => ms.map((x) => (x.id === m.id ? { ...x, col_price: value } : x)));
-          setPriceDrafts((d) => { const nd = { ...d }; delete nd[m.id]; return nd; });
-        } else {
-          failed.push(m.name);
-        }
+      for (const { m, value, typed } of part) {
+        if (!written.has(m.id)) continue;
+        saved.add(m.id);
+        confirmMembers(collectionId, (ms) => ms.map((x) => (x.id === m.id ? { ...x, col_price: value } : x)));
+        // What he typed over it while it was being saved is the next change, not this one.
+        if (openRef.current === collectionId) setPriceDrafts((d) => { if (d[m.id] !== typed) return d; const nd = { ...d }; delete nd[m.id]; return nd; });
       }
       if (error) break; // the rest keep their drafts; the report below says so
     }
     setBatchBusy(false);
+    // He may have gone on to another list meanwhile: then the answer says which one it is about.
+    const still = openRef.current === collectionId;
+    const where = still ? "" : ` בקטלוג ״${collections.find((c) => c.id === collectionId)?.name ?? ""}״`;
+    const failed = changes.filter(({ m }) => !saved.has(m.id)).map(({ m }) => m.name);
     if (failed.length > 0) {
-      const named = failed.slice(0, 8).join(", ") + (failed.length > 8 ? ` ועוד ${(failed.length - 8).toLocaleString("he-IL")}` : "");
-      setErr(`נשמרו ${saved.toLocaleString("he-IL")} מחירים, אבל ${failed.length.toLocaleString("he-IL")} נכשלו: ${named} — המחירים הקודמים שלהם נשארו, והשדות שלהם עדיין מלאים כדי לשמור שוב.`);
+      const named = failed.slice(0, 8).join(", ") + (failed.length > 8 ? ` ועוד ${num(failed.length - 8)}` : "");
+      setErr(`${saved.size > 0 ? `${countSaved(saved.size)}${where}, ו${failed.length === 1 ? "אחד לא נשמר" : `־${num(failed.length)} לא נשמרו`}` : `${failed.length === 1 ? "המחיר לא נשמר" : "המחירים לא נשמרו"}${where}`}: ${named}. המחירים הקודמים נשארו${still ? ", והשדות עדיין מלאים כדי לשמור שוב" : ""}.`);
     } else {
-      setErr("");
-      setNotice(saved === 1 ? "מחיר אחד נשמר בקטלוג." : `${saved} מחירים נשמרו בקטלוג.`);
+      setNotice(`${countSaved(saved.size)}${where || " בקטלוג"}.`);
     }
   };
 
   // The collection the bottom bar is describing (null when nothing is open).
   const openCollectionRow = openId ? collections.find((c) => c.id === openId) ?? null : null;
 
+  // Buttons that change their name or their place right under the finger are not for the second half of a double tap: it
+  // turned a link off and on again, and removed the next product of the list as well.
+  const cardGuard = useTapGuard(busy ? null : `${openId} ${collections.map((c) => `${c.id}${c.is_active}${c.show_prices}`).join()}`);
+  const barGuard = useTapGuard(String(pricingMode));
+  const [removed, setRemoved] = useState(0);
+  const rowGuard = useTapGuard(String(removed));
+
   if (loading || !isManager) return <AdminFrame title="קטלוגים מותאמים ללקוחות" crumb="קטלוגים ללקוחות" width={1100} />;
 
-  const memberIds = new Set(members.map((m) => m.id));
   const membersById = new Map(members.map((m) => [m.id, m]));
 
   // What the customer opening THIS link will pay for a member product —
@@ -816,8 +936,9 @@ export default function CollectionsAdminPage() {
   const exportExcel = async () => {
     // membersBusy guards the window right after addProduct: the optimistic row
     // has no barcode and no global price yet, and an export taken then would
-    // write an sku-less barcode column and a wrong price for that product.
-    if (exporting || membersBusy || !openCollectionRow || members.length === 0) return;
+    // write an sku-less barcode column and a wrong price for that product. The
+    // same when that read failed (membersErr).
+    if (exporting || membersBusy || membersErr || !openCollectionRow || members.length === 0) return;
     setExporting("מכין…");
     try {
       const { exportCollectionExcel } = await import("../../../lib/collectionExcel");
@@ -846,14 +967,12 @@ export default function CollectionsAdminPage() {
         })),
         (done, total) => setExporting(`${done}/${total} תמונות…`),
       );
-      const skippedNote = skipped > 0
-        ? ` ${skipped.toLocaleString("he-IL")} מוצרים לא נכללו כי הם לא מופיעים ללקוח.`
-        : "";
-      setNotice(
-        (imagesFailed > 0
-          ? `קובץ האקסל של "${openCollectionRow.name}" ירד — ${visible.length.toLocaleString("he-IL")} מוצרים, אבל ${imagesFailed.toLocaleString("he-IL")} תמונות לא נטענו ונשארו ריקות.`
-          : `קובץ האקסל של "${openCollectionRow.name}" ירד — ${visible.length.toLocaleString("he-IL")} מוצרים.`) + skippedNote,
-      );
+      setNotice([
+        `קובץ האקסל של ״${openCollectionRow.name}״ ירד — ${countHe(visible.length, "מוצר אחד", "מוצרים")}${imagesFailed === 0 ? "" : imagesFailed === 1 ? ", אבל תמונה אחת לא נטענה ונשארה ריקה" : `, אבל ${num(imagesFailed)} תמונות לא נטענו ונשארו ריקות`}.`,
+        skipped === 1 ? "מוצר אחד לא נכלל כי הוא לא מופיע ללקוח." : skipped > 1 && `${num(skipped)} מוצרים לא נכללו כי הם לא מופיעים ללקוח.`,
+        // The chain does not see them in the link, and whoever forwards the file shows them.
+        !openCollectionRow.show_prices && "שימו לב: בקובץ יש מחירים, למרות שהקישור מוגדר בלי מחירים.",
+      ].filter(Boolean).join(" "));
     } catch {
       setErr("יצירת קובץ האקסל נכשלה — נסו שוב.");
     } finally {
@@ -865,7 +984,7 @@ export default function CollectionsAdminPage() {
   // button reads as "Excel" from across the room — the owner's explicit ask.
   // (Drawn inline; we do not ship Microsoft's actual trademarked logo.)
   const excelButton = (compact = false) => {
-    const disabled = !!exporting || membersBusy;
+    const disabled = !!exporting || membersBusy || membersErr;
     return (
       <button
         onClick={exportExcel}
@@ -876,7 +995,7 @@ export default function CollectionsAdminPage() {
           color: "#fff", background: "#107C41", border: "none",
           padding: compact ? "0.45rem 0.9rem" : "0.65rem 1.1rem", borderRadius: 10,
           cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.6 : 1,
-          minHeight: compact ? 36 : 44, whiteSpace: "nowrap",
+          minHeight: 44, whiteSpace: "nowrap",
           boxShadow: compact ? "none" : "0 2px 10px rgba(16,124,65,0.35)",
         }}
       >
@@ -890,29 +1009,34 @@ export default function CollectionsAdminPage() {
   };
 
   const priceEditor = (m: MemberRow) => (
-    <div style={{ display: "grid", gap: "0.3rem" }}>
-      <div style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
+    // It stays inside the card: a card on the phone is narrower than the field and its two buttons.
+    <div style={{ display: "grid", gap: "0.3rem", minWidth: 0 }}>
+      <div style={{ display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
         <input
           autoFocus
+          onFocus={(e) => e.currentTarget.select()} // the next number takes the place of this one, it does not go behind it
           dir="ltr"
           inputMode="decimal"
           aria-label={`מחיר מותאם ל${m.name}`}
-          placeholder={`₪${(m.glob_price ?? m.price).toLocaleString("he-IL")}`}
+          aria-invalid={!!priceErr}
+          placeholder={ils(m.glob_price ?? m.price)}
           value={priceDraft}
-          onChange={(e) => setPriceDraft(e.target.value)}
+          onChange={(e) => { setPriceDraft(e.target.value); setPriceErr(""); }}
           onKeyDown={(e) => {
             if (e.key === "Enter") { e.preventDefault(); saveColPrice(m); }
             // Escape closes the editor, not the whole collection — the page
             // handler already ignores keys typed inside inputs.
             if (e.key === "Escape") setPriceEditId(null);
           }}
-          style={{ width: 84, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.4rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }}
+          style={{ flex: "1 1 84px", minWidth: 0, width: 84, minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.4rem 0.5rem", borderRadius: 8, border: `1px solid ${priceErr ? "#C0143C" : tokens.border}`, background: tokens.surface, color: tokens.text }}
         />
         <button onClick={() => saveColPrice(m)} disabled={priceBusy} style={{ ...miniBtn, background: "#1A7A4D", color: "#fff", border: "none", opacity: priceBusy ? 0.6 : 1 }}>
           {priceBusy ? "שומר…" : "שמירה"}
         </button>
         <button onClick={() => setPriceEditId(null)} style={miniBtn}>ביטול</button>
       </div>
+      {/* The margin: not behind the bar below. */}
+      {priceErr && <span ref={intoView} role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#C0143C", scrollMarginBottom: "13rem" }}>{priceErr}</span>}
       <span style={{ fontFamily: tokens.assistant, fontSize: "0.72rem", color: tokens.dim }}>
         ריק = חזרה למחיר הרגיל
         {Number(openCollectionRow?.discount_percent) > 0 ? " · מחיר מותאם הוא סופי — הנחת הקטלוג לא חלה עליו" : ""}
@@ -930,15 +1054,22 @@ export default function CollectionsAdminPage() {
   const priceLine = (m: MemberRow) => (
     m.col_price != null ? (
       <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", color: "#1A7A4D" }}>
-        ₪{m.col_price.toLocaleString("he-IL")} · מחיר מותאם
+        {ils(m.col_price)} · מחיר מותאם
       </span>
     ) : (
       <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim }}>
-        ₪{effectivePrice(m).toLocaleString("he-IL")}
+        {ils(effectivePrice(m))}
         {Number(openCollectionRow?.discount_percent) > 0 ? ` (אחרי הנחת ${Number(openCollectionRow?.discount_percent)}%)` : ""}
       </span>
     )
   );
+  /** Hidden from the shop or sold out since it was added: the customer's link leaves it out, and his count is smaller. */
+  const goneBadge = (m: MemberRow) => m.is_active === false && (
+    <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.65rem", color: "#C0143C", background: "rgba(192,20,60,0.10)", border: "1px solid rgba(192,20,60,0.3)", borderRadius: 999, padding: "0.1rem 0.45rem", whiteSpace: "nowrap" }}>
+      לא מופיע ללקוח
+    </span>
+  );
+  const gone = members.filter((m) => m.is_active === false).length;
 
   return (
     <>
@@ -976,6 +1107,7 @@ export default function CollectionsAdminPage() {
           <div
             role="region"
             aria-label="הקטלוג שנערך כרגע"
+            onClickCapture={barGuard.onClickCapture}
             style={{
               position: "fixed", insetInline: 0, bottom: 0, zIndex: 90,
               background: "rgba(255,255,255,0.97)", backdropFilter: "blur(8px)",
@@ -986,14 +1118,15 @@ export default function CollectionsAdminPage() {
               display: "flex", alignItems: "center", gap: "0.8rem", flexWrap: "wrap",
             }}
           >
+            <Answer said={answer} say={setAnswer} inBar />
             <div style={{ flex: 1, minWidth: 150 }}>
               <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.95rem", color: tokens.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {openCollectionRow.name}
               </div>
               <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim }}>
-                {membersBusy
-                  ? "טוען…"
-                  : `${members.length.toLocaleString("he-IL")} מוצרים בקטלוג`}
+                {membersBusy ? "טוען…"
+                  : unknown ? "הרשימה לא נטענה"
+                  : `${countHe(members.length, "מוצר אחד", "מוצרים")} בקטלוג${gone === 0 ? "" : gone === 1 ? " · אחד לא מופיע ללקוח" : ` · ${num(gone)} לא מופיעים ללקוח`}`}
               </div>
             </div>
             {pricingMode ? (
@@ -1010,7 +1143,7 @@ export default function CollectionsAdminPage() {
                     minHeight: 44, whiteSpace: "nowrap",
                   }}
                 >
-                  {batchBusy ? "שומר…" : changedCount > 0 ? `שמירת ${changedCount.toLocaleString("he-IL")} מחירים` : "שמירת מחירים"}
+                  {batchBusy ? "שומר…" : changedCount === 1 ? "שמירת מחיר אחד" : changedCount > 1 ? `שמירת ${num(changedCount)} מחירים` : "שמירת מחירים"}
                 </button>
                 <button
                   onClick={() => closePricing()}
@@ -1021,7 +1154,7 @@ export default function CollectionsAdminPage() {
                     minHeight: 44, whiteSpace: "nowrap",
                   }}
                 >
-                  ← חזרה לבחירת מוצרים
+                  → חזרה לבחירת מוצרים
                 </button>
               </>
             ) : (
@@ -1053,7 +1186,7 @@ export default function CollectionsAdminPage() {
                     minHeight: 44, whiteSpace: "nowrap",
                   }}
                 >
-                  סיום ← חזרה לרשימה
+                  → סיום וחזרה לרשימה
                 </button>
               </>
             )}
@@ -1061,7 +1194,7 @@ export default function CollectionsAdminPage() {
         )}
 
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> · קטלוגים ללקוחות
+          <Link href="/admin" style={crumbLink}>ניהול</Link> · קטלוגים ללקוחות
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
           קטלוגים מותאמים ללקוחות
@@ -1087,17 +1220,22 @@ export default function CollectionsAdminPage() {
             <input type="checkbox" checked={newPrices} onChange={(e) => setNewPrices(e.target.checked)} style={{ width: 24, height: 24, accentColor: tokens.accent, cursor: "pointer" }} />
             להציג מחירים בקישור
           </label>
-          <button onClick={createCollection} disabled={creating || !newName.trim()} style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: "#fff", background: tokens.rainbow, border: "none", padding: "0.7rem 1.4rem", borderRadius: 999, cursor: "pointer", opacity: creating || !newName.trim() ? 0.6 : 1 }}>
+          <button onClick={createCollection} disabled={creating || !newName.trim()} style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: "#fff", background: tokens.accent, border: "none", minHeight: 44, padding: "0.7rem 1.4rem", borderRadius: 999, cursor: "pointer", opacity: creating || !newName.trim() ? 0.6 : 1 }}>
             {creating ? "יוצר…" : "+ קטלוג חדש"}
           </button>
         </div>
 
-        {notice && <p role="status" style={{ fontFamily: tokens.assistant, color: "#1A7A4D", background: "rgba(37,199,126,0.12)", border: "1px solid rgba(37,199,126,0.4)", borderRadius: 10, padding: "0.5rem 0.8rem", marginTop: "0.8rem" }}>{notice}</p>}
-        {err && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C", marginTop: "0.8rem" }}>{err}</p>}
+        {/* With a list open the answer stands in the bar below. */}
+        {!openCollectionRow && <Answer said={answer} say={setAnswer} />}
 
         {/* list */}
         {busy ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>טוען…</p>
+        ) : collections.length === 0 && listErr ? (
+          <div style={{ marginTop: "1.5rem" }}>
+            <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.6rem" }}>טעינת הקטלוגים נכשלה.</p>
+            <button onClick={loadCollections} style={miniBtn}>נסו שוב</button>
+          </div>
         ) : collections.length === 0 ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>
             עוד אין קטלוגים — יוצרים אחד למעלה ומתחילים להוסיף מוצרים.
@@ -1109,18 +1247,22 @@ export default function CollectionsAdminPage() {
               // shrink below the min-content width of what is inside it. What is
               // inside here, once the editor opens, is the whole product browser.
               <div key={c.id} id={`col-${c.id}`} style={{ minWidth: 0, border: `1px solid ${openId === c.id ? tokens.accent : tokens.border}`, borderRadius: 16, background: "#fff", padding: "1rem" }}>
-                <div style={{ display: "flex", alignItems: "center", gap: "0.8rem", flexWrap: "wrap" }}>
+                <div onClickCapture={cardGuard.onClickCapture} style={{ display: "flex", alignItems: "center", gap: "0.8rem", flexWrap: "wrap" }}>
                   <div style={{ flex: 1, minWidth: 200 }}>
                     <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
                       {c.name}
                       {!c.is_active && <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.8rem", color: "#C0143C" }}> · כבוי</span>}
                     </div>
                     <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim }}>
-                      {(c.n ?? 0).toLocaleString("he-IL")} מוצרים · {c.show_prices ? "עם מחירים" : "בלי מחירים"}
+                      {countHe(c.n ?? 0, "מוצר אחד", "מוצרים")} · {c.show_prices ? "עם מחירים" : "בלי מחירים"}
                       {Number(c.discount_percent) > 0 ? ` · הנחה ${Number(c.discount_percent)}% על הכל` : ""}
                     </div>
                   </div>
-                  <button onClick={() => copyLink(c)} style={miniBtn}>📋 העתקת קישור</button>
+                  {/* Both texts have their place, one of them is seen: the buttons beside it do not move. */}
+                  <button onClick={() => copyLink(c)} style={{ ...miniBtn, display: "inline-grid", alignItems: "center" }}>
+                    <span style={{ gridArea: "1 / 1", visibility: copied === c.id ? "hidden" : undefined }}>📋 העתקת קישור</span>
+                    <span style={{ gridArea: "1 / 1", visibility: copied === c.id ? undefined : "hidden" }}>✓ הועתק</span>
+                  </button>
                   <button onClick={() => togglePrices(c)} style={miniBtn}>{c.show_prices ? "להסתיר מחירים" : "להציג מחירים"}</button>
                   <button onClick={() => toggleActive(c)} style={{ ...miniBtn, color: c.is_active ? "#C0143C" : "#1A7A4D" }}>
                     {c.is_active ? "כיבוי הקישור" : "הפעלת הקישור"}
@@ -1156,25 +1298,7 @@ export default function CollectionsAdminPage() {
                       {pct}%
                     </button>
                   ))}
-                  <label style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
-                    <span style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim }}>אחר:</span>
-                    <input
-                      aria-label={`אחוז הנחה מותאם לקטלוג ${c.name}`}
-                      defaultValue={Number(c.discount_percent) || ""}
-                      onKeyDown={(e) => {
-                        if (e.key !== "Enter") return;
-                        // Do NOT strip characters before parsing: stripping the
-                        // minus is what turned "-15" into a 15% discount. Take
-                        // the value as typed and let setDiscount refuse it.
-                        const raw = (e.target as HTMLInputElement).value.trim().replace("٫", ".").replace(",", ".");
-                        if (raw === "") { setDiscount(c, 0); return; }
-                        setDiscount(c, Number(raw));
-                      }}
-                      inputMode="decimal"
-                      placeholder="%"
-                      style={{ width: 62, fontFamily: tokens.assistant, fontSize: "0.85rem", padding: "0.3rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }}
-                    />
-                  </label>
+                  <OtherDiscount key={String(c.discount_percent)} name={c.name} now={Number(c.discount_percent) || 0} onTake={(pct) => setDiscount(c, pct)} />
                   {Number(c.discount_percent) > 0 && (
                     <button onClick={() => setDiscount(c, 0)} style={{ ...miniBtn, color: "#C0143C" }}>ביטול ההנחה</button>
                   )}
@@ -1190,6 +1314,7 @@ export default function CollectionsAdminPage() {
                     id={`col-editor-${c.id}`}
                     role="group"
                     aria-label={`שינוי מחירים בקטלוג ${c.name}`}
+                    data-autoupdate={changedCount > 0 ? "wait" : undefined}
                     style={{ borderTop: `1px solid ${tokens.border}`, marginTop: "0.9rem", paddingTop: "0.9rem" }}
                   >
                     {/* The way back lives in the fixed bottom bar too, but the
@@ -1201,12 +1326,12 @@ export default function CollectionsAdminPage() {
                       <button
                         onClick={() => closePricing()}
                         aria-label="חזרה לבחירת מוצרים"
-                        style={{ ...miniBtn, minHeight: 40, whiteSpace: "nowrap" }}
+                        style={{ ...miniBtn, whiteSpace: "nowrap" }}
                       >
                         → חזרה
                       </button>
                       <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
-                        ₪ שינוי מחירים — {members.length.toLocaleString("he-IL")} מוצרים
+                        ₪ שינוי מחירים — {countHe(members.length, "מוצר אחד", "מוצרים")}
                       </div>
                     </div>
                     <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body, marginTop: "0.3rem", maxWidth: 620 }}>
@@ -1224,20 +1349,20 @@ export default function CollectionsAdminPage() {
                         <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.88rem", color: tokens.text, whiteSpace: "nowrap" }}>כלל:</span>
                         <select
                           aria-label="על אילו מוצרים"
-                          value={memberCats.some(([name]) => name === ruleScope) ? ruleScope : "all"}
+                          value={ruleOn}
                           onChange={(e) => setRuleScope(e.target.value)}
-                          style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 40, maxWidth: "100%" }}
+                          style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 44, maxWidth: "100%" }}
                         >
-                          <option value="all">כל המוצרים ({members.length.toLocaleString("he-IL")})</option>
+                          <option value="all">כל המוצרים ({num(members.length)})</option>
                           {memberCats.map(([name, n]) => (
-                            <option key={name} value={name}>{name} ({n.toLocaleString("he-IL")})</option>
+                            <option key={name} value={name}>{name} ({num(n)})</option>
                           ))}
                         </select>
                         <select
                           aria-label="סוג הכלל"
                           value={ruleMode}
                           onChange={(e) => setRuleMode(e.target.value as RuleMode)}
-                          style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 40 }}
+                          style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 44, maxWidth: "100%" }}
                         >
                           <option value="discount">הנחה באחוזים מהמחיר הרגיל</option>
                           <option value="markup">תוספת באחוזים על המחיר הרגיל</option>
@@ -1250,52 +1375,52 @@ export default function CollectionsAdminPage() {
                           placeholder={ruleMode === "fixed" ? "₪" : "%"}
                           value={ruleValue}
                           onChange={(e) => setRuleValue(e.target.value)}
-                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); fillByRule(); } }}
-                          style={{ width: 84, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 40 }}
+                          // Out of the field: the keyboard of the phone covers the answer.
+                          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); fillByRule(); } }}
+                          style={{ width: 84, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 44 }}
                         />
-                        <button onClick={fillByRule} disabled={batchBusy} style={{ ...miniBtn, background: tokens.accent, color: "#fff", border: "none", minHeight: 40, whiteSpace: "nowrap" }}>
+                        <button onClick={fillByRule} disabled={batchBusy} style={{ ...miniBtn, background: tokens.accent, color: "#fff", border: "none", whiteSpace: "nowrap" }}>
                           מילוי כל השדות לפי הכלל
                         </button>
                         {changedCount > 0 && (
-                          <button onClick={clearFill} disabled={batchBusy} style={{ ...miniBtn, minHeight: 40, whiteSpace: "nowrap" }}>ניקוי המילוי</button>
+                          <button onClick={clearFill} disabled={batchBusy} style={{ ...miniBtn, whiteSpace: "nowrap" }}>ניקוי המילוי</button>
                         )}
                         <span style={{ flexBasis: "100%", fontFamily: tokens.assistant, fontSize: "0.75rem", color: tokens.dim }}>
-                          הכלל רק ממלא את השדות למטה מהמחיר הרגיל של כל מוצר — לכל המוצרים או לקטגוריה אחת, ואפשר להחיל כלל אחר על כל קטגוריה בתורה. מתקנים כל מחיר ביד אם צריך, ורק ״שמירת המחירים״ בכפתור למטה שומרת.
+                          הכלל רק ממלא את השדות למטה מהמחיר הרגיל של כל מוצר — לכל המוצרים או לקטגוריה אחת, ואפשר להחיל כלל אחר על כל קטגוריה בתורה. מתקנים כל מחיר ביד אם צריך, ורק כפתור השמירה למטה שומר.
                         </span>
                       </div>
                     )}
-                    <div style={{ display: "grid", gap: "0.45rem", marginTop: "0.9rem" }}>
+                    {/* minmax(0, …): one long name made every row as wide as itself, wider than the phone. */}
+                    <div style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.45rem", marginTop: "0.9rem" }}>
                       {pricingOrder.map((m) => {
                         const changed = draftChanged(m);
                         return (
                           <div key={m.id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", border: `1px solid ${changed ? tokens.accent : m.col_price != null ? "#1A7A4D" : tokens.border}`, borderRadius: 10, padding: "0.45rem 0.6rem", background: "#fff" }}>
                             <div style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 8, border: `1px solid ${tokens.border}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", background: "#fff" }}>
-                              <ProductImage pictureLink={m.picture_link} name={m.name} width={480} rotation={m.rotation_override ?? 0} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} />
+                              <ProductImage pictureLink={m.picture_link} name={m.name} width={480} rotation={m.rotation_override ?? 0} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} placeholderStyle={tinyPhoto} />
                             </div>
                             <div style={{ flex: 1, minWidth: 140 }}>
-                              <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                                {m.name}
-                                {m.is_active === false && (
-                                  <span style={{ marginInlineStart: "0.4rem", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.65rem", color: "#C0143C", background: "rgba(192,20,60,0.10)", border: "1px solid rgba(192,20,60,0.3)", borderRadius: 999, padding: "0.1rem 0.45rem", whiteSpace: "nowrap" }}>
-                                    לא מופיע ללקוח
-                                  </span>
-                                )}
+                              <div style={{ display: "flex", alignItems: "center", gap: "0.4rem" }}>
+                                <span style={{ minWidth: 0, fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{m.name}</span>
+                                {goneBadge(m)}
                               </div>
                               <div style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: tokens.dim }}>
-                                מחיר רגיל: ₪{(m.glob_price ?? m.price).toLocaleString("he-IL")}
-                                {Number(c.discount_percent) > 0 && m.col_price == null ? ` · בקישור אחרי הנחה: ₪${effectivePrice(m).toLocaleString("he-IL")}` : ""}
+                                מחיר רגיל: {ils(m.glob_price ?? m.price)}
+                                {Number(c.discount_percent) > 0 && m.col_price == null ? ` · בקישור אחרי הנחה: ${ils(effectivePrice(m))}` : ""}
                                 {m.col_price != null ? " · יש מחיר מותאם" : ""}
                               </div>
                             </div>
                             <label style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
                               <span style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.body }}>מחיר בקטלוג:</span>
                               <input
+                                id={`price-${m.id}`}
                                 dir="ltr"
                                 inputMode="decimal"
                                 aria-label={`מחיר בקטלוג ל${m.name}`}
+                                aria-invalid={badPrice === m.id}
                                 placeholder="רגיל"
                                 value={draftFor(m)}
-                                onChange={(e) => setPriceDrafts((d) => ({ ...d, [m.id]: e.target.value }))}
+                                onChange={(e) => { const typed = e.target.value; setPriceDrafts((d) => ({ ...d, [m.id]: typed })); if (badPrice === m.id) setBadPrice(null); }}
                                 onKeyDown={(e) => {
                                   // Enter = down to the next product's field (Shift+Enter =
                                   // up), text selected so the next number just overwrites.
@@ -1313,7 +1438,7 @@ export default function CollectionsAdminPage() {
                                   next.scrollIntoView({ block: "center" });
                                 }}
                                 data-price-field=""
-                                style={{ width: 84, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${changed ? tokens.accent : tokens.border}`, background: tokens.surface, color: tokens.text }}
+                                style={{ width: 84, minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: badPrice === m.id ? "2px solid #C0143C" : `1px solid ${changed ? tokens.accent : tokens.border}`, background: tokens.surface, color: tokens.text }}
                               />
                             </label>
                           </div>
@@ -1330,6 +1455,51 @@ export default function CollectionsAdminPage() {
                     aria-label={`עריכת המוצרים בקטלוג ${c.name}`}
                     style={{ borderTop: `1px solid ${tokens.border}`, marginTop: "0.9rem", paddingTop: "0.9rem" }}
                   >
+                    {/* What is in the list stands above the shop. Under it, it was
+                        reached after 28 loads and 111,000 pixels, and the undo
+                        with it. The rows only when he asks for them, in a box of
+                        their own height: the shop stays right below. */}
+                    <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+                      <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", color: tokens.text }}>
+                        בקטלוג ({unknown ? "…" : num(members.length)})
+                      </span>
+                      {members.length > 0 && (
+                        <>
+                          <button onClick={() => setListOpen((o) => !o)} aria-expanded={listOpen} style={miniBtn}>{listOpen ? "הסתרת הרשימה" : "הצגת הרשימה"}</button>
+                          <button onClick={openPricing} style={miniBtn}>₪ שינוי מחירים לכולם</button>
+                        </>
+                      )}
+                    </div>
+                    {membersErr ? (
+                      <p role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#C0143C", marginTop: "0.5rem" }}>
+                        {unknown ? "רשימת המוצרים לא נטענה." : "הרשימה לא התעדכנה, ואולי חסרים בה מחירים."} <button onClick={() => loadMembers(c.id)} disabled={membersBusy} style={miniBtn}>{membersBusy ? "טוען…" : "נסו שוב"}</button>
+                      </p>
+                    ) : unknown ? (
+                      <p role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginTop: "0.5rem" }}>טוען…</p>
+                    ) : members.length === 0 ? (
+                      <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginTop: "0.5rem" }}>אין עדיין מוצרים — מחפשים למטה ומוסיפים.</p>
+                    ) : null}
+                    {listOpen && members.length > 0 && (
+                      <div onClickCapture={rowGuard.onClickCapture} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(min(100%, 270px), 1fr))", gap: "0.5rem", marginTop: "0.6rem", maxHeight: "60vh", overflowY: "auto", padding: "0.5rem", border: `1px solid ${tokens.border}`, borderRadius: 12, background: tokens.surface }}>
+                        {members.map((p) => (
+                          <div key={p.id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", minWidth: 0, border: `1px solid ${p.col_price != null ? "#1A7A4D" : tokens.border}`, borderRadius: 10, padding: "0.35rem 0.5rem", background: "#fff" }}>
+                            <div style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 8, border: `1px solid ${tokens.border}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", background: "#fff" }}>
+                              <ProductImage pictureLink={p.picture_link} name={p.name} width={480} rotation={p.rotation_override ?? 0} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} placeholderStyle={tinyPhoto} />
+                            </div>
+                            <div style={{ flex: 1, minWidth: 0 }}>
+                              <div title={p.name} style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
+                              {priceEditId !== `row:${p.id}` && priceLine(p)} {goneBadge(p)}
+                            </div>
+                            {priceEditId !== `row:${p.id}` && (
+                              <button onClick={() => startPriceEdit(p, "row")} aria-label={`שינוי מחיר ל${p.name} בקטלוג`} title="שינוי מחיר בקטלוג הזה" style={{ ...miniBtn, minWidth: 44, padding: "0.25rem" }}>₪</button>
+                            )}
+                            <button onClick={() => removeProduct(p)} disabled={moving.has(`${c.id}:${p.id}`)} aria-label={`הסרת ${p.name} מהקטלוג`} style={{ ...miniBtn, minWidth: 44, padding: "0.25rem", color: "#C0143C" }}>{moving.has(`${c.id}:${p.id}`) ? "…" : "✕"}</button>
+                            {priceEditId === `row:${p.id}` && <div style={{ flexBasis: "100%", minWidth: 0 }}>{priceEditor(p)}</div>}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {/* The whole catalogue, shown immediately — same grid,
                         categories, search and infinite scroll the customer
                         sees. Cards already in this collection are outlined and
@@ -1343,23 +1513,28 @@ export default function CollectionsAdminPage() {
                         component's default already offsets by the real header
                         height. */}
                     <AdminProductBrowser
-                      searchLabel="חיפוש מוצר להוספה (שם / קוד / ברקוד)"
-                      highlight={(p) => memberIds.has(p.id)}
+                      searchLabel="הוספת מוצר: שם או קוד"
+                      highlight={(p) => membersById.has(p.id)}
                       renderBulk={ffBulk ? (f) => {
                         // Everything the filter matches — the number is the
                         // database count, not the pages scrolled so far.
-                        const scope = f.query.trim() ? "מהחיפוש" : f.category !== "all" ? `מ"${f.category}"` : "";
-                        const disabled = !!bulkBusy || f.busy || membersBusy;
+                        const scope = f.query.trim() ? "מהחיפוש" : f.category !== "all" ? `מ״${f.category}״` : "";
+                        const disabled = !!bulkBusy || f.busy || membersBusy || unknown;
                         return (
                           <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
                             <button
                               onClick={() => addAllShown(f)}
                               disabled={disabled}
                               aria-label="הוספת כל המוצרים המוצגים לקטלוג"
-                              style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.88rem", color: "#fff", background: "#1A7A4D", border: "none", padding: "0.6rem 1.1rem", borderRadius: 999, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.6 : 1, minHeight: 44, whiteSpace: "nowrap" }}
+                              style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.88rem", color: "#fff", background: "#1A7A4D", border: "none", padding: "0.6rem 1.1rem", borderRadius: 999, cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.6 : 1, minHeight: 44 }}
                             >
-                              {bulkBusy ?? `+ הוספת כל ${f.total.toLocaleString("he-IL")} המוצרים ${scope}`.trim()}
+                              {bulkBusy ?? (f.total === 1 ? "+ הוספת המוצר שנמצא" : `+ הוספת כל ${num(f.total)} המוצרים ${scope}`.trim())}
                             </button>
+                            {lastBulk && lastBulk.collectionId === c.id && !bulkBusy && (
+                              <button onClick={undoBulkAdd} style={{ ...miniBtn, color: "#C0143C" }}>
+                                ↩ ביטול — הסרת {lastBulk.ids.length === 1 ? "המוצר שנוסף" : `${num(lastBulk.ids.length)} המוצרים שנוספו`} עכשיו
+                              </button>
+                            )}
                             <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim }}>
                               {f.query.trim() || f.category !== "all" ? "רק מה שמסונן כרגע. " : ""}מה שכבר בקטלוג לא משתנה.
                             </span>
@@ -1367,84 +1542,45 @@ export default function CollectionsAdminPage() {
                         );
                       } : undefined}
                       renderAction={(p) => {
-                        const mem = membersById.get(p.id);
-                        if (!mem) {
-                          return (
-                            <button
-                              onClick={() => addProduct(p)}
-                              style={{ marginTop: "auto", width: "100%", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", cursor: "pointer", border: "none", padding: "0.55rem 0.9rem", borderRadius: 12, color: "#fff", background: "#1A7A4D" }}
-                            >
-                              + הוספה לקטלוג
-                            </button>
-                          );
-                        }
+                        const mem = membersById.get(p.id), onWay = moving.has(`${c.id}:${p.id}`), editing = priceEditId === `card:${p.id}`;
                         // In the collection: the price this link will show,
                         // a way to change it, and a way out.
                         return (
-                          <div style={{ marginTop: "auto", display: "grid", gap: "0.35rem" }}>
-                            {priceEditId === `card:${p.id}` ? priceEditor(mem) : (
+                          <CardActions state={editing ? "edit" : mem ? "in" : "out"}>
+                            {!mem ? (
+                              <button
+                                onClick={() => addProduct(p)}
+                                disabled={onWay || unknown}
+                                style={{ width: "100%", minHeight: 44, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", cursor: onWay || unknown ? "default" : "pointer", border: "none", padding: "0.55rem 0.9rem", borderRadius: 12, color: "#fff", background: "#1A7A4D", opacity: onWay || unknown ? 0.6 : 1 }}
+                              >
+                                {onWay ? "מוסיף…" : "+ הוספה לקטלוג"}
+                              </button>
+                            ) : editing ? priceEditor(mem) : (
                               <>
                                 {priceLine(mem)}
                                 <div style={{ display: "flex", gap: "0.35rem" }}>
                                   <button
                                     onClick={() => startPriceEdit(mem, "card")}
-                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", border: `1px solid ${tokens.border}`, padding: "0.5rem 0.4rem", borderRadius: 12, color: tokens.text, background: "#fff", minHeight: 40 }}
+                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", border: `1px solid ${tokens.border}`, padding: "0.5rem 0.4rem", borderRadius: 12, color: tokens.text, background: "#fff", minHeight: 44 }}
                                   >
                                     ₪ שינוי מחיר
                                   </button>
                                   <button
                                     onClick={() => removeProduct(p)}
+                                    disabled={onWay}
                                     aria-label={`הסרת ${p.name} מהקטלוג`}
-                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", border: "none", padding: "0.5rem 0.4rem", borderRadius: 12, color: "#fff", background: "#C0143C", minHeight: 40 }}
+                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: onWay ? "default" : "pointer", border: "none", padding: "0.5rem 0.4rem", borderRadius: 12, color: "#fff", background: "#C0143C", minHeight: 44, opacity: onWay ? 0.6 : 1 }}
                                   >
-                                    הסרה
+                                    {onWay ? "מסיר…" : "הסרה"}
                                   </button>
                                 </div>
                               </>
                             )}
-                          </div>
+                          </CardActions>
                         );
                       }}
                     />
 
-                    <div style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", marginTop: "1rem" }}>
-                      <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", color: tokens.text }}>
-                        בקטלוג ({members.length.toLocaleString("he-IL")})
-                      </span>
-                      {members.length > 0 && (
-                        <button onClick={openPricing} style={{ ...miniBtn, minHeight: 32 }}>
-                          ₪ שינוי מחירים לכולם
-                        </button>
-                      )}
-                      {ffBulk && lastBulk && lastBulk.collectionId === c.id && (
-                        <button onClick={undoBulkAdd} disabled={!!bulkBusy} style={{ ...miniBtn, minHeight: 32, color: "#C0143C", opacity: bulkBusy ? 0.6 : 1 }}>
-                          ↩ ביטול — הסרת {lastBulk.ids.length.toLocaleString("he-IL")} המוצרים שנוספו עכשיו
-                        </button>
-                      )}
-                    </div>
-                    {membersBusy && !(ffFast && members.length) ? (
-                      <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>טוען…</p>
-                    ) : members.length === 0 ? (
-                      <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>אין עדיין מוצרים — מחפשים למעלה ומוסיפים.</p>
-                    ) : (
-                      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", gap: "0.5rem", marginTop: "0.5rem" }}>
-                        {members.map((p) => (
-                          <div key={p.id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap", border: `1px solid ${p.col_price != null ? "#1A7A4D" : tokens.border}`, borderRadius: 10, padding: "0.35rem 0.5rem" }}>
-                            <div style={{ width: 36, height: 36, flexShrink: 0, borderRadius: 8, border: `1px solid ${tokens.border}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", background: "#fff" }}>
-                              <ProductImage pictureLink={p.picture_link} name={p.name} width={480} rotation={p.rotation_override ?? 0} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} />
-                            </div>
-                            <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.text, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.name}</div>
-                              {priceEditId !== `row:${p.id}` && priceLine(p)}
-                            </div>
-                            {priceEditId === `row:${p.id}` ? priceEditor(p) : (
-                              <button onClick={() => startPriceEdit(p, "row")} aria-label={`שינוי מחיר ל${p.name} בקטלוג`} title="שינוי מחיר בקטלוג הזה" style={{ ...miniBtn, padding: "0.25rem 0.5rem", minHeight: 32 }}>₪</button>
-                            )}
-                            <button onClick={() => removeProduct(p)} aria-label={`הסרת ${p.name} מהקטלוג`} style={{ ...miniBtn, padding: "0.25rem 0.5rem", minHeight: 32, color: "#C0143C" }}>✕</button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
@@ -1478,6 +1614,42 @@ export default function CollectionsAdminPage() {
   );
 }
 
+/** Any other percentage. What is typed here is not in force until "החלה" is pressed, so the button is green as long as the
+ *  two are not the same. It starts anew with the number that was saved (the key): it does not go on showing 15 beside 20%. */
+function OtherDiscount({ name, now, onTake }: { name: string; now: number; onTake: (pct: number) => void }) {
+  const [raw, setRaw] = useState(now ? String(now) : "");
+  // Do NOT strip characters before parsing: stripping the minus is what turned
+  // "-15" into a 15% discount. Take the value as typed and let setDiscount
+  // refuse it. Empty = no discount.
+  const typed = raw.trim().replace(/\s*%$/, "").replace("٫", ".").replace(",", ".");
+  const waiting = Number(typed) !== now;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+      <label style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
+        <span style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim }}>אחר:</span>
+        <input
+          aria-label={`אחוז הנחה מותאם לקטלוג ${name}`}
+          value={raw}
+          onChange={(e) => setRaw(e.target.value)}
+          // Out of the field: the keyboard of the phone covers the answer.
+          onKeyDown={(e) => { if (e.key === "Enter") { e.currentTarget.blur(); onTake(Number(typed)); } }}
+          dir="ltr"
+          inputMode="decimal"
+          placeholder="%"
+          style={{ width: 62, minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.85rem", padding: "0.3rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }}
+        />
+      </label>
+      <button onClick={() => onTake(Number(typed))} disabled={!waiting} style={{ ...miniBtn, ...(waiting ? { background: "#1A7A4D", color: "#fff", border: "1px solid transparent" } : { color: tokens.dim, cursor: "default" }) }}>החלה</button>
+    </span>
+  );
+}
+
+/** The buttons of one product. "+ הוספה" turns into "שינוי מחיר" and "הסרה" right under the finger, and back: they are not for the second half of the same tap. */
+function CardActions({ state, children }: { state: string; children: ReactNode }) {
+  const guard = useTapGuard(state);
+  return <div onClickCapture={guard.onClickCapture} style={{ marginTop: "auto", display: "grid", gap: "0.35rem", minWidth: 0 }}>{children}</div>;
+}
+
 const miniBtn: React.CSSProperties = {
   fontFamily: tokens.rubik,
   fontWeight: 700,
@@ -1486,6 +1658,11 @@ const miniBtn: React.CSSProperties = {
   background: "#fff",
   border: `1px solid ${tokens.border}`,
   padding: "0.45rem 0.8rem",
+  minHeight: 44,
   borderRadius: 999,
   cursor: "pointer",
 };
+/** "אין תמונה" in a frame of 40 pixels. */
+const tinyPhoto: React.CSSProperties = { fontSize: "0.6rem", gap: 0 };
+/** As big as a finger, in the same place as before. */
+const crumbLink: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-block", padding: "0.8rem 0.6rem", margin: "-0.8rem -0.6rem" };

@@ -1388,6 +1388,7 @@ test.describe("admin", () => {
     await x.page.locator("#col-toggle-c1").click();
     const list = x.page.getByText(/^בקטלוג \(/);
     await expect(list).toHaveText("בקטלוג (1)");
+    await btn(x.page, "הצגת הרשימה").click();
     const d = door();
     late = d.shut;
     await btn(x.page, "+ הוספה לקטלוג").click();
@@ -1396,7 +1397,7 @@ test.describe("admin", () => {
     await x.page.getByLabel("שינוי מחיר למוצר מספר 1 בקטלוג").click();
     await x.page.locator('input[value="9"]').fill("7");
     await x.page.keyboard.press("Enter");
-    await expect(x.page.getByText('נקבע מחיר ₪7 ל"מוצר מספר 1"', { exact: false })).toBeVisible();
+    await expect(x.page.getByText("נקבע מחיר ₪7.00 ל״מוצר מספר 1״", { exact: false })).toBeVisible();
     await x.page.getByLabel("הסרת מוצר מספר 2 מהקטלוג").first().click();
     await expect(list).toHaveText("בקטלוג (1)");
     d.open(); // the list of before both

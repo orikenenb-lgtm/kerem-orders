@@ -13,13 +13,16 @@ import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame from "../components/AdminFrame";
+import Answer, { type Said } from "../components/Answer";
 import ProductImage, { type ProductImageStatus } from "../../components/ProductImage";
+import { useFromTheStart } from "../../components/usePages";
+import { countHe, searchPatterns } from "../../../lib/adminLists";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isDirectFallbackAllowed } from "../../../lib/imageFallback";
 import { normRot } from "../../../lib/images";
-import { tokens } from "../../../lib/ui";
+import { num, tokens } from "../../../lib/ui";
 
 type Row = {
   id: string;
@@ -30,13 +33,15 @@ type Row = {
 
 const PAGE_SIZE = 30;
 const STEPS = [0, 90, 180, 270] as const;
+const FAILED = "נעצר: היישור לא הצליח. נסו שוב בעוד כמה דקות.";
 
 export default function ImagesReviewPage() {
   const router = useRouter();
   const { session, isManager, loading, confirmed } = useAuth();
 
   const [rows, setRows] = useState<Row[]>([]);
-  const [total, setTotal] = useState(0);
+  /** null = not known yet. */
+  const [total, setTotal] = useState<number | null>(null);
   const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
@@ -48,8 +53,11 @@ export default function ImagesReviewPage() {
   const [cat, setCat] = useState("all");
   const [cats, setCats] = useState<{ category: string; n: number }[]>([]);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [saveErr, setSaveErr] = useState("");
-  const [fixedCount, setFixedCount] = useState(0);
+  const [answer, setAnswer] = useState<Said | null>(null);
+  /** The card that was saved a moment ago. */
+  const [savedId, setSavedId] = useState<string | null>(null);
+  const savedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [fixedCount, setFixedCount] = useState<number | null>(null);
   const [aiRunning, setAiRunning] = useState(false);
   const [aiMsg, setAiMsg] = useState("");
   const aiStopRef = useRef(false);
@@ -62,7 +70,7 @@ export default function ImagesReviewPage() {
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
-    return () => { mountedRef.current = false; aiStopRef.current = true; };
+    return () => { mountedRef.current = false; aiStopRef.current = true; clearTimeout(savedTimer.current); };
   }, []);
 
   useEffect(() => {
@@ -74,13 +82,13 @@ export default function ImagesReviewPage() {
 
   // count of already-corrected images (independent of the current filter)
   const loadFixedCount = useCallback(async () => {
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from("products")
       .select("id", { count: "exact", head: true })
       .eq("is_active", true)
       .not("rotation_override", "is", null)
       .neq("rotation_override", 0);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || error) return;
     setFixedCount(count ?? 0);
   }, []);
 
@@ -106,7 +114,11 @@ export default function ImagesReviewPage() {
     const t = setTimeout(() => { setQuery(input); setPage(0); }, 350);
     return () => clearTimeout(t);
   }, [input]);
-  useEffect(() => { setPage(0); }, [onlyFixed, cat]);
+
+  // Another page, another category, another search: from the first photo.
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  useFromTheStart(rows.length ? [cat, query, onlyFixed, page].join("|") : "", barRef, gridRef);
 
   // Generation guard: a slower earlier query (search/filter/page) must not
   // overwrite a newer one that already resolved, and nothing setState's after
@@ -121,12 +133,12 @@ export default function ImagesReviewPage() {
       .select("id,name,picture_link,rotation_override", { count: "exact" })
       .eq("is_active", true)
       .neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // an uploaded photo is upright and never turned (lib/images.ts)
-    const s = query.trim();
-    if (s) q = q.ilike("name", `%${s}%`);
+    for (const word of searchPatterns(query)) q = q.ilike("name", word);
     if (cat !== "all") q = q.eq("category", cat);
     if (onlyFixed) q = q.not("rotation_override", "is", null).neq("rotation_override", 0);
     const { data, count, error } = await q
       .order("name", { ascending: true })
+      .order("id", { ascending: true }) // some names are there twice
       .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
     // Drop a superseded or post-unmount response before touching any state.
     if (gen !== loadGenRef.current || !mountedRef.current) return;
@@ -140,12 +152,9 @@ export default function ImagesReviewPage() {
   useEffect(() => { load(); }, [load]);
 
   const setRotation = async (id: string, rot: number) => {
-    const prev = rows.find((r) => r.id === id)?.rotation_override ?? null;
     const value = rot === 0 ? null : rot;
-    setSaveErr("");
+    setAnswer(null);
     setSavingId(id);
-    // optimistic
-    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: value } : r)));
     const { data, error } = await supabase
       .from("products")
       // A manager's save is a person's decision: the automatic straightening
@@ -154,13 +163,13 @@ export default function ImagesReviewPage() {
       .eq("id", id)
       .select("id");
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
-    setSavingId(null);
-    if (error || !data || data.length === 0) {
-      // revert + tell the manager
-      setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: prev } : r)));
-      setSaveErr("שמירת הסיבוב נכשלה, נסו שוב.");
-      return;
-    }
+    setSavingId((now) => (now === id ? null : now));
+    // His turn stays on the card, with the button to save it: only what is saved is written into the list.
+    if (error || !data || data.length === 0) { setAnswer({ text: "שמירת הסיבוב נכשלה, נסו שוב.", bad: true }); return; }
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: value } : r)));
+    setSavedId(id);
+    clearTimeout(savedTimer.current);
+    savedTimer.current = setTimeout(() => setSavedId(null), 2_500);
     loadFixedCount();
   };
   // Stable identity for the memoized cards (same pattern as fix-images):
@@ -181,25 +190,20 @@ export default function ImagesReviewPage() {
     let checked = 0, flipped = 0;
     try {
       for (let round = 0; round < 300; round++) {
-        if (aiStopRef.current) { setAiMsg(`נעצר · נסרקו ${checked.toLocaleString("he-IL")}, סובבו ${flipped.toLocaleString("he-IL")}`); break; }
+        if (aiStopRef.current) { setAiMsg(`נעצר · נסרקו ${num(checked)}, סובבו ${num(flipped)}`); break; }
         const { data, error } = await supabase.functions.invoke("detect-orientation", { body: { limit: 20 } });
         if (!mountedRef.current) return;
-        if (error) {
-          let msg = "שגיאה בסריקה.";
-          try { const ctx = (error as { context?: Response }).context; if (ctx && typeof ctx.json === "function") { const b = await ctx.json(); if (b?.error) msg = b.error; } } catch { /* */ }
-          setAiMsg("נעצר: " + msg);
-          break;
-        }
         const d = (data ?? {}) as { checked?: number; flipped?: number; remaining?: number | null; error?: string };
-        if (d.error) { setAiMsg("נעצר: " + d.error); break; }
+        // What the function says about itself is English, and for whoever repairs it.
+        if (error || d.error) { setAiMsg(FAILED); break; }
         checked += d.checked ?? 0; flipped += d.flipped ?? 0;
-        setAiMsg(`נסרקו ${checked.toLocaleString("he-IL")} · סובבו ${flipped.toLocaleString("he-IL")} · נותרו ${(d.remaining ?? 0).toLocaleString("he-IL")}`);
+        setAiMsg(`נסרקו ${num(checked)} · סובבו ${num(flipped)} · נותרו ${num(d.remaining ?? 0)}`);
         loadFixedCount();
-        if (!d.remaining || d.remaining <= 0) { setAiMsg(`✓ הסריקה הושלמה — סובבו ${flipped.toLocaleString("he-IL")} תמונות מתוך ${checked.toLocaleString("he-IL")} שנבדקו.`); break; }
+        if (!d.remaining || d.remaining <= 0) { setAiMsg(checked === 0 ? "✓ הסריקה הושלמה — אין תמונות חדשות לבדוק." : `✓ הסריקה הושלמה — ${flipped === 1 ? "סובבה תמונה אחת" : `סובבו ${num(flipped)} תמונות`} מתוך ${num(checked)} שנבדקו.`); break; }
         if ((d.checked ?? 0) === 0) { setAiMsg("נעצר: לא ניתן היה לקרוא את התמונות כרגע. נסו שוב בעוד כמה דקות."); break; }
       }
-    } catch (e) {
-      if (mountedRef.current) setAiMsg("שגיאת רשת בסריקה: " + String((e as Error)?.message ?? e));
+    } catch {
+      if (mountedRef.current) setAiMsg(FAILED);
     } finally {
       if (mountedRef.current) {
         setAiRunning(false);
@@ -208,7 +212,7 @@ export default function ImagesReviewPage() {
     }
   }, [loadFixedCount, load]);
 
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pages = Math.max(1, Math.ceil((total ?? 0) / PAGE_SIZE));
 
   if (loading || !session || !isManager) {
     if (featureFlags.ff_staff_fast) return <AdminFrame title="יישור תמונות" crumb="יישור תמונות" width={1100} />;
@@ -231,14 +235,14 @@ export default function ImagesReviewPage() {
           <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.6rem,4vw,2.4rem)", color: tokens.text }}>
             יישור תמונות
           </h1>
-          <Link href="/admin" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600 }}>← חזרה לניהול</Link>
+          <Link href="/admin" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
         </div>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7, maxWidth: 720 }}>
           רוב התמונות מיושרות אוטומטית. כאן מסדרים תמונה שצולמה עקום — פשוט מסתכלים,
           ואם היא על הצד או הפוכה לוחצים על כפתורי הסיבוב עד שהיא ישרה בתצוגה
           המקדימה, ואז לוחצים <b>שמירה</b>. שום דבר לא משתנה באתר לפני השמירה;
-          ביטול מחזיר את התמונה למצב השמור. <b>כבר תוקנו: {fixedCount.toLocaleString("he-IL")} תמונות.</b>
+          ביטול מחזיר את התמונה למצב השמור.{fixedCount !== null && <b> כבר תוקנו: {countHe(fixedCount, "תמונה אחת", "תמונות")}.</b>}
         </p>
 
         {/* Automatic straightening: reads the rotation the phone saved inside
@@ -247,23 +251,23 @@ export default function ImagesReviewPage() {
           <div style={{ flex: "1 1 260px" }}>
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", color: tokens.text }}>🔄 יישור אוטומטי</div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: aiMsg.startsWith("נעצר") ? "#C0143C" : tokens.body, marginTop: "0.25rem", lineHeight: 1.5 }}>
-              {aiMsg || "המערכת קוראת מכל תמונה חדשה איך הטלפון הוחזק בצילום ומיישרת אותה לפי זה (קורה לבד כל רבע שעה). תמונות שתיקנתם ידנית לא ייגעו. אפשר לעצור בכל רגע (השאירו את החלון פתוח)."}
+              {aiMsg || "המערכת קוראת מכל תמונה חדשה איך הטלפון הוחזק בצילום ומיישרת אותה לפי זה (קורה לבד כל רבע שעה). תמונות שתיקנתם ידנית לא ישתנו. אפשר לעצור בכל רגע (השאירו את החלון פתוח)."}
             </div>
           </div>
           <button
             onClick={aiRunning ? stopAiScan : runAiScan}
             style={{
-              fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", padding: "0.7rem 1.5rem", borderRadius: 999,
+              fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", minHeight: 44, padding: "0.7rem 1.5rem", borderRadius: 999,
               cursor: "pointer", whiteSpace: "nowrap",
-              background: aiRunning ? "#fff" : tokens.rainbow, color: aiRunning ? tokens.body : "#fff",
+              background: aiRunning ? "#fff" : tokens.accent, color: aiRunning ? tokens.body : "#fff",
               border: aiRunning ? `1px solid ${tokens.border}` : "none",
             }}
           >
-            {aiRunning ? "⏹ עצור" : "🔄 יישר עכשיו"}
+            {aiRunning ? "⏹ עצירה" : "🔄 ליישר עכשיו"}
           </button>
         </div>
 
-        <div style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap", alignItems: "center", margin: "1.2rem 0", position: "sticky", top: "var(--kt-header-h, 96px)", zIndex: 10, background: "rgba(255,255,255,0.94)", backdropFilter: "blur(8px)", padding: "0.6rem 0" }}>
+        <div ref={barRef} style={{ display: "flex", gap: "0.7rem", flexWrap: "wrap", alignItems: "center", margin: "1.2rem 0", position: "sticky", top: "var(--kt-header-h, 96px)", zIndex: 10, background: "rgba(255,255,255,0.94)", backdropFilter: "blur(8px)", padding: "0.6rem 0" }}>
           <input
             aria-label="חיפוש מוצר לפי שם"
             placeholder="🔍 חיפוש מוצר לפי שם"
@@ -271,12 +275,12 @@ export default function ImagesReviewPage() {
             onChange={(e) => setInput(e.target.value)}
             style={{ flex: "1 1 240px", fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.7rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }}
           />
-          <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body, cursor: "pointer" }}>
-            <input type="checkbox" checked={onlyFixed} onChange={(e) => setOnlyFixed(e.target.checked)} />
+          <label style={{ display: "flex", alignItems: "center", gap: "0.4rem", minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body, cursor: "pointer" }}>
+            <input type="checkbox" checked={onlyFixed} onChange={(e) => { setOnlyFixed(e.target.checked); setPage(0); }} style={{ width: 18, height: 18 }} />
             רק תמונות שסובבו
           </label>
           <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>
-            {total.toLocaleString("he-IL")} תמונות
+            {total === null ? "" : countHe(total, "תמונה אחת", "תמונות")}
           </span>
           {/* The category row, EXACTLY as the rest of the site draws it —
               the owner asked for the same look as the regular catalogue:
@@ -290,19 +294,17 @@ export default function ImagesReviewPage() {
                 return (
                   <button
                     key={c.category}
-                    onClick={() => setCat(c.category)}
+                    onClick={() => { setCat(c.category); setPage(0); }}
                     aria-pressed={active}
-                    style={{ whiteSpace: "nowrap", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", padding: "0.45rem 1rem", borderRadius: 999, cursor: "pointer", border: `1px solid ${active ? "transparent" : tokens.border}`, background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body }}
+                    style={{ whiteSpace: "nowrap", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 44, padding: "0.45rem 1rem", borderRadius: 999, cursor: "pointer", border: `1px solid ${active ? "transparent" : tokens.border}`, background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body }}
                   >
-                    {c.category === "all" ? "הכל" : `${c.category} (${c.n.toLocaleString("he-IL")})`}
+                    {c.category === "all" ? "הכל" : `${c.category} (${num(c.n)})`}
                   </button>
                 );
               })}
             </div>
           )}
         </div>
-
-        {saveErr && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{saveErr}</p>}
 
         {busy && rows.length === 0 ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען תמונות…</p>
@@ -312,23 +314,25 @@ export default function ImagesReviewPage() {
             <button onClick={load} style={ghostBtn}>נסו שוב</button>
           </div>
         ) : rows.length === 0 ? (
-          <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "2rem" }}>לא נמצאו תמונות.</p>
+          <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "2rem" }}>לא נמצאו תמונות{query.trim() ? ` עבור ״${query.trim()}״` : ""}.</p>
         ) : (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "1.2rem" }}>
+          // Pale while another page is on its way: these are still the photos of the last one.
+          <div ref={gridRef} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: "1.2rem", opacity: busy ? 0.5 : 1 }}>
             {rows.map((r) => (
-              <ImageCard key={r.id} row={r} saving={savingId === r.id} onRotate={onRotate} />
+              <ImageCard key={r.id} row={r} saving={savingId === r.id} justSaved={savedId === r.id} onRotate={onRotate} />
             ))}
           </div>
         )}
 
         {pages > 1 && (
           <div style={{ display: "flex", justifyContent: "center", alignItems: "center", gap: "1rem", marginTop: "2rem" }}>
-            <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0} style={{ ...ghostBtn, opacity: page === 0 ? 0.4 : 1 }}>← הקודם</button>
+            <button onClick={() => setPage((p) => Math.max(0, p - 1))} disabled={page === 0} style={{ ...ghostBtn, opacity: page === 0 ? 0.4 : 1 }}>→ הקודם</button>
             <span style={{ fontFamily: tokens.rubik, fontWeight: 700, color: tokens.body }}>עמוד {page + 1} מתוך {pages}</span>
-            <button onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1} style={{ ...ghostBtn, opacity: page >= pages - 1 ? 0.4 : 1 }}>הבא →</button>
+            <button onClick={() => setPage((p) => Math.min(pages - 1, p + 1))} disabled={page >= pages - 1} style={{ ...ghostBtn, opacity: page >= pages - 1 ? 0.4 : 1 }}>הבא ←</button>
           </div>
         )}
       </main>
+      <Answer said={answer} say={setAnswer} />
     </>
   );
 }
@@ -336,7 +340,7 @@ export default function ImagesReviewPage() {
 // memo + stable onRotate: page-level state ticks (AI scan progress, savingId)
 // must not re-render every card — each card owns an <img> whose remount
 // would refetch.
-const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row; saving: boolean; onRotate: (id: string, deg: number) => void }) {
+const ImageCard = memo(function ImageCard({ row, saving, justSaved, onRotate }: { row: Row; saving: boolean; justSaved: boolean; onRotate: (id: string, deg: number) => void }) {
   // The preview turns clockwise (CSS), the proxy turns the saved number counter-clockwise (lib/images.ts): the sign changes on the way in and out.
   const saved = normRot(-(row.rotation_override ?? 0));
   // Preview-before-save: picking a rotation only changes the LOCAL preview.
@@ -378,51 +382,54 @@ const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row;
         <div role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#C0143C", background: "rgba(192,20,60,0.07)", border: "1px solid rgba(192,20,60,0.25)", borderRadius: 10, padding: "0.5rem 0.6rem", lineHeight: 1.45 }}>
           <b>לא ניתן לבדוק את התמונה כי היא לא נטענה.</b>
           <div style={{ display: "flex", gap: "0.3rem", marginTop: "0.45rem", flexWrap: "wrap" }}>
-            <button onClick={() => setRetryKey((k) => k + 1)} style={smallBtn}>↻ נסה שוב</button>
+            <button onClick={() => setRetryKey((k) => k + 1)} style={smallBtn}>↻ נסו שוב</button>
             {isDirectFallbackAllowed(row.picture_link) && (
               <a href={row.picture_link} target="_blank" rel="noopener noreferrer" style={{ ...smallBtn, textDecoration: "none", display: "inline-flex", alignItems: "center" }}>
-                פתח מקור מרווחית ↗
+                פתיחת המקור מרווחית ↗
               </a>
             )}
           </div>
         </div>
       )}
-      <div role="group" aria-label={`סיבוב עבור ${row.name}`} style={{ display: "flex", gap: "0.35rem", flexWrap: "wrap", alignItems: "center" }}>
+      {/* Each one turns the photo as he sees it now. As fixed angles they turned a photo that was put right before
+          — two hundred phone photos — upside down with "ישר", and to the left with "↻ 90°". */}
+      <div role="group" aria-label={`סיבוב עבור ${row.name}`} style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: "0.3rem" }}>
         {STEPS.map((deg) => {
-          const active = draft === deg;
+          const turn = normRot(saved + deg), active = draft === turn;
           return (
             <button
               key={deg}
-              onClick={() => setDraft(deg)}
+              onClick={() => setDraft(turn)}
               disabled={controlsDisabled}
               aria-pressed={active}
-              title={deg === 0 ? "ישר (בלי סיבוב)" : `סיבוב ${deg}° עם כיוון השעון — תצוגה מקדימה בלבד עד שמירה`}
+              title={deg === 0 ? "כמו שהתמונה עומדת עכשיו באתר" : `סיבוב ${deg}° עם כיוון השעון — תצוגה מקדימה בלבד עד שמירה`}
               style={{
-                fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem",
-                padding: "0.4rem 0.6rem", borderRadius: 10, cursor: controlsDisabled ? "default" : "pointer",
+                fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem", lineHeight: 1.1,
+                minHeight: 44, padding: "0.2rem 0", borderRadius: 10, cursor: controlsDisabled ? "default" : "pointer",
                 border: `1px solid ${active ? "transparent" : tokens.border}`,
                 background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body,
-                opacity: controlsDisabled ? 0.6 : 1, minWidth: 44,
+                opacity: controlsDisabled ? 0.6 : 1,
               }}
             >
-              {deg === 0 ? "ישר" : `↻ ${deg}°`}
+              {deg === 0 ? "כמו עכשיו" : `↻ ${deg}°`}
             </button>
           );
         })}
       </div>
+      {justSaved && !dirty && <p role="status" style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#1A7A4D", margin: 0 }}>✓ נשמר</p>}
       {dirty && (
         <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
           <button
             onClick={() => onRotate(row.id, normRot(-draft))}
             disabled={controlsDisabled}
-            style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: "#1A7A4D", border: "none", padding: "0.5rem 0.8rem", borderRadius: 10, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}
+            style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: "#1A7A4D", border: "none", minHeight: 44, padding: "0.5rem 0.8rem", borderRadius: 10, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}
           >
             {saving ? "שומר…" : "שמירה"}
           </button>
           <button
             onClick={() => setDraft(saved)}
             disabled={saving}
-            style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.body, background: "#fff", border: `1px solid ${tokens.border}`, padding: "0.5rem 0.8rem", borderRadius: 10, cursor: saving ? "default" : "pointer" }}
+            style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.body, background: "#fff", border: `1px solid ${tokens.border}`, minHeight: 44, padding: "0.5rem 0.8rem", borderRadius: 10, cursor: saving ? "default" : "pointer" }}
           >
             ביטול
           </button>
@@ -434,12 +441,12 @@ const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row;
 
 const ghostBtn = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.text,
-  background: "#fff", border: `1px solid ${tokens.border}`, padding: "0.7rem 1.4rem",
+  background: "#fff", border: `1px solid ${tokens.border}`, minHeight: 44, padding: "0.7rem 1.4rem",
   borderRadius: 999, cursor: "pointer",
 } as const;
 
 const smallBtn: React.CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem",
-  padding: "0.35rem 0.6rem", borderRadius: 9, border: `1px solid ${tokens.border}`,
+  minHeight: 44, padding: "0.35rem 0.6rem", borderRadius: 9, border: `1px solid ${tokens.border}`,
   background: "#fff", color: tokens.body, cursor: "pointer",
 };
