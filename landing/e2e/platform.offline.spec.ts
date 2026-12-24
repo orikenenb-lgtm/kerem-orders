@@ -525,7 +525,8 @@ for (const [what, file] of [["the first script", 0], ["the last script", -1], ["
       w.site.onRequest = (r) => { if (r.path === named) setTimeout(() => { w.site.dir = B; }, 5); };
       await w.page.goto(`${w.url}login/`, { waitUntil: "commit" });
       await untilBuild(w.page, "bbbb");
-      expect(await loaded(w.page)).toBe("aaaa bbbb");
+      // On a busy machine the first page is replaced before its DOMContentLoaded, where the diary is written.
+      expect(await loaded(w.page)).toMatch(/^(aaaa )?bbbb$/);
     }, { workers: "block" });
   });
 }
