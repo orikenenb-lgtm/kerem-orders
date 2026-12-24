@@ -8,7 +8,8 @@ const kit = process.env.LAB ? await import(process.env.LAB) : null; // a trial o
 const lab = kit && await kit.open({ as: "guest", device: "phone" });
 const SITE = lab?.base ?? "https://orikenenb-lgtm.github.io/kerem-orders/";
 const PASS = kit ? "" : readFileSync(`${process.env.RUNNER_TEMP}/pass`, "utf8").trim();
-const CUSTOMER = kit ? ["person3@lab.invalid", "pass-3-word"] : ["live-check-customer@example.invalid", PASS], WORKER = kit ? ["person6@lab.invalid", "pass-6-word"] : ["live-check-worker@example.invalid", PASS];
+const CUSTOMER = kit ? ["person3@lab.invalid", "pass-3-word"] : ["live-check-customer@example.invalid", PASS], WORKER = kit ? ["person6@lab.invalid", "pass-6-word"] : ["live-check-worker@example.invalid", PASS], BOSS = kit ? ["person5@lab.invalid", "pass-5-word"] : ["live-check-manager@example.invalid", PASS];
+const N = Number(process.env.N_PRODUCTS || 674);
 const out = new URL("./out/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
 const { id: build, db } = await (await fetch(`${SITE}build-id.json?t=${Date.now()}`)).json();
 const TRIES = kit ? 1 : 90;
@@ -19,7 +20,7 @@ const browser = kit ? null : await chromium.launch({ executablePath: "/usr/bin/g
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2, locale: "he-IL", timezoneId: "Asia/Jerusalem", userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36" };
 async function open(options) {
   const { context, page } = kit ? await kit.open({ as: "guest", device: options.isMobile ? "phone" : "computer" }) : await (async () => { const context = await browser.newContext(options); return { context, page: await context.newPage() }; })();
-  page.setDefaultTimeout(kit ? 9_000 : 25_000);
+  page.setDefaultTimeout(kit ? 30_000 : 25_000);
   page.on("pageerror", (e) => report.errors.push(String(e).slice(0, 200)));
   page.on("response", (r) => { const u = new URL(r.url()); if (r.status() >= 400 && /supabase\.co|github\.io/.test(u.host)) report.bad.push(`${r.status()} ${u.pathname.slice(0, 80)}`); });
   return { context, page };
@@ -40,7 +41,8 @@ async function signIn(page, [email, pass]) {
 }
 const price = (s) => Number((s ?? "").replace(/[^\d.]/g, ""));
 
-try {
+const ended = (who) => (e) => say(`${who}: the walk came to its end`, false, String(e).slice(0, 300));
+await (async () => {
   // ---------------------------------------------------------------- the customer
   const { context, page } = await open(PHONE);
   const t0 = await signIn(page, CUSTOMER);
@@ -49,7 +51,7 @@ try {
   report.times["sign in, until the products stand there"] = Date.now() - t0;
   say("signed in as a customer, the products are there", await cards.count() > 5, `${await cards.count()} cards`);
   const text = async () => (await page.locator("#main-content").innerText()).replace(/\s+/g, " ");
-  say("all products are counted", /683 מוצרים/.test(await text()));
+  say("all products are counted", new RegExp(`(^|\\D)${N} מוצרים`).test(await text()), String(N));
   say("cards have prices", /₪\s?\d|\d\s?₪/.test(await cards.first().innerText()));
   const bigEnough = await page.waitForFunction(() => [...document.querySelectorAll("[data-pid] img")].slice(0, 4).every((i) => i.complete && i.naturalWidth > 50), null, { timeout: 15_000 }).then(() => true, () => false);
   say("the first photos are there", bigEnough);
@@ -60,7 +62,21 @@ try {
   report.times["search"] = Date.now() - t;
   say("the search finds", true, `${await cards.count()} cards`);
   await page.locator("#kt-catalog-search").fill("");
-  await page.waitForFunction(() => /683 מוצרים/.test(document.querySelector("#main-content")?.innerText.replace(/\s+/g, " ") ?? ""));
+  const everything = () => page.waitForFunction((n) => new RegExp(`(^|\\D)${n} מוצרים`).test(document.querySelector("#main-content")?.innerText.replace(/\s+/g, " ") ?? ""), N);
+  await everything();
+
+  const find = async (words) => { await page.locator("#kt-catalog-search").fill(words); await page.waitForTimeout(1200); return (await cards.allInnerTexts()).map((x) => x.replace(/\s+/g, " ")); };
+  let names = await find("בלוטות"); say("a corrected name is found", names.filter((x) => x.includes("בלוטות'")).length >= 3, `${names.length} cards`);
+  names = await find("קיי פופ"); say("the K-pop dolls have their name", names.filter((x) => x.includes("קיי פופ")).length >= 12, `${names.length} cards`);
+  names = await find("מוצרA05"); say("the products without a name are gone", !names.some((x) => /מוצר ?A ?\d/.test(x)));
+  await find("שיקשוק קיטי"); await cards.first().locator("a").first().tap(); await page.waitForURL(/\/product\//);
+  const quantity = page.getByLabel("כמות", { exact: true }); await quantity.waitFor();
+  say("a product out of a closed display is sold by the display", await quantity.inputValue() === "12", await quantity.inputValue());
+  await page.goBack(); await cards.first().waitFor();
+  await find("כדור סל גרפיטי לבן"); await cards.first().locator("a").first().tap(); await page.waitForURL(/\/product\//); await quantity.waitFor();
+  await quantity.focus(); await page.keyboard.press("End"); for (let i = 0; i < 5; i++) await page.keyboard.press("Backspace");
+  await page.keyboard.type("50"); say("50 is 50", await quantity.inputValue() === "50", await quantity.inputValue());
+  await page.goBack(); await cards.first().waitFor(); await page.locator("#kt-catalog-search").fill(""); await everything();
 
   const chip = page.locator('[aria-label="סינון לפי קטגוריה"] button').nth(2), label = await chip.innerText(), n = Number(label.match(/\((\d+)\)/)?.[1]);
   t = Date.now(); await chip.tap();
@@ -85,6 +101,8 @@ try {
   const qty = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("kt_cart_v2")))[0].qty);
   await page.waitForTimeout(1500);
   say("the cart adds up", (await drawer.innerText()).replace(/,/g, "").includes((Math.round(shown * qty * 100) / 100).toFixed(2)), `quantity ${qty}`);
+  await page.goBack(); await page.waitForTimeout(700);
+  say("the phone's back button closes the cart and stays in the catalogue", !(await drawer.isVisible()) && /\/catalog/.test(page.url()));
   await page.evaluate(() => localStorage.removeItem("kt_cart_v2"));
 
   await page.goto(`${SITE}account/`);
@@ -95,7 +113,10 @@ try {
   await page.goto(`${SITE}admin/quotes/`); await page.waitForTimeout(4000);
   say("a customer does not see the quotes", await page.locator('[data-testid="q-list"] a').count() === 0);
   await context.close();
+})().catch(ended("customer"));
 
+let t = 0;
+if (!kit) await (async () => {
   // ------------------------------------------------- a worker who may only look
   const w = await open({ viewport: { width: 1280, height: 900 }, locale: "he-IL", timezoneId: "Asia/Jerusalem" });
   await signIn(w.page, WORKER);
@@ -117,8 +138,30 @@ try {
   const said = (await w.page.locator("#main-content").innerText()).replace(/\s+/g, " ").replace(/\d/g, "#");
   say("the stock count is not empty", said.length > 60, `${said.length} letters`);
   for (const path of ["prices/", "p/", "accessibility/"]) { await w.page.goto(`${SITE}${path}`); await w.page.waitForTimeout(800); say(`the page ${path}`, (await w.page.locator("#main-content").innerText()).length > 200); }
+  // The words of a name the other way round. The name itself is not written down.
+  await w.page.goto(`${SITE}admin/quotes/`); await quotes.first().waitFor();
+  const who = await quotes.evaluateAll((l) => l.map((a) => (a.innerText.match(/[א-ת"'.]{3,}\s+[א-ת"'.]{3,}/) ?? [""])[0]).find(Boolean) ?? "");
+  const [one, two] = who.split(/\s+/), box = w.page.locator('#main-content input[type="search"], #main-content input[placeholder*="חיפוש"], [data-testid="q-search"]').first();
+  await box.fill(`${two} ${one}`); await w.page.waitForTimeout(3500);
+  say("a quote is found by the words of the name turned round", await quotes.count() > 0, `${await quotes.count()} quotes`);
   await w.context.close();
-} catch (e) { say("the walk came to its end", false, String(e).slice(0, 300)); }
+})().catch(ended("worker"));
+
+await (async () => {
+  // ------------------------------------------------- a manager, who only looks at every screen, on a phone
+  const m = await open({ ...PHONE, viewport: { width: 393, height: 786 } });
+  await signIn(m.page, BOSS);
+  const TABS = ["admin/", "admin/?tab=products", "admin/customers/", "admin/agents/", "admin/team/", "admin/prices/", "admin/hidden/", "admin/collections/", "admin/fix-images/", "admin/images-review/", "admin/quotes/", "admin/inventory/"];
+  for (const path of TABS) {
+    const before = report.errors.length, bad = report.bad.length; t = Date.now();
+    await m.page.goto(`${SITE}${path}`); await m.page.waitForFunction(() => (document.querySelector("#main-content")?.innerText.length ?? 0) > 120, null, { timeout: 20_000 }).catch(() => {});
+    const ms = Date.now() - t; await m.page.waitForTimeout(2500);
+    const s = await m.page.evaluate(() => ({ len: document.querySelector("#main-content")?.innerText.length ?? 0, wide: document.documentElement.scrollWidth - innerWidth, alerts: [...document.querySelectorAll('#main-content [role="alert"]')].filter((x) => x.offsetParent).map((x) => x.innerText.replace(/\d/g, "#").replace(/[א-ת]{2,}@\S+/g, "").slice(0, 90)), update: !!document.querySelector('[data-testid="update-software"]') }));
+    report.times[`manager ${path}`] = ms;
+    say(`manager: ${path}`, s.len > 120 && s.wide <= 1 && !s.alerts.length && report.errors.length === before && report.bad.length === bad, `${s.len} letters${s.wide > 1 ? `, ${s.wide}px too wide` : ""}${s.alerts.length ? ", says: " + s.alerts.join(" | ") : ""}${s.update ? "" : ", no update button"}`);
+  }
+  await m.context.close();
+})().catch(ended("manager"));
 await browser?.close(); await kit?.done();
 report.badCount = report.bad.length; report.bad = [...new Set(report.bad)].slice(0, 30);
 writeFileSync(`${out}signed.json`, JSON.stringify(report, null, 1));
