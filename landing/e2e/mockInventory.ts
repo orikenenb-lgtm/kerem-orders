@@ -1,5 +1,5 @@
 import type { BrowserContext, Route } from "@playwright/test";
-import { mockSupabase, seedSession, PROFILE, USER } from "./mockSupabase";
+import { mockSupabase, newShop, seedSession, PROFILE, USER } from "./mockSupabase";
 
 // Offline stand-in for the stock-count backend (docs/inventory/CONTRACT.md,
 // supabase/2026-11-inventory-count.sql, supabase/functions/inventory-sync).
@@ -99,6 +99,9 @@ export type InvState = {
   exportWithPrice?: boolean;
   exportWithCost?: boolean;
   exportFails?: boolean;
+  /** An answer that is on its way this long, by the name of the call ("inv_save_line", "inventory_counts", "sync:status").
+   *  The server has answered already: what happens there meanwhile is not in it. */
+  late?: Record<string, Promise<void> | undefined>;
 };
 
 export function newInvState(over: Partial<InvState> = {}): InvState {
@@ -125,8 +128,17 @@ const now = () => new Date((clock += 1000)).toISOString();
 let seq = 1;
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*" };
-const json = (route: Route, body: unknown, status = 200) =>
-  route.fulfill({ status, contentType: "application/json", headers: CORS, body: JSON.stringify(body) });
+const lateOf = new WeakMap<Route, Promise<void>>();
+/** The answer is what the server knows now, also when it arrives later. */
+const json = async (route: Route, body: unknown, status = 200) => {
+  const text = JSON.stringify(body);
+  const wait = lateOf.get(route);
+  if (!wait) return route.fulfill({ status, contentType: "application/json", headers: CORS, body: text });
+  await wait;
+  // The page may be gone by now.
+  return route.fulfill({ status, contentType: "application/json", headers: CORS, body: text }).catch(() => undefined);
+};
+const isLate = (s: InvState, route: Route, name: string) => { const p = s.late?.[name]; if (p) lateOf.set(route, p); };
 const raise = (route: Route, message: string) =>
   json(route, { code: "P0001", message, details: null, hint: null }, 400);
 
@@ -150,8 +162,10 @@ function filterRows<T extends Record<string, unknown>>(rows: T[], params: URLSea
   return out;
 }
 
+/** What inv_lookup / inv_search / inv_similar return: everything but the category. */
 const productRow = (p: InvProduct) => {
-  const { id, ...rest } = p;
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { id, category: _asked_with_inv_products_info, ...rest } = p;
   return { product_id: id, ...rest };
 };
 
@@ -541,8 +555,11 @@ function syncFn(s: InvState, route: Route, body: Record<string, unknown>) {
  * in: "manager" (profile role manager), "customer" (the shop's default
  * profile) or "guest" (no session at all).
  */
-export async function mockInventory(context: BrowserContext, s: InvState, role: "manager" | "customer" | "guest" = "manager") {
-  await mockSupabase(context);
+export async function mockInventory(context: BrowserContext, s: InvState, role: "manager" | "customer" | "guest" = "manager", rocket = process.env.E2E_ROCKET === "1") {
+  const shop = newShop({ profile: role === "manager" ? MANAGER_PROFILE : PROFILE });
+  // Read at every request: a spec may give or take the rights in the middle.
+  Object.defineProperty(shop, "staff", { get: () => s.staff?.access ?? null });
+  await mockSupabase(context, { rocket, shop });
   if (role !== "guest") await seedSession(context, {});
 
   await context.route(/\/functions\/v1\/inventory-sync/, async (route) => {
@@ -550,6 +567,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
     let body: Record<string, unknown> = {};
     try { body = route.request().postDataJSON() ?? {}; } catch { /* empty */ }
     s.calls.push({ name: `sync:${String(body.action)}`, args: body });
+    isLate(s, route, `sync:${String(body.action)}`);
     if (s.backendMissing) return json(route, { code: "NOT_FOUND", message: "Requested function was not found" }, 404);
     if (!s.syncReachable) return route.abort("failed");
     return syncFn(s, route, body);
@@ -573,6 +591,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
       let args: Record<string, unknown> = {};
       try { args = req.postDataJSON() ?? {}; } catch { /* none */ }
       s.calls.push({ name: m[1], args });
+      isLate(s, route, m[1]);
       if (s.backendMissing) {
         return json(route, { code: "PGRST202", message: `Could not find the function public.${m[1]} in the schema cache`, details: null, hint: null }, 404);
       }
@@ -592,6 +611,7 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
       }
       return route.fallback();
     }
+    isLate(s, route, path.split("/").pop()!);
     if (role !== "manager" && !s.staff?.access?.view && /inventory_|product_edit_requests/.test(path)) return json(route, []); // RLS: nothing for non-staff
     if (s.backendMissing && /inventory_|product_edit_requests/.test(path)) {
       const table = path.split("/").pop();

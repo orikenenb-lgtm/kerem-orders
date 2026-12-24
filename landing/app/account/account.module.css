@@ -53,9 +53,13 @@
 
 /* ---------- states ---------- */
 
+/* As high as the screen: the footer comes into sight only under the real list,
+   and does not jump down when that arrives. */
 .loading {
   display: grid;
+  align-content: start;
   gap: 1rem;
+  min-height: 100vh;
 }
 .loadingText {
   font-family: var(--font-assistant), system-ui, sans-serif;
@@ -136,6 +140,11 @@
   transition:
     box-shadow var(--kp-mid, 320ms) var(--kp-ease, ease),
     border-color var(--kp-mid, 320ms) var(--kp-ease, ease);
+}
+/* Far down a long history: the browser does nothing for it until it comes near. */
+.card:nth-of-type(n + 5) {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 480px;
 }
 @media (hover: hover) {
   .card:hover {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
@@ -12,9 +12,13 @@ import { normalizeHe } from "../../lib/searchRank";
 import { useAuth } from "../../lib/auth";
 import { tokens, ils, discountPct } from "../../lib/ui";
 import { featureFlags } from "../../lib/featureFlags";
+import { readLast, saveLast } from "../../lib/lastAnswer";
 import { stepOf } from "../../lib/quantity";
 import { pendingCount } from "../../lib/quotes";
 import { sanitizeQuery } from "../../lib/searchRank";
+import { FreshList } from "./components/freshList";
+import { askSoon, lastSoon, openedAt } from "./components/headStart";
+import { keptPlace } from "./components/keptPlace";
 
 type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
 type Order = {
@@ -33,21 +37,25 @@ type Order = {
   order_items: OrderItem[];
 };
 
+const ffFast = featureFlags.ff_staff_fast;
+
 const STATUSES = ["new", "processing", "done", "cancelled"] as const;
 const STATUS_HE: Record<string, string> = { new: "התקבלה", processing: "בטיפול", done: "הושלמה", cancelled: "בוטלה" };
 
 export default function AdminPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
   const [tab, setTab] = useState<"orders" | "products" | "customers">("orders");
 
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever was not a manager on his last visit may be one now: only the server's answer sends him away.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
-  if (loading || !session || !isManager) {
+  const ready = !loading && !!session && isManager;
+  if (!ready && !ffFast) {
     return (
       <>
         <SiteHeader />
@@ -67,23 +75,28 @@ export default function AdminPage() {
           ניהול
         </h1>
 
-        {featureFlags.ff_quotes && <QuotesWaiting />}
+        {ready && featureFlags.ff_quotes && <QuotesWaiting />}
 
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "2rem", flexWrap: "wrap" }}>
-          <TabBtn active={tab === "orders"} onClick={() => setTab("orders")}>הזמנות</TabBtn>
-          <TabBtn active={tab === "products"} onClick={() => setTab("products")}>קטלוג</TabBtn>
-          <TabBtn active={tab === "customers"} onClick={() => setTab("customers")}>לקוחות</TabBtn>
+          {/* They are in the HTML, so they are on the screen before anything listens to a finger: until then they are off. */}
+          <TabBtn ready={ready} active={tab === "orders"} onClick={() => setTab("orders")}>הזמנות</TabBtn>
+          <TabBtn ready={ready} active={tab === "products"} onClick={() => setTab("products")}>קטלוג</TabBtn>
+          <TabBtn ready={ready} active={tab === "customers"} onClick={() => setTab("customers")}>לקוחות</TabBtn>
         </div>
 
-        {tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
+        {!ready ? <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
+          : tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
       </main>
     </>
   );
 }
 
+const waitingPlace = keptPlace("admin-quotes", false);
+
 /** Price-quote corrections that wait for a manager. Nothing is shown when there are none, or when the list cannot be read. */
 function QuotesWaiting() {
-  const [n, setN] = useState({ all: 0, urgent: 0, pairs: 0 });
+  const [n, setN] = useState<{ all: number; urgent: number; pairs: number } | null>(null);
+  const [keepPlace] = useState(() => ffFast && waitingPlace.was());
   useEffect(() => {
     let live = true;
     const ask = () => {
@@ -93,32 +106,37 @@ function QuotesWaiting() {
         if (!live || !d || !Array.isArray(d.corrections) || !Array.isArray(d.alerts)) return;
         const c = pendingCount(d);
         setN({ all: c.all, urgent: c.urgent, pairs: c.pairs.length });
+        waitingPlace.note(c.all > 0);
       }, () => undefined);
     };
-    ask();
+    // The orders are asked for first.
+    const first = setTimeout(ask, 0);
     const t = setInterval(ask, 60_000);
     window.addEventListener("focus", ask);
-    return () => { live = false; clearInterval(t); window.removeEventListener("focus", ask); };
+    return () => { live = false; clearTimeout(first); clearInterval(t); window.removeEventListener("focus", ask); };
   }, []);
-  if (!n.all) return null;
-  const bad = n.urgent > 0;
+  if (n ? !n.all : !keepPlace) return null;
+  const { all, urgent, pairs } = n ?? { all: 1, urgent: 0, pairs: 0 };
+  const bad = urgent > 0;
   return (
-    <Link href="/admin/quotes/?view=approvals" data-testid="admin-quotes-waiting" style={{
+    <Link href="/admin/quotes/?view=approvals" data-testid={n ? "admin-quotes-waiting" : undefined} aria-hidden={!n || undefined} style={{
+      visibility: n ? undefined : "hidden",
       display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", minHeight: 44, padding: "0.6rem 0.9rem", marginBottom: "1.2rem", borderRadius: 12, textDecoration: "none",
       fontFamily: tokens.assistant, fontWeight: 700, border: `1px solid ${bad ? "#F3B4C2" : "#F0D9A8"}`, background: bad ? "#FFF1F4" : "#FFF9EC", color: bad ? "#A10F33" : "#8A4B00",
     }}>
       <span>
-        הצעות מחיר: {n.all === 1 ? "אחת מחכה לטיפול שלך" : `${n.all} מחכות לטיפול שלך`}
-        {n.pairs > 0 && `. ${n.pairs === 1 ? "ללקוח אחד יש שתי הצעות פתוחות" : `ל-${n.pairs} לקוחות יש שתי הצעות פתוחות`}`}
+        הצעות מחיר: {all === 1 ? "אחת מחכה לטיפול שלך" : `${all} מחכות לטיפול שלך`}
+        {pairs > 0 && `. ${pairs === 1 ? "ללקוח אחד יש שתי הצעות פתוחות" : `ל-${pairs} לקוחות יש שתי הצעות פתוחות`}`}
       </span>
       <span style={{ textDecoration: "underline" }}>לטיפול ←</span>
     </Link>
   );
 }
 
-function TabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+function TabBtn({ active, ready, onClick, children }: { active: boolean; ready: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
+      disabled={!ready}
       onClick={onClick}
       style={{
         fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", padding: "0.6rem 1.4rem", borderRadius: 999,
@@ -132,48 +150,91 @@ function TabBtn({ active, onClick, children }: { active: boolean; onClick: () =>
 }
 
 /* ---------------- Orders ---------------- */
+/** The newest orders, under this name, for the next visit (lib/lastAnswer.ts, which drops what is longer than 300,000). */
+const LAST_ORDERS = "admin-orders";
+const KEEP_ORDERS = 20;
+const KEEP_LENGTH = 250_000;
+/** A long list is drawn in pieces: first what a screen can hold, so it is there at once and a finger is answered in between. */
+const FIRST_ORDERS = 3;
+const DRAW_ORDERS = 8;
+const soon = lastSoon<Order[]>(LAST_ORDERS);
+const askOrders = async () => {
+  const { data, error } = await supabase
+    .from("orders")
+    .select("*, order_items(*)")
+    .order("created_at", { ascending: false });
+  return { ok: !error, rows: (data as Order[] | null) ?? [] };
+};
+/** On the first visit too, while the phone still asks who he is: the database gives everybody only what he may see. */
+const opening = askSoon((who) => (who.phase === "new" || who.profile?.role === "manager") && openedAt("/admin"), askOrders);
+
 function OrdersTab() {
-  const [orders, setOrders] = useState<Order[]>([]);
+  const [orders, setOrders] = useState<Order[]>(() => soon.list() ?? []);
   const [busy, setBusy] = useState(true);
+  /** From the last visit: to read. Whatever changes an order waits for the server's answer. */
+  const [old, setOld] = useState(() => !!soon.list()?.length);
   const [filter, setFilter] = useState<string>("all");
   const [err, setErr] = useState("");
+  const answered = useRef(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (ask = askOrders) => {
     setBusy(true);
     setErr("");
-    const { data, error } = await supabase
-      .from("orders")
-      .select("*, order_items(*)")
-      .order("created_at", { ascending: false });
-    if (error) {
+    const { ok, rows } = await ask();
+    if (!ok) {
       // Keep whatever orders are already on screen — a failed refresh must not
       // blank the list (matches ProductsTab / CustomersTab behaviour).
       setErr("טעינת ההזמנות נכשלה.");
       setBusy(false);
       return;
     }
-    setOrders((data as Order[]) ?? []);
+    answered.current = true;
+    // An order that did not change stays the same object, so its card is not drawn again.
+    setOrders((now) => {
+      const had = new Map(now.map((o) => [o.id, o]));
+      return rows.map((o) => { const h = had.get(o.id); return h && JSON.stringify(h) === JSON.stringify(o) ? h : o; });
+    });
+    setOld(false);
     setBusy(false);
+    soon.over();
   }, []);
 
   useEffect(() => {
-    load();
+    if (!ffFast) { void load(); return; }
+    void load(opening.take);
+    if (soon.list()) return;
+    let live = true;
+    void readLast<Order[]>(LAST_ORDERS).then((x) => {
+      if (!live || answered.current || !x?.data.length) return;
+      setOrders(x.data);
+      setOld(true);
+    });
+    return () => { live = false; };
   }, [load]);
 
-  const updateStatus = async (id: string, status: string) => {
-    const prev = orders.find((o) => o.id === id)?.status;
+  const [saving, setSaving] = useState(0);
+  const updateStatus = useCallback(async (o: Order, status: string) => {
     setErr("");
-    setOrders((os) => os.map((o) => (o.id === id ? { ...o, status } : o)));
-    const { error } = await supabase.from("orders").update({ status }).eq("id", id);
+    setSaving((n) => n + 1);
+    setOrders((os) => os.map((x) => (x.id === o.id ? { ...x, status } : x)));
+    const { error } = await supabase.from("orders").update({ status }).eq("id", o.id);
+    setSaving((n) => n - 1);
     if (error) {
       // roll the optimistic change back and tell the manager
-      setOrders((os) => os.map((o) => (o.id === id ? { ...o, status: prev ?? o.status } : o)));
+      setOrders((os) => os.map((x) => (x.id === o.id ? { ...x, status: o.status } : x)));
       setErr("עדכון הסטטוס נכשל, נסו שוב.");
     }
-  };
+  }, []);
+
+  // For the next visit: the list as the server confirmed it, with what he changed since.
+  useEffect(() => {
+    if (!answered.current || busy || old || saving > 0) return;
+    let length = 0;
+    saveLast(LAST_ORDERS, orders.slice(0, KEEP_ORDERS).filter((o) => (length += JSON.stringify(o).length) < KEEP_LENGTH));
+  }, [orders, busy, old, saving]);
 
   const [pushingId, setPushingId] = useState<string | null>(null);
-  const pushToRivhit = async (id: string) => {
+  const pushToRivhit = useCallback(async (id: string) => {
     setPushingId(id);
     setErr("");
     try {
@@ -210,21 +271,30 @@ function OrdersTab() {
     } finally {
       setPushingId(null);
     }
-  };
+  }, []);
 
   const shown = useMemo(
     () => (filter === "all" ? orders : orders.filter((o) => o.status === filter)),
     [orders, filter]
   );
   const newCount = orders.filter((o) => o.status === "new").length;
+  const [drawn, setDrawn] = useState(FIRST_ORDERS);
+  useEffect(() => {
+    if (!ffFast || drawn >= shown.length) return;
+    const t = setTimeout(() => setDrawn((n) => n + DRAW_ORDERS), 30);
+    return () => clearTimeout(t);
+  }, [drawn, shown.length]);
+  // While the list is on its way nothing is changed, and while a change is on its way no list is asked for: an
+  // answer that is older than the change would cover it.
+  const locked = busy || old;
 
-  if (busy) return <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען הזמנות…</p>;
+  if (busy && !(ffFast && orders.length)) return <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען הזמנות…</p>;
 
   return (
     <>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.5rem", alignItems: "center" }}>
-        <span style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem" }}>
-          {orders.length} הזמנות · {newCount} חדשות
+        <span role="status" style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem" }}>
+          {busy ? "טוען הזמנות…" : old ? "" : `${orders.length} הזמנות · ${newCount} חדשות`}
         </span>
         <span style={{ flex: 1 }} />
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="סינון הזמנות לפי סטטוס" style={selStyle}>
@@ -233,7 +303,7 @@ function OrdersTab() {
             <option key={s} value={s}>{STATUS_HE[s]}</option>
           ))}
         </select>
-        <button onClick={load} style={ghostBtn}>רענון</button>
+        <button onClick={() => void load()} disabled={busy || saving > 0 || pushingId !== null} style={ghostBtn}>רענון</button>
       </div>
 
       {err && <p style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{err}</p>}
@@ -241,93 +311,103 @@ function OrdersTab() {
       {shown.length === 0 ? (
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>אין הזמנות להצגה.</p>
       ) : (
-        <div style={{ display: "grid", gap: "1rem" }}>
-          {shown.map((o) => (
-            <div key={o.id} style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
-              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.6rem", marginBottom: "0.8rem" }}>
-                <div>
-                  <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
-                    {o.business_name || "—"}
-                  </div>
-                  <div style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.85rem" }}>
-                    {o.contact_name}{" "}
-                    {o.contact_phone && (
-                      <a href={`tel:${o.contact_phone}`} style={{ color: tokens.accent }} dir="ltr">
-                        {o.contact_phone}
-                      </a>
-                    )}{" "}
-                    {o.contact_email && (
-                      <a href={`mailto:${o.contact_email}`} style={{ color: tokens.accent }} dir="ltr">
-                        {o.contact_email}
-                      </a>
-                    )}
-                  </div>
-                  <div style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.8rem" }}>
-                    <span dir="ltr">#{o.id.slice(0, 8)}</span> · {new Date(o.created_at).toLocaleString("he-IL")}
-                  </div>
-                </div>
-                <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem" }}>
-                  <StatusBadge status={o.status} />
-                  <select value={o.status} onChange={(e) => updateStatus(o.id, e.target.value)} aria-label={`סטטוס הזמנה ${o.id.slice(0, 8)}`} style={selStyle}>
-                    {STATUSES.map((s) => (
-                      <option key={s} value={s}>{STATUS_HE[s]}</option>
-                    ))}
-                  </select>
-                  {o.rivhit_doc_id ? (
-                    <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.25rem" }}>
-                      <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#25C77E", fontWeight: 700 }}>
-                        ✓ ברווחית — מסמך <span dir="ltr">#{o.rivhit_doc_id}</span>
-                      </span>
-                      {/^https:\/\//i.test(o.rivhit_doc_link ?? "") && (
-                        <a href={o.rivhit_doc_link!} target="_blank" rel="noreferrer"
-                          style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem", color: "#fff", background: tokens.rainbow, padding: "0.4rem 1rem", borderRadius: 999, textDecoration: "none" }}>
-                          📄 צפה במסמך
-                        </a>
-                      )}
-                    </span>
-                  ) : (
-                    // rivhit_error is stored on the row and re-read after every push,
-                    // but it was never rendered — so an order that FAILED to reach
-                    // Rivhit looked exactly like one nobody had tried to send, and the
-                    // stored reason was lost on the next reload.
-                    <span style={{ display: "grid", gap: "0.3rem", justifyItems: "start" }}>
-                      <button onClick={() => pushToRivhit(o.id)} disabled={pushingId === o.id}
-                        style={{ ...ghostBtn, padding: "0.4rem 0.9rem", fontSize: "0.78rem", opacity: pushingId === o.id ? 0.6 : 1 }}>
-                        {pushingId === o.id ? "שולח…" : o.rivhit_error ? "נסו לשלוח שוב ↗" : "שלח לרווחית ↗"}
-                      </button>
-                      {o.rivhit_error && (
-                        <span style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: "#C0143C", maxWidth: 320 }}>
-                          ⚠ השליחה נכשלה: {o.rivhit_error}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>
-                {o.order_items?.map((it) => (
-                  <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
-                    <span>
-                      {it.product_name} <span style={{ color: tokens.dim }}>× {it.quantity}</span>
-                      {it.product_sku && <span style={{ color: tokens.dim }}> · קוד <span dir="ltr">{it.product_sku}</span></span>}
-                    </span>
-                    <span style={{ whiteSpace: "nowrap" }}>{ils(it.unit_price * it.quantity)}</span>
-                  </div>
-                ))}
-              </div>
-              {o.note && <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.5rem" }}>הערה: {o.note}</p>}
-              <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem", display: "flex", justifyContent: "space-between", fontFamily: tokens.rubik, fontWeight: 800, color: tokens.text }}>
-                <span>סה״כ</span>
-                <span>{ils(o.total)}</span>
-              </div>
-            </div>
-          ))}
-        </div>
+        <fieldset disabled={locked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: locked ? 0.6 : 1 }}>
+          <div style={{ display: "grid", gap: "1rem" }}>
+            {(ffFast ? shown.slice(0, drawn) : shown).map((o) => (
+              <OrderCard key={o.id} o={o} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} />
+            ))}
+          </div>
+        </fieldset>
       )}
     </>
   );
 }
+
+const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
+  o: Order; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void;
+}) {
+  return (
+    <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.6rem", marginBottom: "0.8rem" }}>
+        <div>
+          <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
+            {o.business_name || "—"}
+          </div>
+          <div style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.85rem" }}>
+            {o.contact_name}{" "}
+            {o.contact_phone && (
+              <a href={`tel:${o.contact_phone}`} style={{ color: tokens.accent }} dir="ltr">
+                {o.contact_phone}
+              </a>
+            )}{" "}
+            {o.contact_email && (
+              <a href={`mailto:${o.contact_email}`} style={{ color: tokens.accent }} dir="ltr">
+                {o.contact_email}
+              </a>
+            )}
+          </div>
+          <div style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.8rem" }}>
+            <span dir="ltr">#{o.id.slice(0, 8)}</span> · {new Date(o.created_at).toLocaleString("he-IL")}
+          </div>
+        </div>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem" }}>
+          <StatusBadge status={o.status} />
+          <select value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label={`סטטוס הזמנה ${o.id.slice(0, 8)}`} style={selStyle}>
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>{STATUS_HE[s]}</option>
+            ))}
+          </select>
+          {o.rivhit_doc_id ? (
+            <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.25rem" }}>
+              <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#25C77E", fontWeight: 700 }}>
+                ✓ ברווחית — מסמך <span dir="ltr">#{o.rivhit_doc_id}</span>
+              </span>
+              {/^https:\/\//i.test(o.rivhit_doc_link ?? "") && (
+                <a href={o.rivhit_doc_link!} target="_blank" rel="noreferrer"
+                  style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem", color: "#fff", background: tokens.rainbow, padding: "0.4rem 1rem", borderRadius: 999, textDecoration: "none" }}>
+                  📄 צפה במסמך
+                </a>
+              )}
+            </span>
+          ) : (
+            // rivhit_error is stored on the row and re-read after every push,
+            // but it was never rendered — so an order that FAILED to reach
+            // Rivhit looked exactly like one nobody had tried to send, and the
+            // stored reason was lost on the next reload.
+            <span style={{ display: "grid", gap: "0.3rem", justifyItems: "start" }}>
+              <button onClick={() => onPush(o.id)} disabled={pushing}
+                style={{ ...ghostBtn, padding: "0.4rem 0.9rem", fontSize: "0.78rem", opacity: pushing ? 0.6 : 1 }}>
+                {pushing ? "שולח…" : o.rivhit_error ? "נסו לשלוח שוב ↗" : "שלח לרווחית ↗"}
+              </button>
+              {o.rivhit_error && (
+                <span style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: "#C0143C", maxWidth: 320 }}>
+                  ⚠ השליחה נכשלה: {o.rivhit_error}
+                </span>
+              )}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>
+        {o.order_items?.map((it) => (
+          <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
+            <span>
+              {it.product_name} <span style={{ color: tokens.dim }}>× {it.quantity}</span>
+              {it.product_sku && <span style={{ color: tokens.dim }}> · קוד <span dir="ltr">{it.product_sku}</span></span>}
+            </span>
+            <span style={{ whiteSpace: "nowrap" }}>{ils(it.unit_price * it.quantity)}</span>
+          </div>
+        ))}
+      </div>
+      {o.note && <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.5rem" }}>הערה: {o.note}</p>}
+      <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem", display: "flex", justifyContent: "space-between", fontFamily: tokens.rubik, fontWeight: 800, color: tokens.text }}>
+        <span>סה״כ</span>
+        <span>{ils(o.total)}</span>
+      </div>
+    </div>
+  );
+});
 
 /* ---------------- Catalog (Rivhit-synced) ---------------- */
 // Shape of the summary jsonb a sync run stores — only the numbers the log
@@ -452,7 +532,13 @@ function packagingSummary(p: ProductRow): { text: string; packSold: boolean } {
 
 function ProductsTab() {
   const { staff } = useAuth();
+  /** What is in the search field, and what the server is asked for: after a pause in the typing. */
+  const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    const t = setTimeout(() => setQuery(typed), ffFast ? 250 : 0);
+    return () => clearTimeout(t);
+  }, [typed]);
   const [items, setItems] = useState<ProductRow[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -513,11 +599,11 @@ function ProductsTab() {
   // Loaded together with the audit verdict: the three answer the same question
   // ("does the site show what Rivhit sells?") and refresh together.
   const loadAudit = useCallback(async () => {
+    loadHiddenGroups();
+    loadMoves();
     const { data } = await supabase.rpc("latest_sync_audit");
     const row = Array.isArray(data) ? data[0] : data;
     if (row) setAudit(row);
-    loadHiddenGroups();
-    loadMoves();
   }, [loadHiddenGroups, loadMoves]);
 
   const showGroup = async (g: HiddenGroup) => {
@@ -553,12 +639,19 @@ function ProductsTab() {
     return () => clearInterval(t);
   }, [loadRuns]);
 
+  /** Only the newest question may fill the list: a slow answer to the first letters must not replace the last one. */
+  const loadNo = useRef(0);
+  /** A pack size saved while the list is on its way is put on top of it (freshList.ts). */
+  const list = useRef(new FreshList<ProductRow>());
   const load = useCallback(async () => {
+    const no = ++loadNo.current;
+    const read = list.current.begin();
     setBusy(true);
     const s = sanitizeQuery(query);
     let q = supabase.from("products").select("id,name,price,sku,picture_link,stock_quantity,rotation_override,display_qty,display_name,carton_qty,min_order_qty,order_step,sell_by", { count: "exact" }).eq("is_active", true);
     if (s) q = q.or(`name.ilike.%${s}%,sku.ilike.%${s}%,barcode.ilike.%${s}%`);
     const { data, count, error } = await q.order("name").range(0, 49);
+    if (no !== loadNo.current) return;
     if (error) {
       // Don't render a fake "0 מוצרים" on a failed fetch — keep what we have.
       setLoadErr("טעינת הקטלוג נכשלה, נסו שוב.");
@@ -566,7 +659,7 @@ function ProductsTab() {
       return;
     }
     setLoadErr("");
-    setItems((data as ProductRow[]) ?? []); setCount(count ?? 0); setBusy(false);
+    setItems(list.current.take(read, (data as ProductRow[]) ?? []) ?? []); setCount(count ?? 0); setBusy(false);
   }, [query]);
 
   useEffect(() => { load(); }, [load]);
@@ -586,7 +679,9 @@ function ProductsTab() {
   // summary refreshes instantly without a refetch.
   const mergeRows = useCallback((ids: string[], patch: Partial<ProductRow>) => {
     const idSet = new Set(ids);
-    setItems((xs) => xs.map((x) => (idSet.has(x.id) ? { ...x, ...patch } : x)));
+    const change = (xs: ProductRow[]) => xs.map((x) => (idSet.has(x.id) ? { ...x, ...patch } : x));
+    list.current.confirm(change);
+    setItems(change);
   }, []);
 
   const selectedIds = useMemo(() => Array.from(selected), [selected]);
@@ -885,7 +980,7 @@ function ProductsTab() {
         </p>
       )}
 
-      <input aria-label="חיפוש מוצר לפי שם או קוד" placeholder="🔍 חיפוש מוצר / קוד…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ width: "100%", fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.6rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, marginBottom: "0.5rem" }} />
+      <input aria-label="חיפוש מוצר לפי שם או קוד" placeholder="🔍 חיפוש מוצר / קוד…" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ width: "100%", fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.6rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, marginBottom: "0.5rem" }} />
       <p style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim, marginBottom: "0.8rem" }}>
         לחצו על מוצר כדי לערוך את המארז שלו · סמנו ✓ כמה מוצרים יחד לעדכון קבוצתי
       </p>
@@ -898,10 +993,10 @@ function ProductsTab() {
         />
       )}
 
-      {busy ? (
+      {busy && !(ffFast && items.length) ? (
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
       ) : (
-        <div style={{ display: "grid", gap: "0.4rem" }}>
+        <div aria-busy={busy} style={{ display: "grid", gap: "0.4rem", opacity: busy ? 0.6 : 1 }}>
           {items.map((p) => {
             const isOpen = expandedId === p.id;
             const sum = packagingSummary(p);
@@ -1362,18 +1457,26 @@ function CustomersTab() {
 
   useEffect(() => { load(); }, [load]);
 
-  const suggestion = useCallback((p: SiteProfile): RivhitCustomer | undefined => {
-    const ph = digits(p.phone);
-    if (ph.length >= 9) {
-      const hit = rivhit.find((c) => digits(c.phone).endsWith(ph.slice(-9)));
-      if (hit) return hit;
+  // The first card of each number, phone (its last 9 digits) and email. One pass over the cards, instead of one
+  // for every account at every letter that is typed.
+  const cards = useMemo(() => {
+    const byId = new Map<number, RivhitCustomer>();
+    const byPhone = new Map<string, RivhitCustomer>();
+    const byEmail = new Map<string, RivhitCustomer>();
+    for (const c of rivhit) {
+      if (!byId.has(c.rivhit_id)) byId.set(c.rivhit_id, c);
+      const phone = digits(c.phone).slice(-9);
+      const email = (c.email || "").toLowerCase();
+      if (!byPhone.has(phone)) byPhone.set(phone, c);
+      if (!byEmail.has(email)) byEmail.set(email, c);
     }
-    if (p.email) {
-      const hit = rivhit.find((c) => (c.email || "").toLowerCase() === p.email.toLowerCase());
-      if (hit) return hit;
-    }
-    return undefined;
+    return { byId, byPhone, byEmail };
   }, [rivhit]);
+  const cardOf = (p: SiteProfile) => (p.rivhit_customer_id != null ? cards.byId.get(p.rivhit_customer_id) : undefined);
+  const suggestion = (p: SiteProfile): RivhitCustomer | undefined => {
+    const ph = digits(p.phone);
+    return (ph.length >= 9 ? cards.byPhone.get(ph.slice(-9)) : undefined) ?? (p.email ? cards.byEmail.get(p.email.toLowerCase()) : undefined);
+  };
 
   const link = async (p: SiteProfile, rivhitId: number | null) => {
     setSavingId(p.id);
@@ -1408,17 +1511,15 @@ function CustomersTab() {
     if (!q) return profiles;
     const words = q.split(" ").filter(Boolean);
     return profiles.filter((p) => {
-      const linked = p.rivhit_customer_id != null
-        ? rivhit.find((c) => c.rivhit_id === p.rivhit_customer_id)
-        : undefined;
+      const linked = p.rivhit_customer_id != null ? cards.byId.get(p.rivhit_customer_id) : undefined;
       const hay = normalizeHe(
         [p.business_name, p.full_name, p.email, p.phone, linked?.name].filter(Boolean).join(" ")
       );
       return words.every((w) => hay.includes(w));
     });
-  }, [profiles, rivhit, query]);
+  }, [profiles, cards, query]);
 
-  if (busy) return <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען לקוחות…</p>;
+  if (busy && !(ffFast && profiles.length)) return <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען לקוחות…</p>;
 
   return (
     <>
@@ -1458,9 +1559,10 @@ function CustomersTab() {
         </p>
       )}
 
-      <div style={{ display: "grid", gap: "0.8rem" }}>
+      {/* While the accounts are read again nothing here can be changed: a discount may not be the one on the screen. */}
+      <div inert={busy} style={{ display: "grid", gap: "0.8rem", opacity: busy ? 0.6 : 1 }}>
         {shown.map((p) => {
-          const linked = rivhit.find((c) => c.rivhit_id === p.rivhit_customer_id);
+          const linked = cardOf(p);
           const sug = !p.rivhit_customer_id ? suggestion(p) : undefined;
           return (
             <div key={p.id} style={{ border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "1rem 1.2rem", background: "#fff" }}>

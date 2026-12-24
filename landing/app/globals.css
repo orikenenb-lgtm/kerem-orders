@@ -4,8 +4,30 @@
   padding: 0;
 }
 
+/* Until the fonts are here, Arial with the measures of Rubik and Assistant, so the
+   text does not jump when they come (the numbers next/font gave them). */
+@font-face {
+  font-family: "Rubik Fallback";
+  src: local("Arial");
+  ascent-override: 89.06%;
+  descent-override: 23.81%;
+  line-gap-override: 0%;
+  size-adjust: 104.98%;
+}
+@font-face {
+  font-family: "Assistant Fallback";
+  src: local("Arial");
+  ascent-override: 109.94%;
+  descent-override: 30.9%;
+  line-gap-override: 0%;
+  size-adjust: 92.87%;
+}
+
 html {
   direction: rtl;
+  /* The files of app/fonts/index.ts, each of them a family. */
+  --font-rubik: var(--rubik-latin), var(--rubik-latin-ext), var(--rubik-hebrew), var(--rubik-cyrillic), var(--rubik-cyrillic-ext), var(--rubik-arabic), "Rubik Fallback";
+  --font-assistant: var(--assistant-latin), var(--assistant-latin-ext), var(--assistant-hebrew), "Assistant Fallback";
 }
 
 body {

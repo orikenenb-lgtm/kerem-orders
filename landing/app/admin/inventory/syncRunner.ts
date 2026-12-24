@@ -8,12 +8,15 @@
 // two calls never send the same line twice. A count that errors is left alone
 // for a while instead of being retried in a loop.
 
+import { featureFlags } from "../../../lib/featureFlags";
 import { fetchCountsNeedingSync, invokeSync } from "./components/api";
 
 /** One sync at a time from this browser (the review screen's own run sets it too). */
 export const syncGate = { busy: false };
 
 const TICK_MS = 20_000;
+/** The screen itself is loaded first. */
+const FIRST_MS = featureFlags.ff_staff_fast ? 3_000 : 0;
 
 export function startSyncRunner(): () => void {
   let stopped = false;
@@ -40,6 +43,6 @@ export function startSyncRunner(): () => void {
   };
 
   const t = setInterval(() => { void tick(); }, TICK_MS);
-  void tick();
-  return () => { stopped = true; clearInterval(t); };
+  const first = setTimeout(() => { void tick(); }, FIRST_MS);
+  return () => { stopped = true; clearInterval(t); clearTimeout(first); };
 }

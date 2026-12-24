@@ -151,6 +151,18 @@
   color: var(--kp-purple, #6D28D9);
 }
 
+/* Until the code runs (SignedInMark.tsx). */
+.forHim {
+  display: none;
+}
+:global(html[data-signed-in]) .forHim {
+  display: inline-flex;
+  grid-column: 1 / -1;
+}
+:global(html[data-signed-in]) .forGuest {
+  display: none;
+}
+
 .heroLinks {
   display: grid;
   gap: 0.15rem;

@@ -47,7 +47,7 @@ async function toJpeg(file: File): Promise<Blob | null> {
   return null;
 }
 
-export default function ItemPhoto({ productId, productName }: { productId: string; productName: string }) {
+export default function ItemPhoto({ productId, productName, rotation }: { productId: string; productName: string; /** Of the photo from Rivhit; an uploaded one ignores it. */ rotation: number | null }) {
   const [state, setState] = useState<ItemPhotoState | null>(null);
   const [available, setAvailable] = useState(true);
   const [replace, setReplace] = useState(true);
@@ -145,7 +145,7 @@ export default function ItemPhoto({ productId, productName }: { productId: strin
         <div style={{ width: 96, height: 96, borderRadius: 12, overflow: "hidden", background: "#f4f4f5", flex: "0 0 auto" }}>
           {preview
             ? <img src={preview} alt={`תמונה חדשה של ${productName}`} style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-            : <ProductImage pictureLink={shown} name={productName} width={480} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} />}
+            : <ProductImage pictureLink={shown} name={productName} width={480} rotation={rotation} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} />}
         </div>
         <span data-testid="photo-source" style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
           {preview ? "תצוגה מקדימה — עוד לא נשמרה" : `מוצג עכשיו: ${source}`}

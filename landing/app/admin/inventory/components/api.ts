@@ -3,6 +3,8 @@
 // RPCs and the inventory-sync edge function; tables are read-only here.
 
 import { supabase } from "../../../../lib/supabaseClient";
+import { featureFlags } from "../../../../lib/featureFlags";
+import { storageFrom } from "../../../../lib/storage";
 import { parseRpcError, type ItemEditParams, type RpcError } from "../../../../lib/inventory";
 import type { CountExport, StockExport } from "../../../../lib/inventoryExcel";
 
@@ -98,6 +100,8 @@ export type EditRequest = { id: string; status: string; last_error: string | nul
 
 export type Result<T> = { ok: true; data: T } | { ok: false; err: RpcError };
 
+const ffFast = featureFlags.ff_staff_fast;
+
 const COUNT_COLS = "id,storage_id,storage_name,status,note,created_by,created_at,approved_by,approved_at,finished_at,version,mode";
 // "*" so the screen keeps working across additive column changes (R3 added
 // rivhit_baseline_qty / rivhit_baseline_at). The table is manager-only anyway.
@@ -132,11 +136,17 @@ export async function fetchCount(id: string): Promise<Result<Count | null>> {
   return { ok: true, data: (data as Count | null) ?? null };
 }
 
-export async function fetchLines(countId: string): Promise<Result<Line[]>> {
+/** `named` = also wait for the categories of products this page has not met yet. */
+export async function fetchLines(countId: string, named = true): Promise<Result<Line[]>> {
   const { data, error, status } = await supabase.from("inventory_count_lines").select(LINE_COLS)
     .eq("count_id", countId).order("counted_at", { ascending: false });
   if (error) return fail(error, status);
   const lines = (data ?? []) as unknown as Line[];
+  if (ffFast) {
+    const asked = askInfo(lines.map((l) => l.product_id));
+    if (named) await asked;
+    return { ok: true, data: lines };
+  }
   // Category + "shown on site" through inv_products_info: products RLS hides
   // discontinued (is_active=false) rows from staff who are not managers.
   const info = await productsInfo(lines.map((l) => l.product_id));
@@ -163,8 +173,47 @@ async function productsInfo(productIds: string[]): Promise<Map<string, ProductIn
   return out;
 }
 
+// What this page already knows about products. A category is a label, not a number: it may be some minutes old,
+// so an item and a list appear at once and a scan does not wait for a second answer.
+const INFO_MS = 10 * 60_000;
+/** v null = the server did not say. It is asked again the next time. */
+const info = new Map<string, { v: ProductInfo | null; at: number }>();
+const infoAsked = new Map<string, Promise<void>>();
+let infoNo = 0;
+const infoListeners = new Set<() => void>();
+export const infoStore = {
+  subscribe: (fn: () => void) => { infoListeners.add(fn); return () => { infoListeners.delete(fn); }; },
+  no: () => infoNo,
+};
+/** undefined = not known yet. */
+export const infoOf = (productId: string): ProductInfo | null | undefined => info.get(productId)?.v;
+
+/** Asks about the products that are not known, and tells the screen. Never fails the caller. */
+async function askInfo(productIds: string[]): Promise<void> {
+  const now = performance.now();
+  const waiting = new Set<Promise<void>>();
+  const ids = [...new Set(productIds)].filter((id) => {
+    const k = info.get(id);
+    if (k?.v && now - k.at < INFO_MS) return false;
+    const p = infoAsked.get(id);
+    if (p) waiting.add(p);
+    return !p;
+  });
+  if (ids.length) {
+    const p = productsInfo(ids).then((got) => {
+      for (const id of ids) { info.set(id, { v: got.get(id) ?? info.get(id)?.v ?? null, at: performance.now() }); infoAsked.delete(id); }
+      infoNo++;
+      for (const fn of infoListeners) fn();
+    });
+    for (const id of ids) infoAsked.set(id, p);
+    waiting.add(p);
+  }
+  await Promise.all(waiting);
+}
+
 /** Adds each product's category (inv_products_info). Never fails the caller. */
 async function withCategories(rows: Product[]): Promise<Product[]> {
+  if (ffFast) { void askInfo(rows.map((r) => r.product_id)); return rows; }
   const info = await productsInfo(rows.map((r) => r.product_id));
   return rows.map((r) => (info.has(r.product_id) ? { ...r, category: info.get(r.product_id)!.category } : r));
 }
@@ -338,10 +387,14 @@ export async function fetchItemPhoto(productId: string): Promise<ItemPhotoState 
 /** Upload the prepared JPEG to the product-photos bucket; returns its public URL. */
 export async function uploadProductPhoto(productId: string, blob: Blob): Promise<Result<string>> {
   const path = `${productId}/${Date.now()}.jpg`;
-  const { error } = await supabase.storage.from("product-photos").upload(path, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
-  if (error) return { ok: false, err: { kind: "other", message: error.message } as RpcError };
-  const { data } = supabase.storage.from("product-photos").getPublicUrl(path);
-  return { ok: true, data: data.publicUrl };
+  try {
+    const photos = await storageFrom("product-photos");
+    const { error } = await photos.upload(path, blob, { contentType: "image/jpeg", upsert: false, cacheControl: "31536000" });
+    if (error) return { ok: false, err: { kind: "other", message: error.message } as RpcError };
+    return { ok: true, data: photos.getPublicUrl(path).data.publicUrl };
+  } catch {
+    return { ok: false, err: { kind: "network" } };
+  }
 }
 
 export async function setProductPhoto(productId: string, url: string, replace: boolean): Promise<Result<string>> {

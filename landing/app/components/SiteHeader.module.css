@@ -248,6 +248,10 @@
   box-shadow: 0 8px 18px -10px rgba(39, 22, 63, 0.55);
   transition: transform var(--kp-fast, 160ms) var(--kp-ease, ease), box-shadow var(--kp-fast, 160ms) ease;
 }
+/* Until the code runs. */
+:global(html[data-signed-in]) .forGuest {
+  display: none;
+}
 .cta:hover {
   transform: translateY(-1px);
   box-shadow: 0 12px 24px -10px rgba(39, 22, 63, 0.6);

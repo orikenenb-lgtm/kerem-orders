@@ -7,9 +7,10 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import {
   canSkipLine, countStatusLabel, rivhitDiff, SKIP_WARNING, UNVERIFIED_REVIEW_TEXT, validateSkipNote, diffTone, formatSigned, isHighlighted, lineAttention, lineStatusLabel,
-  lineCategory, rpcErrorText, sortByCategory, summarizeDiffs,
+  lineCategory, loadPending, rpcErrorText, sortByCategory, summarizeDiffs,
 } from "../../../../lib/inventory";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
@@ -113,6 +114,13 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
 
   const approve = async () => {
     if (approvingRef.current || busy || !draft || pendingN === 0) return;
+    // Numbers that only this phone has: after the approval nobody can save them any more.
+    let waits = 0;
+    try { waits = loadPending(window.localStorage, count.id).length; } catch { /* storage blocked: nothing waits here */ }
+    if (waits > 0) {
+      setMsg({ ok: false, text: `${waits === 1 ? "כמות אחת שמורה רק במכשיר הזה ועוד לא נשמרה בשרת" : `${waits} כמויות שמורות רק במכשיר הזה ועוד לא נשמרו בשרת`}. חזרו למסך ״ספירה״, לחצו ״נסו שוב״ או ״ביטול״, ואז אשרו.` });
+      return;
+    }
     approvingRef.current = true;
     // Every pending line needs Rivhit's quantity captured at count time, or the
     // sync would only mark it "recount". Capture the missing ones first.
@@ -121,10 +129,10 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
       setBusy(true);
       setMsg({ ok: true, text: `מאמת ${missing.length} פריטים מול רווחית לפני האישור…` });
       let failed = 0;
-      for (const l of missing) {
-        const b = await captureBaseline(l.id, l.version);
-        if (!b.ok) failed += 1;
-      }
+      const next = missing.values();
+      const check = async () => { for (const l of next) if (!(await captureBaseline(l.id, l.version)).ok) failed += 1; };
+      // Two at a time: every check is one question to Rivhit, which answers up to 200 a minute.
+      await Promise.all(featureFlags.ff_staff_fast ? [check(), check()] : [check()]);
       await onReload();
       if (!mountedRef.current) return;
       setBusy(false);

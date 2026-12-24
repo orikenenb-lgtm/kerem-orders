@@ -63,9 +63,10 @@ jobs:
       - name: Production build (static export)
         run: npm run build
       # Read-only smoke test of the deploy-time photo step against the real
-      # proxy: 12 public product photos are downloaded and checked, nothing is
-      # written or published. Informational — never fails CI (a slow proxy
-      # must not block a PR); the numbers are in the step log.
+      # proxy: 12 public product photos are downloaded in both sizes, checked and
+      # turned into WebP; nothing is written or published. Informational — never
+      # fails CI (a slow proxy must not block a PR). The step log has the real
+      # times, failures and average file sizes.
       - name: Product-photo step smoke test (12 photos, read-only)
         if: github.event_name == 'pull_request'
         continue-on-error: true

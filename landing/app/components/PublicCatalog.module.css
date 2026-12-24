@@ -374,6 +374,41 @@
   text-align: center;
 }
 
+/* ---- a link with a category (DeepLink.tsx) --------------------------------- */
+/* The products in the HTML are not the ones he asked for. */
+:global(html[data-deep]) .chips,
+:global(html[data-deep]) .grid,
+:global(html[data-deep]) .meta {
+  visibility: hidden;
+}
+/* Something is coming: until the code runs, nothing else would say so. */
+:global(html[data-deep]) .toolbar::after {
+  content: "טוען מוצרים…";
+  position: absolute;
+  inset-inline: 0;
+  top: calc(100% + 7rem);
+  text-align: center;
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-weight: 700;
+  color: var(--kp-purple, #6D28D9);
+}
+/* Only for screen readers: how many products there are now. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.offline {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--kt-dim, #8B8898);
+  margin: 0.7rem 0 0;
+  text-align: center;
+}
+
 /* ---- grid + cards -------------------------------------------------------- */
 .grid {
   display: grid;
@@ -402,6 +437,12 @@
   outline: 3px solid var(--kp-purple, var(--kt-accent, #8A3FFC));
   outline-offset: 3px;
   border-radius: var(--kt-radius-card, 16px);
+}
+/* Far down the list: the browser does nothing for it until it comes near. The
+ * height is a guess until the card was drawn once; then it is the real one. */
+.far {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 250px;
 }
 /* Square photo frame on a very light pastel backdrop. multiply lets the
  * white studio background of Rivhit photos melt into the backdrop instead of

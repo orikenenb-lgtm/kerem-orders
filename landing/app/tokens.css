@@ -52,10 +52,14 @@ html.kt-theme-new {
 html.kt-theme-new .kt-card {
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
-html.kt-theme-new .kt-card:hover {
-  transform: translateY(-3px);
-  --kt-shadow-card: 0 6px 14px rgba(122, 74, 26, 0.1),
-    0 18px 44px rgba(122, 74, 26, 0.16);
+/* Only for a real pointer: after a tap a phone keeps the card "under the mouse",
+ * and it stayed lifted after the way back from the product. */
+@media (hover: hover) {
+  html.kt-theme-new .kt-card:hover {
+    transform: translateY(-3px);
+    --kt-shadow-card: 0 6px 14px rgba(122, 74, 26, 0.1),
+      0 18px 44px rgba(122, 74, 26, 0.16);
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   html.kt-theme-new .kt-card,

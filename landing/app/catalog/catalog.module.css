@@ -8,6 +8,20 @@
  * prefers-reduced-motion (block at the end; globals.css also neutralises it).
  */
 
+/* The list. */
+.main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 4vw, 2.5rem) 6rem;
+}
+/* While a product is open (Catalog.tsx) it has the attribute "hidden", which is display: none. Not
+   "content-visibility: hidden": with that, Chrome 158 sometimes left the list empty for good on the
+   way back (through the menu, 1 time in 10 on a busy machine), and it was no faster. */
+/* So the way back draws all of it anew, and what is always there must not make its entrance once more. */
+.main[data-back] :is(.heroInner, .badgeIn, .inCart) {
+  animation-duration: 0s;
+}
+
 /* ---------- shared bits ---------- */
 .btnPrimary,
 .btnGhost,
@@ -486,6 +500,12 @@
   border: 1px solid var(--kt-border, rgba(39, 22, 63, 0.1));
   border-radius: 22px;
 }
+/* Far down the list: the browser does nothing for it until it comes near. The
+   height is a guess until the card was drawn once; then it is the real one. */
+.far {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 385px;
+}
 .frame {
   display: block;
   position: relative;
@@ -754,6 +774,23 @@
 }
 
 /* ---------- states ---------- */
+.skelChip {
+  width: 6.5rem;
+}
+.skelToggle {
+  width: 9rem;
+  height: 36px;
+  margin-top: 0.35rem;
+  border-radius: var(--kp-radius-pill, 999px);
+  background: var(--kt-surface, #F4F0FF);
+}
+.offline {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.85rem;
+  color: var(--kt-dim, #6B6185);
+  margin-top: 0.7rem;
+  text-align: center;
+}
 .skelCard {
   display: flex;
   flex-direction: column;

@@ -166,7 +166,7 @@ test("list screen: Enter pressed twice quickly saves once (no self-conflict)", a
   const input = page.getByRole("textbox").last();
   await input.fill("50");
   await input.press("Enter");
-  await input.press("Enter").catch(() => {});
+  await page.keyboard.press("Enter"); // to wherever the finger is: the field may be gone, the save is quick
   await expect(page.getByRole("status").or(page.getByRole("alert")).first()).toBeVisible();
   await page.waitForTimeout(500);
   const n = callsOf(s, "inv_save_line").length;

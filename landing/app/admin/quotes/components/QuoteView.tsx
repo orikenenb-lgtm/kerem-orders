@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ils, tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
 import {
   countHe, formatQty, formatQuoteDate, normText, NOTE_LINE, openPairText, PICK_LABEL, PICK_STATUSES, quoteErrorText, UNMARKED,
@@ -23,6 +24,7 @@ import { CorrectionPill, DroppedMarks, ErrorBox, FailedMarks, feedback, Notice, 
 import { bigBtn, card, choiceBtn, field, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 
+const ffFast = featureFlags.ff_staff_fast;
 const POLL_MS = 20_000;
 /** The list sync sees a change only by the total and the comments. Someone who
  *  stands in front of one quote for long gets Rivhit's own copy again. */
@@ -75,9 +77,10 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   }, [store]);
   useEffect(() => {
     let on = true;
-    void store.refresh().then((r) => { if (on && !r.ok) setErr(r.err); });
-    void Promise.resolve().then(() => { if (on) void loadLive(); });
-    return () => { on = false; };
+    void (ffFast ? store.look() : store.refresh()).then((r) => { if (on && !r.ok) setErr(r.err); });
+    // After it, so the copy that opens the screen is the first request.
+    const t = setTimeout(() => void loadLive(), 0);
+    return () => { on = false; clearTimeout(t); };
   }, [store, loadLive]);
   const { stale } = s;
   useEffect(() => {

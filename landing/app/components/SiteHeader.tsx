@@ -6,11 +6,10 @@ import { usePathname, useRouter } from "next/navigation";
 import { noteRoute } from "../../lib/catalogReturn";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
-import { tokens } from "../../lib/ui";
-import { supabase } from "../../lib/supabaseClient";
-import { getMinOrderTotal } from "../../lib/siteSettings";
+import { num, tokens } from "../../lib/ui";
+import { askSettings, useShopSettings } from "../../lib/siteSettings";
 import { logoutQuestion } from "../../lib/quotesDevice";
-import { BUSINESS_TAGLINE, MIN_ORDER_FALLBACK, PHONE_DISPLAY } from "../../lib/config";
+import { BUSINESS_TAGLINE, PHONE_DISPLAY } from "../../lib/config";
 import styles from "./SiteHeader.module.css";
 
 // פרטי קשר של כרם טויס. הטלפון מגיע מ-lib/config (מקור אמת אחד).
@@ -88,64 +87,21 @@ function MenuIcon({ open }: { open: boolean }) {
 // trailingSlash: true → usePathname() may return "/catalog/"; compare without it.
 const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : p || "/");
 
-/** The answer of my_quote_access().view, once per user and page load. */
-const quoteViewAsked = new Map<string, Promise<boolean | null>>();
-const quoteHintKey = (uid: string) => `kt_quotes_menu:${uid}`;
-const quoteAskedKey = (uid: string) => `kt_quotes_asked:${uid}`;
-
-/**
- * May this person see the price quotes? Managers always may, and nothing is
- * asked. A worker may have quote access without any other staff right, so from
- * the outside he looks like an ordinary customer. So everyone signed in is asked
- * about once per browser tab; stock-count staff, people on the quotes screen and
- * people who were let in before on this device are asked on every page load.
- * This only shows a link; the screen and the database check for themselves.
- */
-function useQuotesLink(uid: string | null, isManager: boolean, isStaff: boolean, onQuotes: boolean): boolean {
-  const [seen, setSeen] = useState<{ uid: string; view: boolean } | null>(null);
-  useEffect(() => {
-    if (!featureFlags.ff_quotes || !uid || isManager) return;
-    let live = true;
-    const key = quoteHintKey(uid);
-    let hint = false;
-    try { hint = window.localStorage.getItem(key) === "1"; } catch { /* storage blocked */ }
-    if (!isStaff && !onQuotes && !hint) {
-      try {
-        if (window.sessionStorage.getItem(quoteAskedKey(uid)) === "1") return;
-        window.sessionStorage.setItem(quoteAskedKey(uid), "1");
-      } catch { return; /* cannot remember it: do not ask on every page */ }
-    }
-    let ask = quoteViewAsked.get(uid);
-    if (!ask) {
-      ask = Promise.resolve(supabase.rpc("my_quote_access")).then(
-        ({ data, error }) => (error ? null : (data as { view?: unknown } | null)?.view === true), () => null);
-      quoteViewAsked.set(uid, ask);
-    }
-    void ask.then((view) => {
-      if (view === null) quoteViewAsked.delete(uid); // no answer: ask again on the next screen
-      else try { if (view) window.localStorage.setItem(key, "1"); else window.localStorage.removeItem(key); } catch { /* storage blocked */ }
-      if (live) setSeen({ uid, view: view ?? hint });
-    });
-    return () => { live = false; };
-  }, [uid, isManager, isStaff, onQuotes]);
-  return featureFlags.ff_quotes && !!uid && (isManager || (seen?.uid === uid && seen.view));
-}
-
 export default function SiteHeader() {
-  const { session, isManager, signOut, loading, isAgent, staff } = useAuth();
+  const { session, isManager, signOut, loading, isAgent, staff, seesQuotes } = useAuth();
   const router = useRouter();
   const pathname = norm(usePathname());
   const onQuotes = pathname === "/admin/quotes";
-  const showQuotes = useQuotesLink(loading ? null : session?.user?.id ?? null, isManager, !!staff?.view, onQuotes);
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); }, [pathname]);
 
   // The minimum shown in the top strip must be the SAME number the cart
   // enforces. It lived here as a hardcoded ₪500 and went stale the moment the
   // owner raised it to ₪3,500 — read it from the DB instead, exactly like the
-  // landing screen does, so the two can never disagree again. Anon RLS exposes
-  // this one key; on any failure fall back to the config constant.
-  const [minOrder, setMinOrder] = useState(MIN_ORDER_FALLBACK);
+  // landing screen does, so the two can never disagree again. It comes with the
+  // catalogue; where that way is switched off, this asks for the whole page.
+  const { minOrder } = useShopSettings();
+  useEffect(() => { if (!featureFlags.ff_cached_identity) void askSettings(); }, []);
 
   // The header is sticky, and so are the catalogue filter bars underneath it.
   // Those bars used to hard-code `top: 64`, but this header is never 64px tall:
@@ -162,18 +118,16 @@ export default function SiteHeader() {
       const h = Math.round(el.getBoundingClientRect().height);
       if (h > 0) document.documentElement.style.setProperty("--kt-header-h", `${h}px`);
     };
-    publish();
     if (typeof ResizeObserver === "undefined") {
+      publish();
       window.addEventListener("resize", publish);
       return () => window.removeEventListener("resize", publish);
     }
+    // It also reports the first height, in the same frame, once the page is laid
+    // out. Asking for it here would lay everything out one more time.
     const obs = new ResizeObserver(publish);
     obs.observe(el);
     return () => obs.disconnect();
-  });
-
-  useEffect(() => {
-    getMinOrderTotal().then(setMinOrder);
   }, []);
 
   // Phone-width menu (a disclosure, not a modal). Below 760px the nav links
@@ -247,7 +201,7 @@ export default function SiteHeader() {
             </span>
             <span className={styles.stripSep} aria-hidden="true">·</span>
             <span className={styles.stripPart}>
-              מינימום הזמנה <bdi className={styles.num}>₪{minOrder.toLocaleString("he-IL")}</bdi>
+              מינימום הזמנה <bdi className={styles.num}>₪{num(minOrder)}</bdi>
             </span>
             <span className={styles.stripSep} aria-hidden="true">·</span>
             <span className={styles.stripPart}>המחירים כוללים מע״מ</span>
@@ -310,9 +264,9 @@ export default function SiteHeader() {
               {session && !isManager && staff?.view && featureFlags.ff_inventory_count && (
                 navItem("/admin/inventory", "ספירת מלאי", { accent: true })
               )}
-              {showQuotes && navItem("/admin/quotes", "הצעות מחיר", { accent: true })}
+              {seesQuotes && navItem("/admin/quotes", "הצעות מחיר", { accent: true })}
 
-              {loading ? null : session ? (
+              {session ? (
                 <li className={`${styles.navItem} ${styles.navItemAction}`}>
                   <button
                     type="button"
@@ -329,15 +283,16 @@ export default function SiteHeader() {
                     התנתקות
                   </button>
                 </li>
-              ) : (
+              ) : loading ? null : (
                 navItem("/login", "התחברות")
               )}
             </ul>
           </nav>
 
-          {/* The guest's primary action stays in the bar at every width. */}
-          {!loading && !session && (
-            <Link href="/register" className={styles.cta}>
+          {/* The guest's primary action stays in the bar at every width. It stands in the HTML too (for a customer
+              lib/headGuard.ts hides it). When it came later, it pushed the menu button aside, and whoever aimed at the menu hit this. */}
+          {!session && (
+            <Link href="/register" className={loading ? `${styles.cta} ${styles.forGuest}` : styles.cta}>
               פתיחת חשבון
             </Link>
           )}

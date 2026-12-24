@@ -1,0 +1,381 @@
+"use client";
+
+// The catalogue of a signed-in customer: search, categories, prices, grid.
+//
+// All of it is answered on this phone (lib/catalogQuery.ts); the server is asked
+// behind, by lib/catalogStore.ts, and what it changes appears by itself. The page
+// has its real frame from the first moment, also in the exported HTML, and the
+// products take their places in it.
+
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { PAGE, useFromTheStart, usePages, useUrlCategory } from "../components/usePages";
+import { runQuery, type Query } from "../../lib/catalogQuery";
+import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
+import { useCart } from "../../lib/cartStore";
+import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
+import { useAuth } from "../../lib/auth";
+import { featureFlags } from "../../lib/featureFlags";
+import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
+import { currentUid } from "../../lib/identity";
+import { sanitizeQuery } from "../../lib/searchRank";
+import { useShopSettings } from "../../lib/siteSettings";
+import { ils, num } from "../../lib/ui";
+import { productInAddress } from "../product/address";
+import { priceOf } from "./price";
+import ProductCard, { cx, type OpenCard } from "./ProductCard";
+import css from "./catalog.module.css";
+
+// 2026-11 premium redesign: pastel tints rotated across category chips.
+const CHIP_TINTS = [css.chipLav, css.chipMint, css.chipSky, css.chipPeach, css.chipPink];
+
+// Wave 5: minimum-order line above the grid.
+const ffMinVat = featureFlags.ff_min_order_vat_ui;
+// 3B wave 3: price-bucket filter (browse mode only). Off = the control never renders.
+const ffFilters = featureFlags.ff_filters_v2;
+// The price buckets and the "בשורה / מיון" row scroll away with the page
+// instead of pinning: the pinned bar was eating the phone's screen.
+const ffLeanSticky = featureFlags.ff_lean_sticky;
+// Buckets straight from the live price histogram (median ₪13, 84% under ₪50).
+// lo is inclusive, hi exclusive, so the ranges partition the catalogue with no
+// product counted twice.
+const PRICE_BUCKETS: { key: string; label: string; lo?: number; hi?: number }[] = [
+  { key: "all", label: "כל המחירים" },
+  { key: "u5", label: "עד ₪5", hi: 5 },
+  { key: "5-10", label: "₪5–10", lo: 5, hi: 10 },
+  { key: "10-20", label: "₪10–20", lo: 10, hi: 20 },
+  { key: "20-50", label: "₪20–50", lo: 20, hi: 50 },
+  { key: "50-100", label: "₪50–100", lo: 50, hi: 100 },
+  { key: "100+", label: "₪100+", lo: 100 },
+];
+// 3B wave 5: mobile polish (safe-area, search keyboard, skeletons).
+const ffMobile = featureFlags.ff_mobile_polish;
+// 3B wave 6: collapse the 24-chip category row to the 6 largest + an "עוד" toggle.
+const ffCatSheet = featureFlags.ff_category_sheet;
+const CAT_CHIPS_COLLAPSED = 6;
+
+/** `restored`: the view he left on the way to a product page (lib/catalogReturn.ts).
+ *  `onOpen`: a card was tapped, and this view is already remembered. */
+const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
+  const c = useCatalog("member");
+  const { vatIncluded } = useShopSettings();
+  const [input, setInput] = useState(restored?.input ?? "");
+  const [category, setCategory] = useState(restored?.activeCat ?? "all");
+  const [sort, setSort] = useState<Query["sort"]>(restored?.sort ?? "name");
+  const [bucketKey, setBucketKey] = useState(restored?.priceBucket ?? "all");
+  useUrlCategory(setCategory, !!restored);
+  // Products per row — the customer's own choice, remembered per browser.
+  const [density, setDensity] = useGridDensity();
+
+  // The letter is drawn at once; the grid follows when there is time for it.
+  const text = useDeferredValue(input);
+  const searching = text.trim().length >= 2;
+  // An unknown or stale name in a link, or a category that was closed: "הכל",
+  // or he could not leave it (there would be no chip that is lit).
+  const activeCat = c.categories.some((x) => x.category === category) ? category : "all";
+  const bucket = PRICE_BUCKETS.find((b) => b.key === bucketKey) ?? PRICE_BUCKETS[0];
+  const ready = c.status === "ready";
+  const found = useMemo(
+    () => runQuery({ rows: c.rows }, { text, category: activeCat, lo: ffFilters ? bucket.lo : undefined, hi: ffFilters ? bucket.hi : undefined, sort }, "member"),
+    [c.rows, text, activeCat, bucket, sort],
+  );
+  const total = found.rows.length;
+  const question = ready ? [activeCat, bucket.key, sort, sanitizeQuery(text)].join("|") : "";
+
+  // What he typed before the code was here: the field shows it, and nobody has looked for it yet.
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { if (field.current?.value) setInput(field.current.value); }, []);
+
+  const bar = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  useFromTheStart(question, bar, results);
+
+  // Remembers this view, for a way back that leads over the product PAGE (he
+  // loads the product again, or opened it by a link). Never twice.
+  useEffect(clearCatalogReturn, []);
+  const view = useRef({ activeCat, input: text, sort, priceBucket: bucket.key });
+  useEffect(() => { view.current = { activeCat, input: text, sort, priceBucket: bucket.key }; });
+  const open = useCallback<OpenCard>((e, id) => {
+    const uid = currentUid();
+    const cards = results.current?.querySelectorAll("[data-pid]").length ?? 0;
+    if (uid) saveCatalogReturn({ uid, ...view.current, pages: Math.max(1, Math.ceil(cards / PAGE)), ...spotOf(id) });
+    onOpen(e, id);
+  }, [onOpen]);
+
+  // The order is the server's: Rivhit's own group order, which is how the owner
+  // and his father see the categories in Rivhit.
+  const [catsExpanded, setCatsExpanded] = useState(false);
+  const visibleCats = useMemo(() => {
+    if (!ffCatSheet || catsExpanded) return c.categories;
+    const top = c.categories.slice(0, CAT_CHIPS_COLLAPSED);
+    // The active filter is never hidden from the person who set it.
+    const active = c.categories.slice(CAT_CHIPS_COLLAPSED).find((x) => x.category === activeCat);
+    return active ? [...top, active] : top;
+  }, [c.categories, catsExpanded, activeCat]);
+  const hiddenCats = c.categories.length - visibleCats.length;
+
+  // The price-bucket row and the tools row ("בשורה" + "מיון"). With
+  // ff_lean_sticky they render right UNDER the sticky block, so they are there
+  // at the top of the page and scroll away with it. A text search runs over all
+  // prices and is ranked by relevance, so both controls are hidden then: they
+  // must never imply a filter that is not applied.
+  const belowBar = !searching && (
+    <>
+      {ffFilters && (
+        <div role="group" aria-label="סינון לפי מחיר" className={css.bucketRow}>
+          <span aria-hidden="true" className={css.bucketLabel}>מחיר:</span>
+          {PRICE_BUCKETS.map((b) => (
+            <button key={b.key} onClick={() => setBucketKey(b.key)} aria-pressed={bucket === b} className={cx(css.bucket, bucket === b && css.bucketActive)}>
+              {b.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={css.toolRow}>
+        <GridDensityPicker value={density} onChange={setDensity} />
+        <div className={css.sortWrap}>
+          <label htmlFor="kt-sort" className={css.sortLabel}>מיון:</label>
+          <select id="kt-sort" value={sort} onChange={(e) => setSort(e.target.value as Query["sort"])} className={css.sort}>
+            <option value="name">שם (א-ת)</option>
+            <option value="price_asc">מחיר: מהזול ליקר</option>
+            <option value="price_desc">מחיר: מהיקר לזול</option>
+          </select>
+        </div>
+      </div>
+    </>
+  );
+
+  // The expand/collapse control. Its POSITION depends on state, which is the
+  // whole point: collapsed it sits below the one-line chip strip, where "עוד N
+  // קטגוריות" reads as "there is more past the edge". Expanded it moves ABOVE
+  // the list — the owner opened the categories on a phone and could not get
+  // out, because a below-the-list control sits under ~12 rows of wrapped chips
+  // and off the bottom of the screen. Exactly one copy renders at a time.
+  const catToggle = ffCatSheet && !searching && (hiddenCats > 0 || catsExpanded) ? (
+    <div style={{ marginTop: "0.35rem" }}>
+      <button onClick={() => setCatsExpanded((v) => !v)} aria-expanded={catsExpanded} className={cx(css.catToggle, catsExpanded && css.catToggleOpen)}>
+        {catsExpanded ? "✕ סגירת הקטגוריות" : `עוד ${hiddenCats} קטגוריות ↓`}
+      </button>
+    </div>
+  ) : null;
+  const wrapped = ffCatSheet && catsExpanded;
+
+  return (
+    <>
+      <section className={css.hero}>
+        <div aria-hidden="true" className={css.heroGlowA} />
+        <div aria-hidden="true" className={css.heroGlowB} />
+        <span aria-hidden="true" className={css.heroToy}>🧸</span>
+        <div className={css.heroInner}>
+          <span className={css.heroEyebrow}>✦ כרם טויס · לקוחות עסקיים</span>
+          <h1 className={css.heroTitle}>הקטלוג הסיטונאי</h1>
+          <p className={css.heroTag}>כל הצעצועים שילדים אוהבים — במחירי סיטונאות</p>
+          <ul className={css.heroStats}>
+            {/* Until the number is known its place is kept, and nothing is claimed. */}
+            <li className={css.heroStat} style={{ visibility: ready ? undefined : "hidden" }}><span className={css.heroStatStrong}>{ready ? num(total) : "000"}</span> מוצרים</li>
+            <li className={css.heroStat}>מעודכן ישירות מהמלאי</li>
+            {vatIncluded ? <li className={css.heroStat}>המחירים כוללים מע״מ</li> : null}
+          </ul>
+        </div>
+      </section>
+      <InfoRow discount={c.discount} />
+
+      <div ref={bar} className={css.sticky}>
+        <div className={css.searchWrap}>
+          <svg className={css.searchIcon} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
+            <path d="M15.5 15.5L20.5 20.5" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+          </svg>
+          <input
+            ref={field}
+            type="search"
+            id="kt-catalog-search"
+            name="catalog-search"
+            // A real programmatic name — placeholder alone is not a label
+            // (it vanishes on input and many screen readers skip it).
+            aria-label="חיפוש מוצר לפי שם, קוד פריט או ברקוד"
+            placeholder="חיפוש לפי שם, קוד פריט או ברקוד…"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            // Wave 5 (ff_mobile_polish): a real search keyboard, and Enter closes
+            // it instead of doing nothing — the results already follow every letter.
+            enterKeyHint={ffMobile ? "search" : undefined}
+            onKeyDown={ffMobile ? (e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } } : undefined}
+            className={css.search}
+          />
+        </div>
+        {/* Category chips apply while browsing. A text search runs across ALL
+            categories, so the chips are hidden during search — leaving them
+            visible and highlighted would falsely imply the results are filtered.
+            The chip row stays a single scrolling line while collapsed: wrapping 6
+            chips took three rows at 390px. Expanded, the row wraps so all 24 are
+            laid out at once — but CAPPED at 38vh and scrolled internally, which
+            keeps products visible and the close button on screen. */}
+        {catsExpanded && catToggle}
+        {!searching && (c.categories.length > 0 ? (
+          <div role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined, marginTop: "0.6rem" }}>
+            {[{ category: "all", n: 0 }, ...visibleCats].map((x, i) => {
+              const active = activeCat === x.category;
+              const isAll = x.category === "all";
+              return (
+                <button
+                  key={x.category}
+                  // Picking a category IS the other way out of the expanded
+                  // list: the choice is made, so collapse back to the one-line strip.
+                  onClick={() => { setCategory(x.category); setCatsExpanded(false); }}
+                  aria-pressed={active}
+                  // Pastel tint rotates per chip; "הכל" is the white reset
+                  // chip; the active one is solid purple with white text.
+                  className={cx(css.chip, isAll ? css.chipAll : CHIP_TINTS[(i - 1) % CHIP_TINTS.length], active && css.chipActive)}
+                >
+                  {isAll ? "הכל" : <>{x.category} <span className={css.chipCount}>({x.n})</span></>}
+                </button>
+              );
+            })}
+          </div>
+        ) : c.status !== "ready" && c.status !== "error" ? (
+          // Their place, so that nothing jumps when they come.
+          <div aria-hidden="true" className="kt-skel">
+            <div className={css.catRow} style={{ display: "flex", gap: "0.45rem", overflow: "hidden", marginTop: "0.6rem" }}>
+              {CHIP_TINTS.map((tint) => <span key={tint} className={cx(css.chip, tint, css.skelChip)} />)}
+            </div>
+            {ffCatSheet && <div className={css.skelToggle} />}
+          </div>
+        ) : null)}
+        {!catsExpanded && catToggle}
+        {!ffLeanSticky && <div className={css.tools}>{belowBar}</div>}
+      </div>
+      {ffLeanSticky && <div className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
+
+      <div ref={results}>
+        <p role="status" className={css.srOnly}>{ready ? `${num(total)} מוצרים` : ""}</p>
+        {c.offline && <p role="status" className={css.offline}>אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.</p>}
+        {ready ? (
+          total === 0 ? (
+            <div className={css.panel}>
+              <span aria-hidden="true" className={css.panelIcon}>🔍</span>
+              <p className={css.panelText}>
+                לא נמצאו מוצרים{text ? ` עבור “${text}”` : ""}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
+              </p>
+            </div>
+          ) : (
+            <>
+              {found.fuzzy && (
+                <div className={css.fuzzy}>
+                  🔎 לא מצאנו התאמה מדויקת ל־“{text}” — אלה המוצרים הכי דומים:
+                </div>
+              )}
+              <Grid rows={found.rows} priceMap={c.priceMap} discount={c.discount} question={question} density={density} restored={restored} onOpen={open} />
+            </>
+          )
+        ) : c.status === "error" ? (
+          <div className={css.panel}>
+            <span aria-hidden="true" className={cx(css.panelIcon, css.panelIconWarn)}>📡</span>
+            <p className={cx(css.panelText, css.panelErr)}>טעינת הקטלוג נכשלה. בדקו את החיבור ונסו שוב.</p>
+            <button onClick={() => void refreshCatalog("member", true)} className={css.btnPrimary}>נסו שוב</button>
+          </div>
+        ) : ffMobile ? (
+          // Wave 5: skeleton cards — the page looks like the catalogue
+          // immediately. Decorative only; the live region announces the load.
+          <div aria-busy="true" data-density={density} className={css.grid} style={{ display: "grid", gridTemplateColumns: gridColumns(density) }}>
+            <span className={css.srOnly} role="status">טוען מוצרים…</span>
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div key={i} aria-hidden="true" className={cx(css.skelCard, "kt-skel")}>
+                <div className={css.skelImg} />
+                <div className={css.skelLine} />
+                <div className={cx(css.skelLine, css.skelShort)} />
+                <div className={css.skelBtn} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className={css.loadingText}>טוען מוצרים…</p>
+        )}
+      </div>
+    </>
+  );
+});
+export default Browse;
+
+/** Wave 5: a quiet reminder of the minimum while the cart is still under it, and
+ *  his fixed discount. By itself, so that a tap on "+" does not draw the page. */
+function InfoRow({ discount }: { discount: number }) {
+  const { loading } = useAuth();
+  const { minOrder } = useShopSettings();
+  const cart = useCart();
+  const cartTotal = useMemo(() => Object.values(cart).reduce((s, l) => s + l.price * l.qty, 0), [cart]);
+  const below = ffMinVat && minOrder > 0 && cartTotal < minOrder;
+  if (!below && !(discount > 0)) return null;
+  return (
+    <div className={css.infoRow}>
+      {below && (
+        <span className={css.infoPill} style={{ visibility: loading ? "hidden" : undefined }}>
+          <span aria-hidden="true" className={css.infoDot} />
+          מינימום הזמנה: {ils(minOrder)} · בעגלה: {ils(cartTotal)}
+        </span>
+      )}
+      {discount > 0 && (
+        <span className={cx(css.infoPill, css.infoPillMint)}>
+          🎁 יש לך הנחה קבועה של {discount}% — כל המחירים כבר מחושבים אחרי ההנחה
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** The cards. Not drawn again while a letter is typed: the rows wait for the text. */
+const Grid = memo(function Grid({ rows, priceMap, discount, question, density, restored, onOpen }: Pick<Catalog, "priceMap" | "discount"> & {
+  rows: readonly CatalogRow[];
+  question: string;
+  density: GridDensity;
+  restored: CatalogReturn | null;
+  onOpen: OpenCard;
+}) {
+  const { count, end } = usePages(question, rows.length, density, restored ? restored.pages * PAGE : 0);
+  // Behind an open product there is no place yet: Catalog.tsx does it later.
+  useLayoutEffect(() => (restored && productInAddress() === null ? hold(restored) : undefined), [restored]);
+  return (
+    <>
+      <div data-density={density} className={css.grid} style={{ display: "grid", gridTemplateColumns: gridColumns(density) }}>
+        {rows.slice(0, count).map((p, i) => (
+          <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} />
+        ))}
+      </div>
+      <div ref={end} aria-hidden="true" />
+      {count >= rows.length && rows.length > PAGE && (
+        <div className={css.endNote}>
+          <p className={css.endNoteInner}>
+            זהו — רואים את כל {num(rows.length)} המוצרים ✔
+          </p>
+        </div>
+      )}
+    </>
+  );
+});
+
+const cardOf = (id: string) => document.querySelector<HTMLElement>(`[data-pid="${CSS.escape(id)}"]`);
+/** Where a card is on the screen now. */
+export type Spot = Pick<CatalogReturn, "anchorId" | "anchorTop" | "scrollY">;
+export const spotOf = (id: string): Spot => ({ anchorId: id, anchorTop: cardOf(id)?.getBoundingClientRect().top ?? 0, scrollY: window.scrollY });
+
+/** Puts a card back where it was on the screen and keeps it there for a moment,
+ *  while the cards around it get their real heights. Until he touches the page:
+ *  then he has taken over. */
+export function hold(t: Spot): () => void {
+  const place = () => {
+    const card = cardOf(t.anchorId);
+    const off = card ? card.getBoundingClientRect().top - t.anchorTop : 0;
+    // It was measured under a finger, which makes a card a few pixels smaller.
+    if (Math.abs(off) > 8) window.scrollBy({ top: off, behavior: "instant" });
+  };
+  window.scrollTo({ top: t.scrollY, behavior: "instant" });
+  place();
+  const timers = [50, 120, 350, 700, 1200].map((ms) => window.setTimeout(place, ms));
+  const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
+  const stop = () => {
+    timers.forEach((x) => window.clearTimeout(x));
+    events.forEach((e) => window.removeEventListener(e, stop));
+  };
+  events.forEach((e) => window.addEventListener(e, stop, { passive: true }));
+  timers.push(window.setTimeout(stop, 1500));
+  return stop;
+}

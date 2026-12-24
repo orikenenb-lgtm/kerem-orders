@@ -39,7 +39,7 @@ Contents: 1 what knows the old project, 2 questions to OLD, 3 how the copy works
 | dashboard: Site URL, redirect addresses, mail server, password rules, sign-up open or closed | nothing can copy it | owner, part 9 |
 | `.github/workflows/rivhit-hourly-sync.yml` and the GitHub secrets `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | **a scheduler outside the database** | switched off before the move (C3). It asks with the service key, `rivhit-sync` accepts only its own key or a manager, so it probably gets 401 since long |
 | the Python app in `app/` (Railway) | OLD's address and service key, if it still runs | question 21 and the owner. While OLD is frozen it cannot write anyway |
-| the phones | the session, kept as `sb-<project>-auth-token` | the rows of the sessions move in the pause, and the site looks for a session of `FORMER_REF` (`lib/supabaseUrl.ts`, set by the same script). Cart, quote marks and drafts have other names and stay |
+| the phones | the session, kept as `sb-<project>-auth-token` | the rows of the sessions move in the pause, and the site looks for a session of `FORMER_REF` (`lib/supabaseUrl.ts`, set by the same script). Cart, quote marks and drafts have other names and stay. So do the pages, products, profile and lists that the fast site keeps: the first page of the new build deletes the old pages, the first answer of NEW corrects the rest |
 | the photo files of the site (`/pimg/`) | names come from Rivhit | nothing to do |
 
 Turnstile, the GitHub variable `TURNSTILE_SITE_KEY`, and CORS (`*` everywhere) know the site's address and not the project's. Nothing to do.
@@ -104,7 +104,7 @@ What `move.busy()` can say, and what to do:
 |---|---|
 | `quote / stock count / item edit on its way to Rivhit` | `drain()` refuses until it is through. Never ignore it |
 | `order that is not in Rivhit yet` | an order of the last 5 minutes. Wait: it gets its number, or it is 5 minutes old |
-| `somebody counts stock`, `somebody picks a quote` | in the last 10 minutes. Call him, or wait. Quote marks survive the pause on the phone, a scanned stock line does **not** |
+| `somebody counts stock`, `somebody picks a quote` | in the last 10 minutes. Call him, or wait. Quote marks and a counted quantity wait on the phone through the pause (the count: button "נסו שוב"). Only a page from before the fast site loses the count |
 | `cron job running`, `calls waiting`, `sync from Rivhit running` | wait a minute |
 | `not guarded: <table>` | `select * from move.guard();` again |
 | `may not look: <table>` | the tool has no right to see it. Find out why before going on |
@@ -244,7 +244,7 @@ Last, `get_advisors` (security) on both sides: the same list.
 **Main:** `node scripts/move/load.mjs probe.sql`, the output on NEW, then:
 ```sql
 select move.probe_user(true);                                                     -- NEW, a test customer; nobody sees his password
-select * from move.probe('<PUB>', '<public key of OLD>');                         -- NEW: 20 lines, all ok
+select * from move.probe('<PUB>', '<public key of OLD>');                         -- NEW: 22 lines, all ok
 select move.probe_user(false);                                                    -- NEW
 select move.probe_order();                                                        -- NEW: begins with "ok". An order through all rules, undone at the end
 ```
@@ -256,7 +256,7 @@ his password: tell the owner before the move.
 Captcha: a real sign-up is possible only from the live site, so look at the log of `signup` after the move: `captcha: "ok"`.
 
 ### R14. The site against NEW
-**Main**, on a branch from `main`:
+**Main**, on a branch from a `main` that already has the fast site (the script then says 13 files; an older branch leaves three test files on OLD, and the script refuses to run twice):
 ```
 node scripts/move/switch-site.mjs vpfyrbkczmdkbzezwwpb <PUB> eu-central-1 --sql-key <KEY> --write
 ```
@@ -276,7 +276,8 @@ After the rehearsal NEW stays as it is: closed, no jobs, no token. Later runs of
 - every line of R12 and R13 was ok, and the draft pull request is green and has the newest `main`;
 - the site with the new update rule is live since a few days (`docs/performance/ROCKET.md`, section 9). With the old rule a page with a product in the cart does not reload itself, and that
   customer could not send his order until he reloads by hand;
-- the last three deploys succeeded, and the photo step had no backlog (a long deploy = a long pause);
+- the last three deploys succeeded, and the photo step has no backlog: its last line says as many photos "also big" as published, give or take a few. After the fast site came out this takes several deploys. The merge in C8 is a
+  push, and a push gives missing big photos up to 5 minutes, which is pause. "Run workflow" the day before fetches them without one;
 - question 20 is empty; the owner knows, and can be reached.
 
 ### C1. An hour before: up to date
@@ -323,11 +324,17 @@ select * from move.sides();                                                     
 `accepts writes` true / false, `cron jobs on` N / 0, `has the Rivhit token` true / false. **Any other picture: stop and find out.**
 
 ### C8. The site
-**Main:** merge the pull request. *Check:* the deploy is green, `https://orikenenb-lgtm.github.io/kerem-orders/build-id.json` has a new id, and the page asks `vpfyrbkczmdkbzezwwpb`.
+**Main:** merge the pull request. *Check:* the deploy is green, `https://orikenenb-lgtm.github.io/kerem-orders/build-id.json` has a new `id` and `vpfyrbkczmdkbzezwwpb` in `db`. Judge by this file: a phone that was
+here before can show its kept old page once.
 **If it is not out after 15 minutes: way back (part 6).** *Undo:* part 6.
+**Never merge before C7 says `LIVE`**, also not to make the pause shorter. Everybody who comes over before the last copy is signed out for good. NEW was never live, so it lets people in and renews their sessions, and the last copy
+deletes what NEW gave out: he is out when his token ends, within the hour. A session that OLD gave out or renewed since the copy before is not known to NEW, and he is out at once (it answers 400, and the library on the phone then
+forgets the session). Tried on two local clusters and in the browser.
 
 ### C9. A look with real eyes
 **Owner:** opens the site on his phone and is **still signed in**, searches, opens a quote, opens an order. A real order from a test customer reaches Rivhit and gets its number.
+A page he had open in the ten minutes before the switch can come up once more as the old one, with the sign-in screen, for up to a minute. Nobody signed him out: wait, do not sign in, do not call the move off. A second
+tab that was open goes to the catalogue.
 **Main:** `query_logs` of the edge functions: no 401, no 5xx.
 
 ### C10. Send again: THE PAUSE IS OVER
@@ -345,10 +352,7 @@ select status, count(*), max(created_at) from public.rivhit_sync_runs where crea
 ### C11. The same day
 Delete `rivhit-hourly-sync.yml` with the two GitHub secrets, or give them NEW's values. Say in `docs/` which project is live. Any copy of `supabase/*.sql` applied from now on goes to NEW.
 
-**Faster.** Merge right after C4 instead of in C8. The build reads NEW, which has everything but the last minutes, and the new site comes out about when C7 is done. The pause shrinks to one or
-two minutes. The price: if C7 fails, the site already points at a closed project until the revert is out. At night the slow order is the better one.
-
-**How long.** In the local test, with 290 ms and 20 to 60 Mbit/s between the two databases: C6 25 ms, C7 20 s (plan a minute). The deploy about 2 minutes (`docs/ROLLBACK.md`), then up to one minute until
+**How long.** In the local test, with 290 ms and 20 to 60 Mbit/s between the two databases: C6 25 ms, C7 20 s (plan a minute). The deploy about 2 minutes (`docs/ROLLBACK.md`, measured before the fast site: take the time of the last push), then up to one minute until
 open pages reload themselves. Together about 4 minutes.
 
 **What people feel**
@@ -356,16 +360,19 @@ open pages reload themselves. Together about 4 minutes.
 | | |
 |---|---|
 | from C4 | nothing |
-| the pause | They can look, search and see prices. An order, a quote mark, a count, a sign-in or sign-up is refused; the cart stays, quote marks wait on the phone |
+| the pause | They can look, search and see prices. An order, a quote mark, a count, a sign-in or sign-up is refused; the cart stays, quote marks and counted quantities wait on the phone |
 | after it | Still signed in, also on a phone that comes back days later. The cart is still there |
 | a customer who forgot his password | the reset mail, if the mail server is set up. Phone accounts call the shop, as today |
-| an old page that was open for days | shows the old catalogue and refuses to save, "רעננו את הדף", until it reloads |
+| an old page that was open for days | shows the old catalogue and refuses to save, "רעננו את הדף". Within a minute of being looked at it loads itself again |
+| text typed in an open form | gone when the page loads itself again, also another name, phone or note typed in the cart: the order then goes out with those of the profile. The products in the cart stay |
 
 ---
 
 ## 6. The way back
 
-**Before C7** (NEW was never live): on OLD `select * from move.go_live(); select move.resume_sending();`. If the site was merged already: revert it.
+**Before C7** (NEW was never live): on OLD `select * from move.go_live(); select move.resume_sending();`. If the site was merged already, against C8: W5 at once, the script with the old values, and
+**never `git revert`**. Whoever came over must sign in again in any case: NEW renewed his session, and OLD does not know the new one. But a build without `FORMER_REF` also leaves that session lying on the phone under NEW's name,
+and at the next try it wins over the one of whoever signed in there meanwhile: he is signed out, or within the hour signed in as the person before him, with that person's prices and orders.
 
 **After C7.** The same move in the other direction, with a pause of the same length. Orders, prices, counts, marks and new customers written on NEW come back with it.
 
@@ -383,6 +390,7 @@ For W5: `node scripts/move/switch-site.mjs mcdchalyzeqjkkgfeznd <public key of O
 
 **NEW is dead and does not come back:** OLD `select * from move.go_live(true);`. It tries to reach NEW first and refuses if NEW answers. OLD then has the data of the moment of the freeze; what was
 written since is only in NEW's backup. Do **not** call `resume_sending()` before every approved count and every approved correction was looked up in Rivhit: some may have been sent already.
+Whoever opened the site since the switch must sign in again: OLD does not know the renewed sessions. Carts stay.
 
 **How long is it safe?** While OLD exists, is frozen, both logins are valid (30 days, `move.allow_reader()` again for longer) and the definitions of both sides are the same. A migration on NEW must go
 to OLD too, by hand: `move.check()` names what is missing. After two weeks the way back is no longer worth it.
@@ -393,11 +401,12 @@ to OLD too, by hand: `move.check()` names what is missing. After two weeks the w
 
 After 14 quiet days.
 
-1. **Main**, OLD: `query_logs`, is anybody still calling? Old pages stop within days. Something else: find it first.
+1. **Main**, OLD: `query_logs`, is anybody still calling? Old pages stop within days; a single call from a phone that slept for weeks is normal, its kept old page asks once and then loads the new one. Something else: find it first.
 2. **Main**, NEW: `node scripts/move/load.mjs remove.sql`, run the output. *Check:* `select count(*) from pg_trigger where tgname = 'aaa_move_freeze';` is 0. The way back is gone now. On OLD it refuses,
    and that is right: OLD stays frozen to its last day.
 3. **Owner:** delete the function `move-files` in the dashboard, both projects. There is no tool for it.
-4. **Owner:** a last look, then delete OLD in the dashboard, or main pauses it (`pause_project`; a paused project costs nothing, but check that the Pro plan allows it). If it is only paused, first
+4. **Owner:** a last look, then delete OLD in the dashboard. Better than to pause it (`pause_project`; check that the Pro plan allows it): if a paused project answers a renewal with 540, the library
+   forgets the session, and a customer who comes back after weeks on a slow line, where his kept old page is shown first, is signed out. If it is only paused, first
    `delete from vault.secrets where name = 'rivhit_api_token (moved)';` on OLD, so that no second copy of the token lies around.
 5. **Main:** leave `FORMER_REF` for two more months, for phones that sleep long. Delete `scripts/move/`, name NEW in the docs that still name OLD (`docs/edge-functions-runbook.md`, `docs/HANDOVER.md` and others), and close this file with the date.
 
@@ -414,7 +423,7 @@ After 14 quiet days.
 | 5 | **Somebody else uses OLD** (Railway, another app) | Q4, Q5, Q18, Q21 | it finds a frozen database and gets 503 |
 | 6 | **The deploy hangs in the middle of the pause** | the 15-minute rule of C8 | a pause twice as long |
 | 7 | **Someone changes a definition on one side** between rehearsal and move | `check()` compares all of them, and `go_live()` needs a clean check of this very freeze | none, the move just stops |
-| 8 | **Stock counted in the pause is lost** from the phone (the screen takes a 503 for a final no) | `freeze()` refuses if anybody counted in the last 10 minutes | somebody who starts in the pause sees an error and must scan again |
+| 8 | **Stock counted in the pause** is refused | the fast site keeps the quantity on the phone and offers "נסו שוב"; `freeze()` refuses if anybody counted in the last 10 minutes | a page from before the fast site, open since then, loses it: scan again |
 | 9 | Hosted Supabase does not allow something that worked in the local test | `preflight()` tries all of it | the plan stops at R3, nothing happened |
 | 10 | After the move something is wrong that nobody saw | the way back, with all new data | another pause |
 

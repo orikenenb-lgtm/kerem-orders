@@ -12,6 +12,8 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
+import { FreshList } from "../components/freshList";
 import ProductImage from "../../components/ProductImage";
 import AdminProductBrowser, { fetchAllMatchingIds, type BrowserProduct, type BrowserFilter } from "../components/AdminProductBrowser";
 import { supabase } from "../../../lib/supabaseClient";
@@ -25,6 +27,7 @@ import { featureFlags } from "../../../lib/featureFlags";
 // the owner's ask — building a 856-product catalogue one click at a time, and
 // then pricing it one field at a time, is the workflow this replaces.
 const ffBulk = featureFlags.ff_collection_bulk;
+const ffFast = featureFlags.ff_staff_fast;
 
 // Rows per write. PostgREST accepts far more, but a chunk this size keeps each
 // request small enough to fail cleanly and be reported by name, and 856
@@ -112,6 +115,20 @@ function parsePriceInput(raw: string): { ok: true; value: number | null } | { ok
   return { ok: true, value: Math.round(n * 100) / 100 }; // agorot, like every price in the system
 }
 
+/** The prices the manager set for everybody. Few, so all of them are read while the members are on their way.
+ *  null = they could not be read: without them the list would show another price than the customer sees. */
+async function globalPrices(): Promise<Map<string, number> | null> {
+  const STEP = 1000;
+  const out = new Map<string, number>();
+  for (let from = 0; ; from += STEP) {
+    const { data, error } = await supabase.from("price_overrides").select("product_id, price").is("user_id", null).order("product_id").range(from, from + STEP - 1);
+    if (error) return null;
+    const rows = (data ?? []) as { product_id: string; price: number | string }[];
+    for (const o of rows) out.set(o.product_id, Number(o.price));
+    if (rows.length < STEP) return out;
+  }
+}
+
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 function collectionUrl(slug: string): string {
@@ -121,7 +138,7 @@ function collectionUrl(slug: string): string {
 
 export default function CollectionsAdminPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   const [collections, setCollections] = useState<Collection[]>([]);
   const [busy, setBusy] = useState(true);
@@ -147,8 +164,9 @@ export default function CollectionsAdminPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
   // The skeleton is for the FIRST load only. Every add and every remove calls
   // this to refresh the member counts, and flipping `busy` back on swapped the
@@ -247,8 +265,18 @@ export default function CollectionsAdminPage() {
     }
   };
 
+  // The list stays on the screen while it is read again after every small
+  // change, so an answer that is older than a change must not undo it. Another
+  // collection is another list: a late answer about the one before is dropped.
+  const memberList = useRef(new FreshList<MemberRow>());
+  /** The server confirmed this change: show it now. */
+  const confirmMembers = (change: (rows: MemberRow[]) => MemberRow[]) => { memberList.current.confirm(change); setMembers(change); };
+
   const loadMembers = useCallback(async (collectionId: string) => {
+    const list = memberList.current;
+    const no = list.begin();
     setMembersBusy(true);
+    const prices = ffFast ? globalPrices() : null;
     type Joined = { sort_order: number; price_override: number | string | null; added_at?: string | null; products: (ProductRow & { barcode?: string | null; is_active?: boolean | null; group_id?: number | null }) | null };
     // Pages of 1,000 — PostgREST's row cap. A catalogue used to be 50 products
     // and one request; "add everything" makes 856 (and growing) ordinary, and
@@ -272,8 +300,8 @@ export default function CollectionsAdminPage() {
         .order("sort_order", { ascending: true })
         .order("product_id", { ascending: true })
         .range(from, from + STEP - 1);
-      if (!mountedRef.current) return;
-      if (error) { setMembersBusy(false); setErr("טעינת מוצרי הקטלוג נכשלה."); return; }
+      if (!mountedRef.current || list !== memberList.current) return;
+      if (error) { if (list.isLast(no)) setMembersBusy(false); setErr("טעינת מוצרי הקטלוג נכשלה."); return; }
       const page = (data ?? []) as unknown as Joined[];
       raw.push(...page);
       if (page.length < STEP) break;
@@ -286,8 +314,14 @@ export default function CollectionsAdminPage() {
     // global override exists, which makes the comparison a lie exactly where
     // the manager is deciding a price. Members only, in URL-sized chunks.
     const ids = rows.map((r) => r.products.id);
-    const globs = new Map<string, number>();
-    for (const part of chunks(ids, READ_CHUNK)) {
+    const globs = prices ? await prices : new Map<string, number>();
+    if (!globs) {
+      if (!mountedRef.current || list !== memberList.current) return;
+      if (list.isLast(no)) setMembersBusy(false);
+      setErr("טעינת המחירים נכשלה. סגרו את הקטלוג ופתחו אותו שוב.");
+      return;
+    }
+    if (!prices) for (const part of chunks(ids, READ_CHUNK)) {
       const { data: po } = await supabase
         .from("price_overrides")
         .select("product_id, price")
@@ -297,15 +331,16 @@ export default function CollectionsAdminPage() {
         globs.set(o.product_id, Number(o.price));
       }
     }
-    if (!mountedRef.current) return;
-    setMembersBusy(false);
-    setMembers(rows.map((r) => ({
+    if (!mountedRef.current || list !== memberList.current) return;
+    if (list.isLast(no)) setMembersBusy(false);
+    const shown = list.take(no, rows.map((r) => ({
       ...r.products,
       barcode: r.products.barcode ?? null,
       col_price: r.price_override == null ? null : Number(r.price_override),
       glob_price: globs.get(r.products.id) ?? null,
       added_at: r.added_at ?? null,
     })));
+    if (shown) setMembers(shown);
   }, []);
 
   // ---- the pricing screen: one pass over ALL the products, after picking ----
@@ -377,6 +412,8 @@ export default function CollectionsAdminPage() {
     // goes through the same question as leaving the pricing screen itself.
     if (pricingMode && !closePricing()) return;
     setOpenId(null);
+    memberList.current = new FreshList();
+    setMembersBusy(false);
     setMembers([]);
     if (!id) return;
     // After the panel unmounts, not before — otherwise we scroll to where the
@@ -396,6 +433,7 @@ export default function CollectionsAdminPage() {
   const openCollection = (c: Collection) => {
     if (openId === c.id) { closeCollection(c.id); return; }
     setOpenId(c.id);
+    memberList.current = new FreshList();
     setMembers([]);
     loadMembers(c.id);
   };
@@ -433,7 +471,7 @@ export default function CollectionsAdminPage() {
       if (!/duplicate|unique/i.test(error.message)) setErr("הוספת המוצר נכשלה.");
       return;
     }
-    setMembers((m) => [...m, { ...p, barcode: null, col_price: null, glob_price: null, added_at: new Date().toISOString() }]);
+    confirmMembers((m) => (m.some((x) => x.id === p.id) ? m : [...m, { ...p, barcode: null, col_price: null, glob_price: null, added_at: new Date().toISOString() }]));
     // Refresh in the background: the count on the card, and the member's
     // glob_price (the optimistic row above assumes it has none).
     loadCollections();
@@ -623,7 +661,7 @@ export default function CollectionsAdminPage() {
       .eq("collection_id", openId)
       .eq("product_id", p.id);
     if (error) { setErr("הסרת המוצר נכשלה."); return; }
-    setMembers((m) => m.filter((x) => x.id !== p.id));
+    confirmMembers((m) => m.filter((x) => x.id !== p.id));
     loadCollections();
   };
 
@@ -658,7 +696,7 @@ export default function CollectionsAdminPage() {
       .eq("product_id", productId)
       .select("product_id");
     if (error || !data || data.length === 0) return false;
-    setMembers((ms) => ms.map((x) => (x.id === productId ? { ...x, col_price: value } : x)));
+    confirmMembers((ms) => ms.map((x) => (x.id === productId ? { ...x, col_price: value } : x)));
     return true;
   };
 
@@ -735,7 +773,7 @@ export default function CollectionsAdminPage() {
       for (const { m, value } of part) {
         if (written.has(m.id)) {
           saved++;
-          setMembers((ms) => ms.map((x) => (x.id === m.id ? { ...x, col_price: value } : x)));
+          confirmMembers((ms) => ms.map((x) => (x.id === m.id ? { ...x, col_price: value } : x)));
           setPriceDrafts((d) => { const nd = { ...d }; delete nd[m.id]; return nd; });
         } else {
           failed.push(m.name);
@@ -756,7 +794,7 @@ export default function CollectionsAdminPage() {
   // The collection the bottom bar is describing (null when nothing is open).
   const openCollectionRow = openId ? collections.find((c) => c.id === openId) ?? null : null;
 
-  if (loading || !isManager) return null;
+  if (loading || !isManager) return <AdminFrame title="קטלוגים מותאמים ללקוחות" crumb="קטלוגים ללקוחות" width={1100} />;
 
   const memberIds = new Set(members.map((m) => m.id));
   const membersById = new Map(members.map((m) => [m.id, m]));
@@ -1384,7 +1422,7 @@ export default function CollectionsAdminPage() {
                         </button>
                       )}
                     </div>
-                    {membersBusy ? (
+                    {membersBusy && !(ffFast && members.length) ? (
                       <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>טוען…</p>
                     ) : members.length === 0 ? (
                       <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>אין עדיין מוצרים — מחפשים למעלה ומוסיפים.</p>

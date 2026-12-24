@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
-import { tokens } from "../../lib/ui";
-import { getMinOrderTotal } from "../../lib/siteSettings";
-import { BUSINESS_TAGLINE, MIN_ORDER_FALLBACK } from "../../lib/config";
+import type { ReactNode } from "react";
+import { num, tokens } from "../../lib/ui";
+import { useShopSettings } from "../../lib/siteSettings";
+import { BUSINESS_TAGLINE } from "../../lib/config";
 import { CONTACT } from "./SiteHeader";
 import { featureFlags } from "../../lib/featureFlags";
 import styles from "./SiteFooter.module.css";
@@ -45,11 +45,7 @@ function Chip({ icon, tone }: { icon: keyof typeof ICONS; tone: "mint" | "peach"
 export default function SiteFooter() {
   // Same rule as the header strip: never hardcode the minimum — read the one
   // value the cart actually enforces.
-  const [minOrder, setMinOrder] = useState(MIN_ORDER_FALLBACK);
-
-  useEffect(() => {
-    getMinOrderTotal().then(setMinOrder);
-  }, []);
+  const { minOrder } = useShopSettings();
 
   // Link hit areas stay ≥24px tall (measured 91x17 before — under the WCAG 2.2
   // AA 24x24 minimum). The footer phone number is how a wholesale buyer
@@ -75,9 +71,10 @@ export default function SiteFooter() {
           <ul className={styles.list}>
             <li><Link href="/catalog" className={styles.link}>הקטלוג</Link></li>
             {/* A plain link to the public product index — how a crawler that
-                lands anywhere on the site reaches every product page. */}
+                lands anywhere on the site reaches every product page. No look
+                ahead: it is a list of every product, 30 KB for nothing. */}
             {featureFlags.ff_public_product_pages && (
-              <li><Link href="/p/" className={styles.link}>כל המוצרים</Link></li>
+              <li><Link href="/p/" prefetch={false} className={styles.link}>כל המוצרים</Link></li>
             )}
             <li><Link href="/account" className={styles.link}>ההזמנות שלי</Link></li>
             <li><Link href="/register" className={styles.link}>פתיחת חשבון סיטונאי</Link></li>
@@ -91,7 +88,7 @@ export default function SiteFooter() {
             <li className={styles.fact}><Chip icon="truck" tone="mint" />משלוח לכל הארץ</li>
             <li className={styles.fact}>
               <Chip icon="receipt" tone="peach" />
-              <span>מינימום הזמנה <bdi className={styles.num}>₪{minOrder.toLocaleString("he-IL")}</bdi></span>
+              <span>מינימום הזמנה <bdi className={styles.num}>₪{num(minOrder)}</bdi></span>
             </li>
             <li className={styles.fact}><Chip icon="check" tone="sky" />המחירים כוללים מע״מ</li>
             <li><Link href="/accessibility" className={styles.link}>הצהרת נגישות</Link></li>

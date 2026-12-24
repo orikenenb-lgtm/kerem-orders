@@ -77,6 +77,8 @@ begin
   for r in select * from (values
     -- as whom, method, path, body, the status (0 = any) and a piece of the right answer, what a wrong one means
     ('the catalogue for guests', 'guest', 'POST', '/rest/v1/rpc/catalog_public', '{"lim": 1}'::jsonb, 200, '"id"', 'the data API does not know the functions yet: notify pgrst, ''reload schema'''),
+    ('the whole list for guests in one call', 'guest', 'POST', '/rest/v1/rpc/catalog_public_snapshot', '{"p_prices": true}', 200, '"version"', 'the fast site falls back to many slow calls and says nothing. 404: notify pgrst, ''reload schema''; 42501: the grants of catalog_public_prices'),
+    ('everything for a customer in one call', 'customer', 'POST', '/rest/v1/rpc/app_bootstrap', '{}', 200, '"price_overrides"', 'the same, for everybody who is signed in'),
     ('people are hidden from guests', 'guest', 'GET', '/rest/v1/profiles?select=id&limit=1', null, 0, '42501', 'GUESTS CAN READ TOO MUCH: compare the grants'),
     ('the rights of a customer', 'customer', 'POST', '/rest/v1/rpc/my_staff_access', '{}', 200, '"level"', 'the data API does not accept the sign-in tokens'),
     ('a product photo', 'guest', 'GET', '/functions/v1/rivhit-img?w=480&v=2&u=' || v_photo, null, 200, '', 'Rivhit refuses this project, or it is not the code of the old project'),

@@ -7,8 +7,9 @@
 import { useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import { categoryLabel, formatWhen, HIDDEN_ON_SITE_TEXT, parseCount, resolveTotal } from "../../../../lib/inventory";
-import { fetchItemCost, fetchItemDetails, type Line, type Product } from "./api";
+import { fetchItemCost, fetchItemDetails, infoOf, type Line, type Product } from "./api";
 import { formatCost } from "../../../../lib/staffAccess";
 import { useQtyBurstGuard } from "./WedgeInput";
 import { bigBtn, card, ERR, field, labelStyle, note, secondaryBtn, WARN } from "./styles";
@@ -30,6 +31,13 @@ export function CategoryTag({ category, hidden }: { category: string | null | un
       )}
     </span>
   );
+}
+
+/** The same for a product that was just found: its category may still be on the way. */
+export function ProductCategory({ p }: { p: Product }) {
+  const info = infoOf(p.product_id);
+  const known = !featureFlags.ff_staff_fast || p.category !== undefined || info !== undefined;
+  return <CategoryTag category={known ? p.category ?? info?.category : "…"} hidden={p.is_active === false} />;
 }
 
 export default function ItemCard({
@@ -94,7 +102,7 @@ export default function ItemCard({
             )) : "בלי ברקוד"}
           </div>
           <div style={{ marginTop: "0.3rem" }}>
-            <CategoryTag category={product.category} hidden={product.is_active === false} />
+            <ProductCategory p={product} />
           </div>
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, marginTop: "0.35rem" }}>
             כמות רשומה ברווחית: <strong>{Number(product.stock_quantity ?? 0).toLocaleString("he-IL")}</strong>{" "}
@@ -141,7 +149,8 @@ export default function ItemCard({
           ref={qtyRef}
           data-testid="inv-qty"
           value={qty}
-          onChange={(e) => setQty(e.target.value)}
+          // What is typed while it is being saved belongs to the next item: if the save fails, this one still holds its own number.
+          onChange={(e) => { if (!saving) setQty(e.target.value); }}
           onKeyDown={onKeyDown}
           inputMode="numeric"
           pattern="[0-9]*"

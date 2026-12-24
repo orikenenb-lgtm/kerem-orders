@@ -7,6 +7,7 @@
 // is coming. Used by the store (/catalog), the public catalogue (/view,
 // /prices) and custom catalogues (/collection).
 
+import { num } from "../../lib/ui";
 import s from "./LoadMoreTail.module.css";
 
 export default function LoadMoreTail({ shown, total, columns }: { shown: number; total: number; columns: string }) {
@@ -28,7 +29,7 @@ export default function LoadMoreTail({ shown, total, columns }: { shown: number;
         </span>
         {total > 0 && left > 0 && (
           <span className={s.sub}>
-            מוצגים {shown.toLocaleString("he-IL")} מתוך {total.toLocaleString("he-IL")} — עוד {left.toLocaleString("he-IL")} בדרך, המשיכו לגלול ⬇
+            מוצגים {num(shown)} מתוך {num(total)} — עוד {num(left)} בדרך, המשיכו לגלול ⬇
           </span>
         )}
       </p>

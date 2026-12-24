@@ -12,10 +12,13 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import ProductImage, { type ProductImageStatus } from "../../components/ProductImage";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
+import { featureFlags } from "../../../lib/featureFlags";
 import { isDirectFallbackAllowed } from "../../../lib/imageFallback";
+import { normRot } from "../../../lib/images";
 import { tokens } from "../../../lib/ui";
 
 type Row = {
@@ -30,7 +33,7 @@ const STEPS = [0, 90, 180, 270] as const;
 
 export default function ImagesReviewPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   const [rows, setRows] = useState<Row[]>([]);
   const [total, setTotal] = useState(0);
@@ -65,8 +68,9 @@ export default function ImagesReviewPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
   // count of already-corrected images (independent of the current filter)
   const loadFixedCount = useCallback(async () => {
@@ -116,7 +120,7 @@ export default function ImagesReviewPage() {
       .from("products")
       .select("id,name,picture_link,rotation_override", { count: "exact" })
       .eq("is_active", true)
-      .neq("picture_link", "");
+      .neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // an uploaded photo is upright and never turned (lib/images.ts)
     const s = query.trim();
     if (s) q = q.ilike("name", `%${s}%`);
     if (cat !== "all") q = q.eq("category", cat);
@@ -207,6 +211,7 @@ export default function ImagesReviewPage() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
 
   if (loading || !session || !isManager) {
+    if (featureFlags.ff_staff_fast) return <AdminFrame title="יישור תמונות" crumb="יישור תמונות" width={1100} />;
     return (
       <>
         <SiteHeader />
@@ -332,7 +337,8 @@ export default function ImagesReviewPage() {
 // must not re-render every card — each card owns an <img> whose remount
 // would refetch.
 const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row; saving: boolean; onRotate: (id: string, deg: number) => void }) {
-  const saved = row.rotation_override ?? 0;
+  // The preview turns clockwise (CSS), the proxy turns the saved number counter-clockwise (lib/images.ts): the sign changes on the way in and out.
+  const saved = normRot(-(row.rotation_override ?? 0));
   // Preview-before-save: picking a rotation only changes the LOCAL preview.
   // Nothing touches the DB until the manager presses שמירה, and ביטול returns
   // to the saved state. (The old version wrote on every rotation click, so a
@@ -347,8 +353,10 @@ const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row;
   const [retryKey, setRetryKey] = useState(0);
   useEffect(() => { setDraft(saved); }, [saved]);
   const dirty = draft !== saved;
-  const loaded = status?.phase === "loaded";
-  const failed = status?.phase === "failed";
+  // The untouched original is not turned like the photo in the shop, so nobody can judge it here.
+  const direct = status?.phase === "loaded" && status.stage === "direct";
+  const loaded = status?.phase === "loaded" && !direct;
+  const failed = status?.phase === "failed" || direct;
   const controlsDisabled = saving || !loaded;
 
   return (
@@ -405,7 +413,7 @@ const ImageCard = memo(function ImageCard({ row, saving, onRotate }: { row: Row;
       {dirty && (
         <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
           <button
-            onClick={() => onRotate(row.id, draft)}
+            onClick={() => onRotate(row.id, normRot(-draft))}
             disabled={controlsDisabled}
             style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: "#1A7A4D", border: "none", padding: "0.5rem 0.8rem", borderRadius: 10, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}
           >

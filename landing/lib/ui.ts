@@ -25,13 +25,30 @@ export const tokens = {
   assistant: "var(--font-assistant)",
 };
 
-// One formatter, built once. `toLocaleString(locale, options)` builds a new
-// Intl formatter on EVERY call — with hundreds of prices on screen it was the
-// single most expensive function while typing in the catalogue search
-// (~110 ms per keystroke at 4x CPU throttling). Same output, character for
-// character.
-const ILS_FORMAT = new Intl.NumberFormat("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-export const ils = (n: number) => "₪" + ILS_FORMAT.format(Number(n || 0));
+// Numbers and dates as he-IL writes them, character for character
+// (tests/ui.test.mjs compares), but not by the browser's own formatter: its first
+// use in a page load costs 30 ms on a phone, before anything can be drawn, and
+// `toLocaleString(locale, options)` builds a new one on EVERY call. Anything out of
+// the ordinary still goes to it.
+const byThree = (digits: string) => digits.replace(/\B(?=(\d{3})+$)/g, ",");
+let shekels: Intl.NumberFormat | undefined;
+
+/** ₪1,234.50 */
+export const ils = (n: number): string => {
+  const x = Number(n || 0);
+  // Moved by two places as text: 1.005 is 100.5 agorot here, and not 100.49999.
+  const agorot = Math.round(Number(`${x}e2`));
+  if (!(x >= 0 && agorot < 1e11)) return "₪" + (shekels ??= new Intl.NumberFormat("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(x);
+  const digits = String(agorot).padStart(3, "0");
+  return `₪${byThree(digits.slice(0, -2))}.${digits.slice(-2)}`;
+};
+/** A whole number: 1,234 */
+export const num = (n: number): string => (Number.isInteger(n) && n >= 0 && n < 1e15 ? byThree(String(n)) : n.toLocaleString("he-IL"));
+/** 3.12.2026, here where the phone is. */
+export const day = (iso: string): string => {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? d.toLocaleDateString("he-IL") : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
+};
 
 // ---- הנחה קבועה ללקוח (per-customer fixed discount) ----
 // Single source of truth for discount math: the SAME functions are used when a

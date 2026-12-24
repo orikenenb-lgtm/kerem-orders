@@ -20,6 +20,23 @@ const tmp = mkdtempSync(join(tmpdir(), "inv-"));
 const mod = join(tmp, "inventory.mjs");
 writeFileSync(mod, js);
 const inv = await import(pathToFileURL(mod).href);
+writeFileSync(join(tmp, "freshList.mjs"), ts.transpileModule(readFileSync(join(root, "app", "admin", "components", "freshList.ts"), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText);
+const { FreshList } = await import(pathToFileURL(join(tmp, "freshList.mjs")).href);
+// headStart.ts with a made-up phone: what it keeps, and who leaves it.
+writeFileSync(join(tmp, "phone.mjs"), `export const featureFlags = { ff_staff_fast: true };
+export const phone = { kept: null, leave: [], who: { phase: "guest", session: null }, bell: new Set() };
+export const whenWiped = (f) => { phone.leave.push(f); };
+export const getIdentity = () => phone.who;
+export const currentUid = () => phone.who.session?.user.id ?? null;
+export const subscribe = (f) => { phone.bell.add(f); return () => { phone.bell.delete(f); }; };
+export const readLast = async () => phone.kept && { data: phone.kept, at: 0 };`);
+writeFileSync(join(tmp, "headStart.mjs"), ts.transpileModule(readFileSync(join(root, "app", "admin", "components", "headStart.ts"), "utf8"), {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+}).outputText.replace(/from "\.\.\/\.\.\/\.\.\/lib\/\w+"/g, 'from "./phone.mjs"'));
+const { lastSoon, askSoon } = await import(pathToFileURL(join(tmp, "headStart.mjs")).href);
+const { phone, featureFlags } = await import(pathToFileURL(join(tmp, "phone.mjs")).href);
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("✓", name); };
@@ -220,6 +237,11 @@ t("parseRpcError: the other contract codes", () => {
 t("parseRpcError: network vs server", () => {
   assert.deepEqual(inv.parseRpcError({ message: "TypeError: Failed to fetch", code: "" }), { kind: "network" });
   assert.deepEqual(inv.parseRpcError({ message: "x", code: "", status: 0 }), { kind: "network" });
+  // Ruling 8: a server in trouble (the pause of the move answers PT503) or one that did not know him is no answer, never a final no.
+  assert.deepEqual(inv.parseRpcError({ message: "האתר עובר לשרת מהיר יותר.", code: "PT503", status: 503 }), { kind: "network" });
+  for (const status of [401, 408, 429, 500, 502, 504, 520]) assert.deepEqual(inv.parseRpcError({ message: "x", status }), { kind: "network" }, String(status));
+  assert.equal(inv.parseRpcError({ message: "INV_BAD_QTY", code: "P0001", status: 400 }).kind, "bad_qty");
+  assert.equal(inv.parseRpcError({ message: "permission denied", code: "42501", status: 403 }).kind, "other");
   assert.equal(inv.isNetworkError({ message: "INV_CONFLICT", code: "P0001" }), false);
   assert.equal(E("something odd").kind, "other");
 });
@@ -419,6 +441,187 @@ t("groupByCategory: one group per category, in order, items sorted by name", () 
 t("ymd: local date for file names", () => {
   assert.equal(inv.ymd(new Date(2026, 0, 5, 23, 59)), "2026-01-05");
   assert.equal(inv.HIDDEN_ON_SITE_TEXT, "מוסתר באתר (לא מוצג ללקוחות)");
+});
+
+// ---- the list after a save
+const line = (product, qty, version, more = {}) => ({
+  id: `L${product}`, count_id: "c", product_id: product, rivhit_id: 5, product_name: `מוצר ${product}`, code_scanned: "111", counted_qty: qty, baseline_qty: 3, baseline_at: "x", counted_by: "u",
+  counted_at: "2026-11-24T09:00:00Z", version, sync_status: "pending", rivhit_before_qty: null, delta: null, rivhit_doc_type: null, rivhit_doc_number: null, rivhit_after_qty: null,
+  attempts: 0, last_error: null, synced_at: null, rivhit_baseline_qty: 3, rivhit_baseline_at: "x", ...more,
+});
+const entry = (product, code = null) => ({ countId: "c", productId: product, name: `מוצר ${product}`, qty: 0, expectedVersion: null, code, at: 0 });
+const answer = (product, qty, version) => ({ line_id: `L${product}`, version, counted_qty: qty, baseline_qty: 9, counted_at: "2026-11-24T10:00:00Z" });
+
+t("withSavedLine: a new line comes first, with the numbers of the server's answer", () => {
+  const before = [line("a", 5, 1)];
+  const after = inv.withSavedLine(before, entry("b", "777"), answer("b", 12, 1));
+  assert.deepEqual(after.map((l) => [l.id, l.counted_qty, l.version, l.code_scanned, l.sync_status, l.rivhit_baseline_qty]), [["Lb", 12, 1, "777", "pending", null], ["La", 5, 1, "111", "pending", 3]]);
+  assert.equal(before.length, 1, "the list it was given does not change");
+});
+t("withSavedLine: a line that was sent to Rivhit and is counted again waits again, without the old document", () => {
+  const sent = line("a", 5, 3, { sync_status: "done", rivhit_doc_number: "77", rivhit_after_qty: 5, delta: 2, last_error: "x", products: { category: "רכבים", is_active: true } });
+  const [l] = inv.withSavedLine([sent], entry("a"), answer("a", 8, 4));
+  assert.deepEqual([l.counted_qty, l.version, l.baseline_qty, l.sync_status, l.rivhit_doc_number, l.rivhit_after_qty, l.delta, l.last_error, l.rivhit_baseline_qty], [8, 4, 9, "pending", null, null, null, null, null]);
+  assert.deepEqual([l.code_scanned, l.product_name, l.products.category], ["111", "מוצר a", "רכבים"], "what the save does not touch stays");
+});
+t("withSavedLine: a list that already holds this version, or a newer one of somebody else, is not touched", () => {
+  assert.deepEqual(inv.withSavedLine([line("a", 8, 4)], entry("a"), answer("a", 8, 4)), [line("a", 8, 4)]);
+  assert.equal(inv.withSavedLine([line("a", 50, 5)], entry("a"), answer("a", 8, 4))[0].counted_qty, 50);
+});
+t("withBaseline: Rivhit's quantity belongs to one version of one line", () => {
+  const ls = [line("a", 8, 2, { rivhit_baseline_qty: null }), line("b", 1, 1, { rivhit_baseline_qty: null })];
+  assert.deepEqual(inv.withBaseline(ls, "La", 2, 40, "now").map((l) => l.rivhit_baseline_qty), [40, null]);
+  assert.deepEqual(inv.withBaseline(ls, "La", 1, 40, "now").map((l) => l.rivhit_baseline_qty), [null, null], "it was counted again meanwhile");
+});
+t("FreshList: the newest read counts, and a confirmed change outlives every read that began before it", () => {
+  const f = new FreshList();
+  const add = (x) => (rows) => (rows.includes(x) ? rows : [...rows, x]);
+  const [one, two] = [f.begin(), f.begin()];
+  f.confirm(add("saved"));
+  assert.deepEqual(f.take(two, ["a"]), ["a", "saved"]);
+  assert.equal(f.take(one, ["old"]), null, "a later one is on the screen");
+  const three = f.begin();
+  assert.equal(f.isLast(three), true);
+  assert.equal(f.isLast(two), false);
+  assert.deepEqual(f.take(three, ["a"]), ["a"], "it began after the change: when the change is not in it, somebody removed it");
+});
+t("FreshList: 20,000 random orders of saves, removals, slow reads and other people: nothing that was confirmed is undone", () => {
+  let seed = 11;
+  const rnd = (m) => (seed = (seed * 48271) % 2147483647) % m;
+  for (let round = 0; round < 20_000; round++) {
+    const f = new FreshList();
+    const server = new Map(); // product → version
+    const told = new Map(); // what the server confirmed to us
+    const gone = new Map();
+    const way = []; // reads and answers on their way
+    let shown = [];
+    const check = () => {
+      const at = new Map(shown.map((l) => [l.product_id, l.version]));
+      for (const [p, v] of told) if (!gone.has(p)) assert.ok((at.get(p) ?? 0) >= v, `round ${round}: ${p} went back`);
+      for (const [p, v] of gone) assert.ok(!(at.get(p) <= v), `round ${round}: ${p} came back`);
+    };
+    for (let step = 0; step < 14; step++) {
+      const p = "abc"[rnd(3)];
+      switch (rnd(6)) {
+        case 0: { const no = f.begin(); way.push({ no }); break; }
+        case 1: { // the server answers one of the reads
+          const r = way.find((x) => x.no && !x.rows);
+          if (r) r.rows = [...server].map(([k, v]) => line(k, v, v));
+          break;
+        }
+        case 2: { // an answer arrives, not always the first one
+          const ready = way.filter((x) => x.rows || x.confirm);
+          if (!ready.length) break;
+          const r = ready[rnd(ready.length)];
+          way.splice(way.indexOf(r), 1);
+          if (r.confirm) { f.confirm(r.confirm); shown = r.confirm(shown); r.told(); } else shown = f.take(r.no, r.rows) ?? shown;
+          check();
+          break;
+        }
+        case 3: { // our save; its answer is on the way
+          if (way.some((x) => x.confirm)) break; // one at a time, like the screen
+          const v = Math.max(server.get(p) ?? 0, gone.get(p) ?? 0) + 1;
+          server.set(p, v);
+          way.push({ confirm: (rows) => inv.withSavedLine(rows, entry(p), answer(p, v, v)), told: () => { told.set(p, v); gone.delete(p); } });
+          break;
+        }
+        case 4: { // our removal
+          if (!server.has(p) || way.some((x) => x.confirm)) break;
+          const v = server.get(p);
+          server.delete(p);
+          told.delete(p); // from now on a list without it is right
+          way.push({ confirm: (rows) => rows.filter((l) => l.product_id !== p || l.version > v), told: () => { gone.set(p, v); } });
+          break;
+        }
+        default: if (server.has(p)) server.set(p, server.get(p) + 1); // somebody else
+      }
+    }
+  }
+});
+
+// ---- headStart (the list of the last visit, and the question before anybody is known)
+const at = async (name, fn) => { await fn(); n++; console.log("✓", name); };
+const read = () => new Promise((ok) => { setTimeout(ok, 0); });
+const soonOf = (kept) => {
+  phone.kept = kept; phone.leave = [];
+  globalThis.window = {};
+  const soon = lastSoon("counts");
+  delete globalThis.window;
+  return soon;
+};
+await at("lastSoon: the last list, until the screen has the server's or somebody else is here", async () => {
+  const a = soonOf([1]);
+  assert.equal(a.list(), null, "not read yet");
+  await read();
+  assert.deepEqual(a.list(), [1]);
+  a.over();
+  assert.equal(a.list(), null);
+
+  const b = soonOf([1]);
+  await read();
+  phone.leave.forEach((f) => f());
+  assert.equal(b.list(), null, "he left");
+
+  const c = soonOf([1]);
+  phone.leave.forEach((f) => f());
+  await read();
+  assert.equal(c.list(), null, "he left while it was being read");
+
+  featureFlags.ff_staff_fast = false;
+  const d = soonOf([1]);
+  await read();
+  assert.equal(d.list(), null, "switched off");
+  featureFlags.ff_staff_fast = true;
+});
+const who = (phase, uid, yes) => { phone.who = { phase, session: uid && { user: { id: uid } }, yes }; phone.bell.forEach((f) => f()); };
+/** The page's code starts now. `no` of an answer = how many times it was asked until then. */
+const pageOf = () => {
+  const p = { asked: 0 };
+  globalThis.window = {};
+  p.q = askSoon((w) => w.yes, async () => ({ no: ++p.asked }));
+  delete globalThis.window;
+  return p;
+};
+await at("askSoon: asked before the screen when he may see it, and the screen takes that answer once", async () => {
+  who("cached", "a", true);
+  const p = pageOf();
+  assert.equal(p.asked, 1);
+  assert.equal(phone.bell.size, 0, "nothing more to listen to");
+  assert.equal((await p.q.take()).no, 1);
+  assert.equal((await p.q.take()).no, 2, "the next screen asks for itself");
+});
+await at("askSoon: otherwise the moment the server says yes, and never after a no", async () => {
+  who("new", "a", false);
+  const p = pageOf(); const never = pageOf(); const early = pageOf();
+  assert.equal((await early.q.take()).no, 1, "a screen that opens before the answer asks for itself");
+  assert.equal(p.asked + never.asked, 0);
+  who("confirmed", "a", true);
+  assert.deepEqual([p.asked, early.asked], [1, 1]);
+  assert.equal((await p.q.take()).no, 1);
+
+  who("new", "a", false);
+  const no = pageOf();
+  who("confirmed", "a", false);
+  who("confirmed", "a", true);
+  assert.equal(no.asked, 0, "the rights changed later: that is the screen's business");
+  assert.equal(phone.bell.size, 0);
+  who("guest", null, true);
+  assert.equal(pageOf().asked, 0, "nobody is here");
+});
+await at("askSoon: asked again when it is old or was for somebody else", async () => {
+  who("cached", "a", true);
+  const p = pageOf();
+  who("cached", "b", true);
+  assert.equal((await p.q.take()).no, 2, "b is here now");
+  const old = pageOf();
+  const real = performance.now;
+  performance.now = () => real.call(performance) + 11_000;
+  try { assert.equal((await old.q.take()).no, 2, "too old"); } finally { performance.now = real; }
+  featureFlags.ff_staff_fast = false;
+  const off = pageOf();
+  assert.equal(off.asked, 0, "switched off");
+  assert.equal((await off.q.take()).no, 1);
+  featureFlags.ff_staff_fast = true;
 });
 
 console.log(`\n${n} inventory tests passed`);

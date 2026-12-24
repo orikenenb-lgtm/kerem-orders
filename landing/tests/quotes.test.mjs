@@ -308,33 +308,40 @@ class Server {
     });
   }
 }
+/** How many questions of a store are on their way. */
+const onTheWay = new WeakMap();
 /** `fault()` → "ok" | "lost_request" | "lost_answer"; `delay()` in ms. */
 async function open(server, { storage = new Storage(), delay = () => 0, fault = () => "ok", fetchFault = () => "ok", liveFault = () => "ok" } = {}) {
   const call = async (fn, f) => {
-    await tickMs(delay());
-    const kind = f();
-    if (kind === "lost_request") return NET();
-    const r = fn();
-    await tickMs(delay());
-    return kind === "lost_answer" ? NET() : r;
+    onTheWay.set(store, onTheWay.get(store) + 1);
+    try {
+      await tickMs(delay());
+      const kind = f();
+      if (kind === "lost_request") return NET();
+      const r = fn();
+      await tickMs(delay());
+      return kind === "lost_answer" ? NET() : r;
+    } finally { onTheWay.set(store, onTheWay.get(store) - 1); }
   };
   const sent = [];
-  const asked = { live: 0 };
+  const asked = { live: 0, copy: 0 };
   const store = new Q.PickStore({
     key: Q.queueKey("u1", 7741), userName: "אני", storage,
     sendMark: (e) => { sent.push(structuredClone(e)); return call(() => server.mark(e.line, e.item_id, e.line_quantity, e.want.state, e.want.picked_qty, e.want.note, e.expected_version), fault); },
     sendNote: (note, v) => call(() => server.setNote(note, v), fault),
-    fetchQuote: () => call(() => okR(server.get()), fetchFault),
+    fetchQuote: () => { asked.copy++; return call(() => okR(server.get()), fetchFault); },
     fetchLive: () => { asked.live++; return call(() => okR(server.live()), liveFault); },
     setTimer: (fn, ms) => setTimeout(fn, Math.min(ms, 3)), clearTimer: (x) => clearTimeout(x),
   });
+  onTheWay.set(store, 0);
   store.setCanPick(true);
   store.setServer(server.get(), store.beginFetch());
   return { store, storage, sent, asked };
 }
 async function settled(store, max = 5000) {
   const end = Date.now() + max;
-  while (store.getSnapshot().waiting > store.getSnapshot().conflicts) {
+  // After a refusal the store reads the quote again, and a busy machine takes its time for that.
+  while (store.getSnapshot().waiting > store.getSnapshot().conflicts || onTheWay.get(store) > 0) {
     assert.ok(Date.now() < end, "the queue did not empty");
     await tickMs(1);
   }
@@ -465,6 +472,43 @@ await t("store: a quote_get that was overtaken by the live details does not empt
   assert.equal(amount(), 50);
   store.setServer(answer([L(1, 11, 25, 2)], "2026-12-22T10:00:09Z", 60), store.beginFetch());
   assert.deepEqual([store.getSnapshot().data.lines[0].quantity, amount()], [25, 60]);
+});
+await t("store: look() joins the read that began with the finger on the list; refresh() never does", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 6, 3)], prods);
+  let ms = 5;
+  let fail = false;
+  const { store, asked } = await open(srv, { delay: () => ms, fetchFault: () => (fail ? "lost_request" : "ok") });
+  const [a, b] = [store.look(), store.look()];
+  assert.equal(asked.copy, 1, "the finger and the screen that opens: one request");
+  const c = store.refresh();
+  assert.equal(asked.copy, 2, "whoever must know what happened since asks anew");
+  assert.deepEqual([(await a).ok, (await b).ok, (await c).ok], [true, true, true]);
+  assert.equal((await store.look()).ok, true);
+  assert.equal(asked.copy, 2, "a moment later the answer still counts");
+  const clock = performance.now;
+  try {
+    performance.now = () => clock.call(performance) + 3_100;
+    assert.equal((await store.look()).ok, true);
+    assert.equal(asked.copy, 3, "seconds later it does not");
+    // A mark that was confirmed while an older answer was on its way stays.
+    performance.now = () => clock.call(performance) + 9_000;
+    ms = 25;
+    const old = store.look();
+    await tickMs(30); // the server has answered, without the mark
+    ms = 0;
+    store.mark(1, "partial", 7);
+    await settled(store);
+    await old;
+    assert.equal(store.valueOf(1).picked_qty, 7);
+    // No answer is not an answer: the next one asks again.
+    performance.now = () => clock.call(performance) + 20_000;
+    fail = true;
+    assert.equal((await store.look()).ok, false);
+    const n = asked.copy;
+    fail = false;
+    assert.equal((await store.look()).ok, true);
+    assert.equal(asked.copy, n + 1);
+  } finally { performance.now = clock; }
 });
 await t("store: another person's mark is a real conflict: both values, the user decides, others go on", async () => {
   const srv = new Server([L(1, 11, 24, 2), L(2, 12, 1, 3)], prods);

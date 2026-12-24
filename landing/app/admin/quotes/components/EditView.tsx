@@ -14,6 +14,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import { normalizeHe } from "../../../../lib/searchRank";
 import {
   applyPicking, baseToEdit, cleanComments, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, hasEmoji, isItemLine, lineTotal, newUuid, normText, openPairText, parseQuantity,
@@ -34,6 +35,7 @@ import { CorrectionPill, DroppedMarks, feedback, NOT_ALLOWED_TEXT, Notice, Pill 
 import { bigBtn, card, choiceBtn, field, h2, labelStyle, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 
+const ffFast = featureFlags.ff_staff_fast;
 const MAX_LINES = 300;
 const LOCK_RENEW_MS = 60_000;
 /** The server's lock lives 3 minutes; ours counts as gone a little earlier. */
@@ -188,6 +190,8 @@ const failStop = (e: QuoteError, draft: Draft | null): Stop => ({ kind: "stop", 
 async function openCorrection(p: { number: number; cid: string | null; store: PickStore; userId: string; access: QuoteAccess; key: string }): Promise<Ready | Stop> {
   let local = readDraft(p.key);
   const since = p.store.beginFetch();
+  // Read while Rivhit is being asked, and used only if nothing moved until Rivhit answered (below).
+  const early = ffFast && p.cid ? fetchCorrection(p.cid) : null;
   const d = await fetchDetails(p.number);
   let quote: QuoteGet | null = null;
   const offline = !d.ok;
@@ -228,7 +232,9 @@ async function openCorrection(p: { number: number; cid: string | null; store: Pi
   const ready = (r: Partial<Ready> & { draft: Draft }): Ready => ({ kind: "ready", theirs: null, quote, offline, changed: false, dropped: d.ok ? d.data.dropped_marks ?? [] : [], correction: null, ...r });
   const live = d.ok ? quote?.quote.details_hash ?? null : null;
   if (id) {
-    const g = await fetchCorrection(id);
+    const e = d.ok && open?.id === id ? await early : null;
+    const same = !!e?.ok && e.data.correction.version === open!.version && e.data.source_changed === (e.data.base_hash !== live);
+    const g = same ? e : await fetchCorrection(id);
     if (g.ok) {
       if (g.data.correction.source_number !== p.number) return { kind: "stop", tone: "bad", text: "הקישור לא מתאים להצעה הזאת." };
       const why = whyNotEditable(g.data, p.userId, p.access);

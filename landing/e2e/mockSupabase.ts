@@ -105,11 +105,64 @@ export const SEEDED_CART = {
 };
 export const SEEDED_CART_TOTAL = 120 * 12 + 60 * 22;
 
-const json = (route: Route, body: unknown, headers: Record<string, string> = {}) =>
-  route.fulfill({ status: 200, contentType: "application/json", headers, body: JSON.stringify(body) });
+const json = (route: Route, body: unknown, headers: Record<string, string> = {}, status = 200) =>
+  route.fulfill({ status, contentType: "application/json", headers, body: JSON.stringify(body) });
 
-/** Install the interceptors. Call once per BrowserContext, before any goto. */
-export async function mockSupabase(context: BrowserContext): Promise<void> {
+/** What the fake database holds. A spec may change it between two requests: a
+ *  new price, another discount, a hidden product. */
+export type Shop = {
+  products: ReturnType<typeof mkProduct>[];
+  categories: { category: string; n: number }[];
+  /** null = the user has no profile row. */
+  profile: Record<string, unknown> | null;
+  /** my_staff_access() and my_quote_access(). */
+  staff: unknown;
+  quotes: unknown;
+  overrides: { product_id: string; user_id: string | null; price: number }[];
+  settings: { key: string; value: string }[];
+  /** The price list is closed for guests: 42501, like a revoked function. */
+  pricesClosed: boolean;
+};
+export const newShop = (more: Partial<Shop> = {}): Shop => ({
+  products: PRODUCTS, categories: CATEGORIES, profile: PROFILE, staff: [], quotes: [], overrides: [],
+  settings: [{ key: "min_order_total", value: "3500" }, { key: "prices_include_vat", value: "true" }], pricesClosed: false, ...more,
+});
+
+const pick = (row: Record<string, unknown>, columns: string) => Object.fromEntries(columns.split(",").map((c) => [c, row[c] ?? null]));
+const PUBLIC_COLUMNS = "id,name,category,picture_link,rotation_override";
+/** The place in the list is the order of names, like the real functions. */
+const byName = (rows: Shop["products"]) => [...rows].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : a.id < b.id ? -1 : 1));
+/** products + categories with their version, or only "unchanged" when the page has it already. */
+function snapshot(products: unknown[], categories: unknown[], have: unknown) {
+  const text = JSON.stringify([products, categories]);
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = (h * 33 + text.charCodeAt(i)) >>> 0;
+  const version = `mock-${h}`;
+  return have === version ? { version, unchanged: true } : { version, categories, products };
+}
+const settingsOf = (shop: Shop) => Object.fromEntries(shop.settings.filter((s) => ["min_order_total", "prices_include_vat"].includes(s.key)).map((s) => [s.key, s.value]));
+
+/** The answer of app_bootstrap(). `uid` = who asks. */
+export function bootstrapAnswer(shop: Shop, have: unknown = null, uid = USER.id) {
+  const products = byName(shop.products).map((p) => pick(p, "id,name,price,sku,barcode,category,picture_link,rotation_override,unit_name,display_qty,display_name,carton_qty,min_order_qty,order_step,sell_by"));
+  return {
+    uid, profile: shop.profile, staff: shop.staff, quotes: shop.quotes, settings: settingsOf(shop),
+    price_overrides: shop.overrides.filter((o) => o.user_id === null || o.user_id === uid),
+    catalog: snapshot(products, shop.categories, have),
+  };
+}
+/** The price everybody pays: a price set for everybody replaces the list price. */
+const publicPrice = (shop: Shop, p: Shop["products"][number]) => shop.overrides.find((o) => o.product_id === p.id && o.user_id === null)?.price ?? p.price;
+/** The answer of catalog_public_snapshot(). */
+export function publicSnapshotAnswer(shop: Shop, prices: boolean, have: unknown = null) {
+  const products = byName(shop.products).map((p) => ({ ...pick(p, PUBLIC_COLUMNS), ...(prices ? { price: publicPrice(shop, p) } : {}) }));
+  return { settings: settingsOf(shop), ...snapshot(products, shop.categories, have) };
+}
+
+/** Install the interceptors. Call once per BrowserContext, before any goto.
+ *  `rocket`: the two functions of supabase/2026-12-rocket.sql are installed.
+ *  Without it they answer 404, so the site must find its way with the old calls. */
+export async function mockSupabase(context: BrowserContext, { rocket = false, shop = newShop() }: { rocket?: boolean; shop?: Shop } = {}): Promise<void> {
   // Product images come from Rivhit through an edge function; neither is
   // reachable offline, so serve a tiny placeholder rather than let the request
   // fail and dirty the console-error assertion.
@@ -130,25 +183,37 @@ export async function mockSupabase(context: BrowserContext): Promise<void> {
     const url = new URL(route.request().url());
     const path = url.pathname;
 
-    if (path.endsWith("/rpc/catalog_categories")) return json(route, CATEGORIES);
+    const args = () => (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
+
+    if (/\/rpc\/(app_bootstrap|catalog_public_snapshot)$/.test(path)) {
+      if (!rocket) return json(route, { code: "PGRST202", message: `Could not find the function public.${path.split("/").pop()} in the schema cache`, details: null, hint: null }, {}, 404);
+      if (path.endsWith("/app_bootstrap")) return json(route, bootstrapAnswer(shop, args().p_have));
+      if (args().p_prices && shop.pricesClosed) return json(route, { code: "42501", message: "PRICES_CLOSED", details: null, hint: null }, {}, 401);
+      return json(route, publicSnapshotAnswer(shop, args().p_prices === true, args().p_have));
+    }
+    if (/\/rpc\/catalog_public(_prices)?$/.test(path)) {
+      const prices = path.endsWith("_prices");
+      if (prices && shop.pricesClosed) return json(route, { code: "42501", message: "permission denied for function catalog_public_prices", details: null, hint: null }, {}, 401);
+      const { q, cat, lim, off } = args() as { q?: string | null; cat?: string; lim?: number; off?: number };
+      const rows = byName(shop.products).filter((p) => (!cat || cat === "all" || p.category === cat) && (!q || p.name.includes(q)));
+      return json(route, rows.slice(off ?? 0, (off ?? 0) + Math.min(lim ?? 24, 60)).map((p) => ({ ...pick(p, PUBLIC_COLUMNS), in_stock: true, ...(prices ? { price: publicPrice(shop, p) } : {}), rank: 1, total: rows.length })));
+    }
+    if (path.endsWith("/rpc/my_staff_access")) return json(route, shop.staff);
+    if (path.endsWith("/rpc/my_quote_access")) return json(route, shop.quotes);
+    if (path.endsWith("/rpc/catalog_categories") || path.endsWith("/rpc/catalog_public_categories")) return json(route, shop.categories);
     if (path.endsWith("/rpc/search_products")) {
-      return json(route, PRODUCTS.slice(0, 8).map((p, i) => ({ ...p, rank: 1 - i * 0.01, total: 8 })));
+      return json(route, shop.products.slice(0, 8).map((p, i) => ({ ...p, rank: 1 - i * 0.01, total: 8 })));
     }
-    if (path.includes("/site_settings")) {
-      return json(route, [
-        { key: "min_order_total", value: "3500" },
-        { key: "prices_include_vat", value: "true" },
-      ]);
-    }
-    if (path.includes("/price_overrides")) return json(route, []);
-    if (path.includes("/profiles")) return json(route, [PROFILE]);
+    if (path.includes("/site_settings")) return json(route, shop.settings);
+    if (path.includes("/price_overrides")) return json(route, shop.overrides);
+    if (path.includes("/profiles")) return json(route, shop.profile ? [shop.profile] : []);
     if (path.includes("/order_items")) return json(route, []);
     if (path.includes("/orders")) return json(route, [ORDER]);
 
     if (path.includes("/products")) {
       // Honour the filters the browse query actually sends, so a spec can prove
       // the category and price filters really narrow the result set.
-      let rows = PRODUCTS.slice();
+      let rows = shop.products.slice();
       const cat = url.searchParams.get("category");
       if (cat?.startsWith("eq.")) rows = rows.filter((r) => r.category === cat.slice(3));
       for (const [k, v] of url.searchParams.entries()) {

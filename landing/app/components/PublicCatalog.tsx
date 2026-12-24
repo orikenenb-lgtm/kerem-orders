@@ -1,51 +1,42 @@
 "use client";
 
-import { useGridDensity, gridColumns, GridDensityPicker } from "../../lib/gridDensity";
-import { featureFlags } from "../../lib/featureFlags";
-// The "בשורה" picker scrolls away with the page instead of pinning (see ff_lean_sticky).
-const ffLeanSticky = featureFlags.ff_lean_sticky;
+// The public, read-only catalogue (no login, no ordering) behind both links:
+//   /view   → WITHOUT prices
+//   /prices → WITH prices
+// It shows only name / picture / category (+price on the prices one) — never
+// sku/barcode or stock.
+//
+// The first products and all categories are in the HTML of the page (`first`), so
+// there is something to see before any code runs, and the rest comes from this
+// phone or from the CDN (lib/catalogStore.ts). Every category and search is then
+// answered right here. No price is ever in the HTML.
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import SiteHeader from "./SiteHeader";
 import SiteFooter from "./SiteFooter";
 import LoadMoreTail from "./LoadMoreTail";
-import { supabase } from "../../lib/supabaseClient";
 import ProductImage from "./ProductImage";
-import { tokens, ils } from "../../lib/ui";
-import { orderExactFirst, sanitizeQuery } from "../../lib/searchRank";
-import { BUSINESS_NAME, BUSINESS_TAGLINE } from "../../lib/config";
+import { PAGE, useFromTheStart, usePages, useUrlCategory } from "./usePages";
 import { useAuth } from "../../lib/auth";
-import { readUrlCategory } from "../../lib/urlCategory";
+import { runQuery } from "../../lib/catalogQuery";
+import { refreshCatalog, useCatalog, type CatalogRow, type FirstScreen } from "../../lib/catalogStore";
+import { BUSINESS_NAME, BUSINESS_TAGLINE } from "../../lib/config";
+import { featureFlags } from "../../lib/featureFlags";
+import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
+import { sanitizeQuery } from "../../lib/searchRank";
+import { useShopSettings } from "../../lib/siteSettings";
+import { ils, num, tokens } from "../../lib/ui";
 import ui from "./PublicCatalog.module.css";
 
-// Shared public, read-only catalog (no login, no ordering) behind both
-// public links:
-//   /view   → catalog_public()        — WITHOUT prices
-//   /prices → catalog_public_prices() — WITH prices
-// Both functions expose only name / picture / category / in-stock (+price on
-// the prices one) — never sku/barcode or exact stock counts.
-type PublicProduct = {
-  id: string;
-  name: string;
-  price?: number;
-  picture_link: string;
-  category: string;
-  in_stock: boolean;
-  rank?: number;
-  total?: number;
-  // Manual clockwise rotation override (0/90/180/270) for crooked photos.
-  // Both public RPCs return this column; nullable → treated as 0.
-  rotation_override?: number | null;
-};
-
-// Products per request. 48 (was 24): half as many stops on a long category;
-// the public RPCs cap a request at 60, so 48 is always served in full.
-const PAGE_SIZE = 48;
+// The "בשורה" picker scrolls away with the page instead of pinning (see ff_lean_sticky).
+const ffLeanSticky = featureFlags.ff_lean_sticky;
 // The first cards' photos load immediately and first (ProductImage priority):
 // they are on the opening screen — or the first row just under the search and
 // categories on a phone. All later photos load lazily as they come near.
 const PRIORITY_IMAGES = 6;
+/** From here on the browser may skip a card that is far from the screen. */
+const FAR = 12;
 
 // Inactive category chips cycle through the premium pastels (ink text on
 // every one ≥13.5:1); the active chip is solid purple with white text.
@@ -57,190 +48,54 @@ const CHIP_PASTELS = [
   "var(--kp-pink, #FFE3F1)",
 ];
 
-export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
-  const rpcName = showPrices ? "catalog_public_prices" : "catalog_public";
+type Preview = (p: CatalogRow, opener: HTMLElement) => void;
+
+export default function PublicCatalog({ showPrices, first }: { showPrices: boolean; first: FirstScreen }) {
+  const c = useCatalog(showPrices ? "prices" : "public", first);
+  const { vatIncluded } = useShopSettings();
   // Only to pick which call to action the banner shows — no data depends on it.
   const { session } = useAuth();
 
   const [input, setInput] = useState("");
+  const [category, setCategory] = useState("all");
+  useUrlCategory(setCategory);
   // Products per row — the visitor's own choice, remembered per browser.
   const [density, setDensity] = useGridDensity();
-  const [query, setQuery] = useState("");
-  const [page, setPage] = useState(0);
-  const [products, setProducts] = useState<PublicProduct[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loadingProducts, setLoadingProducts] = useState(true);
-  const [loadErr, setLoadErr] = useState(false);
-  const [fuzzyNote, setFuzzyNote] = useState(false);
-  const [categories, setCategories] = useState<{ category: string; n: number }[]>([]);
-  // The category list request has answered (successfully or not).
-  const [catsDone, setCatsDone] = useState(false);
-  const [deepLinkCat, setDeepLinkCat] = useState<string | null>(() => readUrlCategory());
-  const [activeCat, setActiveCat] = useState(() => deepLinkCat ?? "all");
-  const [vatLabel, setVatLabel] = useState(true);
+
+  // The letter is drawn at once; the grid follows when there is time for it.
+  const text = useDeferredValue(input);
+  const asked = sanitizeQuery(text);
+  // An unknown or stale name in a link: "הכל". Until the products are here the
+  // list of categories may still be the one of the last deploy.
+  const activeCat = c.status !== "ready" || c.categories.some((x) => x.category === category) ? category : "all";
+  // The HTML has only the opening view. Any other question waits for all products.
+  const opening = c.status === "first" && activeCat === "all" && !asked;
+  const ready = c.status === "ready" || opening;
+  const found = useMemo(() => runQuery({ rows: c.rows }, { text, category: activeCat, sort: "name" }, "public"), [c.rows, text, activeCat]);
+  const total = opening ? c.total : found.rows.length;
+  const question = ready ? `${activeCat}|${asked}` : "";
+
+  // What he typed before the code was here: the field shows it, and nobody has looked for it yet.
+  const field = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => { if (field.current?.value) setInput(field.current.value); }, []);
+
+  const bar = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  useFromTheStart(question, bar, results);
 
   // Product preview dialog. Holds the product being previewed plus the card
   // element that opened it, so closing can hand focus back to that card.
-  const [preview, setPreview] = useState<PublicProduct | null>(null);
+  const [preview, setPreview] = useState<CatalogRow | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
-  const openPreview = (p: PublicProduct, opener: HTMLElement) => {
+  const openPreview = useCallback<Preview>((p, opener) => {
     openerRef.current = opener;
     setPreview(p);
-  };
+  }, []);
   const closePreview = useCallback(() => {
     setPreview(null);
     openerRef.current?.focus();
     openerRef.current = null;
   }, []);
-
-  useEffect(() => {
-    supabase.rpc("catalog_public_categories").then(({ data }) => {
-      setCategories((data as { category: string; n: number }[]) ?? []);
-      setCatsDone(true);
-    });
-  }, []);
-
-  // ?cat= deep link: the category was applied from the very first request
-  // (lib/urlCategory.ts). Once the real list has loaded, an unknown or stale
-  // name falls back to "הכל" — unless the customer already picked another.
-  // In-site navigation (e.g. a home tile → this page) updates the address
-  // bar only AFTER this page first renders, so the read above can miss the
-  // link. Read it once more right after mounting and apply it then (one
-  // extra request in that case, as before this change).
-  useEffect(() => {
-    if (deepLinkCat !== null) return;
-    const c = readUrlCategory();
-    if (!c) return;
-    const t = window.setTimeout(() => { setDeepLinkCat(c); setActiveCat(c); }, 0);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // If the list could not be loaded at all, also go back to "הכל": without
-  // the list there are no chips, so the customer could not leave the category.
-  useEffect(() => {
-    if (!deepLinkCat || !catsDone) return;
-    if (categories.some((c) => c.category === deepLinkCat)) return;
-    const t = window.setTimeout(() => setActiveCat((a) => (a === deepLinkCat ? "all" : a)), 0);
-    return () => window.clearTimeout(t);
-  }, [categories, catsDone, deepLinkCat]);
-
-  // VAT note on the prices page only. Anon RLS exposes just this one settings
-  // key; a missing row (or a failed read) keeps the default: label shown.
-  useEffect(() => {
-    if (!showPrices) return;
-    supabase
-      .from("site_settings")
-      .select("value")
-      .eq("key", "prices_include_vat")
-      .maybeSingle()
-      .then(({ data }) => {
-        const v = (data as { value: string } | null)?.value;
-        setVatLabel(v === undefined || v === null || v === "true" || v === "1");
-      });
-  }, [showPrices]);
-
-  // Filter generation: bumped whenever the query or category changes. The grid
-  // remembers which generation its rows belong to, so a page>0 response can
-  // never append onto rows from a previous filter — it restarts at page 0.
-  const filterGen = useRef(0);
-  const gridGen = useRef(-1);
-
-  // debounce search -> query, reset to page 0
-  // Only a REAL change of the search text starts a new filter generation. On
-  // mount (and after typing back to the same text) there is nothing to apply;
-  // bumping the generation anyway made the first scroll's page-2 response look
-  // stale, so the grid threw it away and fetched page 1 and page 2 again — the
-  // extra wait at the bottom of the first products.
-  const appliedInput = useRef(input);
-  useEffect(() => {
-    if (input === appliedInput.current) return;
-    const t = setTimeout(() => { appliedInput.current = input; filterGen.current++; setQuery(input); setPage(0); }, 350);
-    return () => clearTimeout(t);
-  }, [input]);
-
-  useEffect(() => { filterGen.current++; setPage(0); }, [activeCat]);
-
-  const loadSeq = useRef(0);
-  // A short page (fewer than PAGE_SIZE rows) means the data is exhausted, even
-  // when dedup/count drift leaves products.length below total — without this
-  // the observer would keep requesting empty pages forever.
-  const [endReached, setEndReached] = useState(false);
-
-  // Infinite scroll: page 0 replaces the grid, later pages append (deduped by
-  // id, so an item shifting between DB pages can never render twice).
-  const applyRows = (rows: PublicProduct[], append: boolean) => {
-    setProducts((prev) => {
-      if (!append) return rows;
-      const seen = new Set(prev.map((p) => p.id));
-      return [...prev, ...rows.filter((r) => !seen.has(r.id))];
-    });
-  };
-
-  const loadProducts = useCallback(async () => {
-    const seq = ++loadSeq.current;
-    const gen = filterGen.current;
-    setLoadingProducts(true);
-    if (page === 0) setFuzzyNote(false);
-    const s = sanitizeQuery(query);
-    const { data, error } = await supabase.rpc(rpcName, {
-      q: s || null,
-      cat: activeCat,
-      lim: PAGE_SIZE,
-      off: page * PAGE_SIZE,
-    });
-    if (seq !== loadSeq.current) return;
-    if (error) {
-      setLoadErr(true);
-      setLoadingProducts(false);
-      return;
-    }
-    // A page>0 response whose filter no longer matches the grid's rows must
-    // not append — restart cleanly from the first page instead.
-    if (page > 0 && gen !== gridGen.current) { setPage(0); return; }
-    setLoadErr(false);
-    // Exact/whole-word matches float above fuzzy ones within each page —
-    // nothing is hidden, already-rendered pages are never reshuffled.
-    const rows = orderExactFirst(((data as PublicProduct[]) ?? []), s);
-    applyRows(rows, page > 0);
-    gridGen.current = gen;
-    setEndReached(rows.length < PAGE_SIZE);
-    // An empty overflow page carries no window count — keep the known total.
-    if (page === 0 || rows.length > 0) setTotal(Number(rows[0]?.total ?? 0));
-    // no exact match but similar ones found → "did you mean" mode
-    // (rank comes from the RPC row set — unaffected by the client re-order).
-    if (page === 0) setFuzzyNote(s.length >= 2 && rows.length > 0 && !rows.some((r) => (r.rank ?? 0) >= 0.55));
-    setLoadingProducts(false);
-  }, [rpcName, query, page, activeCat]);
-
-  useEffect(() => { loadProducts(); }, [loadProducts]);
-
-  // Auto-load the next page when the sentinel under the grid scrolls into
-  // view, so visitors see everything just by scrolling — no page buttons.
-  const hasMore = !endReached && products.length < total;
-  const sentinelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    const el = sentinelRef.current;
-    if (!el || !hasMore || loadingProducts || loadErr) return;
-    const obs = new IntersectionObserver(
-      // Advance only while the grid shows the CURRENT filter: applying a
-      // search hides the chips/filters above the grid, which can pull the
-      // sentinel into range while the old filter's rows are still on screen —
-      // that used to fire a page-2 request for the new filter, which was then
-      // thrown away and re-fetched (one wasted round trip per search).
-      (entries) => { if (entries[0].isIntersecting && gridGen.current === filterGen.current) setPage((p) => p + 1); },
-      // Start the next request ~3 phone screens early, so a customer who
-      // scrolls fast meets products, not the loading line.
-      { rootMargin: "2000px" }
-    );
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, [hasMore, loadingProducts, loadErr, products.length]);
-
-  // The order is the server's: the categories RPC returns them in Rivhit's
-  // own group order (group 1, 2, 3 …), which is how the owner and his father
-  // see them in Rivhit. It used to be busiest-first with the "חדש" groups
-  // pulled together; the owner asked for exactly the Rivhit order, everywhere.
-  const orderedCats = useMemo(() => [...categories], [categories]);
 
   return (
     <>
@@ -253,8 +108,8 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
               {showPrices ? "קטלוג ומחירון" : "קטלוג המוצרים"}
             </h1>
             <p className={ui.meta}>
-              {total.toLocaleString("he-IL")} מוצרים · לצפייה בלבד
-              {showPrices && vatLabel ? " · המחירים כוללים מע״מ" : ""}
+              {ready ? `${num(total)} מוצרים · ` : ""}לצפייה בלבד
+              {showPrices && vatIncluded ? " · המחירים כוללים מע״מ" : ""}
             </p>
           </div>
           {/* Guest call to action — the same two ways in the header and the
@@ -283,13 +138,14 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
           </div>
         </section>
 
-        <div className={ui.toolbar}>
+        <div ref={bar} className={ui.toolbar}>
           <div className={ui.searchWrap}>
             <svg className={ui.searchIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true" focusable="false">
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.6-3.6" />
             </svg>
             <input
+              ref={field}
               type="search"
               id="kt-public-search"
               name="public-search"
@@ -302,23 +158,20 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
               className={ui.search}
             />
           </div>
-          {categories.length > 0 && (
+          {c.categories.length > 0 && (
             <div role="group" aria-label="סינון לפי קטגוריה" className={ui.chips}>
-              {[{ category: "all", n: 0 }, ...orderedCats].map((c, i) => {
-                const active = activeCat === c.category;
-                return (
-                  <button
-                    key={c.category}
-                    type="button"
-                    onClick={() => setActiveCat(c.category)}
-                    aria-pressed={active}
-                    className={ui.chip}
-                    style={{ "--chip-bg": CHIP_PASTELS[i % CHIP_PASTELS.length] } as CSSProperties}
-                  >
-                    {c.category === "all" ? "הכל" : `${c.category} (${c.n})`}
-                  </button>
-                );
-              })}
+              {[{ category: "all", n: 0 }, ...c.categories].map((x, i) => (
+                <button
+                  key={x.category}
+                  type="button"
+                  onClick={() => setCategory(x.category)}
+                  aria-pressed={activeCat === x.category}
+                  className={ui.chip}
+                  style={{ "--chip-bg": CHIP_PASTELS[i % CHIP_PASTELS.length] } as CSSProperties}
+                >
+                  {x.category === "all" ? "הכל" : `${x.category} (${x.n})`}
+                </button>
+              ))}
             </div>
           )}
           {!ffLeanSticky && (
@@ -333,95 +186,39 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
           </div>
         )}
 
-        {loadingProducts && products.length === 0 ? (
-          <div className={ui.state} role="status">
-            <p className={ui.loadingText}><span className="kt-spinner" aria-hidden="true" /> טוען מוצרים…</p>
-          </div>
-        ) : loadErr && products.length === 0 ? (
-          <div className={ui.state}>
-            <div className={ui.stateIcon} aria-hidden="true">🧸</div>
-            <p className={ui.errorText}>טעינת הקטלוג נכשלה. בדקו את החיבור ונסו שוב.</p>
-            <button type="button" onClick={loadProducts} className={ui.ghostBtn}>נסו שוב</button>
-          </div>
-        ) : products.length === 0 ? (
-          <div className={ui.state}>
-            <div className={ui.stateIcon} aria-hidden="true">🔎</div>
-            <p className={ui.stateText}>
-              לא נמצאו מוצרים{query ? ` עבור “${query}”` : ""}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
-            </p>
-          </div>
-        ) : (
-          <>
-            {fuzzyNote && (
-              <div className={ui.note}>
-                🔎 לא מצאנו התאמה מדויקת ל־“{query}” — אלה המוצרים הכי דומים:
-              </div>
-            )}
-            <div data-density={density} className={ui.grid} style={{ gridTemplateColumns: gridColumns(density) }}>
-              {products.map((p, i) => (
-                // The whole card is one real <button>: reachable with Tab,
-                // activated with Enter/Space, announced with the product
-                // name — not a div with an onClick.
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`kt-card ${ui.card}`}
-                  onClick={(e) => openPreview(p, e.currentTarget)}
-                  aria-haspopup="dialog"
-                  aria-label={`תצוגה מקדימה: ${p.name}`}
-                  // Inline on purpose: tokens.css lifts the card on hover by
-                  // re-declaring --kt-shadow-card, which this re-resolves.
-                  style={{ boxShadow: tokens.shadowCard }}
-                >
-                  {/* No stock badge: quantities in Rivhit are not maintained
-                      reliably (new items arrive as 0), so an automatic
-                      "אזל מהמלאי" label mislabels products that ARE in stock. */}
-                  {/* Uniform frame: square in every column width (aspectRatio,
-                      not a fixed height), object-fit contain so no toy is
-                      ever cropped or stretched, small inner padding, one
-                      soft pastel backdrop. */}
-                  <div className={ui.frame}>
-                    <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={i < PRIORITY_IMAGES} />
-                  </div>
-                  {/* Clamped to three lines. Rivhit names run to 120 characters, and one
-                      long name stretched its card to 453px against 300px for its
-                      neighbours — which stretches the whole grid row. title keeps the
-                      full name one hover away; the product page always shows it. */}
-                  <h3 className={ui.name} title={p.name}>{p.name}</h3>
-                  {p.category && (
-                    <div className={ui.cat}>{p.category}</div>
-                  )}
-                  {showPrices && (
-                    <div className={ui.price}>
-                      {ils(Number(p.price) || 0)}
-                    </div>
-                  )}
-                </button>
-              ))}
-            </div>
-
-            {/* Infinite-scroll sentinel: when it nears the viewport the next
-                page loads automatically — visitors just keep scrolling. */}
-            <div ref={sentinelRef} aria-hidden="true" />
-            {/* The error block renders whenever a load failed — even when the
-                grid is full and hasMore is false (e.g. a failed re-search),
-                so a failure is never silent. */}
-            {loadErr ? (
+        <div ref={results}>
+          <p role="status" className={ui.srOnly}>{ready ? `${num(total)} מוצרים` : ""}</p>
+          {c.offline && <p role="status" className={ui.offline}>אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.</p>}
+          {ready ? (
+            total === 0 ? (
               <div className={ui.state}>
-                <p className={ui.errorText}>טעינת המוצרים נכשלה. בדקו את החיבור.</p>
-                <button type="button" onClick={loadProducts} className={ui.ghostBtn}>נסו שוב</button>
-              </div>
-            ) : hasMore || loadingProducts ? (
-              <LoadMoreTail shown={products.length} total={total} columns={gridColumns(density)} />
-            ) : products.length > PAGE_SIZE ? (
-              <div className={ui.endNote}>
-                <p>
-                  זהו — רואים את כל {total.toLocaleString("he-IL")} המוצרים ✔
+                <div className={ui.stateIcon} aria-hidden="true">🔎</div>
+                <p className={ui.stateText}>
+                  לא נמצאו מוצרים{text ? ` עבור “${text}”` : ""}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
                 </p>
               </div>
-            ) : null}
-          </>
-        )}
+            ) : (
+              <>
+                {found.fuzzy && (
+                  <div className={ui.note}>
+                    🔎 לא מצאנו התאמה מדויקת ל־“{text}” — אלה המוצרים הכי דומים:
+                  </div>
+                )}
+                <Grid rows={found.rows} total={total} question={question} density={density} showPrices={showPrices} onPreview={openPreview} />
+              </>
+            )
+          ) : c.status === "error" ? (
+            <div className={ui.state}>
+              <div className={ui.stateIcon} aria-hidden="true">🧸</div>
+              <p className={ui.errorText}>טעינת הקטלוג נכשלה. בדקו את החיבור ונסו שוב.</p>
+              <button type="button" onClick={() => void refreshCatalog(showPrices ? "prices" : "public", true)} className={ui.ghostBtn}>נסו שוב</button>
+            </div>
+          ) : (
+            <div className={ui.state} role="status">
+              <p className={ui.loadingText}><span className="kt-spinner" aria-hidden="true" /> טוען מוצרים…</p>
+            </div>
+          )}
+        </div>
       </main>
       <SiteFooter />
 
@@ -429,7 +226,7 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
         <ProductPreview
           product={preview}
           showPrice={showPrices}
-          vatLabel={vatLabel}
+          vatLabel={vatIncluded}
           onClose={closePreview}
         />
       )}
@@ -437,11 +234,76 @@ export default function PublicCatalog({ showPrices }: { showPrices: boolean }) {
   );
 }
 
+/** `total` is more than the rows only at the very start, when the page has just
+ *  the products of its HTML. */
+const Grid = memo(function Grid({ rows, total, question, density, showPrices, onPreview }: {
+  rows: readonly CatalogRow[]; total: number; question: string; density: GridDensity; showPrices: boolean; onPreview: Preview;
+}) {
+  const { count, end } = usePages(question, rows.length, density);
+  return (
+    <>
+      <div data-density={density} className={ui.grid} style={{ gridTemplateColumns: gridColumns(density) }}>
+        {rows.slice(0, count).map((p, i) => <Card key={p.id} p={p} place={i} showPrice={showPrices} onPreview={onPreview} />)}
+      </div>
+      <div ref={end} aria-hidden="true" />
+      {total > rows.length ? (
+        <LoadMoreTail shown={rows.length} total={total} columns={gridColumns(density)} />
+      ) : count >= total && total > PAGE ? (
+        <div className={ui.endNote}>
+          <p>
+            זהו — רואים את כל {num(total)} המוצרים ✔
+          </p>
+        </div>
+      ) : null}
+    </>
+  );
+});
+
+// The whole card is one real <button>: reachable with Tab, activated with
+// Enter/Space, announced with the product name — not a div with an onClick.
+const Card = memo(function Card({ p, place, showPrice, onPreview }: { p: CatalogRow; place: number; showPrice: boolean; onPreview: Preview }) {
+  return (
+    <button
+      type="button"
+      className={`kt-card ${ui.card}${place >= FAR ? ` ${ui.far}` : ""}`}
+      onClick={(e) => onPreview(p, e.currentTarget)}
+      aria-haspopup="dialog"
+      aria-label={`תצוגה מקדימה: ${p.name}`}
+      // Inline on purpose: tokens.css lifts the card on hover by
+      // re-declaring --kt-shadow-card, which this re-resolves.
+      style={{ boxShadow: tokens.shadowCard }}
+    >
+      {/* No stock badge: quantities in Rivhit are not maintained
+          reliably (new items arrive as 0), so an automatic
+          "אזל מהמלאי" label mislabels products that ARE in stock. */}
+      {/* Uniform frame: square in every column width (aspectRatio,
+          not a fixed height), object-fit contain so no toy is
+          ever cropped or stretched, small inner padding, one
+          soft pastel backdrop. */}
+      <div className={ui.frame}>
+        <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={place < PRIORITY_IMAGES} />
+      </div>
+      {/* Clamped to three lines. Rivhit names run to 120 characters, and one
+          long name stretched its card to 453px against 300px for its
+          neighbours — which stretches the whole grid row. title keeps the
+          full name one hover away; the product page always shows it. */}
+      <h3 className={ui.name} title={p.name}>{p.name}</h3>
+      {p.category && (
+        <div className={ui.cat}>{p.category}</div>
+      )}
+      {showPrice && (
+        // Not known yet: an empty line of the same height, never ₪0.00.
+        <div className={ui.price}>{p.price === null ? "\u00a0" : ils(p.price)}</div>
+      )}
+    </button>
+  );
+});
+
 // Accessible product-preview dialog for the public catalogs.
-// Shows ONLY what the public RPCs already return (big image, name, category —
+// Shows ONLY what the public catalogue has (big image, name, category —
 // plus price on /prices): no SKU, no barcode, no stock counts.
 function ProductPreview({ product, showPrice, vatLabel, onClose }: {
-  product: PublicProduct;
+  product: CatalogRow;
   showPrice: boolean;
   vatLabel: boolean;
   onClose: () => void;
@@ -536,9 +398,9 @@ function ProductPreview({ product, showPrice, vatLabel, onClose }: {
             קטגוריה: {product.category}
           </p>
         )}
-        {showPrice && (
+        {showPrice && product.price !== null && (
           <p className={ui.dialogPrice}>
-            {ils(Number(product.price) || 0)}
+            {ils(product.price)}
             {vatLabel && (
               <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.85rem", color: tokens.dim }}>
                 {" "}· כולל מע״מ

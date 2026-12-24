@@ -704,6 +704,9 @@ export type PickStoreDeps = {
 
 export type LiveQuote = { quote: QuoteGet; correctable: { ok: boolean; reason: string | null }; dropped_marks: Mark[] };
 
+/** From the finger on the list to the quote on the screen. */
+const LOOK_AGAIN_MS = 3_000;
+
 const toValue = (m: Mark | undefined): MarkValue => (m ? { state: m.state, picked_qty: m.picked_qty, note: m.note ?? "" } : { state: null, picked_qty: 0, note: "" });
 const sameJson = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 
@@ -729,6 +732,7 @@ export class PickStore {
   private canPick = false;
   private dropped: Mark[] = [];
   private asking: Promise<QuoteResult<LiveQuote>> | null = null;
+  private looked: { answer: Promise<QuoteResult<QuoteGet>>; until: number } | null = null;
   private active: number | null = null;
   private choices: ScanChoice[] = [];
   private listeners = new Set<() => void>();
@@ -964,6 +968,18 @@ export class PickStore {
     const r = await this.deps.fetchQuote().catch((): QuoteResult<QuoteGet> => ({ ok: false, err: networkError() }));
     if (r.ok) this.setServer(r.data, since);
     return r;
+  }
+
+  /**
+   * For a screen that opens: the read that began when the finger went down on this quote, if it is on its way or
+   * came seconds ago. Whoever must know what happened since (a conflict, another tab) calls refresh().
+   */
+  look(): Promise<QuoteResult<QuoteGet>> {
+    if (this.looked && performance.now() < this.looked.until) return this.looked.answer;
+    const mine = { answer: this.refresh(), until: Infinity };
+    this.looked = mine;
+    void mine.answer.then((r) => { mine.until = r.ok ? performance.now() + LOOK_AGAIN_MS : 0; });
+    return mine.answer;
   }
 
   private async run(): Promise<void> {

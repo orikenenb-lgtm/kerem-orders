@@ -2,7 +2,7 @@ import type { BrowserContext, Route } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { KNOWN_REFS, mockSupabase, PROFILE, projectRef, SESSION, USER } from "./mockSupabase";
+import { bootstrapAnswer, KNOWN_REFS, mockSupabase, newShop, PROFILE, projectRef, SESSION, USER } from "./mockSupabase";
 
 // Offline stand-in for the price-quote backend (docs/quotes/CONTRACT.md).
 //
@@ -1462,13 +1462,18 @@ export type Net = {
   /** A call that fails with this answer until it is removed. */
   fail: Record<string, { status: number; body?: J }>;
   delay: number;
+  /** A call whose answer is on its way this long: the server has answered, and what happens there meanwhile is not in it. */
+  late: Record<string, Promise<void> | undefined>;
 };
-export const newNet = (): Net => ({ offline: false, loseAnswer: [], fail: {}, delay: 0 });
+export const newNet = (): Net => ({ offline: false, loseAnswer: [], fail: {}, delay: 0, late: {} });
+/** The one call for everything about the user (app_bootstrap) is installed. Every suite must pass with it and
+ *  without it: E2E_ROCKET=1 runs them with it. */
+export const ROCKET = process.env.E2E_ROCKET === "1";
 
 const CORS = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "*" };
 
 /** Sign this browser in as `who` (null = a guest) and answer everything offline. */
-export async function mockQuotes(context: BrowserContext, s: QuotesState, who: Who | null, net: Net = newNet()): Promise<void> {
+export async function mockQuotes(context: BrowserContext, s: QuotesState, who: Who | null, net: Net = newNet(), rocket = ROCKET): Promise<void> {
   await mockSupabase(context);
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body, headers: CORS });
   if (who) {
@@ -1483,11 +1488,19 @@ export async function mockQuotes(context: BrowserContext, s: QuotesState, who: W
       const row = { ...PROFILE, id: p.id, email: p.email, full_name: p.full_name, role: p.role };
       return json(r, r.request().headers().accept?.includes("object") ? row : [row]);
     });
-    await context.route(/\/rest\/v1\/rpc\/my_staff_access$/, (r) => {
-      const l = p.staff;
-      const boss = l === "owner" || l === "manager";
-      return json(r, { level: l, view: !!l, count: !!l, approve: boss, report: boss, manage: boss, cost: l === "owner", owner: l === "owner" });
-    });
+    const l = p.staff;
+    const boss = l === "owner" || l === "manager";
+    const staff = { level: l, view: !!l, count: !!l, approve: boss, report: boss, manage: boss, cost: l === "owner", owner: l === "owner" };
+    await context.route(/\/rest\/v1\/rpc\/my_staff_access$/, (r) => json(r, staff));
+    if (rocket) {
+      await context.route(/\/rest\/v1\/rpc\/app_bootstrap$/, async (r) => {
+        if (net.offline) return r.abort("internetdisconnected");
+        const profile = { ...PROFILE, id: p.id, email: p.email, full_name: p.full_name, role: p.role };
+        const body = bootstrapAnswer(newShop({ profile, staff, quotes: s.rpc(who, "my_quote_access", {}) }), r.request().postDataJSON()?.p_have, p.id);
+        await net.late.app_bootstrap;
+        return json(r, body).catch(() => undefined);
+      });
+    }
   }
   await context.route(/\/rest\/v1\/rpc\/(my_quote|_?quotes?_|team_list|set_staff_level)|\/rest\/v1\/quotes?(_|\?|$)|\/functions\/v1\/quotes/, async (route) => {
     const req = route.request();
@@ -1517,6 +1530,7 @@ export async function mockQuotes(context: BrowserContext, s: QuotesState, who: W
         answer = { status: code === "PGRST202" ? 404 : 400, body: { code, message: e.message, details: null, hint: null } };
       }
     }
+    await net.late[name];
     const at = net.loseAnswer.indexOf(name);
     if (at >= 0) { net.loseAnswer.splice(at, 1); return route.abort("connectionreset"); }
     // The page may be gone by now (a send takes a while); that is not an error.

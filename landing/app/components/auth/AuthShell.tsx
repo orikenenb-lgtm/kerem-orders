@@ -12,6 +12,7 @@
 // from the link inside the password-reset email, never handed out by hand.
 
 import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import SiteHeader from "../SiteHeader";
 import SiteFooter from "../SiteFooter";
 import LoginForm from "./LoginForm";
@@ -19,8 +20,9 @@ import RegisterForm from "./RegisterForm";
 import ForgotForm from "./ForgotForm";
 import ExpressForm from "./ExpressForm";
 import { featureFlags } from "../../../lib/featureFlags";
-import { getMinOrderTotal } from "../../../lib/siteSettings";
-import { BUSINESS_NAME, BUSINESS_TAGLINE, MIN_ORDER_FALLBACK, PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
+import { useShopSettings } from "../../../lib/siteSettings";
+import { num } from "../../../lib/ui";
+import { BUSINESS_NAME, BUSINESS_TAGLINE, PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
 import s from "./auth.module.css";
 
 export type AuthTab = "login" | "express" | "register" | "forgot";
@@ -39,12 +41,11 @@ const TABS: { id: AuthTab; label: string; title: string }[] = [
 
 export default function AuthShell({ initial = "login" }: { initial?: AuthTab }) {
   const [tab, setTab] = useState<AuthTab>(initial);
-  // Brand panel fact: the real minimum from site_settings (shared, memoized
-  // read — the header already asks for it), never a hard-coded number.
-  const [minOrder, setMinOrder] = useState(MIN_ORDER_FALLBACK);
-  useEffect(() => {
-    getMinOrderTotal().then(setMinOrder);
-  }, []);
+  // Brand panel fact: the real minimum from site_settings, never a hard-coded number.
+  const { minOrder } = useShopSettings();
+  // Where every tab leads: loaded while he types, so that it opens at once.
+  const router = useRouter();
+  useEffect(() => { router.prefetch("/catalog"); }, [router]);
 
   // ?tab=register on the single link, so one URL can still open on any tab.
   useEffect(() => {
@@ -86,7 +87,7 @@ export default function AuthShell({ initial = "login" }: { initial?: AuthTab }) 
                 <li className={s.fact}>
                   <span className={s.factDot} aria-hidden="true" />
                   <span>
-                    מינימום הזמנה <span className={s.num}>₪{minOrder.toLocaleString("he-IL")}</span>
+                    מינימום הזמנה <span className={s.num}>₪{num(minOrder)}</span>
                   </span>
                 </li>
                 <li className={s.fact}>

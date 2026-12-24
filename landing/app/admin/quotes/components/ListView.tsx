@@ -4,17 +4,22 @@
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { ils, tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
+import { readLast, saveLast } from "../../../../lib/lastAnswer";
 import {
-  countHe, formatQuoteDate, listQueues, openPairText, quoteErrorText, unsentDrafts, type Correction, type QuoteError, type QuoteFilter, type QuoteRow, type Unsent,
+  countHe, formatQuoteDate, listQueues, openPairText, quoteErrorText, unsentDrafts, type Correction, type QuoteError, type QuoteFilter, type QuoteResult, type QuoteRow, type Unsent,
 } from "../../../../lib/quotes";
 import { draftsOnDevice, marksOnDevice } from "../../../../lib/quotesDevice";
+import { seesQuotes, whenWiped } from "../../../../lib/identity";
+import { askSoon, lastSoon, openedAt } from "../../components/headStart";
 import {
-  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchMine, PAGE_SIZE, refreshList, reopenCorrection, searchQuotes, type Navigate, type ViewProps,
+  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchMine, getPickStore, openMine, PAGE_SIZE, refreshList, reopenCorrection, searchQuotes, type Navigate, type ViewProps,
 } from "./api";
 import { CorrectionPill, ErrorBox, NOT_ALLOWED_TEXT, Notice, PickPill, Pill } from "./StatusBits";
 import { bigBtn, card, choiceBtn, field, labelStyle, muted, row, smallBtn, stack, TONE } from "./styles";
 
+const ffFast = featureFlags.ff_staff_fast;
 const FILTERS: { v: QuoteFilter; label: string }[] = [
   { v: "open", label: "פתוחות" }, { v: "picking", label: "בליקוט" }, { v: "picked", label: "לוקטו" }, { v: "cancelled", label: "בוטלו" }, { v: "all", label: "הכול" },
 ];
@@ -22,11 +27,22 @@ type Params = { q: string; from: string; to: string; filter: QuoteFilter };
 const START: Params = { q: "", from: "", to: "", filter: "open" };
 /** Kept while the page is open: "back" from a quote returns to the same list. */
 let last: { params: Params; rows: QuoteRow[]; more: boolean } | null = null;
+whenWiped(() => { last = null; });
 const keyOf = (p: Params) => JSON.stringify([p.q.trim(), p.from, p.to, p.filter]);
+/** The same list and the same corrections on the next visit, under these names (lib/lastAnswer.ts). */
+const LAST_LIST = "quotes";
+const LAST_MINE = "quotes-mine";
+const soon = lastSoon<QuoteRow[]>(LAST_LIST);
+const opening = askSoon(
+  (who) => seesQuotes(who.quotes) && openedAt("/admin/quotes", /[?&](q|view)=/),
+  () => searchQuotes({ ...START, offset: 0 }));
+/** Drawn first when the page opens: what a phone shows without scrolling. The others come right after. */
+const FIRST_CARDS = 10;
 
 export default function ListView({ user, navigate, mine }: ViewProps & { mine: readonly Correction[] | null }) {
   const [p, setP] = useState<Params>(last?.params ?? START);
-  const [rows, setRows] = useState<QuoteRow[] | null>(last?.rows ?? null);
+  const [rows, setRows] = useState<QuoteRow[] | null>(() => last?.rows ?? soon.list());
+  const [drawAll, setDrawAll] = useState(!ffFast || !!last);
   const [more, setMore] = useState(last?.more ?? false);
   const [err, setErr] = useState<QuoteError | null>(null);
   const [shown, setShown] = useState(last ? keyOf(last.params) : "");
@@ -36,6 +52,8 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
   const [live, setLive] = useState<{ busy: boolean; text: string } | null>(null);
   const [dates, setDates] = useState(!!(last?.params.from || last?.params.to));
   const [reload, setReload] = useState(0);
+  /** The rows are from his last visit: to find a quote in and to open it. They stay dim until the server answers. */
+  const [old, setOld] = useState(() => !last && !!soon.list());
   /** Only the newest request may fill the list. */
   const seq = useRef(0);
 
@@ -43,24 +61,44 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
   const first = useRef(true);
   useEffect(() => {
     const my = ++seq.current;
-    const wait = first.current ? 0 : 300;
+    const opens = first.current;
     first.current = false;
     let on = true;
-    const t = setTimeout(() => {
-      void searchQuotes({ ...p, offset: 0 }).then((r) => {
+    const ask = () => {
+      void (ffFast && opens && key === keyOf(START) ? opening.take() : searchQuotes({ ...p, offset: 0 })).then((r) => {
         if (!on || my !== seq.current) return;
         setShown(key);
         if (!r.ok) { setErr(r.err); return; }
         setErr(null);
+        setOld(false);
         setRows(r.data);
         setMore(r.data.length === PAGE_SIZE);
         last = { params: p, rows: r.data, more: r.data.length === PAGE_SIZE };
+        if (key === keyOf(START)) saveLast(LAST_LIST, r.data);
       });
-    }, wait);
+    };
+    let t: ReturnType<typeof setTimeout> | undefined;
+    if (ffFast && opens) ask(); else t = setTimeout(ask, opens ? 0 : 300);
     return () => { on = false; clearTimeout(t); };
     // `key` stands for everything in `p`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, reload]);
+
+  useEffect(() => {
+    if (!ffFast || last || soon.list()) return;
+    let on = true;
+    void readLast<QuoteRow[]>(LAST_LIST).then((x) => {
+      if (!on || !x || last) return; // `last` = the server was faster
+      setRows(x.data);
+      setOld(true);
+    });
+    return () => { on = false; };
+  }, []);
+  useEffect(() => {
+    if (drawAll || !rows) return;
+    const t = setTimeout(() => setDrawAll(true), 0);
+    return () => clearTimeout(t);
+  }, [drawAll, rows]);
 
   const change = (d: Partial<Params>) => { setLive(null); setMsg(null); setP((o) => ({ ...o, ...d })); };
   const loadMore = async () => {
@@ -135,8 +173,8 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
       <p role="status" style={{ ...muted, minHeight: "1.3em" }}>
         {loading ? "טוען…" : rows && !err ? (rows.length ? (more ? `${rows.length}+ הצעות` : countHe(rows.length, "הצעה אחת", "הצעות")) : "לא נמצאו הצעות.") : ""}
       </p>
-      <ul data-testid="q-list" style={{ ...stack("0.6rem"), margin: 0, padding: 0, opacity: loading ? 0.6 : 1 }}>
-        {rows?.map((x) => <QuoteCard key={x.number} x={x} navigate={navigate} />)}
+      <ul data-testid="q-list" style={{ ...stack("0.6rem"), margin: 0, padding: 0, opacity: loading || old ? 0.6 : 1 }}>
+        {(drawAll ? rows : rows?.slice(0, FIRST_CARDS))?.map((x) => <QuoteCard key={x.number} x={x} navigate={navigate} onPress={ffFast ? () => void getPickStore(user, x.number).look() : undefined} />)}
       </ul>
       {more && rows && !loading && <button type="button" onClick={() => void loadMore()} disabled={busyMore} style={{ ...smallBtn, minHeight: 52 }}>{busyMore ? "טוען…" : "עוד הצעות"}</button>}
       {/* A number that only begins like the quotes above: they come first, and this is the way out. */}
@@ -153,11 +191,12 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
 /** A real link: long-press and "open in a new tab" work. */
 const go = (e: MouseEvent, fn: () => void) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); fn(); };
 
-function QuoteCard({ x, navigate }: { x: QuoteRow; navigate: Navigate }) {
+/** `onPress`: the finger is down, and by the time it is up the quote is on its way. */
+function QuoteCard({ x, navigate, onPress }: { x: QuoteRow; navigate: Navigate; onPress?: () => void }) {
   const pair = openPairText(x);
   return (
     <li style={{ listStyle: "none", minWidth: 0 }}>
-      <a href={`?q=${x.number}`} data-testid={`q-card-${x.number}`} onClick={(e) => go(e, () => navigate({ q: x.number }))}
+      <a href={`?q=${x.number}`} data-testid={`q-card-${x.number}`} onPointerDown={(e) => { if (e.button === 0) onPress?.(); }} onClick={(e) => go(e, () => navigate({ q: x.number }))}
         style={{ ...card, padding: "0.75rem 0.85rem", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.35rem", textDecoration: "none", color: tokens.text, opacity: x.is_cancelled || x.replaced_by ? 0.75 : 1, ...(pair ? { borderColor: TONE.bad.fg, background: TONE.bad.bg } : {}) }}>
         <span style={{ display: "flex", justifyContent: "space-between", gap: "0.6rem", alignItems: "baseline" }}>
           <strong style={{ fontFamily: tokens.rubik, fontSize: "1.05rem", minWidth: 0, overflowWrap: "anywhere" }}>{x.customer_name || "ללא שם"}</strong>
@@ -250,21 +289,32 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
 
 export function MineView({ user, navigate }: ViewProps) {
   const [rows, setRows] = useState<Correction[] | null>(null);
+  /** From his last visit: what changes something waits for the server's answer. */
+  const [old, setOld] = useState(false);
   const [err, setErr] = useState<QuoteError | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ id: string; text: string } | null>(null);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const take = useCallback((r: QuoteResult<Correction[]>) => {
+    if (!r.ok) { setErr(r.err); return; }
+    setErr(null);
+    setOld(false);
+    setRows(r.data);
+    // Lines and versions are never shown from memory.
+    saveLast(LAST_MINE, r.data.map((c) => ({ ...c, lines: [], version: 0 })));
+  }, []);
   const load = useCallback(async () => {
     const r = await fetchMine();
-    if (!alive.current) return;
-    if (r.ok) { setRows(r.data); setErr(null); } else setErr(r.err);
-  }, []);
+    if (alive.current) take(r);
+  }, [take]);
   useEffect(() => {
     let live = true;
-    void fetchMine().then((r) => { if (!live) return; if (r.ok) setRows(r.data); else setErr(r.err); });
+    let answered = false;
+    void (ffFast ? openMine() : fetchMine()).then((r) => { if (live) { answered = r.ok; take(r); } });
+    if (ffFast) void readLast<Correction[]>(LAST_MINE).then((x) => { if (live && !answered && x?.data.length) { setRows(x.data); setOld(true); } });
     return () => { live = false; };
-  }, []);
+  }, [take]);
 
   const open = (c: Correction) => {
     if (c.kind === "new") navigate({ view: "new", c: c.id });
@@ -297,7 +347,7 @@ export function MineView({ user, navigate }: ViewProps) {
   };
 
   // What is saved on the server as a draft has its own box below; here only what the server does not have.
-  const unsent = <UnsentDrafts userId={user.id} mine={rows} navigate={navigate} only="device" />;
+  const unsent = <UnsentDrafts userId={user.id} mine={old ? null : rows} navigate={navigate} only="device" />;
   if (!rows) return <div style={stack("0.7rem")}>{unsent}{err ? <ErrorBox text={quoteErrorText(err)} onRetry={() => void load()} /> : <p role="status" style={muted}>טוען…</p>}</div>;
   if (!rows.length) return <div style={stack("0.7rem")}>{unsent}<p style={muted}>אין תיקונים שנשמרו או נשלחו ב-30 הימים האחרונים.</p></div>;
   return (
@@ -305,7 +355,7 @@ export function MineView({ user, navigate }: ViewProps) {
       {unsent}
       {err && <ErrorBox text={quoteErrorText(err)} onRetry={() => void load()} />}
       {rows.map((c) => (
-        <section key={c.id} data-testid={`q-mine-${c.id}`} aria-label={c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`} style={{ ...card, padding: "0.8rem", ...stack("0.4rem") }}>
+        <section key={c.id} data-testid={`q-mine-${c.id}`} aria-label={c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`} style={{ ...card, padding: "0.8rem", ...stack("0.4rem"), opacity: old ? 0.6 : 1 }}>
           <div style={{ ...row, justifyContent: "space-between" }}>
             <strong style={{ fontFamily: tokens.rubik, color: tokens.text }}>{c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`}</strong>
             <CorrectionPill status={c.status} />
@@ -321,12 +371,14 @@ export function MineView({ user, navigate }: ViewProps) {
           {msg?.id === c.id && <Notice tone="bad" alert>{msg.text}</Notice>}
           <div style={row}>
             {c.status === "draft" && <button type="button" onClick={() => open(c)} style={smallBtn}>המשך עריכה</button>}
-            {(c.status === "rejected" || c.status === "failed") && <button type="button" disabled={busy !== null} onClick={() => void fix(c)} style={smallBtn}>{busy === c.id ? "פותח…" : "תקן ושלח שוב"}</button>}
-            {["draft", "submitted", "rejected", "failed"].includes(c.status) && <button type="button" disabled={busy !== null} onClick={() => void cancel(c)} style={smallBtn}>ביטול התיקון</button>}
+            {(c.status === "rejected" || c.status === "failed") && <button type="button" disabled={old || busy !== null} onClick={() => void fix(c)} style={smallBtn}>{busy === c.id ? "פותח…" : "תקן ושלח שוב"}</button>}
+            {["draft", "submitted", "rejected", "failed"].includes(c.status) && <button type="button" disabled={old || busy !== null} onClick={() => void cancel(c)} style={smallBtn}>ביטול התיקון</button>}
             {c.source_number && <button type="button" onClick={() => navigate({ q: c.source_number, old: c.status === "done" })} style={smallBtn}>להצעה {c.source_number}</button>}
           </div>
         </section>
       ))}
+      {/* Below the list, so nothing moves when it goes. */}
+      {old && !err && <p role="status" style={muted}>טוען…</p>}
     </div>
   );
 }
