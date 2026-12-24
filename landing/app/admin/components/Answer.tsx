@@ -30,6 +30,7 @@ export default function Answer({ said, say, inBar = false }: {
   return (
     <div
       role={said.bad ? "alert" : "status"}
+      data-autoupdate={said.bad || said.stay ? "wait" : undefined} // a new version of the site does not load itself over what he has not read
       style={{ ...place, display: "flex", alignItems: "center", gap: "0.4rem", fontFamily: tokens.assistant, fontSize: "0.9rem", lineHeight: 1.4, color: said.bad ? "#C0143C" : "#1A7A4D", background: "#fff", border: "1px solid currentColor", borderRadius: 12, paddingInlineStart: "0.9rem" }}
     >
       {/* Eight long names of products are half of a small phone. */}

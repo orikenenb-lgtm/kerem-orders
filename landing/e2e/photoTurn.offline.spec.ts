@@ -71,6 +71,7 @@ for (const screen of ["images-review", "fix-images"]) {
     server.refuses = true;
     await save.click();
     await expect(page.getByRole("alert").filter({ hasText: "נכשלה, נסו שוב." })).toBeInViewport();
+    await expect(page.getByRole("alert").filter({ hasText: `״${r.name}״: ` })).toBeVisible(); // he may be some photos further down by now
     await expect(save).toBeEnabled();
     expect(await seen(page, r)).toBe(90);
     server.refuses = false;

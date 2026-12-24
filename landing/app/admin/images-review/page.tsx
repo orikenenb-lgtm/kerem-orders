@@ -98,8 +98,7 @@ export default function ImagesReviewPage() {
 
   // The same category source every catalogue screen uses, sorted A-to-ת so
   // the list reads as organized rather than by whatever count happens to be.
-  useEffect(() => {
-    if (!isManager) return;
+  const loadCats = useCallback(() => {
     supabase.rpc("catalog_categories").then(({ data }) => {
       if (!mountedRef.current) return;
       const list = ((data ?? []) as { category: string; n: number }[])
@@ -108,7 +107,8 @@ export default function ImagesReviewPage() {
         // and the product browser show, so the row reads identically everywhere.
       setCats(list);
     });
-  }, [isManager]);
+  }, []);
+  useEffect(() => { if (isManager) loadCats(); }, [isManager, loadCats]);
 
   useEffect(() => {
     const t = setTimeout(() => { setQuery(input); setPage(0); }, 350);
@@ -165,7 +165,7 @@ export default function ImagesReviewPage() {
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
     setSavingId((now) => (now === id ? null : now));
     // His turn stays on the card, with the button to save it: only what is saved is written into the list.
-    if (error || !data || data.length === 0) { setAnswer({ text: "שמירת הסיבוב נכשלה, נסו שוב.", bad: true }); return; }
+    if (error || !data || data.length === 0) { setAnswer({ text: `״${rows.find((r) => r.id === id)?.name ?? ""}״: שמירת הסיבוב נכשלה, נסו שוב.`, bad: true }); return; }
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: value } : r)));
     setSavedId(id);
     clearTimeout(savedTimer.current);
@@ -311,7 +311,7 @@ export default function ImagesReviewPage() {
         ) : loadErr ? (
           <div style={{ textAlign: "center", marginTop: "2rem" }}>
             <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>טעינת התמונות נכשלה.</p>
-            <button onClick={load} style={ghostBtn}>נסו שוב</button>
+            <button onClick={() => { load(); if (!cats.length) loadCats(); }} style={ghostBtn}>נסו שוב</button>
           </div>
         ) : rows.length === 0 ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "2rem" }}>לא נמצאו תמונות{query.trim() ? ` עבור ״${query.trim()}״` : ""}.</p>

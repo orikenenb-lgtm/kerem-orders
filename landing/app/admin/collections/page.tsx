@@ -111,11 +111,11 @@ function makeSlug(): string {
 function parsePriceInput(raw: string): { ok: true; value: number | null } | { ok: false; error: string } {
   const t = raw.trim().replace("٫", ".").replace(",", ".");
   if (t === "") return { ok: true, value: null };
-  const n = Number(t);
+  const n = Math.round(Number(t) * 100) / 100; // agorot, like every price in the system
   if (!Number.isFinite(n)) return { ok: false, error: "מחיר לא תקין — מספר בלבד, למשל 12.90" };
   if (n <= 0) return { ok: false, error: "מחיר מותאם חייב להיות גדול מאפס. כדי לחזור למחיר הרגיל — משאירים ריק ושומרים." };
   if (n > 999999) return { ok: false, error: "המחיר גבוה מדי." };
-  return { ok: true, value: Math.round(n * 100) / 100 }; // agorot, like every price in the system
+  return { ok: true, value: n };
 }
 
 /** The prices the manager set for everybody. Few, so all of them are read while the members are on their way.
@@ -311,6 +311,8 @@ export default function CollectionsAdminPage() {
     const list = memberList.current;
     const no = list.begin();
     setMembersBusy(true);
+    // The last reading decides. An older one that comes late does not know the price and the barcode of what was added since.
+    const settled = (failed: boolean) => { if (list.isLast(no)) { setMembersBusy(false); setMembersErr(failed); } };
     const prices = ffFast ? globalPrices() : null;
     type Joined = { sort_order: number; price_override: number | string | null; added_at?: string | null; products: (ProductRow & { barcode?: string | null; is_active?: boolean | null; group_id?: number | null }) | null };
     // Pages of 1,000 — PostgREST's row cap. A catalogue used to be 50 products
@@ -336,7 +338,7 @@ export default function CollectionsAdminPage() {
         .order("product_id", { ascending: true })
         .range(from, from + STEP - 1);
       if (!mountedRef.current || list !== memberList.current) return;
-      if (error) { if (list.isLast(no)) setMembersBusy(false); setMembersErr(true); return; }
+      if (error) return settled(true);
       const page = (data ?? []) as unknown as Joined[];
       raw.push(...page);
       if (page.length < STEP) break;
@@ -351,9 +353,7 @@ export default function CollectionsAdminPage() {
     const ids = rows.map((r) => r.products.id);
     const globs = prices ? await prices : new Map<string, number>();
     if (!globs) {
-      if (!mountedRef.current || list !== memberList.current) return;
-      if (list.isLast(no)) setMembersBusy(false);
-      setMembersErr(true);
+      if (mountedRef.current && list === memberList.current) settled(true);
       return;
     }
     if (!prices) for (const part of chunks(ids, READ_CHUNK)) {
@@ -367,8 +367,7 @@ export default function CollectionsAdminPage() {
       }
     }
     if (!mountedRef.current || list !== memberList.current) return;
-    if (list.isLast(no)) setMembersBusy(false);
-    setMembersErr(false);
+    settled(false);
     const shown = list.take(no, rows.map((r) => ({
       ...r.products,
       barcode: r.products.barcode ?? null,
@@ -456,8 +455,12 @@ export default function CollectionsAdminPage() {
     const was = onStep.current;
     onStep.current = !!window.history.state?.ktPricing;
     if (!was || onStep.current || !window.location.pathname.includes("/admin/collections")) return;
-    if (!pricingMode) window.history.back();
-    else if (!closePricing()) step();
+    if (!pricingMode) { window.history.back(); return; }
+    const y = window.scrollY;
+    if (closePricing()) return;
+    step();
+    // He stays, so his place stays too: the browser now goes to where the page stood before the prices were opened.
+    requestAnimationFrame(() => window.scrollTo({ top: y, behavior: "instant" }));
   });
   // Listening once and for all: Next hears of the same step first and draws the page again, and a listener that is
   // changed in the middle of an event is not called for it.
@@ -559,6 +562,9 @@ export default function CollectionsAdminPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  /** An answer may come when he is in another list already: then it says which one it is about, and never "this list". */
+  const theList = (id: string) => (openRef.current === id ? "קטלוג" : `קטלוג ״${collections.find((c) => c.id === id)?.name ?? ""}״`);
+
   /** "<collection>:<product>" of every addition and removal that is on its way: its button says so, and a second press does nothing. */
   const [moving, setMoving] = useState<ReadonlySet<string>>(new Set());
   const move = (key: string, on: boolean) => setMoving((s) => { const n = new Set(s); if (on) n.add(key); else n.delete(key); return n; });
@@ -574,7 +580,7 @@ export default function CollectionsAdminPage() {
     if (!mountedRef.current) return;
     move(key, false);
     // In the list already (another tab) is no failure: the read below shows it.
-    if (error && !/duplicate|unique/i.test(error.message)) { setErr(`״${p.name}״ לא נוסף. בדקו את החיבור ונסו שוב.`); return; }
+    if (error && !/duplicate|unique/i.test(error.message)) { setErr(`״${p.name}״ לא נוסף ל${theList(to)}. בדקו את החיבור ונסו שוב.`); return; }
     if (!error) confirmMembers(to, (m) => (m.some((x) => x.id === p.id) ? m : [...m, { ...p, barcode: null, col_price: null, glob_price: null, added_at: new Date().toISOString() }]));
     // Refresh in the background: the count on the card, and the member's
     // glob_price (the optimistic row above assumes it has none).
@@ -632,16 +638,18 @@ export default function CollectionsAdminPage() {
         .from("collection_products")
         .upsert(part, { onConflict: "collection_id,product_id", ignoreDuplicates: true })
         .select("product_id");
-      if (!mountedRef.current) return;
       if (error) { failed = true; break; }
       for (const r of (data ?? []) as { product_id: string }[]) added.push(r.product_id);
     }
+    // Not inside the loop: he said yes to all of them, and going on to another page left him with the first hundred.
+    if (!mountedRef.current) return;
     setBulkBusy(null);
     if (added.length > 0) setLastBulk({ collectionId, ids: added });
     if (failed) {
+      const still = openRef.current === collectionId, where = still ? "" : ` ל${theList(collectionId)}`;
       setErr(added.length === 0
-        ? "ההוספה נכשלה — לא נוסף כלום."
-        : `נוספו ${num(added.length)} מתוך ${num(fresh.length)} ואז ההוספה נכשלה. אפשר ללחוץ שוב — מה שכבר נוסף לא יוכפל.`);
+        ? `ההוספה${where} נכשלה — לא נוסף כלום.`
+        : `נוספו ${num(added.length)} מתוך ${num(fresh.length)}${where} ואז ההוספה נכשלה. אפשר ללחוץ שוב${still ? "" : " שם"} — מה שכבר נוסף לא יוכפל.`);
     } else {
       setNotice(`${added.length === 1 ? "נוסף מוצר אחד" : `נוספו ${num(added.length)} מוצרים`} לקטלוג ״${col.name}״. עכשיו אפשר לעבור ל״שינוי מחירים״ ולתמחר את כולם בבת אחת.`);
     }
@@ -671,17 +679,17 @@ export default function CollectionsAdminPage() {
         .eq("collection_id", collectionId)
         .in("product_id", part)
         .select("product_id");
-      if (!mountedRef.current) return;
       if (error) { failed = true; break; }
       removed += (data ?? []).length;
     }
+    if (!mountedRef.current) return;
     setBulkBusy(null);
     if (failed) {
-      setErr(removed === 0 ? "ההסרה נכשלה — הקטלוג לא השתנה." : `הוסרו ${num(removed)} ואז ההסרה נכשלה — אפשר ללחוץ שוב.`);
+      setErr(removed === 0 ? `ההסרה נכשלה — ה${theList(collectionId)} לא השתנה.` : `הוסרו ${num(removed)} מה${theList(collectionId)} ואז ההסרה נכשלה — אפשר ללחוץ שוב.`);
       setLastBulk({ collectionId, ids: lastBulk.ids.slice(removed) });
     } else {
       setLastBulk(null);
-      setNotice(`${removed === 1 ? "הוסר מוצר אחד" : `הוסרו ${num(removed)} מוצרים`} — הקטלוג חזר למה שהיה לפני ההוספה.`);
+      setNotice(`${removed === 1 ? "הוסר מוצר אחד" : `הוסרו ${num(removed)} מוצרים`} — ה${theList(collectionId)} חזר למה שהיה לפני ההוספה.`);
     }
     loadCollections();
     loadMembers(collectionId);
@@ -724,7 +732,10 @@ export default function CollectionsAdminPage() {
   const addedAt = (m: MemberRow) => (m.added_at ? Date.parse(m.added_at) : 0);
   const pricingOrder = [...members].sort((a, b) => addedAt(b) - addedAt(a)); // sort() keeps the order of equals
 
+  // A product that was added a moment ago has no regular price yet until the list is read again (see addProduct).
+  const ruleWaits = batchBusy || membersBusy || membersErr;
   const fillByRule = () => {
+    if (ruleWaits) return;
     const v = Number(ruleValue.trim().replace("٫", ".").replace(",", "."));
     if (ruleValue.trim() === "" || !Number.isFinite(v)) { setErr("צריך מספר בשדה הכלל — למשל 10."); return; }
     if (ruleMode === "discount" && (v <= 0 || v >= 100)) { setErr("אחוז ההנחה חייב להיות גדול מ־0 וקטן מ־100."); return; }
@@ -767,10 +778,10 @@ export default function CollectionsAdminPage() {
       .eq("product_id", p.id);
     if (!mountedRef.current) return;
     move(key, false);
-    if (error) { setErr(`״${p.name}״ לא הוסר. בדקו את החיבור ונסו שוב.`); return; }
+    if (error) { setErr(`״${p.name}״ לא הוסר מה${theList(from)}. בדקו את החיבור ונסו שוב.`); return; }
     confirmMembers(from, (m) => m.filter((x) => x.id !== p.id));
     setRemoved((n) => n + 1);
-    setNotice(`״${p.name}״ הוסר מהקטלוג.`);
+    setNotice(`״${p.name}״ הוסר מה${theList(from)}.`);
     loadCollections();
   };
 
@@ -786,12 +797,12 @@ export default function CollectionsAdminPage() {
   const [priceEditId, setPriceEditId] = useState<string | null>(null);
   const [priceDraft, setPriceDraft] = useState("");
   const [priceBusy, setPriceBusy] = useState(false);
-  /** What is wrong with the number: beside the field, because the keyboard of the phone covers the bar below. */
-  const [priceErr, setPriceErr] = useState("");
+  /** What is wrong with the number: beside its own field, because the keyboard of the phone covers the bar below. */
+  const [priceErr, setPriceErr] = useState<{ at: string | null; text: string } | null>(null);
 
   const startPriceEdit = (m: MemberRow, src: "card" | "row") => {
     setPriceEditId(`${src}:${m.id}`);
-    setPriceErr("");
+    setPriceErr(null);
     setPriceDraft(m.col_price != null ? String(m.col_price) : "");
   };
 
@@ -812,8 +823,9 @@ export default function CollectionsAdminPage() {
 
   const saveColPrice = async (m: MemberRow) => {
     if (!openId || priceBusy) return;
+    const to = openId, at = priceEditId;
     const parsed = parsePriceInput(priceDraft);
-    if (!parsed.ok) { setPriceErr(parsed.error); return; }
+    if (!parsed.ok) { setPriceErr({ at, text: parsed.error }); return; }
     const value = parsed.value;
     if (value != null) {
       const list = m.glob_price ?? m.price;
@@ -825,20 +837,21 @@ export default function CollectionsAdminPage() {
       }
     }
     setPriceBusy(true);
-    setPriceErr("");
-    const okWrite = await writeColPrice(openId, m.id, value);
+    setPriceErr(null);
+    const okWrite = await writeColPrice(to, m.id, value);
     if (!mountedRef.current) return;
     setPriceBusy(false);
+    // On a slow line he may be in the field of another product by now, or in another list.
+    const still = openRef.current === to, where = still ? "" : ` ב${theList(to)}`;
     if (!okWrite) {
-      setPriceErr("המחיר לא נשמר. נסו שוב.");
-      setErr(`״${m.name}״: שמירת המחיר נכשלה — המחיר הקודם נשאר כפי שהיה.`);
+      setPriceErr({ at, text: "המחיר לא נשמר. נסו שוב." });
+      setErr(`״${m.name}״: שמירת המחיר${where} נכשלה — המחיר הקודם נשאר כפי שהיה.`);
       return;
     }
-    // On a slow line he may be in the field of another product by now.
-    setPriceEditId((now) => (now === priceEditId ? null : now));
+    setPriceEditId((now) => (now === at ? null : now));
     setNotice(value == null
-      ? `״${m.name}״ חזר למחיר הרגיל.`
-      : `נקבע מחיר ${ils(value)} ל״${m.name}״ בקטלוג הזה בלבד.`);
+      ? `״${m.name}״ חזר למחיר הרגיל${where}.`
+      : `נקבע מחיר ${ils(value)} ל״${m.name}״${where || " בקטלוג הזה"} בלבד.`);
   };
 
   const saveAllPrices = async () => {
@@ -855,7 +868,8 @@ export default function CollectionsAdminPage() {
         setErr(`״${m.name}״: ${parsed.error} — לא נשמר אף מחיר.`);
         // Shown, but without the cursor: the keyboard of a phone would cover the answer.
         setBadPrice(m.id);
-        document.getElementById(`price-${m.id}`)?.scrollIntoView({ block: "center" });
+        // At the top: on a small phone the middle is behind the bar, which has just grown by the answer.
+        document.getElementById(`price-${m.id}`)?.scrollIntoView({ block: "start" });
         return;
       }
       changes.push({ m, value: parsed.value, typed });
@@ -894,8 +908,7 @@ export default function CollectionsAdminPage() {
     }
     setBatchBusy(false);
     // He may have gone on to another list meanwhile: then the answer says which one it is about.
-    const still = openRef.current === collectionId;
-    const where = still ? "" : ` בקטלוג ״${collections.find((c) => c.id === collectionId)?.name ?? ""}״`;
+    const still = openRef.current === collectionId, where = still ? "" : ` ב${theList(collectionId)}`;
     const failed = changes.filter(({ m }) => !saved.has(m.id)).map(({ m }) => m.name);
     if (failed.length > 0) {
       const named = failed.slice(0, 8).join(", ") + (failed.length > 8 ? ` ועוד ${num(failed.length - 8)}` : "");
@@ -1008,6 +1021,7 @@ export default function CollectionsAdminPage() {
     );
   };
 
+  const wrongPrice = priceErr && priceErr.at === priceEditId ? priceErr.text : "";
   const priceEditor = (m: MemberRow) => (
     // It stays inside the card: a card on the phone is narrower than the field and its two buttons.
     <div style={{ display: "grid", gap: "0.3rem", minWidth: 0 }}>
@@ -1018,25 +1032,25 @@ export default function CollectionsAdminPage() {
           dir="ltr"
           inputMode="decimal"
           aria-label={`מחיר מותאם ל${m.name}`}
-          aria-invalid={!!priceErr}
+          aria-invalid={!!wrongPrice}
           placeholder={ils(m.glob_price ?? m.price)}
           value={priceDraft}
-          onChange={(e) => { setPriceDraft(e.target.value); setPriceErr(""); }}
+          onChange={(e) => { setPriceDraft(e.target.value); setPriceErr(null); }}
           onKeyDown={(e) => {
             if (e.key === "Enter") { e.preventDefault(); saveColPrice(m); }
             // Escape closes the editor, not the whole collection — the page
             // handler already ignores keys typed inside inputs.
             if (e.key === "Escape") setPriceEditId(null);
           }}
-          style={{ flex: "1 1 84px", minWidth: 0, width: 84, minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.4rem 0.5rem", borderRadius: 8, border: `1px solid ${priceErr ? "#C0143C" : tokens.border}`, background: tokens.surface, color: tokens.text }}
+          style={{ flex: "1 1 84px", minWidth: 0, width: 84, minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.4rem 0.5rem", borderRadius: 8, border: `1px solid ${wrongPrice ? "#C0143C" : tokens.border}`, background: tokens.surface, color: tokens.text }}
         />
-        <button onClick={() => saveColPrice(m)} disabled={priceBusy} style={{ ...miniBtn, background: "#1A7A4D", color: "#fff", border: "none", opacity: priceBusy ? 0.6 : 1 }}>
+        <button onClick={() => saveColPrice(m)} disabled={priceBusy} style={{ ...miniBtn, padding: "0.45rem 0.5rem", background: "#1A7A4D", color: "#fff", border: "none", opacity: priceBusy ? 0.6 : 1 }}>
           {priceBusy ? "שומר…" : "שמירה"}
         </button>
-        <button onClick={() => setPriceEditId(null)} style={miniBtn}>ביטול</button>
+        <button onClick={() => setPriceEditId(null)} style={{ ...miniBtn, padding: "0.45rem 0.5rem" }}>ביטול</button>
       </div>
       {/* The margin: not behind the bar below. */}
-      {priceErr && <span ref={intoView} role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#C0143C", scrollMarginBottom: "13rem" }}>{priceErr}</span>}
+      {wrongPrice && <span ref={intoView} role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#C0143C", scrollMarginBottom: "13rem" }}>{wrongPrice}</span>}
       <span style={{ fontFamily: tokens.assistant, fontSize: "0.72rem", color: tokens.dim }}>
         ריק = חזרה למחיר הרגיל
         {Number(openCollectionRow?.discount_percent) > 0 ? " · מחיר מותאם הוא סופי — הנחת הקטלוג לא חלה עליו" : ""}
@@ -1070,6 +1084,12 @@ export default function CollectionsAdminPage() {
     </span>
   );
   const gone = members.filter((m) => m.is_active === false).length;
+  /** Above the shop and above the prices. */
+  const notRead = membersErr && openId && (
+    <p role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#C0143C", marginTop: "0.5rem" }}>
+      {unknown ? "רשימת המוצרים לא נטענה." : "הרשימה לא התעדכנה, ואולי חסרים בה מחירים."} <button onClick={() => loadMembers(openId)} disabled={membersBusy} style={miniBtn}>{membersBusy ? "טוען…" : "נסו שוב"}</button>
+    </p>
+  );
 
   return (
     <>
@@ -1126,7 +1146,7 @@ export default function CollectionsAdminPage() {
               <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim }}>
                 {membersBusy ? "טוען…"
                   : unknown ? "הרשימה לא נטענה"
-                  : `${countHe(members.length, "מוצר אחד", "מוצרים")} בקטלוג${gone === 0 ? "" : gone === 1 ? " · אחד לא מופיע ללקוח" : ` · ${num(gone)} לא מופיעים ללקוח`}`}
+                  : `${countHe(members.length, "מוצר אחד", "מוצרים")} בקטלוג${gone === 0 ? "" : gone === 1 ? " · אחד לא מופיע ללקוח" : ` · ${num(gone)} לא מופיעים ללקוח`}${membersErr ? " · הרשימה לא התעדכנה" : ""}`}
               </div>
             </div>
             {pricingMode ? (
@@ -1339,6 +1359,7 @@ export default function CollectionsAdminPage() {
                       מחיר שמוקלד כאן הוא סופי לקטלוג הזה{Number(c.discount_percent) > 0 ? " (ההנחה לא חלה עליו)" : ""}; מחיקת מחיר קיים מחזירה למחיר הרגיל.
                       השמירה בכפתור שבתחתית המסך.
                     </p>
+                    {notRead}
                     {!c.show_prices && (
                       <p style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#C0143C", marginTop: "0.3rem" }}>
                         ⚠ הקישור מוגדר בלי מחירים — המחירים ייראו ללקוח רק אם מדליקים ״להציג מחירים״.
@@ -1379,7 +1400,7 @@ export default function CollectionsAdminPage() {
                           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); fillByRule(); } }}
                           style={{ width: 84, fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.45rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, minHeight: 44 }}
                         />
-                        <button onClick={fillByRule} disabled={batchBusy} style={{ ...miniBtn, background: tokens.accent, color: "#fff", border: "none", whiteSpace: "nowrap" }}>
+                        <button onClick={fillByRule} disabled={ruleWaits} style={{ ...miniBtn, background: tokens.accent, color: "#fff", border: "none", whiteSpace: "nowrap", opacity: ruleWaits ? 0.6 : 1 }}>
                           מילוי כל השדות לפי הכלל
                         </button>
                         {changedCount > 0 && (
@@ -1395,7 +1416,7 @@ export default function CollectionsAdminPage() {
                       {pricingOrder.map((m) => {
                         const changed = draftChanged(m);
                         return (
-                          <div key={m.id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", border: `1px solid ${changed ? tokens.accent : m.col_price != null ? "#1A7A4D" : tokens.border}`, borderRadius: 10, padding: "0.45rem 0.6rem", background: "#fff" }}>
+                          <div key={m.id} id={`price-${m.id}`} style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", border: `1px solid ${changed ? tokens.accent : m.col_price != null ? "#1A7A4D" : tokens.border}`, borderRadius: 10, padding: "0.45rem 0.6rem", background: "#fff" }}>
                             <div style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 8, border: `1px solid ${tokens.border}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", background: "#fff" }}>
                               <ProductImage pictureLink={m.picture_link} name={m.name} width={480} rotation={m.rotation_override ?? 0} imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} placeholderStyle={tinyPhoto} />
                             </div>
@@ -1413,7 +1434,6 @@ export default function CollectionsAdminPage() {
                             <label style={{ display: "flex", alignItems: "center", gap: "0.35rem" }}>
                               <span style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.body }}>מחיר בקטלוג:</span>
                               <input
-                                id={`price-${m.id}`}
                                 dir="ltr"
                                 inputMode="decimal"
                                 aria-label={`מחיר בקטלוג ל${m.name}`}
@@ -1470,11 +1490,7 @@ export default function CollectionsAdminPage() {
                         </>
                       )}
                     </div>
-                    {membersErr ? (
-                      <p role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#C0143C", marginTop: "0.5rem" }}>
-                        {unknown ? "רשימת המוצרים לא נטענה." : "הרשימה לא התעדכנה, ואולי חסרים בה מחירים."} <button onClick={() => loadMembers(c.id)} disabled={membersBusy} style={miniBtn}>{membersBusy ? "טוען…" : "נסו שוב"}</button>
-                      </p>
-                    ) : unknown ? (
+                    {membersErr ? notRead : unknown ? (
                       <p role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginTop: "0.5rem" }}>טוען…</p>
                     ) : members.length === 0 ? (
                       <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginTop: "0.5rem" }}>אין עדיין מוצרים — מחפשים למטה ומוסיפים.</p>

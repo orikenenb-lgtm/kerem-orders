@@ -20,8 +20,9 @@
 --   * An id that is there twice counts once. (Before: an error of the unique index.)
 --   * An empty list is refused as before, now with a hint. The page asks once with
 --     an empty list and reads from the hint which function is here; without it the
---     page writes the rows of these customers itself. So it is right with both,
---     and it does not matter which of the two goes live first.
+--     page writes the rows of these customers itself. So it is right with both.
+--     Best order: the site first, then this file. On the page of BEFORE, taking a
+--     tick off would no longer take the price away (its "מחיקת המחיר" still does).
 --
 -- HOW IT WAS TESTED. supabase/tests/price-overrides.test.sql on a local Postgres 16:
 -- the function of before (it loses the price), then this file, twice; as a manager,
@@ -30,7 +31,8 @@
 --
 -- TO SEE WHICH ONE IS HERE:
 --   select pg_get_functiondef('public.set_price_override(uuid, numeric, uuid[])'::regprocedure) like '%only_these_customers%';
--- THE WAY BACK: run supabase/price-overrides.sql. The page notices by itself.
+-- THE WAY BACK: run supabase/price-overrides.sql. The page notices by itself, once it
+-- is loaded again: a page that is open remembers that the new function was here.
 -- ============================================================================
 
 create or replace function public.set_price_override(

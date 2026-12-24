@@ -446,7 +446,8 @@ function PriceEditor({ product, existing, known, customers, customerName, onClos
         </fieldset>
 
         {scope === "some" && (
-          <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.3rem 0.8rem", maxHeight: 240, overflowY: "auto", display: "grid" }}>
+          // It never gives up its height: on a small phone, or below a few prices, no customer at all was left in it. The dialog scrolls.
+          <div style={{ flexShrink: 0, border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.3rem 0.8rem", maxHeight: 240, overflowY: "auto", display: "grid" }}>
             {customers === null ? (
               <span role="status" style={listNote}>טוען…</span>
             ) : customers === "failed" ? (

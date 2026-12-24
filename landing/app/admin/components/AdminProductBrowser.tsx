@@ -103,11 +103,16 @@ export default function AdminProductBrowser({
     return () => { mountedRef.current = false; };
   }, []);
 
+  // Once. If they do not come they are asked for again with the next question, or with "נסו שוב".
+  const catsAsked = useRef(false);
   useEffect(() => {
+    if (catsAsked.current) return;
+    catsAsked.current = true;
     supabase.rpc("catalog_categories").then(({ data }) => {
-      if (mountedRef.current) setCategories((data as { category: string; n: number }[]) ?? []);
+      if (!data) catsAsked.current = false;
+      else if (mountedRef.current) setCategories(data as { category: string; n: number }[]);
     });
-  }, []);
+  }, [ask]);
 
   useEffect(() => {
     const words = sanitizeQuery(input);
@@ -143,6 +148,7 @@ export default function AdminProductBrowser({
   }, [ask]);
 
   useEffect(() => { load(); }, [load]);
+  const again = () => setAsk((a) => ({ ...a }));
   useEffect(() => { onTotal?.(total); }, [total, onTotal]);
 
   // Asked from deep inside the list (the search and the categories stay in reach there), another question is answered from its first product.
@@ -218,7 +224,7 @@ export default function AdminProductBrowser({
       ) : loadErr && products.length === 0 ? (
         <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
           <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>הטעינה נכשלה.</p>
-          <button onClick={load} style={retryBtn}>נסו שוב</button>
+          <button onClick={again} style={retryBtn}>נסו שוב</button>
         </div>
       ) : products.length === 0 ? (
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>
@@ -252,7 +258,7 @@ export default function AdminProductBrowser({
           {loadErr ? (
             <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
               <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>טעינת המוצרים נכשלה.</p>
-              <button onClick={load} style={retryBtn}>נסו שוב</button>
+              <button onClick={again} style={retryBtn}>נסו שוב</button>
             </div>
           ) : hasMore || busy ? (
             <p style={{ textAlign: "center", fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>טוען עוד מוצרים…</p>

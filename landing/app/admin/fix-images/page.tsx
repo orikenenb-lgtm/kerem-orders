@@ -186,7 +186,7 @@ export default function FixImagesPage() {
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
     setSavingId((now) => (now === id ? null : now));
     // His turn stays on the card, with the button to save it: only what is saved is written into the list.
-    if (error || !data || data.length === 0) { setAnswer({ text: "השמירה נכשלה, נסו שוב.", bad: true }); return; }
+    if (error || !data || data.length === 0) { setAnswer({ text: `״${rows.find((r) => r.id === id)?.name ?? ""}״: השמירה נכשלה, נסו שוב.`, bad: true }); return; }
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: norm === 0 ? null : norm, orient_human_ok: true } : r)));
     loadProgress();
   };
@@ -264,7 +264,7 @@ export default function FixImagesPage() {
             רק תמונות שלא נטענו{failedCount > 0 ? ` (${num(failedCount)})` : ""}
           </label>
           <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>
-            {busy && rows.length === 0 ? "" : shownRows.length === 1 ? "מוצגת תמונה אחת" : `מוצגות ${num(shownRows.length)} תמונות`}
+            {(busy || loadErr) && rows.length === 0 ? "" : shownRows.length === 1 ? "מוצגת תמונה אחת" : `מוצגות ${num(shownRows.length)} תמונות`}
           </span>
         </div>
 
