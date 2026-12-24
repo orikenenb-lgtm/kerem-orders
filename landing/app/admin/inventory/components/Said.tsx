@@ -10,7 +10,7 @@ import { msgStyle } from "./styles";
 export default function Said({ m, more, children }: { m: { ok: boolean; text?: string }; more?: ReactNode; children?: ReactNode }) {
   const box = useRef<HTMLDivElement | null>(null);
   // The room for the header is kept by the page itself (scroll-padding-top in globals.css). Below stays room for the
-  // button under the message, and for the one that floats over the bottom of the page (AutoUpdate).
+  // button under the message, and for what floats over the bottom of the page.
   useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [m]);
   return (
     <div ref={box} role={m.ok ? "status" : "alert"} style={{ ...msgStyle(m.ok), display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", scrollMarginBottom: 84 }}>

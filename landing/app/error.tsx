@@ -8,6 +8,8 @@
 // (SiteHeader/SiteFooter fetch site settings and could crash in turn), so it
 // uses only a static CSS module and the shop phone.
 import { useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { UpdateButton } from "./components/AutoUpdate";
 import s from "./status-page.module.css";
 import { PHONE_DISPLAY } from "../lib/config";
 import { isGoneFile, reloadForGoneFile, reloadFresh } from "../lib/siteUpdate";
@@ -23,6 +25,8 @@ export default function Error({
   // new version loads by itself, so the message waits until that is refused.
   const gone = isGoneFile(error);
   const [stays, setStays] = useState(false);
+  // The staff's "עדכון תוכנה" stands in the header, and the header is gone with the page: just when it may help.
+  const staff = /^\/admin(\/|$)/.test(usePathname() ?? "");
 
   useEffect(() => {
     // Never sent to an external service — dev-only console output.
@@ -48,6 +52,7 @@ export default function Error({
           <button type="button" onClick={() => (gone ? void reloadFresh() : reset())} className={s.primary}>
             נסו שוב
           </button>
+          {staff && <UpdateButton className={s.secondary} />}
         </div>
         <p className={s.foot}>
           טלפון:{" "}

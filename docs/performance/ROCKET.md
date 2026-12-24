@@ -67,7 +67,7 @@ type Catalog = {
   rows: readonly CatalogRow[]; byId: ReadonlyMap<string, CatalogRow>; categories: readonly Category[]; total: number;
   priceMap: PriceMap; discount: number;            // of the SAME answer as the rows. public, prices: empty and 0 (row.price is final there)
   fresh: boolean;                                  // the server confirmed it in this page load
-  confirmedAt: number; offline: boolean };         // offline: the last try failed and confirmedAt is over 10 minutes old
+  confirmedAt: number; offline: boolean };         // offline: the last try failed, and confirmedAt is over 10 minutes old or the price list has no prices yet
 useCatalog(scope: Scope, first?: FirstScreen): Catalog          // subscribes, and starts the loading
 getCatalog(scope): Catalog;  preloadCatalog(scope): void        // preload: when idle, from pages that lead to the catalogue
 refreshCatalog(scope, force?: boolean): Promise<boolean>        // true = the server answered
@@ -135,7 +135,8 @@ useShopSettings(): { minOrder: number; vatIncluded: boolean };  getMinOrderTotal
 
 1. A price is drawn only from one `Catalog` object: `resolvePrice(row.id, row.price, c.priceMap, c.discount)`; on `/prices` `row.price` as it is. Never mix in `profile.discount_percent`. Badge and crossed-out price: same object.
 2. Saved prices up to 7 days old are shown at once and corrected in place about a second later, without a message and without animation. Older ones are not shown.
-3. Server unreachable: they stay. When `offline`, one quiet line above the grid: `אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.`
+3. Server unreachable: they stay. When `offline`, one quiet line above the grid: `אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.` On the public pages there may have been no last visit: `ייתכן שהקטלוג לא מעודכן לגמרי`,
+   and `/prices` without its prices says so, with a button that brings them.
 4. `price: null` → the price line keeps its height and stays empty. Never "₪0.00".
 5. The cart keeps the price it was filled with, as today. **`placeOrder` moves word for word**: it still reads profile, overrides and products fresh and asks again after a difference. Only these names may
    change: `discount`, `priceMap` and `minOrder` come from the new modules, `setPriceMap(freshMap)` becomes `void refreshCatalog("member", true)`, `setCart(x)` becomes `updateCart(() => x)`. Put the diff in your report.

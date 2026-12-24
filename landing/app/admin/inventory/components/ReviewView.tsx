@@ -329,7 +329,7 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
                           {l.rivhit_after_qty != null && (l.sync_status === "done" || l.sync_status === "no_change") && (
                             <div data-testid="inv-rivhit-result" style={{ fontSize: "0.78rem", color: tokens.body, marginTop: "0.25rem" }}>
                               ברווחית עכשיו: <strong dir="ltr">{Number(l.rivhit_after_qty).toLocaleString("he-IL")}</strong>
-                              {l.rivhit_doc_number ? <> · מסמך <span dir="ltr">{l.rivhit_doc_number}</span></> : null}
+                              {l.rivhit_doc_number ? <> · מסמך <span dir="ltr" style={{ whiteSpace: "nowrap" }}>{l.rivhit_doc_number}</span></> : null}
                             </div>
                           )}
                         </div>

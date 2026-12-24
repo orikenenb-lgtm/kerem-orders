@@ -20,7 +20,7 @@ import { captureBaseline, fetchLines, fetchProduct, lookup, openCount, reopenCou
 import ItemCard, { CategoryTag, ProductCategory, type SaveMode } from "./ItemCard";
 import Said from "./Said";
 import Scanner from "./Scanner";
-import WedgeInput, { keysAfterNow, SCAN_MISSED, scannerQuiet, useQtyBurstGuard, type WedgeHandle } from "./WedgeInput";
+import WedgeInput, { keysOver, QTY_MISSED, SCAN_MISSED, scannerQuiet, useQtyBurstGuard, type WedgeHandle } from "./WedgeInput";
 import { bigBtn, card, field, labelStyle, msgStyle, note, secondaryBtn, summaryRow, WARN } from "./styles";
 
 const ffFast = featureFlags.ff_staff_fast;
@@ -28,8 +28,8 @@ const ffFast = featureFlags.ff_staff_fast;
 const loadItemEdit = () => import("./ItemEdit");
 const ItemEdit = lazy(loadItemEdit);
 const FORM_MISSING = "הטופס לא נטען. בדקו את החיבור ונסו שוב.";
-const FORM_OPEN = "בטופס ״עריכת פריט״ יש שינוי שלא הושלם. שלחו אותו או לחצו ״סגירה״, ואז סרקו שוב.";
-/** `total` = also say how many items were counted so far. */
+const FORM_OPEN = "בטופס ״עריכת פריט״ יש שינוי שלא הושלם. שלחו אותו או לחצו ״סגירה״, ואז נסו שוב.";
+/** `total` = an item was saved: also say how many were counted so far. */
 type Msg = { ok: boolean; text: string; total?: boolean; retry?: () => void; retryLabel?: string; lineId?: string } | null;
 type Verify = { lineId: string; state: "pending" | "ok" | "no" } | null;
 /** `gone` = somebody deleted the item from the count meanwhile. */
@@ -51,13 +51,13 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   /** A code to scan on arrival (a scan in another screen, or in a count that was approved). Beside a product: the code he scanned for it. */
   initialScan?: string | null;
   /** What to say on arrival. */
-  hello?: string | null;
+  hello?: { ok: boolean; text: string } | null;
   /** The two above were used: a refresh of the page does not do them again. */
   onArrived?: () => void;
   /** He may open a finished count again (staff.approve), and this one can be. */
   canReopen?: boolean;
   /** Go on in another count beside this one (it is still being sent / cannot be reopened): with this item, and say so. */
-  onNewCount?: (countId: string, next: { scan?: string; product?: string }, said: string) => void;
+  onNewCount?: (countId: string, next: { scan?: string; product?: string }, said: { ok: boolean; text: string }) => void;
   /** staff.count — scan, save, delete. Without it the view is read-only. */
   canWrite?: boolean;
   /** staff.manage — "עריכת פריט" (name / barcode / price / photo). */
@@ -72,9 +72,10 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   // Scanning is possible in every state: a finished count is reopened, one still being sent is continued in a new count.
   const canCount = canWrite && count.status !== "cancelled";
 
-  const [msg, setMsg] = useState<Msg>(() => (hello ? { ok: true, text: hello } : null));
+  const [msg, setMsg] = useState<Msg>(hello);
   const [verify, setVerify] = useState<Verify>(null);
-  const [busy, setBusy] = useState(false);
+  /** Something is being looked for: also the item that he comes with. A scan meanwhile is refused aloud, not opened under it. */
+  const [busy, setBusy] = useState(!!initialProductId && canWrite);
   const [notFound, setNotFound] = useState<{ ok: false; code: string } | null>(null);
   const [choices, setChoices] = useState<{ code: string; items: Product[] } | null>(null);
   /** Suggestions for a scanned code that matched nothing (a small typo). */
@@ -187,8 +188,10 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   useEffect(() => {
     if (!initialProductId || !canWrite) return;
     let live = true;
-    void fetchProduct(initialProductId).then((p) => {
+    void fetchProduct(initialProductId).then(async (p) => {
+      await keysOver();
       if (!live) return;
+      setBusy(false);
       if (p) openItem(p, initialScan);
       else setMsg({ ok: false, text: "לא הצלחנו לטעון את הפריט. סרקו אותו." });
       onArrived?.();
@@ -209,20 +212,26 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   const openHere = async (product: Product, code: string | null) => {
     pendingRef.current = { product, code };
     await onLinesChanged();
+    await keysOver(); // the effect below waits for them too
     for (let i = 0; i < 20 && pendingRef.current && mountedRef.current; i++) await new Promise((ok) => setTimeout(ok, 50));
     // The count did not come, or only its lines: he hears it, and the item is not lost.
     if (pendingRef.current && mountedRef.current) setMsg({ ok: false, text: rpcErrorText({ kind: "network" }), retry: () => void openHere(product, code) });
   };
+  const msgNow = useRef(msg);
+  useEffect(() => { msgNow.current = msg; });
+  /** What was done for him (saved, opened again, a new count), and that another box he scanned meanwhile was not taken, whichever comes first. */
+  const tell = (text: string) => (msgNow.current?.text.includes(SCAN_MISSED) ? { ok: false, text: `${text} ${SCAN_MISSED}` } : { ok: true, text });
+  const missedToo = (m: Msg): Msg => (m?.text.includes(SCAN_MISSED) ? { ...m } : { ok: false, text: m?.ok && !m.total ? `${m.text} ${SCAN_MISSED}` : SCAN_MISSED });
   const continueWith = async (product: Product, code: string | null) => {
     if (!canWrite) return;
     setBusy(true);
-    setMsg(null);
+    setMsg((m) => (m?.text.includes(SCAN_MISSED) ? m : null));
     try {
       if (reopens) {
         const r = await reopenCount(count.id, count.version);
         if (!mountedRef.current) return;
         if (r.ok) {
-          setMsg({ ok: true, text: "הספירה נפתחה מחדש להמשך — פריטים שכבר נשלחו לרווחית לא ישתנו." });
+          setMsg(tell("הספירה נפתחה מחדש להמשך — פריטים שכבר נשלחו לרווחית לא ישתנו."));
           await openHere(product, code);
           return;
         }
@@ -231,9 +240,9 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
       const o = await openCount(count.storage_id, count.storage_name, null);
       if (!mountedRef.current) return;
       const next = { product: product.product_id, ...(code === null ? {} : { scan: code }) };
-      if (o.ok) onNewCount?.(o.data, next, "נפתחה ספירה חדשה. הספירה הקודמת שמורה ולא השתנתה.");
+      if (o.ok) onNewCount?.(o.data, next, tell("נפתחה ספירה חדשה. הספירה הקודמת שמורה ולא השתנתה."));
       else if (o.err.kind === "active_exists" && o.err.countId === count.id) await openHere(product, code); // somebody has opened this very count again meanwhile
-      else if (o.err.kind === "active_exists") onNewCount?.(o.err.countId, next, "ממשיכים בספירה הפתוחה. הספירה הקודמת שמורה ולא השתנתה.");
+      else if (o.err.kind === "active_exists") onNewCount?.(o.err.countId, next, tell("ממשיכים בספירה הפתוחה. הספירה הקודמת שמורה ולא השתנתה."));
       else setMsg({ ok: false, text: rpcErrorText(o.err) });
     } finally {
       if (mountedRef.current) setBusy(false);
@@ -242,39 +251,58 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   useEffect(() => {
     const p = pendingRef.current;
     if (!draft || !p) return;
-    pendingRef.current = null;
-    openItem(p.product, p.code);
+    let live = true;
+    void keysOver().then(() => {
+      if (!live || pendingRef.current !== p) return;
+      pendingRef.current = null;
+      openItem(p.product, p.code);
+    });
+    return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [draft]);
 
   const unsaved = () => setMsg({ ok: false, text: conflict
     ? `קודם בחרו מה לעשות עם ״${conflict.entry.name}״, ואז סרקו שוב.`
     : `יש כמות שלא נשמרה ל״${item?.product.name}״. שמרו אותה או לחצו ״ביטול״, ואז סרקו שוב.` });
+  /** The form of the open item holds a change that was not sent. Whatever closes the item would throw it away. */
+  const formUnsent = () => {
+    if (!editing || !document.querySelector("[data-unsent]")) return false;
+    setMsg({ ok: false, text: FORM_OPEN });
+    return true;
+  };
   /** An item chosen from a list. */
   const pick = (product: Product, code: string | null) => {
     if (saving || busy) return;
     if (item && qty.trim()) { unsaved(); return; }
+    if (formUnsent()) return;
     if (draft) openItem(product, code);
     else void continueWith(product, code);
   };
 
-  /** Scanned while the item before it was being saved: opened as soon as that one is saved. */
+  /** Scanned while a number was being saved: looked for as soon as that is over. */
   const nextScan = useRef<string | null>(null);
-  /** ...unless that one is not saved: then he has to know that he scans it again. */
-  const scanLost = () => (nextScan.current ? "הסריקה הבאה לא נקלטה: אחרי השמירה סרקו אותה שוב." : "");
+  /** ...unless that number was not saved, and its item still stands in the way: then he has to know that he scans it again. */
+  const scanLost = (inTheWay = !!item) => {
+    if (!nextScan.current || !inTheWay) return "";
+    nextScan.current = null;
+    return "הסריקה הבאה לא נקלטה: אחרי השמירה סרקו אותה שוב.";
+  };
   /** What was scanned last, and is perhaps still being looked for. */
-  const lookingFor = useRef("");
+  const lookingFor = useRef(initialScan ?? "");
+  /** The last search: the answer to an older one is nobody's, and does not say that the last one is over. */
+  const searchNo = useRef(0);
 
   /** `typed` overrides the quantity state when the caller knows it better
    *  (a scanner burst just removed itself from the quantity field).
    *  `keepMsg`: "נשמר" of the item before it stays on the screen.
    *  `byCamera`: he has no scanner that types. */
   const handleCode = async (raw: string, typed: string = qty, keepMsg = false, byCamera = false) => {
-    if (saving && ffFast) nextScan.current = raw;
+    if (saving && ffFast) { nextScan.current = raw; setMsg(null); }
     // The next box before this one has opened: without a word his number for it would go to this one. The same code again is only a second read, and a few digits are a quantity typed too early.
-    if (busy && !saving && raw.trim().length >= WEDGE_MIN_LEN && raw.trim() !== lookingFor.current) setMsg({ ok: false, text: SCAN_MISSED });
+    if (busy && !saving && raw.trim().length >= WEDGE_MIN_LEN && raw.trim() !== lookingFor.current) setMsg(missedToo);
     if (saving || busy) return;
     if (item && typed.trim()) { unsaved(); return; }
+    if (formUnsent()) return;
     const norm = normalizeCode(raw);
     if (!norm.ok) { setMsg({ ok: false, text: norm.error }); return; }
     const code = norm.code;
@@ -282,9 +310,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     setBusy(true);
     if (!keepMsg) setMsg(null);
     setNotFound(null); setSimilarFor(null); setChoices(null); setResults(null);
-    const keysEnd = keysAfterNow();
     const r = await lookup(code);
-    await keysEnd();
+    await keysOver();
     if (!mountedRef.current) return;
     setBusy(false);
     if (!r.ok) {
@@ -312,20 +339,18 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     flushSync(() => openItem(r.data[0], code));
   };
 
-  /** From the scanner. The camera is not needed any more; a form that was changed is not thrown away. */
-  const onScan = (code: string) => {
-    setCamera(false);
-    if (editing && document.querySelector("[data-unsent]")) { setMsg({ ok: false, text: FORM_OPEN }); return; }
-    void handleCode(code);
-  };
+  /** From the scanner. The camera is not needed any more. */
+  const onScan = (code: string) => { setCamera(false); void handleCode(code); };
 
   const runSearch = async (override?: string) => {
     const term = (override ?? q).trim();
     if (term.length < 2) { setMsg({ ok: false, text: "הקלידו לפחות 2 תווים לחיפוש." }); return; }
+    if (busy && lookingFor.current) return; // the item that he scanned opens in a moment
     lookingFor.current = ""; // a scan during the search is not a second read of the one before
+    const no = ++searchNo.current;
     setBusy(true); setMsg(null);
     const r = await search(term);
-    if (!mountedRef.current) return;
+    if (!mountedRef.current || no !== searchNo.current) return;
     setBusy(false);
     if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err), retry: () => void runSearch(term), retryLabel: "נסו שוב" }); return; }
     setResults(r.data);
@@ -337,17 +362,17 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   });
 
   useEffect(() => {
-    if (!initialScan || initialProductId || !canWrite) return;
-    void handleCode(initialScan, "", true);
-    onArrived?.();
+    if (initialProductId) return; // above, when it is here
+    if (initialScan && canCount) void handleCode(initialScan, "", true);
+    if (initialScan || hello) onArrived?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialScan]);
 
   useEffect(() => {
-    if (saving) return;
     const code = nextScan.current;
+    if (saving || !code) return;
     nextScan.current = null;
-    if (code && !item && !conflict) void handleCode(code, "", true);
+    void handleCode(code, qty, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saving]);
 
@@ -378,7 +403,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
         setSaving(false);
         setConflict(null);
         if (item && item.product.product_id === entry.productId) closeItem();
-        setMsg({ ok: true, lineId, total: true, text: `נשמר: ${entry.name} — ${saved.counted_qty.toLocaleString("he-IL")} יח׳.` });
+        setMsg({ ...tell(`נשמר: ${entry.name} — ${saved.counted_qty.toLocaleString("he-IL")} יח׳.`), lineId, total: true });
       });
       wedgeRef.current?.focus();
       // R3: read Rivhit's own quantity for this line. Non-blocking: the save
@@ -399,7 +424,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     if (err.kind === "network") {
       setSaving(false);
       refreshPending();
-      setMsg({ ok: false, text: `השמירה נכשלה — הערך נשמר במכשיר. ${scanLost()}`.trim(), retry: () => void attemptSave(entry, ctx), retryLabel: "נסו שוב" });
+      const what = item ? "השמירה" : `השמירה של ״${entry.name}״`; // one that waited: the next item may be open by now
+      setMsg({ ok: false, text: `${what} נכשלה — הערך נשמר במכשיר. ${scanLost()}`.trim(), retry: () => void attemptSave(entry, ctx), retryLabel: "נסו שוב" });
       return;
     }
     if (err.kind === "conflict") {
@@ -434,7 +460,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
           setSaving(false);
           setConflict(null);
           if (item && item.product.product_id === entry.productId) closeItem();
-          setMsg({ ok: true, text: `נשמר: ${entry.name} — ${entry.qty.toLocaleString("he-IL")} יח׳.` });
+          setMsg({ ...tell(`נשמר: ${entry.name} — ${entry.qty.toLocaleString("he-IL")} יח׳.`), total: true });
           focusScan();
           if (l && l.rivhit_baseline_qty == null) void captureBaseline(l.id, l.version).then(() => { if (mountedRef.current) void onLinesChanged(); });
           return;
@@ -444,7 +470,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
       refreshPending();
       // He thought that nobody counted it yet: his pieces may lie on another shelf than theirs, so he can add them.
       setConflict({ entry, theirs, version, entered: ctx.entered, addMode: ctx.addMode || other || entry.expectedVersion === null, gone });
-      if (scanLost()) setMsg({ ok: false, text: scanLost() });
+      const lost = scanLost(true);
+      if (lost) setMsg({ ok: false, text: lost });
       return;
     }
     // A definite refusal: nothing was saved, and retrying would be refused again.
@@ -460,7 +487,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
 
   /** `sure` = the high number that he confirmed. */
   const save = (sure?: number) => {
-    if (!item || saving) return;
+    if (!item || saving || formUnsent()) return;
     if (existing && !isRecount && mode === null) {
       setMsg({ ok: false, text: "בחרו קודם: ״החלפת הכמות״ או ״הוספה לכמות״." });
       return;
@@ -514,6 +541,10 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     refreshPending();
   };
 
+  /** Said in the card of the open item, beside the button: what went wrong with it, and that it was opened in another
+   *  count. At the top of the page that would be behind the header. Only "נשמר" is about the item before it. */
+  const inCard = item && !conflict && msg && !msg.total ? msg : null;
+
   // Under its category, so a line waits until its category is known.
   const recent = recentLines(ffFast ? lines.filter((l) => l.products !== undefined) : lines);
   const visiblePending = pending.filter((p) => !(item && p.productId === item.product.product_id) && !(conflict && conflict.entry.productId === p.productId));
@@ -555,9 +586,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
         </section>
       )}
 
-      {/* What went wrong with the open item is said in its card, beside the button. */}
-      {msg && !(item && !conflict && !msg.ok) && (
-        <Said m={msg} more={msg.total && ` ${countedHe(lines.length)}.`}>
+      {msg && !inCard && (
+        <Said m={msg} more={msg.total && msg.ok && ` ${countedHe(lines.length)}.`}>
           {msg.lineId && verify && verify.lineId === msg.lineId && (
             <span data-testid="inv-verify" style={{ fontSize: "0.85rem", color: verify.state === "ok" ? "#1A7A4D" : tokens.dim, whiteSpace: "nowrap" }}>
               {verify.state === "pending" ? "בודק מול רווחית…" : verify.state === "ok" ? VERIFIED_TEXT : NOT_VERIFIED_TEXT}
@@ -607,8 +637,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
           onCancel={() => { closeItem(); setMsg(null); focusScan(); }}
           onEdit={() => void openEdit(null)}
           onBurst={(code, rest) => { void handleCode(code, rest); }}
-          onMissed={onMissed}
-          error={msg && !msg.ok ? msg : null}
+          onMissed={() => setMsg({ ok: false, text: saving ? SCAN_MISSED : QTY_MISSED })}
+          said={inCard}
           fresh={fresh}
           canEdit={canManage}
           showCost={showCost}

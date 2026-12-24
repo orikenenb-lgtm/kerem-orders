@@ -149,6 +149,9 @@ test.describe("one photo", () => {
   test("the big photo: the small copy at once, then the sharp one in its place", async () => {
     await bench(COPIES, async (b) => {
       for (const auto of [true, false]) {
+        // The photo before goes first: it can stand for one more frame, and would be the beginning of this film.
+        await b.show(null);
+        await expect(b.page.locator("#frame")).toHaveCount(0);
         b.asked.length = 0;
         await b.show({ link: A, width: 900, auto, rotation: auto ? 180 : null });
         const key = auto ? "512481045_a_r180" : "512481045_a";

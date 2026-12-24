@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
+import CatalogLink from "./CatalogLink";
 import ui from "./p.module.css";
 import { categoryAnchor, getPublicCatalog } from "../../lib/publicProducts";
 import { featureFlags } from "../../lib/featureFlags";
@@ -41,7 +42,7 @@ export default async function AllProductsPage() {
               : "הקטלוג זמין כרגע בקטלוג המלא."}
           </p>
           <p className={ui.bannerLinkWrap}>
-            <Link href="/view" className={ui.bannerLink}>לקטלוג המלא עם תמונות ←</Link>
+            <CatalogLink className={ui.bannerLink}>לקטלוג המלא עם תמונות ←</CatalogLink>
           </p>
         </section>
 

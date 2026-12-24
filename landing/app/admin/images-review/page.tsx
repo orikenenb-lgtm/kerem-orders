@@ -111,9 +111,10 @@ export default function ImagesReviewPage() {
   useEffect(() => { if (isManager) loadCats(); }, [isManager, loadCats]);
 
   useEffect(() => {
+    if (input === query) return; // nothing new was typed: he may have turned the page already
     const t = setTimeout(() => { setQuery(input); setPage(0); }, 350);
     return () => clearTimeout(t);
-  }, [input]);
+  }, [input, query]);
 
   // Another page, another category, another search: from the first photo.
   const barRef = useRef<HTMLDivElement | null>(null);

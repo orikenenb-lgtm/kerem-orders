@@ -38,10 +38,10 @@ async function open(browser: Browser, baseURL: string | undefined, s: InvState, 
   return { page, context, dialogs, go, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 
-/** Keys that carry their own times: on a slow machine too a scanner is as fast as it is, and a pause as long as it says. */
-async function burst(page: Page, keys: string[], pause = { before: -1, ms: 0 }) {
+/** Keys that carry their own times: on a slow machine too a scanner is as fast as it is, and a pause as long as it says.
+ *  `at` = when the key before them was pressed. The answer is the time of the last one. */
+async function burst(page: Page, keys: string[], pause = { before: -1, ms: 0 }, at = Date.now()): Promise<number> {
   const cdp = await page.context().newCDPSession(page);
-  let at = Date.now();
   await Promise.all(keys.flatMap((k, i) => {
     at += i === pause.before ? pause.ms : 3;
     const text = k === "Enter" ? "\r" : k.length === 1 ? k : undefined;
@@ -50,15 +50,16 @@ async function burst(page: Page, keys: string[], pause = { before: -1, ms: 0 }) 
   }));
   await cdp.detach();
   await page.waitForTimeout(Math.max(0, at - Date.now())); // the next key comes after these
+  return at;
 }
 /** The trigger of the scanner: it types into whatever has the focus. */
 const gun = (page: Page, code: string) => burst(page, [...code, "Enter"]);
-/** A terminal that hands the code over as a text: the key has no name, and the field changes at once. */
-async function gunAsText(page: Page, code: string) {
+/** The keyboard on the glass, and some terminals with the code: the key has no name, and the field changes at once. */
+async function asText(page: Page, text: string) {
   await page.evaluate(() => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode: 229, bubbles: true })));
-  await page.keyboard.insertText(code);
-  await page.keyboard.press("Enter");
+  await page.keyboard.insertText(text);
 }
+const gunAsText = async (page: Page, code: string) => { await asText(page, code); await page.keyboard.press("Enter"); };
 const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 const qty = (p: Page) => p.getByTestId("inv-qty");
 const item = (p: Page) => p.getByTestId("inv-item-name");
@@ -159,6 +160,22 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     });
   }
 
+  test("into the number of the list, and the code begins with the same digits: the whole code is looked for", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s);
+    const id = seedDraftCount(s, [[ROBOT.sku, 69]]);
+    for (const scan of [gun, gunAsText]) {
+      await x.go(id, "items");
+      await btn(x.page, `שינוי הכמות של ${ROBOT.name}`).click();
+      await expect(x.page.getByLabel(/כמות חדשה/)).toBeFocused(); // 69 is marked: the code takes its place
+      await scan(x.page, HELI.sku);
+      await expect(item(x.page)).toHaveText(HELI.name);
+    }
+    expect(callsOf(s, "inv_lookup").map((c) => c.args.p_code)).toEqual([HELI.sku, HELI.sku]);
+    expect(s.lines[0].counted_qty).toBe(69);
+    await x.done();
+  });
+
   test("a code with a pause in it (a weak Bluetooth line): no field keeps a piece of it, and no other product opens", async ({ browser, baseURL }) => {
     const s = newInvState();
     // The end of the robot's code after its first two digits is the code of another product.
@@ -169,18 +186,18 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       const id = seedDraftCount(s, [[HELI.sku, 10]]);
       await x.go(id);
       const torn = (before: number, ms: number) => burst(x.page, [...ROBOT.sku, "Enter"], { before, ms });
-      const missed = alert(x.page, "הסריקה לא נקלטה. סרקו שוב.");
+      const missed = alert(x.page, "הסריקה לא נקלטה. סרקו שוב."), missedInQty = alert(x.page, "הסריקה לא נקלטה. בדקו את הכמות וסרקו שוב.");
       // Two digits and a short pause; six at the speed of a scanner and a long one; nearly all of it, and an end too short for a burst.
       for (const [cut, pause] of [[2, 160], [6, 500], [10, 500]]) {
         await gun(x.page, FROZEN.sku);
         await expect(item(x.page)).toHaveText(FROZEN.name);
         await expect(qty(x.page)).toBeFocused();
         await torn(cut, pause);
-        await expect(missed).toBeVisible();
+        await expect(missedInQty).toBeVisible();
         await expect(qty(x.page)).toHaveValue("");
         await qty(x.page).fill("12"); // he had typed something already
         await torn(cut, pause);
-        await expect(missed).toBeVisible();
+        await expect(missedInQty).toBeVisible();
         await expect(qty(x.page)).toHaveValue("12");
         await btn(x.page, "ביטול").click();
         await x.page.waitForTimeout(100);
@@ -202,14 +219,45 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       await burst(x.page, ["1", "5", ...ROBOT.sku, "Enter"], { before: 2, ms: 200 });
       await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
       await expect(qty(x.page)).toHaveValue("15");
+      // The same with a code whose last digit is wrong (38 of ours): number and code together are too long for one barcode.
+      await qty(x.page).fill("");
+      await burst(x.page, ["1", "5", ..."6946452601081", "Enter"], { before: 2, ms: 300 });
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("15");
+      // Also the 0 of "20" that he typed slowly: with a 0 in front of it a barcode is still whole.
+      await qty(x.page).fill("2");
+      await burst(x.page, ["0", ...ROBOT.sku, "Enter"], { before: 1, ms: 300 });
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("20");
+      // And when nothing lies between his last digit and the code, also when both came as a text.
+      for (const number of ["15", "20"]) {
+        await qty(x.page).fill("");
+        await burst(x.page, [...number, ...ROBOT.sku, "Enter"], { before: 1, ms: 200 });
+        await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+        await expect(qty(x.page)).toHaveValue(number);
+      }
+      await qty(x.page).fill("1");
+      await asText(x.page, "5");
+      await gunAsText(x.page, ROBOT.sku);
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("15");
+      // With one digit nobody can know. He is told to look at the number too, not only to scan again.
+      await qty(x.page).fill("");
+      await burst(x.page, ["5", ..."6946452601081", "Enter"], { before: 1, ms: 300 });
+      await expect(missedInQty).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("");
 
       await x.go(id, "items");
       await btn(x.page, `שינוי הכמות של ${HELI.name}`).click();
       const f = x.page.getByLabel(/כמות חדשה/);
       await expect(f).toBeFocused();
       await torn(2, 160); // over the marked number
-      await expect(missed).toBeVisible();
+      await expect(missedInQty).toBeVisible();
       await expect(f).toHaveValue("10");
+      await f.selectText();
+      await gun(x.page, `7${ROBOT.sku}`); // the 7 is his
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${HELI.name}״`)).toBeVisible();
+      await expect(f).toHaveValue("7");
       expect(callsOf(s, "inv_save_line")).toHaveLength(0);
 
       // A person who types a long number by hand is no scanner.
@@ -263,6 +311,29 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     // His own Enter, after that, is his.
     await x.page.keyboard.press("Enter");
     await expect(status(x.page, `נשמר: ${HELI.name} — 7 יח׳.`)).toBeVisible();
+    await x.done();
+  });
+
+  test("a search that was asked twice, and then two boxes: the item of the first box is not the last word", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    await x.go(seedDraftCount(s, []));
+    // The answer to the second search takes longest: it comes while the first box is looked for.
+    const late = [100, 700];
+    await x.page.route(/\/rpc\/inv_search$/, async (r) => { await new Promise((ok) => setTimeout(ok, late.shift())); await r.fallback(); });
+    await x.page.route(/\/rpc\/inv_lookup$/, async (r) => { await new Promise((ok) => setTimeout(ok, 900)); await r.fallback(); });
+    const q = x.page.locator("#inv-search");
+    await q.fill("רובוט");
+    await q.press("Enter");
+    await q.fill("מסוק");
+    await q.press("Enter");
+    await x.page.waitForTimeout(250); // the first answer is here: "nothing is being looked for" would not be true
+    await gun(x.page, ROBOT.sku);
+    await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
+    await expect(x.page.getByRole("group", { name: "תוצאות חיפוש" }).getByRole("button")).toHaveText([new RegExp(HELI.name)]); // what he asked last
+    expect(callsOf(s, "inv_lookup")).toHaveLength(0);
+    await gun(x.page, ROBOT.sku);
+    await expect(item(x.page)).toHaveText(ROBOT.name);
     await x.done();
   });
 
@@ -325,8 +396,86 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     await x.page.keyboard.type(ROBOT.sku, { delay: 90 });
     await x.page.keyboard.press("Enter");
     await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
+    const note = x.page.getByLabel(/^הערה/);
+    await note.fill("מדף 1");
+    await gun(x.page, ROBOT.sku);
+    await expect(alert(x.page, "כדי לסרוק פתחו קודם ספירה")).toBeVisible();
+    await expect(note).toHaveValue("מדף 1");
+    await burst(x.page, [...ROBOT.sku, "Enter"], { before: 4, ms: 300 }); // with a hole in it
+    await expect(note).toHaveValue("מדף 1");
     expect(s.counts).toHaveLength(0);
     await x.done();
+  });
+
+  test("right after 'go on with the count', before it is here: the item opens when it comes, also when half of the code came before", async ({ browser, baseURL }) => {
+    for (const early of [ROBOT.sku.length + 1, 7]) { // the first keys of the scan, Enter counts too
+      const s = newInvState();
+      const x = await open(browser, baseURL, s, { as: "count_only" });
+      const id = seedDraftCount(s, [[HELI.sku, 10]]);
+      await x.page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+      let arrive!: () => void;
+      s.late = { inventory_count_lines: new Promise<void>((ok) => { arrive = ok; }) };
+      await btn(x.page, "המשך ספירה").click();
+      await expect(status(x.page, "טוען את הספירה…")).toBeVisible();
+      const keys = [...ROBOT.sku, "Enter"];
+      const at = await burst(x.page, keys.slice(0, early));
+      arrive();
+      await expect(x.page.getByTestId("inv-counter")).toBeVisible();
+      await burst(x.page, keys.slice(early), undefined, at);
+      await expect(item(x.page)).toHaveText(ROBOT.name);
+      expect(callsOf(s, "inv_lookup").map((c) => c.args.p_code)).toEqual([ROBOT.sku]);
+      await expect(x.page).toHaveURL(new RegExp(`\\?count=${id}&view=count$`));
+      await x.done();
+    }
+    // A scan with a hole in it opens nothing. He hears it when the count is here, and only then.
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    seedDraftCount(s, [[HELI.sku, 10]]);
+    await x.page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    let arrive!: () => void;
+    s.late = { inventory_count_lines: new Promise<void>((ok) => { arrive = ok; }) };
+    await btn(x.page, "המשך ספירה").click();
+    await expect(status(x.page, "טוען את הספירה…")).toBeVisible();
+    await burst(x.page, [...ROBOT.sku, "Enter"], { before: 3, ms: 300 });
+    arrive();
+    await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
+    await btn(x.page, /^רשימה/).click();
+    await expect(x.page.getByText(HELI.name)).toBeVisible();
+    await btn(x.page, "ספירה").click();
+    await expect(x.page.getByTestId("inv-scan-input")).toBeVisible();
+    await expect(alerts(x.page)).toHaveCount(0);
+    expect(callsOf(s, "inv_lookup")).toHaveLength(0);
+    await x.done();
+  });
+
+  test("he types the number before the item is open: it does not take only the end of it, whatever the item waits for", async ({ browser, baseURL }) => {
+    for (const [what, slow] of [["a save", /\/rpc\/inv_save_line$/], ["a count that is opened again", /\/rpc\/inv_reopen_count$/], ["a new count", /\/rpc\/inv_open_count$/], ["the count itself", /\/rest\/v1\/inventory_count_lines/]] as const) {
+      const s = newInvState();
+      const x = await open(browser, baseURL, s);
+      const id = what === "a save" || what === "the count itself" ? seedDraftCount(s, [[ROBOT.sku, 42]]) : finished(s);
+      if (what === "a new count") { Object.assign(s.counts[0], { status: "syncing", finished_at: null }); s.lines[1].sync_status = "in_progress"; }
+      let arrive!: () => void, there!: () => void;
+      const road = new Promise<void>((ok) => { arrive = ok; }), asked = new Promise<void>((ok) => { there = ok; });
+      if (what === "the count itself") await x.page.goto("admin/inventory/", { waitUntil: "domcontentloaded" }); else await x.go(id);
+      await x.page.route(slow, async (r) => { there(); await road; await r.fallback(); });
+      if (what === "a save") {
+        await gun(x.page, HELI.sku);
+        await expect(item(x.page)).toHaveText(HELI.name);
+        await qty(x.page).fill("3");
+        await x.page.keyboard.press("Enter");
+      } else if (what === "the count itself") await btn(x.page, "המשך ספירה").click();
+      else await gun(x.page, FROZEN.sku);
+      await asked;
+      if (what === "a save" || what === "the count itself") await gun(x.page, FROZEN.sku);
+      await x.page.keyboard.press("1");
+      arrive();
+      for (const digit of "2345") { await x.page.waitForTimeout(150); await x.page.keyboard.press(digit); }
+      await expect(item(x.page), what).toHaveText(FROZEN.name);
+      await expect(qty(x.page), what).toHaveValue("");
+      await expect(qty(x.page), what).toBeFocused();
+      expect(s.lines.map((l) => l.counted_qty), what).toEqual(what === "a save" ? [42, 3] : what === "the count itself" ? [42] : [42, 42]);
+      await x.done();
+    }
   });
 
   test("while the camera is open: the camera closes and the item opens", async ({ browser, baseURL }) => {
@@ -378,6 +527,24 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     await expect(alert(x.page, "בטופס ״עריכת פריט״ יש שינוי שלא הושלם")).toBeVisible();
     await expect(name).toHaveValue("רובוט חדש");
     await expect(item(x.page)).toHaveText(ROBOT.name);
+    // The other ways to leave the item: a scan into the quantity, another item from the search, a quantity that is saved.
+    const said = alert(x.page, "בטופס ״עריכת פריט״ יש שינוי שלא הושלם");
+    await qty(x.page).fill("");
+    await gun(x.page, HELI.sku);
+    await expect(said).toBeVisible();
+    await qty(x.page).fill("7");
+    await expect(said).toHaveCount(0);
+    await x.page.waitForTimeout(200); // his own Enter, not the second end of the scan
+    await qty(x.page).press("Enter");
+    await expect(said).toBeVisible();
+    await qty(x.page).fill("");
+    await x.page.locator("#inv-search").fill("מסוק");
+    await x.page.locator("#inv-search").press("Enter");
+    await x.page.getByRole("group", { name: "תוצאות חיפוש" }).getByRole("button").first().click();
+    await expect(said).toBeVisible();
+    await expect(name).toHaveValue("רובוט חדש");
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    expect(s.lines).toHaveLength(0);
     // Nothing was changed: the next item opens.
     await name.fill(ROBOT.name);
     await form.getByRole("heading", { name: "עריכת פריט" }).click();
@@ -465,6 +632,98 @@ test.describe("a save that takes long", () => {
     await expect(alert(x.page, text)).toBeVisible();
     await expect(item(x.page).or(x.page.getByTestId("inv-conflict-theirs"))).toBeVisible();
     expect(callsOf(s, "inv_lookup")).toHaveLength(1);
+    await x.done();
+  });
+
+  test("and works: the box that he scanned meanwhile opens, also when the terminal hands its code over as a text", async ({ browser, baseURL }) => {
+    for (const scan of [gun, gunAsText]) {
+      const s = newInvState();
+      const x = await open(browser, baseURL, s, { as: "count_only" });
+      await x.go(seedDraftCount(s, []));
+      await gun(x.page, HELI.sku);
+      await expect(item(x.page)).toHaveText(HELI.name);
+      let arrive!: () => void;
+      const road = new Promise<void>((ok) => { arrive = ok; });
+      await x.page.route(/\/rpc\/inv_save_line$/, async (r) => { await road; await r.fallback(); });
+      await qty(x.page).fill("3");
+      await x.page.keyboard.press("Enter");
+      await scan(x.page, FROZEN.sku);
+      arrive();
+      await expect(item(x.page)).toHaveText(FROZEN.name);
+      await expect(qty(x.page)).toHaveValue("");
+      expect(s.lines.map((l) => [l.product_id, l.counted_qty])).toEqual([[HELI.id, 3]]);
+      await x.done();
+    }
+  });
+
+  test("and works, but the scan meanwhile had a hole in it: 'saved' does not hide that it was not taken", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    await x.go(seedDraftCount(s, []));
+    await gun(x.page, HELI.sku);
+    await expect(item(x.page)).toHaveText(HELI.name);
+    let arrive!: () => void;
+    const road = new Promise<void>((ok) => { arrive = ok; });
+    await x.page.route(/\/rpc\/inv_save_line$/, async (r) => { await road; await r.fallback(); });
+    await qty(x.page).fill("3");
+    await x.page.keyboard.press("Enter");
+    await burst(x.page, [...FROZEN.sku, "Enter"], { before: 3, ms: 300 });
+    await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
+    arrive();
+    const said = alert(x.page, `נשמר: ${HELI.name} — 3 יח׳. הסריקה לא נקלטה. סרקו שוב.`);
+    await seen(x.page, said);
+    await expect(said).not.toContainText("נספר"); // the last word is what he has to do
+    await expect(item(x.page)).toHaveCount(0);
+    expect(callsOf(s, "inv_lookup")).toHaveLength(1);
+    await x.done();
+  });
+
+  test("in the list: the answer to the save does not hide that the box he scanned meanwhile was not taken", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    await x.go(seedDraftCount(s, [[HELI.sku, 10]]), "items");
+    await btn(x.page, `שינוי הכמות של ${HELI.name}`).click();
+    let arrive!: () => void;
+    const road = new Promise<void>((ok) => { arrive = ok; });
+    await x.page.route(/\/rpc\/inv_save_line$/, async (r) => { await road; await r.fallback(); });
+    await x.page.getByLabel(/כמות חדשה/).fill("12");
+    await x.page.keyboard.press("Enter");
+    await gun(x.page, FROZEN.sku);
+    await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
+    arrive();
+    await expect(alert(x.page, `נשמר: ${HELI.name} — 12 יח׳. הסריקה לא נקלטה. סרקו שוב.`)).toBeVisible();
+    expect(s.lines.map((l) => l.counted_qty)).toEqual([12]);
+    expect(callsOf(s, "inv_lookup")).toHaveLength(0);
+    // Now it is taken.
+    await gun(x.page, FROZEN.sku);
+    await expect(item(x.page)).toHaveText(FROZEN.name);
+    await x.done();
+  });
+});
+
+test.describe("a number that waits on the phone is tried again, and he scans the next box meanwhile", () => {
+  for (const fails of [true, false]) test(fails ? "it fails again: the box opens, and he reads whose number still waits" : "it is saved beside another item that is open: the box opens", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    await x.go(seedDraftCount(s, []));
+    await gun(x.page, ROBOT.sku);
+    s.failSaves = 1;
+    await qty(x.page).fill("5");
+    await x.page.keyboard.press("Enter");
+    await expect(alert(x.page, "השמירה נכשלה — הערך נשמר במכשיר.")).toBeVisible();
+    await btn(x.page, "ביטול").first().click();
+    if (!fails) { await gun(x.page, FROZEN.sku); await expect(item(x.page)).toHaveText(FROZEN.name); }
+    let arrive!: () => void;
+    const road = new Promise<void>((ok) => { arrive = ok; });
+    await x.page.route(/\/rpc\/inv_save_line$/, async (r) => { await road; await r.fallback(); });
+    if (fails) s.failSaves = 1;
+    await btn(alert(x.page, "ערך אחד שמור במכשיר"), "נסו שוב").click();
+    await gun(x.page, HELI.sku);
+    arrive();
+    await expect(item(x.page)).toHaveText(HELI.name);
+    await expect(alert(x.page, "הסריקה הבאה לא נקלטה")).toHaveCount(0);
+    if (fails) await expect(alert(x.page, `השמירה של ״${ROBOT.name}״ נכשלה — הערך נשמר במכשיר.`)).toBeVisible();
+    expect(s.lines.map((l) => [l.product_id, l.counted_qty])).toEqual(fails ? [] : [[ROBOT.id, 5]]);
     await x.done();
   });
 });
@@ -680,7 +939,8 @@ test.describe("a count that is over", () => {
     await x.page.locator("#inv-search").press("Enter");
     await found.click();
     await expect(item(x.page)).toHaveText(HELI.name);
-    await expect(status(x.page, "הספירה נפתחה מחדש להמשך")).toBeVisible();
+    await seen(x.page, status(x.page, "הספירה נפתחה מחדש להמשך")); // with the item open: not behind the header
+    await seen(x.page, btn(x.page, "שמור והמשך"));
     await expect(state).toHaveText("טיוטה");
 
     // He changes his mind. Cancelled it cannot be (its items are in Rivhit), so that button is not offered.
@@ -730,6 +990,34 @@ test.describe("a count that is over", () => {
     await x.done();
   });
 
+  test("two boxes one right after the other: the first opens, and he hears that the second was not taken, wherever it came", async ({ browser, baseURL }) => {
+    // The second one comes while the first is looked for, while the count is opened again or a new one is on its way, or while the item is on its way there.
+    for (const status of ["done", "syncing", "draft"] as const) for (const slow of [/\/rpc\/inv_lookup$/, /\/rpc\/inv_(reopen|open)_count$/, /\/rest\/v1\/inventory_count_lines/, /\/rpc\/inv_product$/]) {
+      if (status === "draft" && slow.source !== "\\/rpc\\/inv_lookup$") continue;
+      if (status === "done" && slow.source.includes("inv_product$")) continue; // the same count: nothing to fetch
+      const s = newInvState();
+      const id = finished(s);
+      if (status !== "done") Object.assign(s.counts[0], { status, finished_at: null });
+      if (status === "syncing") s.lines[1].sync_status = "in_progress";
+      const x = await open(browser, baseURL, s);
+      await x.go(id);
+      let arrive!: () => void, there!: () => void;
+      const road = new Promise<void>((ok) => { arrive = ok; }), asked = new Promise<void>((ok) => { there = ok; });
+      await x.page.route(slow, async (r) => { there(); await road; await r.fallback(); });
+      await gun(x.page, HELI.sku);
+      await asked;
+      await x.page.waitForTimeout(100);
+      await gun(x.page, BALL.sku);
+      arrive();
+      await expect(item(x.page), `${status} ${slow}`).toHaveText(HELI.name);
+      const said = alert(x.page, "הסריקה לא נקלטה. סרקו שוב.");
+      await seen(x.page, said);
+      if (status !== "draft") await expect(said).toContainText(status === "done" ? "הספירה נפתחה מחדש להמשך" : "נפתחה ספירה חדשה");
+      await expect(qty(x.page)).toHaveValue("");
+      await x.done();
+    }
+  });
+
   test("made while the server only simulated: it stays closed, and the scan goes on in a new count", async ({ browser, baseURL }) => {
     const s = newInvState({ live: true });
     const id = finished(s);
@@ -773,7 +1061,8 @@ test.describe("a count that is over", () => {
     await x.page.locator("#inv-search").blur();
     await gun(x.page, HELI.sku);
     await expect(item(x.page)).toHaveText(HELI.name);
-    await expect(status(x.page, "נפתחה ספירה חדשה. הספירה הקודמת שמורה ולא השתנתה.")).toBeVisible();
+    await seen(x.page, status(x.page, "נפתחה ספירה חדשה. הספירה הקודמת שמורה ולא השתנתה."));
+    await seen(x.page, btn(x.page, "שמור והמשך"));
     expect(s.counts).toHaveLength(2);
     await expect(x.page).toHaveURL(new RegExp(`\\?count=${s.counts[1].id}&view=count$`));
     await qty(x.page).fill("7");
