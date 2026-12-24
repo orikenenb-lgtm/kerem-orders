@@ -59,7 +59,7 @@ Two of them for one quote mean that it was cancelled twice, e.g. by a person and
 |---|---|---|
 | `draft` | being prepared | nothing |
 | `submitted` | waits for a manager | approve or send back |
-| `rejected` | sent back with a reason | the worker taps **תקן ושלח שוב** |
+| `rejected` | sent back with a reason | the worker taps **לתקן ולשלוח שוב** |
 | `approved` | will be sent within 2 minutes | nothing. If it stays: sending is off or the customer is not allowed, and the screen says which |
 | `sending` | being sent now | wait. After 10 minutes another run takes over |
 | `unknown` | Rivhit did not answer; maybe a quote was made | wait, the system looks for it by itself |

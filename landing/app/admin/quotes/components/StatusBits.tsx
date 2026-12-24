@@ -30,7 +30,9 @@ export function ErrorBox({ text, onRetry, busy = false }: { text: string; onRetr
 }
 
 /** Approved, sending is on, and it still will not go out by itself. */
-export const NOT_ALLOWED_TEXT = "הלקוח עוד לא ברשימת הלקוחות שמותר לשלוח אליהם, ולכן התיקון ממתין. הבעלים מוסיף לקוחות במסך ההגדרות.";
+export const notAllowedText = (isNew: boolean) => `הלקוח עוד לא ברשימת הלקוחות שמותר לשלוח אליהם, ולכן ${isNew ? "ההצעה ממתינה" : "התיקון ממתין"}. הבעלים מוסיף לקוחות במסך ההגדרות.`;
+/** Without the need for an approval the database writes these words in place of a name. */
+export const approvedBy = (name: string | null) => (name === "ללא אישור" ? "בלי אישור מנהל" : `אושר על ידי: ${name || "לא ידוע"}`);
 
 /** Always visible while nothing is sent to Rivhit. Unknown = nothing is claimed. */
 export function SendingNotice({ sending }: { sending: Pick<SendingStatus, "writes_enabled" | "env_off"> | null }) {
@@ -42,10 +44,10 @@ const markText = (state: Mark["state"] | null, qty: number, of?: number) =>
   state === null ? "ניקוי סימון" : state === "partial" ? `${MARK_LABEL.partial} ${formatQty(qty)}${of ? ` מתוך ${formatQty(of)}` : ""}` : MARK_LABEL[state];
 
 /** Marks the server refused. They are listed, never put on another line. */
-export function FailedMarks({ failed, onDismiss, title = "סימונים שלא נשמרו" }: { failed: readonly FailedMark[]; onDismiss: () => void; title?: string }) {
+export function FailedMarks({ failed, onDismiss, title = "סימונים שלא נשמרו", id }: { failed: readonly FailedMark[]; onDismiss: () => void; title?: string; id?: string }) {
   if (!failed.length) return null;
   return (
-    <section aria-label={title} data-testid="q-failed-marks" style={{ ...toneBox("bad"), display: "grid", gap: "0.4rem" }}>
+    <section id={id} aria-label={title} data-testid="q-failed-marks" style={{ ...toneBox("bad"), display: "grid", gap: "0.4rem" }}>
       <strong>{title} ({failed.length})</strong>
       <ul style={{ margin: 0, paddingInlineStart: "1.1rem", maxHeight: 220, overflowY: "auto" }}>
         {failed.map((f, i) => (

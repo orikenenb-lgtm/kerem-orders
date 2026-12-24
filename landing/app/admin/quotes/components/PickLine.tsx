@@ -3,11 +3,12 @@
 // One quote line on the picking screen. Memoised: with 163 lines on a phone, a
 // scan redraws only the lines it touched.
 
-import { memo, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
-import { formatQty, isItemLine, MARK_LABEL, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
+import { formatQty, isItemLine, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
 import { useQtyBurstGuard } from "../../inventory/components/WedgeInput";
+import { useNoteScan } from "./noteScan";
 import { choiceBtn, field, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 
 /** Stable functions: they must not change between renders, or memo is useless. */
@@ -15,11 +16,15 @@ export type LineActions = {
   mark: (line: number, state: MarkState | null, qty?: number, note?: string) => void;
   add: (line: number, units: number) => void;
   toggle: (line: number) => void;
+  /** Only the note of a line that is marked. */
+  note: (line: number, text: string) => void;
   resolve: (line: number, choice: "mine" | "theirs") => void;
   /** A scanner burst that landed in the number field. */
   scan: (code: string) => void;
   /** The same, from a phone too slow for the burst to be recognised. */
   scanField: (text: string) => void;
+  /** Asked before a scan leads to another line. A text = the scan is not counted, and why. */
+  beforeScan: (ask: (() => string | null) | null) => void;
 };
 
 const TONE_OF: Record<MarkState, Tone> = { picked: "ok", partial: "warn", missing: "bad" };
@@ -48,7 +53,7 @@ function PickLine({ l, product, view, active, canPick, actions }: {
   const many = l.quantity > 1;
   return (
     <li id={lineDomId(l.line)} className="kt-q-line" data-testid={`q-line-${l.line}`} data-state={view.state ?? "none"} data-pending={view.pending || undefined}
-      style={{ ...shell, borderColor: active ? tokens.accent : tone ? TONE[tone].line : tokens.border, boxShadow: active ? "0 0 0 2px rgba(138,63,252,0.25)" : "none", background: tone ? TONE[tone].bg : "#fff" }}>
+      style={{ ...shell, borderColor: active ? tokens.accent : tone ? TONE[tone].line : tokens.border, boxShadow: active ? "0 0 0 2px rgba(198,75,0,0.25)" : "none", background: tone ? TONE[tone].bg : "#fff" }}>
       <button type="button" onClick={() => actions.toggle(l.line)} aria-expanded={active} aria-label={`${l.description}, כמות ${formatQty(l.quantity)}`} style={bodyBtn}>
         <span style={{ width: 56, height: 56, flex: "0 0 auto", borderRadius: 10, overflow: "hidden", background: "#fff", display: "block" }}>
           <ProductImage pictureLink={product?.picture_link} name={l.description} width={480} rotation={product?.rotation_override}
@@ -93,17 +98,31 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
   const [qty, setQty] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  /** The two fields as they are now: a scan does not wait for the next render. */
+  const now = useRef<{ qty: string; note: string | null }>({ qty: "", note: null });
+  const typeQty = (v: string) => { now.current.qty = v; setQty(v); setErr(""); };
+  const typeNote = (v: string | null) => { now.current.note = v; setNote(v); };
+  const saveNote = () => { const v = now.current.note; typeNote(null); if (v !== null && normText(v) !== normText(view.note)) actions.note(l.line, v); };
+  useEffect(() => {
+    // The scan opens another line and closes this panel. A note is saved; a number is not guessed.
+    actions.beforeScan(() => {
+      saveNote();
+      const n = now.current.qty.trim();
+      return n ? `בשורה ${l.line} יש כמות שלא נשמרה (${n}). שמרו או מחקו אותה, ואז סרקו שוב.` : null;
+    });
+    return () => actions.beforeScan(null);
+  });
   const save = () => {
     if (!qty.trim()) return;
-    if (/^\d{8,}$/.test(qty.trim())) { setQty(""); actions.scanField(qty); return; }
+    if (/^\d{8,}$/.test(qty.trim())) { typeQty(""); actions.scanField(qty); return; }
     const p = parseQuantity(qty);
     if (!p.ok) { setErr(p.error); return; }
     if (p.value > l.quantity) { setErr(`בהצעה יש רק ${formatQty(l.quantity)}.`); return; }
-    setErr("");
-    setQty("");
+    typeQty("");
     actions.mark(l.line, "partial", p.value);
   };
-  const onKeyDown = useQtyBurstGuard({ getValue: () => qty, setValue: setQty, onBurst: (code) => actions.scan(code), onEnter: save });
+  const onKeyDown = useQtyBurstGuard({ getValue: () => now.current.qty, setValue: typeQty, onBurst: (code) => actions.scan(code), onEnter: save });
+  const noteScan = useNoteScan({ getValue: () => now.current.note ?? "", setValue: typeNote, onScan: (code) => actions.scan(code) });
   return (
     <div data-testid="q-panel" style={{ ...stack("0.55rem"), borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem" }}>
       {many && (
@@ -116,7 +135,7 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
             <button type="button" onClick={() => actions.add(l.line, 1)} disabled={view.state === "picked"} style={{ ...choiceBtn(false), minHeight: 52, fontSize: "1.15rem", opacity: view.state === "picked" ? 0.45 : 1 }}><bdi dir="ltr">+1</bdi></button>
           </div>
           <div style={{ display: "flex", gap: "0.45rem" }}>
-            <input value={qty} onChange={(e) => { setQty(e.target.value); setErr(""); }} onKeyDown={onKeyDown} inputMode="decimal" dir="ltr" autoComplete="off"
+            <input value={qty} onChange={(e) => typeQty(e.target.value)} onKeyDown={onKeyDown} inputMode="decimal" dir="ltr" autoComplete="off"
               aria-label="כמה לוקטו" placeholder="כמה לוקטו" data-testid="q-qty" style={{ ...field, flex: 1, minWidth: 0, textAlign: "center" }} />
             <button type="button" onClick={save} disabled={!qty.trim()} style={{ ...smallBtn, minHeight: 48, opacity: qty.trim() ? 1 : 0.5 }}>שמירה</button>
           </div>
@@ -125,15 +144,15 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
       )}
       {view.state && (note === null ? (
         <div style={row}>
-          <button type="button" onClick={() => setNote(view.note)} style={smallBtn}>{view.note ? "עריכת הערה" : "הוספת הערה"}</button>
+          <button type="button" onClick={() => typeNote(view.note)} style={smallBtn}>{view.note ? "עריכת הערה" : "הוספת הערה"}</button>
           <button type="button" onClick={() => actions.mark(l.line, null)} style={smallBtn}>ניקוי הסימון</button>
         </div>
       ) : (
         <div style={stack("0.4rem")}>
-          <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={500} aria-label="הערה לשורה" style={{ ...field, resize: "vertical" }} />
+          <textarea value={note} onChange={(e) => typeNote(e.target.value)} onKeyDown={noteScan} rows={2} maxLength={500} aria-label="הערה לשורה" style={{ ...field, resize: "vertical" }} />
           <div style={row}>
-            <button type="button" onClick={() => { actions.mark(l.line, view.state, view.picked_qty, note); setNote(null); }} style={smallBtn}>שמירת ההערה</button>
-            <button type="button" onClick={() => setNote(null)} style={smallBtn}>ביטול</button>
+            <button type="button" onClick={saveNote} style={smallBtn}>שמירת ההערה</button>
+            <button type="button" onClick={() => typeNote(null)} style={smallBtn}>ביטול</button>
           </div>
         </div>
       ))}
@@ -147,8 +166,8 @@ function Conflict({ l, view, onChoose }: { l: QuoteLine; view: LineView; onChoos
   const who = c.name || "עובד אחר";
   return (
     <div role="alert" data-testid="q-conflict" style={{ ...toneBox("warn"), display: "grid", gap: "0.45rem" }}>
-      <span><strong>גם {who} סימן את השורה הזאת בינתיים. מה נכון?</strong></span>
-      <span>הסימון שלך: {t(view.state, view.picked_qty)}{view.note ? ` (${view.note})` : ""}</span>
+      <span><strong>בינתיים יש לשורה הזאת גם סימון של {who}. מה נכון?</strong></span>
+      <span>הסימון שלכם: {t(view.state, view.picked_qty)}{view.note ? ` (${view.note})` : ""}</span>
       <span>הסימון של {who}: {t(c.theirs.state, c.theirs.picked_qty)}{c.theirs.note ? ` (${c.theirs.note})` : ""}</span>
       <div style={row}>
         <button type="button" onClick={() => onChoose("mine")} style={smallBtn}>הסימון שלי נכון</button>

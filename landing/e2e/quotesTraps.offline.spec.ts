@@ -1,7 +1,7 @@
-import { test, expect, type Browser, type Locator, type Page } from "@playwright/test";
+import { test, expect, type Browser, type Locator } from "@playwright/test";
 import { PEOPLE, PRODUCTS, QuotesState } from "./mockQuotes";
 import {
-  btn, EDIT, itemUrl, layout, LIST, lookAgain, newDocs, open, openEditor, prepared, qty, QUOTE, scan, shot, still, submit, t, toReview, writeNote, type Session,
+  btn, EDIT, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, newDocs, open, openEditor, prepared, qty, QUOTE, reachable, scan, shot, still, submit, syncList, t, toReview, writeNote, type Session,
 } from "./quotesHarness";
 
 // Situations of real work in which a mark, a change or a warning was once lost,
@@ -20,15 +20,6 @@ async function twice(x: Session, where: Locator, gap = 150) {
   await tap();
   await still(x.page);
 }
-/** On the screen, and nothing lies on top of it. */
-const reachable = (where: Locator) => expect.poll(() => where.evaluate((e) => {
-  const r = e.getBoundingClientRect();
-  return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
-})).toBe(true);
-const marksOf = (s: QuotesState) => s.marks.map((m) => [m.line, m.state, m.picked_qty]).sort();
-const line = (page: Page, n: number) => t(page, `q-line-${n}`);
-/** The five-minute job. */
-async function syncList(s: QuotesState) { s.advance(61_000); await s.cron("sync_list"); }
 /** Approved and sent. The new quote is there, and the old one would not cancel. */
 async function twoOpen(s: QuotesState): Promise<string> {
   s.settings.writes_enabled = true;
@@ -56,7 +47,10 @@ test.describe("two open quotes of one customer", () => {
       await t(page, "q-card-7750").click();
       await expect(t(page, "q-pair")).toContainText("לא ללקט ולא לספק את 7750");
       await expect(line(page, 1)).toBeVisible();
-      for (const what of [t(page, "inv-scan-input"), t(page, "q-edit"), btn(page, "לוקט"), page.getByLabel("מצב ההצעה")]) await expect(what).toHaveCount(0);
+      for (const what of [t(page, "q-edit"), btn(page, "לוקט"), page.getByLabel("מצב ההצעה")]) await expect(what).toHaveCount(0);
+      await expect(t(page, "inv-scan-input")).toBeHidden();
+      await keys(page, "6928810168960");
+      await expect(t(page, "q-scan-msg")).toContainText("הסריקה לא נספרה");
       await layout(w, "the new one of two");
       await shot(w, "61-two-open-new", false);
       await page.goto("admin/quotes/?q=7750&view=edit");
@@ -431,7 +425,7 @@ test.describe("what the worker and the manager have to know", () => {
     await page.evaluate(() => window.scrollTo({ top: 0 }));
     x.net.offline = false;
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
-    await expect(t(page, "q-waiting")).toContainText("סימון אחד מחכה להחלטה שלך");
+    await expect(t(page, "q-waiting")).toContainText("סימון אחד מחכה להחלטה שלכם");
     await expect(t(page, "q-conflict")).not.toBeInViewport();
     await still(page);
     await t(page, "q-show-conflict").click();
@@ -581,7 +575,7 @@ test.describe("what the worker and the manager have to know", () => {
     await page.reload();
     await expect(t(page, "q-source-dead")).toContainText("הצעה 7741 בוטלה ברווחית.");
     await expect(t(page, "q-source-changed")).toHaveCount(0);
-    await expect(btn(page, "עדכון התיקון להצעה החדשה")).toHaveCount(0);
+    await expect(btn(page, "עדכון התיקון לפי ההצעה המעודכנת")).toHaveCount(0);
     await expect(t(page, "q-approve")).toHaveCount(0);
     await layout(x, "source cancelled");
     await shot(x, "76-source-cancelled");
@@ -605,7 +599,7 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(t(page, "q-card-7741")).toHaveCount(0);
     await t(page, "q-search").fill("7741"); // the paper in his hand has the old number
     await expect(t(page, "q-card-7741")).toContainText("הוחלפה ב-7750");
-    await expect(page.getByText("חפש ברווחית")).toHaveCount(0);
+    await expect(page.getByText("לחפש ברווחית")).toHaveCount(0);
     await page.goto("admin/quotes/?q=7750");
     await btn(page, "להצעה הישנה").click();
     await expect(page).toHaveURL(/q=7741&old=1/);
@@ -613,7 +607,7 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(btn(page, "לוקט")).toHaveCount(0);
     await t(page, `q-past-${id}`).click();
     const past = t(page, `q-past-${id}`);
-    await expect(past).toContainText("אישר: רונית כהן");
+    await expect(past).toContainText("אושר על ידי: רונית כהן");
     await expect(past.getByTestId("q-diff-changed")).toContainText("24");
     await expect(past.getByTestId("q-diff-changed")).toContainText("20");
     await expect(past).toContainText("סיבה: חסר במדף");

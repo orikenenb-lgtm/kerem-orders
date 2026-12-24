@@ -68,7 +68,7 @@ function Row({ c, isNew, base, products }: { c: LineChange; isNew: boolean; base
       ) : c.kind === "removed" ? (
         <span style={muted}>היה: {formatQty(c.old_quantity ?? 0)} × {ils(c.old_price ?? 0)} = {ils(c.old_total)}</span>
       ) : (
-        <span style={muted}>{formatQty(c.new_quantity ?? 0)} × {c.new_price === null ? "אין מחיר" : ils(c.new_price)} = <strong style={num}>{ils(c.new_total)}</strong></span>
+        <span style={muted}>{c.new_price === null ? `כמות ${formatQty(c.new_quantity ?? 0)} · אין מחיר` : <>{formatQty(c.new_quantity ?? 0)} × {ils(c.new_price)} = <strong style={num}>{ils(c.new_total)}</strong></>}</span>
       )}
       <span style={{ ...row, gap: "0.35rem" }}>
         {c.missing_price && <Pill tone="bad">אין מחיר במחירון</Pill>}
@@ -98,7 +98,7 @@ export function ReviewWarnings({ customer, duplicateOf, lines, canPrice, onOpenD
       )}
       {added && (discount > 0 || !!customer?.price_list_id) && (
         <Notice tone="warn" testId="q-customer-terms">
-          ללקוח יש {[discount > 0 && `הנחה של ${formatQty(discount)}%`, !!customer?.price_list_id && "מחירון משלו"].filter(Boolean).join(" ו")}. הפריטים שנוספו הם במחיר המחירון הכללי, בלי ההנחה.
+          ללקוח יש {[discount > 0 && `הנחה של ${formatQty(discount)}%`, !!customer?.price_list_id && "מחירון משלו"].filter(Boolean).join(" ו")}. הפריטים שנוספו הם במחיר המחירון הכללי{discount > 0 ? ", בלי ההנחה" : ""}.
         </Notice>
       )}
       {missing > 0 && <Notice tone="bad" testId="q-missing-price">{missing === 1 ? "לפריט אחד" : `ל-${missing} פריטים`} אין מחיר במחירון. {canPrice ? "קבעו מחיר, או הסירו את הפריט. בלי מחיר אי אפשר לאשר." : "אפשר לשלוח למנהל, והוא יקבע מחיר לפני האישור."}</Notice>}
@@ -106,15 +106,15 @@ export function ReviewWarnings({ customer, duplicateOf, lines, canPrice, onOpenD
   );
 }
 
-/** `before` null = not known. `after` null = the comments stay as they are. */
-export function CommentsDiff({ kind, before, after }: { kind: "correction" | "new"; before: string | null; after: string | null }) {
+/** `before` null = not known. `after` null = the comments stay as they are. `done` = it has already happened. */
+export function CommentsDiff({ kind, before, after, done = false }: { kind: "correction" | "new"; before: string | null; after: string | null; done?: boolean }) {
   if (after === null || (before !== null && normText(before) === normText(after))) return null;
   const text = { ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" } as const;
   return (
     <section aria-label="הערות ההצעה" style={{ ...card, padding: "0.75rem 0.85rem", ...stack("0.3rem") }}>
-      <strong style={{ ...num, fontSize: "0.95rem" }}>{kind === "new" ? "הערות" : "ההערות של ההצעה ישתנו"}</strong>
+      <strong style={{ ...num, fontSize: "0.95rem" }}>{kind === "new" ? "הערות" : done ? "ההערות של ההצעה השתנו" : "ההערות של ההצעה ישתנו"}</strong>
       {kind === "correction" && before !== null && <span style={text}>היה: {normText(before) || "ריק"}</span>}
-      <span style={{ ...text, color: tokens.text }}>{kind === "correction" ? "יהיה: " : ""}{normText(after) || "ריק"}</span>
+      <span style={{ ...text, color: tokens.text }}>{kind === "new" ? "" : done ? "אחרי התיקון: " : "יהיה: "}{normText(after) || "ריק"}</span>
     </section>
   );
 }
@@ -125,7 +125,7 @@ export function UnmatchedList({ list }: { list: readonly UnmatchedEdit[] }) {
   return (
     <div data-testid="q-unmatched" style={{ border: `1px solid ${TONE.bad.line}`, background: TONE.bad.bg, color: TONE.bad.fg, borderRadius: 12, padding: "0.6rem 0.8rem", fontFamily: tokens.assistant, ...stack("0.35rem") }}>
       <strong>שינויים שלא עברו ({list.length})</strong>
-      <span>השורות האלה השתנו ברווחית. בדקו אותן ותקנו ידנית אם צריך.</span>
+      <span>{list.length === 1 ? "השורה הזאת השתנתה ברווחית. בדקו אותה ותקנו ידנית אם צריך." : "השורות האלה השתנו ברווחית. בדקו אותן ותקנו ידנית אם צריך."}</span>
       <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
         {list.map((u) => (
           <li key={u.src_line} style={{ overflowWrap: "anywhere" }}>
