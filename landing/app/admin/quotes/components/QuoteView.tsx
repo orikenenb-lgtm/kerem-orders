@@ -11,7 +11,7 @@ import { ils, tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
 import {
-  countHe, formatQty, formatQuoteDate, normText, NOTE_LINE, openPairText, PICK_LABEL, PICK_STATUSES, quoteErrorText, UNMARKED,
+  andHe, countHe, formatQty, formatQuoteDate, normText, NOTE_LINE, openPairText, PICK_LABEL, PICK_STATUSES, quoteErrorText, UNMARKED,
   type Correction, type CorrectionGet, type PickStatus, type PickStore, type QuoteError, type QuoteEvent, type QuoteLine, type ScanOutcome,
 } from "../../../../lib/quotes";
 import Scanner from "../../inventory/components/Scanner";
@@ -19,8 +19,9 @@ import WedgeInput, { SCAN_MISSED, type WedgeHandle } from "../../inventory/compo
 import { fetchCorrection, getPickStore, setPickStatus, type QuoteViewProps } from "./api";
 import DiffTable, { CommentsDiff } from "./DiffTable";
 import { OthersMarks, UnsentDrafts } from "./ListView";
+import { useNoteScan } from "./noteScan";
 import PickLine, { lineDomId, type LineActions } from "./PickLine";
-import { CorrectionPill, DroppedMarks, ErrorBox, FailedMarks, feedback, Notice, PickPill, Pill } from "./StatusBits";
+import { approvedBy, CorrectionPill, DroppedMarks, ErrorBox, FailedMarks, feedback, Notice, PickPill, Pill } from "./StatusBits";
 import { bigBtn, card, choiceBtn, field, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 
@@ -29,17 +30,20 @@ const POLL_MS = 20_000;
 /** The list sync sees a change only by the total and the comments. Someone who
  *  stands in front of one quote for long gets Rivhit's own copy again. */
 const LIVE_AGAIN_MS = 5 * 60_000;
+const showOnPage = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "center" });
 type ScanMsg = { tone: "ok" | "warn" | "bad"; text: string; no: number };
 
 /** `content-visibility` lets a phone skip the lines that are off the screen.
- *  On a phone the scan bar slides over the site header, which would otherwise
- *  leave room for hardly one line. */
+ *  On a phone the site header goes away with the page and the scan bar takes its
+ *  place: both of them would leave room for hardly one line. And no room is kept
+ *  for the header above what has the focus (globals.css), or every key typed into
+ *  the bar would move the list. A window under 480 px has no fixed bar. */
 const CSS = `
 .kt-q-line{content-visibility:auto;contain-intrinsic-size:auto 176px}
 .kt-q-scan #inv-scan-help{display:none}
 .kt-q-scan label{font-size:.8rem!important}
 .kt-q-sticky{position:sticky;top:var(--kt-header-h,96px);z-index:20}
-@media (max-width:759px){.kt-q-sticky{top:0}.kt-q-sticky[data-over]{z-index:60}.kt-q-sticky[data-over]::before{content:"";position:absolute;inset:-1px -1rem 0;z-index:-1;background:#fff}}
+@media (max-width:759px) and (min-height:481px){html.kt-premium{scroll-padding-top:0}header{position:relative!important}.kt-q-sticky{top:0}.kt-q-sticky[data-over]{z-index:60}.kt-q-sticky[data-over]::before{content:"";position:absolute;inset:-1px -1rem 0;z-index:-1;background:#fff}}
 @media (max-height:480px){.kt-q-sticky{position:static}}
 `;
 
@@ -95,8 +99,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     window.addEventListener("focus", again);
     return () => { clearInterval(t); window.removeEventListener("focus", again); };
   }, [store, stale, loadLive]);
-  // The quote changed in Rivhit while it is on the screen: get the new lines at once.
-  useEffect(() => { if (stale) void Promise.resolve().then(loadLive); }, [stale, loadLive]);
+  // The quote changed in Rivhit while it is on the screen: get the new lines at once. The scan field is hidden until then, perhaps with half a code in it.
+  useEffect(() => { if (stale) { wedge.current?.clear(); void Promise.resolve().then(loadLive); } }, [stale, loadLive]);
 
   // Above the header only once it touches it, so the open site menu stays on top.
   useEffect(() => {
@@ -124,8 +128,9 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       const b = bar.current?.getBoundingClientRect();
       if (!el || !b) return;
       const stuck = getComputedStyle(bar.current!).position === "sticky";
-      const headerH = window.innerWidth < 760 ? 0 : parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kt-header-h")) || 96;
-      const by = el.getBoundingClientRect().top - (stuck ? headerH + b.height : 0) - 10;
+      const h = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kt-header-h")); // 0 where the site header does not stay at the top
+      const headerH = stuck && window.innerWidth < 760 ? 0 : Number.isNaN(h) ? 96 : h;
+      const by = el.getBoundingClientRect().top - headerH - (stuck ? b.height : 0) - 10;
       if (Math.abs(by) > 4) moved();
       window.scrollBy({ top: by, behavior: "instant" });
     };
@@ -151,8 +156,16 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         goTo(o.line.line);
     }
   }, [goTo, show, store]);
-  const onScan = useCallback((code: string) => { say(store.scan(code)); }, [store, say]);
-  const onMissed = useCallback(() => { feedback("bad"); show("bad", SCAN_MISSED); }, [show]);
+  /** The open line, asked before a scan leads away from it: what is typed there and not saved would be gone without a word. */
+  const openLine = useRef<(() => string | null) | null>(null);
+  // Also while the camera is open: the scanner was quicker, and the camera goes. Unheard, its Enter would press "close the camera".
+  const onScan = useCallback((code: string) => {
+    setCamera(false);
+    const unsaved = openLine.current?.(), { active } = store.getSnapshot();
+    if (unsaved) { feedback("bad"); show("bad", unsaved); if (active !== null) goTo(active); return; }
+    say(store.scan(code));
+  }, [store, say, show, goTo]);
+  const onMissed = useCallback(() => { setCamera(false); feedback("bad"); show("bad", SCAN_MISSED); }, [show]);
 
   // Stable for the whole life of the screen, so PickLine's memo holds.
   const actions = useMemo<LineActions>(() => {
@@ -162,9 +175,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       mark: (line, state, qty, note) => { store.mark(line, state, qty, note); back(line); },
       add: (line, units) => { store.addUnits(line, units); back(line); },
       toggle: (line) => store.setActive(store.getSnapshot().active === line ? null : line),
+      note: (line, text) => { const v = store.valueOf(line); if (v.state) store.mark(line, v.state, v.picked_qty, text); back(line); },
       resolve: (line, choice) => store.resolve(line, choice),
       scan: onScan,
-      scanField: (text) => say(store.scanFromField(text)),
+      scanField: (text) => { openLine.current?.(); say(store.scanFromField(text)); },
+      beforeScan: (ask) => { openLine.current = ask; },
     };
   }, [store, onScan, say]);
 
@@ -186,6 +201,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const c = data.correction;
   const pair = openPairText(quote);
   const firstConflict = lines?.find((l) => s.views.get(l.line)?.conflict);
+  const noteWaits = s.note.conflict ? 1 : 0;
   const openEdit = () => navigate({ q: number, view: "edit", c: c?.status === "draft" ? c.id : null });
 
   return (
@@ -213,7 +229,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           {quote.is_reversal ? <Pill tone="bad">מסמך ביטול</Pill> : <PickPill status={quote.pick_status} />}
           {quote.is_cancelled && <Pill tone="bad">בוטלה</Pill>}
           {quote.is_closed && !quote.is_reversal && <Pill tone="neutral">סגורה</Pill>}
-          {quote.lock_name && <Pill tone="warn">בעריכה אצל {quote.lock_name}</Pill>}
+          {quote.lock_name && quote.lock_name !== user.name && <Pill tone="warn">בעריכה אצל {quote.lock_name}</Pill>}
         </div>
         {quote.is_reversal && <Notice tone="bad" testId="q-reversal"><strong>זו לא הצעת מחיר.</strong> רווחית יצרה את המסמך הזה כשהצעה בוטלה. אין מה ללקט, ואי אפשר לתקן אותו.</Notice>}
         {quote.replaces && (
@@ -223,7 +239,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         )}
         {quote.replaced_by && <Notice tone="info">ההצעה הוחלפה ב-{quote.replaced_by}. <button type="button" onClick={() => navigate({ q: quote.replaced_by })} style={smallBtn}>להצעה {quote.replaced_by}</button></Notice>}
         {live === "loading" && <p role="status" style={muted}>בודק מול רווחית…</p>}
-        {live === "failed" && liveErr && !stale && (
+        {live === "failed" && liveErr && !stale && lines && (
           <div style={{ ...toneBox("warn"), ...row }}>
             <span style={{ flex: "1 1 160px" }}>לא הצלחנו לבדוק מול רווחית. מוצג העותק {data.quote.details_at ? `מ-${formatWhen(data.quote.details_at)}` : "השמור"}. {liveErr.code === "NETWORK" ? "" : quoteErrorText(liveErr)}</span>
             <button type="button" onClick={() => { setLive("loading"); void loadLive(); }} style={smallBtn}>נסו שוב</button>
@@ -246,30 +262,38 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
 
       {data.alerts.map((a) => <Notice key={a.id} tone="bad" alert>{a.message}</Notice>)}
       <DroppedMarks marks={s.dropped} products={data.products} onDismiss={() => store.dismissDropped()} />
-      <FailedMarks failed={s.failed} onDismiss={() => store.dismissFailed()} />
+      <FailedMarks id="q-failed" failed={s.failed} onDismiss={() => store.dismissFailed()} />
       {s.unsaved && <Notice tone="bad" alert>הדפדפן לא שומר סימונים במכשיר. אל תסגרו את הדף עד שהכול נשלח.</Notice>}
 
-      {!quote.is_reversal && <div className="kt-q-sticky" ref={bar} style={{ background: "#fff", border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "0.55rem 0.6rem", boxShadow: "0 6px 16px rgba(26,23,48,0.10)", ...stack("0.4rem") }}>
+      {/* Rivhit did not give the lines: there is nothing to count or to scan. */}
+      {!quote.is_reversal && (lines || live !== "failed" || s.waiting > 0 || quote.is_cancelled) && <div className="kt-q-sticky" ref={bar} style={{ background: "#fff", border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "0.55rem 0.6rem", boxShadow: "0 6px 16px rgba(26,23,48,0.10)", ...stack("0.4rem") }}>
         <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
-          <strong data-testid="q-progress" aria-label={`טופלו ${s.handled} מתוך ${s.total} שורות`} style={{ fontFamily: tokens.rubik, fontSize: "1.15rem", color: tokens.text }}><bdi dir="ltr">{s.handled}/{s.total}</bdi></strong>
+          <strong data-testid="q-progress" aria-label={`טופלו ${s.handled} מתוך ${s.total} שורות`} style={{ fontFamily: tokens.rubik, fontSize: "1.15rem", color: tokens.text, visibility: lines ? undefined : "hidden" }}><bdi dir="ltr">{s.handled}/{s.total}</bdi></strong>
           <div aria-hidden="true" style={{ flex: 1, height: 8, borderRadius: 99, background: tokens.surface, overflow: "hidden" }}>
             <div style={{ width: `${s.total ? (s.handled / s.total) * 100 : 0}%`, height: "100%", background: TONE.ok.fg }} />
           </div>
-          {s.missing > 0 && <span style={{ ...muted, color: TONE.bad.fg, fontWeight: 700 }}>{s.missing === 1 ? "שורה אחת חסרה" : `${s.missing} חסרים`}</span>}
+          {s.missing > 0 && <span style={{ ...muted, color: TONE.bad.fg, fontWeight: 700 }}>{countHe(s.missing, "שורה אחת חסרה", "שורות חסרות")}</span>}
         </div>
         {s.waiting > 0 && (
           <div role="status" data-testid="q-waiting" style={{ ...muted, color: s.conflicts || s.stuck ? TONE.bad.fg : TONE.warn.fg, fontWeight: 700 }}>
-            {s.waiting - s.conflicts > 0 && `${countHe(s.waiting - s.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה${s.stuck ? " (אין חיבור, ננסה שוב לבד)" : ""}`}
-            {s.conflicts > 0 && `${s.waiting > s.conflicts ? ". " : ""}${countHe(s.conflicts, "סימון אחד מחכה", "סימונים מחכים")} להחלטה שלך`}
+            {[
+              s.waiting - s.conflicts > 0 && `${countHe(s.waiting - s.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה${s.stuck ? " (אין חיבור, ננסה שוב לבד)" : ""}`,
+              s.conflicts > noteWaits && `${countHe(s.conflicts - noteWaits, "סימון אחד מחכה", "סימונים מחכים")} להחלטה שלכם`,
+              noteWaits > 0 && "ההערה להצעה מחכה להחלטה שלכם",
+            ].filter(Boolean).join(". ")}
             {firstConflict && <> <button type="button" data-testid="q-show-conflict" onClick={() => goTo(firstConflict.line)} style={smallBtn}>להצגה (שורה {firstConflict.line})</button></>}
+            {noteWaits > 0 && <> <button type="button" data-testid="q-show-note" onClick={() => showOnPage("q-quote-note")} style={smallBtn}>להצגת ההערה</button></>}
           </div>
         )}
+        {quote.is_cancelled && !quote.replaced_by && <Notice tone="bad" alert testId="q-cancelled">ההצעה בוטלה ברווחית. לא ללקט אותה.</Notice>}
+        {s.failed.length > 0 && <button type="button" data-testid="q-show-failed" onClick={() => showOnPage("q-failed")} style={{ ...smallBtn, justifySelf: "start", color: TONE.bad.fg }}>{countHe(s.failed.length, "סימון אחד לא נשמר", "סימונים לא נשמרו")}. להצגה</button>}
         {/* In the bar, because it explains why the buttons on every line are gone. */}
         {stale && <Notice tone="bad" alert testId="q-stale">ההצעה השתנתה ברווחית. {live === "failed" ? "השורות החדשות עוד לא הגיעו, ולכן אי אפשר לסמן. ננסה שוב לבד." : "טוענים אותה מחדש…"}</Notice>}
-        {canPick && lines && (
+        {access.pick && lines && !quote.replaced_by && (
           <>
-            <div style={{ display: "flex", gap: "0.45rem", alignItems: "end" }}>
-              <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput ref={wedge} onScan={onScan} onMissed={onMissed} listenGlobally={!camera} /></div>
+            {/* Hidden and not gone when nothing may be marked: he goes on scanning with his eyes on the shelf, and has to hear that it does not count. */}
+            <div style={{ display: canPick ? "flex" : "none", gap: "0.45rem", alignItems: "end" }}>
+              <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput ref={wedge} onScan={onScan} onMissed={onMissed} /></div>
               <button type="button" onClick={() => setCamera(true)} aria-label="סריקה במצלמה" style={{ ...smallBtn, minHeight: 48, padding: "0.4rem 0.7rem", flex: "0 0 auto" }}>מצלמה</button>
             </div>
             {scanMsg && (
@@ -287,12 +311,12 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           store={store} onDone={say} />
       )}
       {camera && (
-        <Scanner onDetected={(code) => { setCamera(false); onScan(code); }}
+        <Scanner onDetected={onScan}
           onClose={(e) => { setCamera(false); if (e) setScanMsg((m) => ({ tone: "warn", text: e, no: (m?.no ?? 0) + 1 })); }} />
       )}
 
       {!lines ? (
-        live === "failed" ? <ErrorBox text="שורות ההצעה עוד לא נטענו מרווחית." onRetry={() => { setLive("loading"); void loadLive(); }} /> : <p role="status" style={muted}>טוען את השורות…</p>
+        live === "failed" ? <ErrorBox text={`שורות ההצעה עוד לא נטענו מרווחית.${liveErr ? ` ${quoteErrorText(liveErr)}` : ""}`} onRetry={() => { setLive("loading"); void loadLive(); }} /> : <p role="status" style={muted}>טוען את השורות…</p>
       ) : (
         <>
           {!quote.is_reversal && <button type="button" aria-pressed={onlyOpen} onClick={() => { setKept(null); setOnlyOpen(!onlyOpen); }} style={{ ...choiceBtn(onlyOpen), minHeight: 44 }}>{onlyOpen ? "להציג את כל השורות" : "רק מה שנשאר"}</button>}
@@ -305,7 +329,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         </>
       )}
 
-      {access.pick && !quote.is_reversal && <QuoteNote store={store} text={s.note.text} pending={s.note.pending} theirs={s.note.conflict?.theirs.note ?? null} canEdit={canPick} />}
+      {access.pick && !quote.is_reversal && <QuoteNote store={store} text={s.note.text} pending={s.note.pending} theirs={s.note.conflict?.theirs.note ?? null} canEdit={canPick} onScan={onScan} />}
       {mayWork && (
         <StatusButtons store={store} number={number} status={quote.pick_status} unmarked={s.total - s.handled - s.partial} missing={s.missing} partial={s.partial} pair={pair}
           correction={c?.status ?? null} onCorrect={correctable?.ok === false || !canCorrect ? null : openEdit} />
@@ -337,9 +361,21 @@ function MovedNotice({ user, from, to }: { user: QuoteViewProps["user"]; from: n
 }
 
 function Chooser({ code, count, options, store, onDone }: { code: string; count: number; options: QuoteLine[]; store: PickStore; onDone: (o: ScanOutcome) => void }) {
+  // The window itself takes the focus and none of its buttons, so the Enter of a scanner chooses nothing.
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const was = document.activeElement;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") store.cancelChoice(code); };
+    box.current?.focus({ preventScroll: true });
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("keydown", esc);
+      if (was instanceof HTMLElement && was !== document.body) was.focus({ preventScroll: true });
+    };
+  }, [store, code]);
   return (
     <div style={{ position: "fixed", inset: 0, zIndex: 900, background: "rgba(10,8,20,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
-      <div role="dialog" aria-modal="true" aria-label="בחירת שורה" data-testid="q-chooser" style={{ width: "min(100%, 600px)", maxHeight: "75vh", overflowY: "auto", background: "#fff", borderRadius: "18px 18px 0 0", padding: "1rem", boxSizing: "border-box", ...stack("0.55rem") }}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label="בחירת שורה" tabIndex={-1} data-testid="q-chooser" style={{ outline: "none", width: "min(100%, 600px)", maxHeight: "75vh", overflowY: "auto", background: "#fff", borderRadius: "18px 18px 0 0", padding: "1rem", boxSizing: "border-box", ...stack("0.55rem") }}>
         <h2 style={h2}>הפריט נמצא בכמה שורות. לאיזו שורה?</h2>
         {count > 1 && <p style={muted}>נסרק {count} פעמים.</p>}
         {options.map((l) => {
@@ -357,15 +393,16 @@ function Chooser({ code, count, options, store, onDone }: { code: string; count:
   );
 }
 
-function QuoteNote({ store, text, pending, theirs, canEdit }: { store: PickStore; text: string; pending: boolean; theirs: string | null; canEdit: boolean }) {
+function QuoteNote({ store, text, pending, theirs, canEdit, onScan }: { store: PickStore; text: string; pending: boolean; theirs: string | null; canEdit: boolean; onScan: (code: string) => void }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const noteScan = useNoteScan({ getValue: () => draft ?? "", setValue: setDraft, onScan });
   return (
-    <section aria-label="הערה להצעה" style={{ ...card, padding: "0.8rem", ...stack("0.5rem") }}>
+    <section id="q-quote-note" aria-label="הערה להצעה" style={{ ...card, padding: "0.8rem", ...stack("0.5rem") }}>
       <h2 style={h2}>הערה להצעה</h2>
       {theirs !== null && (
         <div role="alert" style={{ ...toneBox("warn"), ...stack("0.4rem") }}>
           <strong>מישהו שינה את ההערה בינתיים.</strong>
-          <span style={{ whiteSpace: "pre-wrap" }}>ההערה שלך: {text || "ריק"}</span>
+          <span style={{ whiteSpace: "pre-wrap" }}>ההערה שלכם: {text || "ריק"}</span>
           <span style={{ whiteSpace: "pre-wrap" }}>ההערה השנייה: {theirs || "ריק"}</span>
           <div style={row}>
             <button type="button" onClick={() => store.resolve(NOTE_LINE, "mine")} style={smallBtn}>לשמור את ההערה שלי</button>
@@ -376,12 +413,12 @@ function QuoteNote({ store, text, pending, theirs, canEdit }: { store: PickStore
       {draft === null ? (
         <>
           {text && <p style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{text}</p>}
-          {pending && <p style={{ ...muted, color: TONE.warn.fg }}>ממתין לשליחה</p>}
+          {pending && <p style={{ ...muted, color: TONE.warn.fg }}>ממתינה לשליחה</p>}
           {canEdit && <button type="button" onClick={() => setDraft(text)} style={{ ...smallBtn, justifySelf: "start" }}>{text ? "עריכת ההערה" : "הוספת הערה"}</button>}
         </>
       ) : (
         <>
-          <textarea data-testid="q-note" aria-label="הערה להצעה" value={draft} onChange={(e) => setDraft(e.target.value)} rows={3} maxLength={10000} style={{ ...field, resize: "vertical" }} />
+          <textarea data-testid="q-note" aria-label="הערה להצעה" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={noteScan} rows={3} maxLength={10000} style={{ ...field, resize: "vertical" }} />
           <div style={row}>
             <button type="button" onClick={() => { if (normText(draft) !== normText(text)) store.setNote(draft); setDraft(null); }} style={smallBtn}>שמירה</button>
             <button type="button" onClick={() => setDraft(null)} style={smallBtn}>ביטול</button>
@@ -408,7 +445,7 @@ function StatusButtons({ store, number, status, unmarked, missing, partial, pair
   const question = [
     pair,
     unmarked > 0 && (unmarked === 1 ? "נשארה שורה אחת שלא סומנה." : `נשארו ${unmarked} שורות שלא סומנו.`),
-    short && `${[missing > 0 && (missing === 1 ? "שורה אחת חסרה" : `${missing} שורות חסרות`), partial > 0 && (partial === 1 ? "שורה אחת חלקית" : `${partial} שורות חלקיות`)].filter(Boolean).join(" ו-")}. ההצעה עדיין בכמויות המלאות.`,
+    short && `${andHe([missing > 0 && countHe(missing, "שורה אחת חסרה", "שורות חסרות"), partial > 0 && countHe(partial, "שורה אחת חלקית", "שורות חלקיות")])}. ההצעה עדיין בכמויות המלאות.`,
   ].filter((x): x is string => !!x);
   const tap = (next: PickStatus) => {
     if (busy || next === status) return;
@@ -476,7 +513,7 @@ function PastCorrection({ c, number, navigate }: { c: Correction; number: number
     <details data-testid={`q-past-${c.id}`} onToggle={(e) => { if (e.currentTarget.open) load(); }} style={{ ...card, padding: "0.4rem 0.8rem" }}>
       <summary style={{ minHeight: 44, cursor: "pointer", padding: "0.35rem 0" }}>
         <span style={{ ...muted, color: tokens.text, fontWeight: 700 }}>{name}</span> <CorrectionPill status={c.status} />
-        <span style={{ ...muted, display: "block" }}>{c.created_name || "ללא שם"} · {formatWhen(c.created_at)}{c.approved_name ? ` · אישר: ${c.approved_name}` : ""}</span>
+        <span style={{ ...muted, display: "block" }}>{c.created_name || "ללא שם"} · {formatWhen(c.created_at)}{c.approved_name ? ` · ${approvedBy(c.approved_name)}` : ""}</span>
       </summary>
       <div style={{ ...stack("0.5rem"), padding: "0.3rem 0 0.6rem" }}>
         {err && <ErrorBox text={err} onRetry={load} />}
@@ -485,7 +522,7 @@ function PastCorrection({ c, number, navigate }: { c: Correction; number: number
         {c.reject_reason && <span style={muted}>סיבת ההחזרה: {c.reject_reason}</span>}
         {c.resolve_note && <span style={muted}>איך טופל: {c.resolve_note}</span>}
         {g && <DiffTable kind={c.kind} base={g.base_lines ?? []} lines={g.correction.lines} products={g.products} />}
-        {g && <CommentsDiff kind={c.kind} before={null} after={c.comments} />}
+        {g && <CommentsDiff kind={c.kind} before={null} after={c.comments} done={c.status === "done"} />}
         {c.source_number && c.source_number !== number && <button type="button" onClick={() => navigate({ q: c.source_number, old: true })} style={{ ...smallBtn, justifySelf: "start" }}>להצעה הישנה {c.source_number}</button>}
         {c.new_number && c.new_number !== number && <button type="button" onClick={() => navigate({ q: c.new_number })} style={{ ...smallBtn, justifySelf: "start" }}>להצעה {c.new_number}</button>}
       </div>

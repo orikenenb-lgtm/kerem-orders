@@ -147,7 +147,7 @@ for (const device of DEVICES) {
       await page.goto(LIST);
       await expect(cards).toHaveCount(50);
       await expect(cards.first()).toContainText("לקוח בדיקה בע״מ");
-      await expect(cards.first()).toContainText("20/12/2026");
+      await expect(cards.first()).toContainText("20.12.2026");
       await expect(t(page, "q-sending-off")).toBeVisible();
       await layout(x, "list");
       await shot(x, "01-list", false);
@@ -207,11 +207,11 @@ for (const device of DEVICES) {
 
       // Rivhit has 3999 (from 2024) and does not have 3998.
       await search("3998", []);
-      await btn(page, "חפש ברווחית").click();
+      await btn(page, "לחפש ברווחית").click();
       await expect(page.getByText("אין ברווחית הצעה 3998.")).toBeVisible();
       await shot(x, "02-list-not-found", false);
       await search("3999", []);
-      await btn(page, "חפש ברווחית").click();
+      await btn(page, "לחפש ברווחית").click();
       await expect(page).toHaveURL(/q=3999/);
       await expect(t(page, "q-line-1")).toContainText(PRODUCTS[4].name);
 
@@ -304,7 +304,7 @@ for (const device of DEVICES) {
       const ask = t(page, "q-status-ask");
       await btn(states, "לוקטה").click();
       await expect(ask).toContainText("נשארה שורה אחת שלא סומנה.");
-      await expect(ask).toContainText("שורה אחת חסרה ו-שורה אחת חלקית. ההצעה עדיין בכמויות המלאות.");
+      await expect(ask).toContainText("שורה אחת חסרה ושורה אחת חלקית. ההצעה עדיין בכמויות המלאות.");
       await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
       await layout(x, "picked with missing goods");
       await shot(x, "05-status-question", false);
@@ -421,7 +421,7 @@ for (const device of DEVICES) {
       await expect(qty(page, 5)).toHaveValue("7");
       await expect(t(page, "q-e-3")).toHaveAttribute("data-removed", "true");
       await qty(page, 1).fill("20");
-      for (const name of [/^הסרת/, "החזרה", /^הסרת/]) { await still(page); await btn(t(page, "q-e-4"), name).click(); }
+      for (const name of [/^הסרת/, /^להחזיר את השורה: /, /^הסרת/]) { await still(page); await btn(t(page, "q-e-4"), name).click(); }
 
       // Added: by scan (twice = 2), and by name. Workers get no price field anywhere.
       await scan(page, "6929420705910");
@@ -449,7 +449,7 @@ for (const device of DEVICES) {
       await expect(diff.getByTestId("q-diff-removed")).toHaveCount(2);
       await expect(diff.getByTestId("q-diff-changed")).toHaveCount(2);
       await expect(diff.getByTestId("q-diff-added")).toHaveCount(2);
-      await expect(diff).toContainText("2 שורות בלי שינוי");
+      await expect(diff).toContainText("שורה אחת בלי שינוי");
       await expect(diff.getByTestId("q-diff-added").first()).toContainText("מחיר מחירון כללי");
       // 300+0+27+38+72+33 = 470 → 20×12.5 + 7×6 + 33 + 2×60 + 15 = 460
       await expect(t(page, "q-diff-total")).toContainText("470");
@@ -538,7 +538,7 @@ for (const device of DEVICES) {
       await expect(t(w.page, `q-mine-${id}`)).toContainText("צריך 22 ולא 20");
       await layout(w, "mine, rejected");
       await shot(w, "19-mine-rejected");
-      await btn(w.page, "תקן ושלח שוב").click();
+      await btn(w.page, "לתקן ולשלוח שוב").click();
       await expect(qty(w.page, 1)).toHaveValue("20");
       await qty(w.page, 1).fill("22");
       await submit(w.page);
@@ -743,7 +743,7 @@ for (const device of DEVICES) {
       await still(page);
       await t(page, "q-e-2").getByRole("button", { name: /^הסרת/ }).click();
       await toReview(page);
-      await expect(t(page, "q-diff")).toContainText("161 שורות בלי שינוי");
+      await expect(t(page, "q-diff")).toContainText("160 שורות בלי שינוי");
       await layout(x, "review of 163 lines");
       await t(page, "q-submit").click();
       await expect(t(page, "q-done")).toBeVisible();
@@ -774,7 +774,7 @@ for (const device of DEVICES) {
       await expect(t(page, "q-two-open")).toContainText("7741 ו-7750");
       expect(s.rivhit.docs.get(7741)!.is_cancelled).toBe(false); // never without a matching new one
       await t(page, "q-last-error").getByText("מה שונה").click();
-      await expect(t(page, "q-last-error")).toContainText("שורה 1, מחיר: אושר 12.5, ברווחית 13.5");
+      await expect(t(page, "q-last-error")).toContainText("שורה 1, מחיר: אושר ₪12.50, ברווחית ₪13.50");
       await t(page, "q-resolve-open").click();
       await expect(t(page, "q-resolve-send")).toBeDisabled();
       await layout(x, "needs attention");
@@ -882,8 +882,8 @@ test.describe("picking without a network, and with other people", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(t(page, "q-conflict")).toHaveCount(2);
     const one = t(page, "q-line-1");
-    await expect(one).toContainText("גם משה פרץ סימן את השורה הזאת בינתיים. מה נכון?");
-    await expect(one).toContainText("הסימון שלך: לוקט");
+    await expect(one).toContainText("בינתיים יש לשורה הזאת גם סימון של משה פרץ. מה נכון?");
+    await expect(one).toContainText("הסימון שלכם: לוקט");
     await expect(one).toContainText("הסימון של משה פרץ: 10 מתוך 24");
     await expect(page.locator("#main-content")).not.toContainText("שרת");
     await layout(x, "conflict");
@@ -956,7 +956,8 @@ test.describe("picking without a network, and with other people", () => {
     s.cancelInRivhit(7741);
     await page.reload();
     await expect(page.getByText("בוטלה", { exact: true })).toBeVisible();
-    await expect(t(page, "inv-scan-input")).toHaveCount(0);
+    await expect(t(page, "q-cancelled")).toBeVisible();
+    await expect(t(page, "inv-scan-input")).toBeHidden(); // it still listens, to say that a scan does not count
     await expect(btn(t(page, "q-line-2"), "לוקט")).toHaveCount(0);
     await expect(t(page, "q-edit")).toHaveCount(0);
     await page.goto(EDIT);
@@ -1098,11 +1099,11 @@ test.describe("editing: the lock and the draft", () => {
     s.advance(181_000);
     const b = await open(browser, baseURL, s, "worker2");
     await b.page.goto(EDIT);
-    await expect(t(b.page, "q-stop")).toContainText("כבר יש תיקון פתוח להצעה הזאת של דנה לוי. המצב: טיוטה");
+    await expect(t(b.page, "q-stop")).toContainText("כבר יש תיקון פתוח של דנה לוי להצעה הזאת. המצב: טיוטה");
     await t(one.page, "q-back-to-edit").click();
     await t(one.page, "q-cancel-draft").click();
     await expect.poll(() => s.last().status).toBe("cancelled");
-    expect(await drafts(one.page)).toEqual([]);
+    await expect.poll(() => drafts(one.page)).toEqual([]);
     await openEditor(b.page);
     await one.done();
     await two.done();
@@ -1151,6 +1152,7 @@ test.describe("editing: the lock and the draft", () => {
     s.editInRivhit(7741, (d) => { d.items[4].quantity = 10; });
     await t(page, "q-to-review").click();
     await expect(t(page, "q-rebase")).toBeVisible();
+    await expect(t(page, "q-unmatched")).toContainText("השורה הזאת השתנתה ברווחית. בדקו אותה ותקנו ידנית אם צריך.");
     await expect(t(page, "q-unmatched")).toContainText("ביקשתם כמות 9 במקום 12");
     await layout(x, "rebase");
     await shot(x, "45-rebase");
@@ -1174,7 +1176,7 @@ test.describe("editing: the lock and the draft", () => {
     await expect(t(m.page, "q-approve")).toHaveCount(0);
     await layout(m, "source changed");
     await shot(m, "46-source-changed");
-    await btn(m.page, "עדכון התיקון להצעה החדשה").click();
+    await btn(m.page, "עדכון התיקון לפי ההצעה המעודכנת").click();
     await t(m.page, "q-rebase-accept").click();
     await submit(m.page);
     await btn(m.page, "לאישור עכשיו").click();
@@ -1477,7 +1479,7 @@ test.describe("sending", () => {
         await expect(t(page, "q-card-7751")).toHaveCount(0);
       }
       await t(page, "q-search").fill("7751");
-      await btn(page, "חפש ברווחית").click();
+      await btn(page, "לחפש ברווחית").click();
       await expect(page).toHaveURL(/q=7751/);
       await expect(t(page, "q-reversal")).toContainText("זו לא הצעת מחיר");
       await expect(t(page, "q-line-1")).toBeVisible();

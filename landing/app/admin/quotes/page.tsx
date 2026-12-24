@@ -313,7 +313,7 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
       {!inQuote && tabs.length > 1 && (
         <nav aria-label="מסכי הצעות המחיר" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(98px, 1fr))", gap: "0.35rem" }}>
           {tabs.map((t) => (
-            <button key={t.label} type="button" aria-current={t.on ? "page" : undefined} onClick={() => navigate({ view: t.v })} style={{ ...choiceBtn(t.on), fontSize: "0.9rem" }}>
+            <button key={t.label} type="button" aria-current={t.on ? "page" : undefined} onClick={() => navigate({ view: t.v })} style={{ ...choiceBtn(t.on), position: "relative", fontSize: "0.9rem" }}>
               {t.label}
               {t.v === "mine" && todo > 0 && <span data-testid="q-mine-badge" aria-label={`${todo} לטיפול`} style={badge}>{todo}</span>}
               {t.v === "approvals" && waiting.all > 0 && (
@@ -346,5 +346,7 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
   );
 }
 
-const crumb = { color: tokens.accent, textDecoration: "none", minHeight: 44, minWidth: 44, display: "inline-flex", alignItems: "center" } as const;
-const badge = { display: "inline-block", minWidth: 20, marginInlineStart: 5, padding: "1px 5px", borderRadius: 999, background: "#C0143C", color: "#fff", fontSize: "0.78rem", textAlign: "center" } as const;
+/** Wider to the finger than to the eye: the dot beside it keeps the same distance on both sides. */
+const crumb = { color: tokens.accent, textDecoration: "none", minHeight: 44, padding: "0 10px", margin: "0 -10px", display: "inline-flex", alignItems: "center" } as const;
+/** On the corner of the button: beside the words it fell to a second line on a phone. */
+const badge = { position: "absolute", top: -7, insetInlineEnd: 4, minWidth: 20, padding: "1px 5px", borderRadius: 999, background: "#C0143C", color: "#fff", fontSize: "0.78rem", textAlign: "center" } as const;
