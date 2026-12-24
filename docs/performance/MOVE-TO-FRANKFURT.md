@@ -1,5 +1,7 @@
 # Moving the database from Sydney to Frankfurt
 
+> **DONE on 24 December 2026, 15:47 UTC. NEW (`vpfyrbkczmdkbzezwwpb`, Frankfurt) is live**, OLD is frozen and kept for the way back until about 7 January 2027. What happened and what is left: part 12.
+
 Every call from a phone in Israel to Sydney costs about 380 ms before the database does anything. Frankfurt is close.
 Supabase cannot move a project to another region, so a second project gets a copy and the site is pointed at it.
 
@@ -504,3 +506,30 @@ Also measured: Rivhit answers NEW in about 75 ms and OLD in 500 to 1,700 ms. The
 
 **Still to do before the move:** `TURNSTILE_SECRET` on NEW; `supabase/2026-12-rocket.sql` on OLD, then R5 again with `true`, R6, R8, R12; the draft pull request of R14, which needs `lib/supabaseUrl.ts`
 of the fast site on `main`; the owner's day and hour.
+
+---
+
+## 12. The move of 24 December 2026
+
+The owner's son asked for it in the afternoon instead of the night; nobody had used the site for two hours.
+
+| UTC | what | result |
+|---|---|---|
+| 15:28, 15:36 | C1 on NEW | 7 of 7 both times: 49 tables, 44,730 rows, 737 definitions, 10 cron jobs, 3 photo files. `move.probe()`: 20 of 20. `move.answers()`: 81 answers, the same hash on both sides |
+| 15:36 | pull request #131 (13 files, written by the script) | CI green in 2:33. All offline browser tests on GitHub's machines, in both modes: 22 of 22 groups. Two of them were red once and green when they were repeated, both for a race in the test itself (`photos` 149, `platform` 513) |
+| 15:39 | C2, C3 | no table busy; `rivhit-hourly-sync.yml` disabled |
+| 15:42 | C4 | drained, `move.busy()` empty at once |
+| 15:46:58 | C6 | frozen, the pause begins |
+| 15:47:39 | C7 | `LIVE`; the last copy took 9 seconds, the whole call 40 |
+| 15:47:49 | C8 | merged; with `[urgent]` the deploy took 2 minutes 35 seconds |
+| 15:50:25 | | the site asks NEW: **the pause lasted 3 minutes 27 seconds** |
+| 15:50 to 16:02 | checks on the living site | a guest: 687 addresses, 744 links, no error. Two test people, made for ten minutes and deleted again, in a real Chrome: signing in, search, category, product, big photo, cart, orders, quotes with their lines out of Rivhit, stock count: 21 of 21. The first quotes list, product sync and photo scan by cron: 200 |
+| 16:03 | C10 | sending is on again, 10 jobs. Nothing was waiting |
+
+Measured on the living site from a machine in the USA: first products 0.14 to 0.18 s (0.54 to 0.70 with the old site and Sydney), catalogue on the next visit 0.09 s, search 0.07 s, product 0.1 s, quotes 0.9 s and 0.1 s on the next visit.
+
+**What is left**
+- The function `move-files` and, on OLD, `move-captcha-key` are still deployed: delete them in the dashboard (there is no tool for it).
+- Until OLD is deleted, every change of a definition on NEW goes to OLD as well (part 6, "How long is it safe?"). The login for the way back is valid until 22 January 2027.
+- About 7 January 2027: part 7. Then `rivhit-hourly-sync.yml` and its two secrets go too; pg_cron does the same work every 15 minutes.
+- In the dashboard of NEW, Authentication, URL Configuration: part 9, step 2. Without it the link in the mail "forgot the password" leads nowhere.
