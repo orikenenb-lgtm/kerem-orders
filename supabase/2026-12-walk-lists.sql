@@ -2,8 +2,9 @@
 -- public.set_price_override: a special price for one customer leaves the special
 -- prices of the other customers alone.
 --
--- NOT APPLIED YET (24.12.2026). To apply: run this file once, as it is. It may be
--- run again. Nothing else changes: same name, same arguments, same rights, and
+-- To apply: run this file once, as it is, when the pages of its release are live (the
+-- page of before counted on the old behaviour). On both servers since that evening,
+-- 24.12.2026: docs/performance/MOVE-TO-FRANKFURT.md, part 12. It may be run again. Nothing else changes: same name, same arguments, same rights, and
 -- not one row of the table.
 --
 -- WHY. The function (supabase/price-overrides.sql) deleted the special prices of

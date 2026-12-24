@@ -1,4 +1,4 @@
--- NOT APPLIED ANYWHERE. December 2026, from the walk over the management screens.
+-- Applied on 24.12.2026 to both servers (Frankfurt, live, and Sydney, frozen). From the walk over the management screens.
 --
 -- An agent who left keeps reading the orders of his former customers.
 --
