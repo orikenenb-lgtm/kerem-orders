@@ -54,12 +54,12 @@ async function burst(page: Page, keys: string[], pause = { before: -1, ms: 0 }, 
 }
 /** The trigger of the scanner: it types into whatever has the focus. */
 const gun = (page: Page, code: string) => burst(page, [...code, "Enter"]);
-/** A terminal that hands the code over as a text: the key has no name, and the field changes at once. */
-async function gunAsText(page: Page, code: string) {
+/** The keyboard on the glass, and some terminals with the code: the key has no name, and the field changes at once. */
+async function asText(page: Page, text: string) {
   await page.evaluate(() => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode: 229, bubbles: true })));
-  await page.keyboard.insertText(code);
-  await page.keyboard.press("Enter");
+  await page.keyboard.insertText(text);
 }
+const gunAsText = async (page: Page, code: string) => { await asText(page, code); await page.keyboard.press("Enter"); };
 const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 const qty = (p: Page) => p.getByTestId("inv-qty");
 const item = (p: Page) => p.getByTestId("inv-item-name");
@@ -229,6 +229,18 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       await burst(x.page, ["0", ...ROBOT.sku, "Enter"], { before: 1, ms: 300 });
       await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
       await expect(qty(x.page)).toHaveValue("20");
+      // And when nothing lies between his last digit and the code, also when both came as a text.
+      for (const number of ["15", "20"]) {
+        await qty(x.page).fill("");
+        await burst(x.page, [...number, ...ROBOT.sku, "Enter"], { before: 1, ms: 200 });
+        await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+        await expect(qty(x.page)).toHaveValue(number);
+      }
+      await qty(x.page).fill("1");
+      await asText(x.page, "5");
+      await gunAsText(x.page, ROBOT.sku);
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("15");
       // With one digit nobody can know. He is told to look at the number too, not only to scan again.
       await qty(x.page).fill("");
       await burst(x.page, ["5", ..."6946452601081", "Enter"], { before: 1, ms: 300 });
@@ -242,6 +254,10 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       await torn(2, 160); // over the marked number
       await expect(missedInQty).toBeVisible();
       await expect(f).toHaveValue("10");
+      await f.selectText();
+      await gun(x.page, `7${ROBOT.sku}`); // the 7 is his
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${HELI.name}״`)).toBeVisible();
+      await expect(f).toHaveValue("7");
       expect(callsOf(s, "inv_save_line")).toHaveLength(0);
 
       // A person who types a long number by hand is no scanner.

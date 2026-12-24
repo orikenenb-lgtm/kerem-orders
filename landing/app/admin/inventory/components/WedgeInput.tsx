@@ -219,8 +219,8 @@ export function useQtyBurstGuard(opts: {
 }) {
   const keys = useRef<string[]>([]);
   const times = useRef<number[]>([]);
-  /** The field as it was before the first of these keys. */
-  const before = useRef("");
+  /** The field as it was before each of these keys. */
+  const before = useRef<string[]>([]);
   /** The same before the first piece of a code with pauses, and all its pieces. `fast` = one of them came as only a scanner types. */
   const run = useRef(NO_RUN);
   /** Some terminals put the code into the field as a text, at once or in pieces: then a key has no name, and the
@@ -229,21 +229,29 @@ export function useQtyBurstGuard(opts: {
   const put = useRef<{ before: string; head: string; tail: string; from: number; last: number } | null>(null);
   const optsRef = useRef(opts);
   useEffect(() => { optsRef.current = opts; });
-  const forget = () => { keys.current = []; times.current = []; run.current = NO_RUN; };
+  const forget = () => { keys.current = []; times.current = []; before.current = []; run.current = NO_RUN; };
 
   return (e: React.KeyboardEvent<HTMLInputElement>) => {
     const now = keyTime(e);
     if (e.key === "Enter" || e.key === "Tab") {
       let text = keys.current.join("");
-      let rest = before.current;
+      let [rest = "", after1 = ""] = before.current; // without the first key, and with it
       // 5+ chars: a short code (00777) after a typed "5" must not become 500,777 (R8).
       let burst = isWedgeBurst(times.current, text, 5);
       const p = put.current;
       if (!burst && p && now - p.last <= WEDGE_MAX_GAP_MS) {
         const v = e.currentTarget && came.el === e.currentTarget && came.at >= p.from ? came.value : optsRef.current.getValue();
-        text = v.length >= p.head.length + p.tail.length && v.startsWith(p.head) && v.endsWith(p.tail) ? v.slice(p.head.length, v.length - p.tail.length) : v;
+        const at = v.length >= p.head.length + p.tail.length && v.startsWith(p.head) && v.endsWith(p.tail);
+        text = at ? v.slice(p.head.length, v.length - p.tail.length) : v;
         rest = p.before;
+        after1 = at ? p.head + text.slice(0, 1) + p.tail : rest;
         burst = CODE_TYPED.test(text) && now - p.from <= WEDGE_MAX_AVG_MS * text.length;
+      }
+      // His last digit came only a moment before the code, and the two arrived as one: a digit more than a barcode has, and
+      // without it a whole one. (None of our codes looks like that.) The digit stays in the field.
+      if (burst && optsRef.current.onMissed && text.length >= BARCODE_MAX && isWholeBarcode(text.slice(1)) && (text[0] === "0" || !isWholeBarcode(text))) {
+        text = text.slice(1);
+        rest = after1;
       }
       const r = run.current;
       // A whole code right after a number that he typed: he has pulled the trigger with his other hand. The number is his.
@@ -292,9 +300,9 @@ export function useQtyBurstGuard(opts: {
       const r = run.current;
       const fast = r.fast || (t.length > 2 && (t[t.length - 1] - t[0]) / (t.length - 1) <= WEDGE_MAX_AVG_MS);
       run.current = gap < (fast ? WEDGE_IDLE_MS : HAND_MS) ? { ...r, fast, torn: true } : { ...NO_RUN, before: optsRef.current.getValue() };
-      keys.current = []; times.current = [];
+      keys.current = []; times.current = []; before.current = [];
     }
-    if (!keys.current.length) before.current = optsRef.current.getValue();
+    before.current.push(optsRef.current.getValue());
     run.current = { ...run.current, text: run.current.text + e.key };
     keys.current.push(e.key);
     times.current.push(now);
