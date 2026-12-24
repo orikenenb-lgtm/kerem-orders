@@ -1,24 +1,26 @@
 "use client";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
 import ProductImage from "../components/ProductImage";
 import { StatusBadge } from "../components/StatusBadge";
 import { supabase } from "../../lib/supabaseClient";
-import { normalizeHe } from "../../lib/searchRank";
 import { useAuth } from "../../lib/auth";
-import { tokens, ils, discountPct } from "../../lib/ui";
+import { tokens, ils, discountPct, num } from "../../lib/ui";
 import { featureFlags } from "../../lib/featureFlags";
 import { readLast, saveLast } from "../../lib/lastAnswer";
+import { isPhoneLoginEmail } from "../../lib/phoneLogin";
 import { stepOf } from "../../lib/quantity";
 import { pendingCount } from "../../lib/quotes";
 import { sanitizeQuery } from "../../lib/searchRank";
 import { FreshList } from "./components/freshList";
 import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
+import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
+import StickyAnswer from "./components/StickyAnswer";
 
 type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
 type Order = {
@@ -42,10 +44,34 @@ const ffFast = featureFlags.ff_staff_fast;
 const STATUSES = ["new", "processing", "done", "cancelled"] as const;
 const STATUS_HE: Record<string, string> = { new: "התקבלה", processing: "בטיפול", done: "הושלמה", cancelled: "בוטלה" };
 
+// Which tab is open stands in the address, so the way back from another screen, a refresh and "עדכון תוכנה" end where he
+// was. No new entry in the history: "back" still leaves the page.
+type Tab = "orders" | "products" | "customers";
+const TAB_EVT = "kt-admin-tab";
+const onTab = (cb: () => void) => { window.addEventListener(TAB_EVT, cb); return () => window.removeEventListener(TAB_EVT, cb); };
+/** null for a moment: on the way from another screen Next draws this one before it changes the address. The orders are
+ *  not asked for when it is not they that he comes back to. */
+function tabNow(): Tab | null {
+  if (!/\/admin(\/(index\.html)?)?$/.test(window.location.pathname)) return null;
+  const t = new URLSearchParams(window.location.search).get("tab");
+  return t === "products" || t === "customers" ? t : "orders";
+}
+const firstTab = (): Tab => "orders";
+function setTab(t: Tab) {
+  window.history.replaceState(null, "", t === "orders" ? window.location.pathname : `?tab=${t}`);
+  window.dispatchEvent(new Event(TAB_EVT));
+}
+/** The site menu ("ניהול") changes the address through Next, which tells nobody here. */
+function MenuNavigation() {
+  const params = useSearchParams();
+  useEffect(() => { window.dispatchEvent(new Event(TAB_EVT)); }, [params]);
+  return null;
+}
+
 export default function AdminPage() {
   const router = useRouter();
   const { session, isManager, loading, confirmed } = useAuth();
-  const [tab, setTab] = useState<"orders" | "products" | "customers">("orders");
+  const tab = useSyncExternalStore(onTab, tabNow, firstTab);
 
   useEffect(() => {
     if (loading) return;
@@ -70,7 +96,8 @@ export default function AdminPage() {
   return (
     <>
       <SiteHeader />
-      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.5rem,4vw,3rem) clamp(1rem,4vw,2.5rem)" }}>
+      <Suspense fallback={null}><MenuNavigation /></Suspense>
+      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.5rem,4vw,3rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.8rem,4vw,2.6rem)", color: tokens.text, marginBottom: "1.2rem" }}>
           ניהול
         </h1>
@@ -84,7 +111,7 @@ export default function AdminPage() {
           <TabBtn ready={ready} active={tab === "customers"} onClick={() => setTab("customers")}>לקוחות</TabBtn>
         </div>
 
-        {!ready ? <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
+        {!ready || !tab ? <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
           : tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
       </main>
     </>
@@ -125,7 +152,7 @@ function QuotesWaiting() {
       fontFamily: tokens.assistant, fontWeight: 700, border: `1px solid ${bad ? "#F3B4C2" : "#F0D9A8"}`, background: bad ? "#FFF1F4" : "#FFF9EC", color: bad ? "#A10F33" : "#8A4B00",
     }}>
       <span>
-        הצעות מחיר: {all === 1 ? "אחת מחכה לטיפול שלך" : `${all} מחכות לטיפול שלך`}
+        הצעות מחיר: {all === 1 ? "אחת מחכה לטיפול שלכם" : `${all} מחכות לטיפול שלכם`}
         {pairs > 0 && `. ${pairs === 1 ? "ללקוח אחד יש שתי הצעות פתוחות" : `ל-${pairs} לקוחות יש שתי הצעות פתוחות`}`}
       </span>
       <span style={{ textDecoration: "underline" }}>לטיפול ←</span>
@@ -138,10 +165,11 @@ function TabBtn({ active, ready, onClick, children }: { active: boolean; ready: 
     <button
       disabled={!ready}
       onClick={onClick}
+      aria-pressed={active}
       style={{
-        fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", padding: "0.6rem 1.4rem", borderRadius: 999,
+        fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", minHeight: 44, padding: "0.6rem 1.15rem", borderRadius: 999,
         border: `1px solid ${active ? "transparent" : tokens.border}`,
-        background: active ? tokens.rainbow : "#fff", color: active ? "#fff" : tokens.body, cursor: "pointer",
+        background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body, cursor: "pointer",
       }}
     >
       {children}
@@ -166,7 +194,7 @@ const askOrders = async () => {
   return { ok: !error, rows: (data as Order[] | null) ?? [] };
 };
 /** On the first visit too, while the phone still asks who he is: the database gives everybody only what he may see. */
-const opening = askSoon((who) => (who.phase === "new" || who.profile?.role === "manager") && openedAt("/admin"), askOrders);
+const opening = askSoon((who) => (who.phase === "new" || who.profile?.role === "manager") && openedAt("/admin", /[?&]tab=/), askOrders);
 
 function OrdersTab() {
   const [orders, setOrders] = useState<Order[]>(() => soon.list() ?? []);
@@ -233,45 +261,58 @@ function OrdersTab() {
     saveLast(LAST_ORDERS, orders.slice(0, KEEP_ORDERS).filter((o) => (length += JSON.stringify(o).length) < KEEP_LENGTH));
   }, [orders, busy, old, saving]);
 
+  /** What the sending wrote on this order: the number and the link of the document, or why it failed. One row only, the
+   *  list stays as it is. Never lets an older row take away a number that is known: the button to send would come back. */
+  const readBack = useCallback(async (id: string) => {
+    const { data: row } = await supabase
+      .from("orders")
+      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error")
+      .eq("id", id)
+      .maybeSingle();
+    if (row) setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...row, rivhit_doc_id: row.rivhit_doc_id ?? o.rivhit_doc_id } : o)));
+    return row;
+  }, []);
+
   const [pushingId, setPushingId] = useState<string | null>(null);
   const pushToRivhit = useCallback(async (id: string) => {
     setPushingId(id);
     setErr("");
+    /** Says it, and the card gets its own word. Not waited for: he may try again meanwhile. */
+    const failed = (msg: string) => {
+      setErr(msg);
+      // Only the answer was lost, and the document is there: then nothing has failed.
+      void readBack(id).then((row) => { if (row?.rivhit_doc_id) setErr((now) => (now === msg ? "" : now)); }, () => undefined);
+    };
     try {
       const { data, error } = await supabase.functions.invoke("rivhit-push", {
         body: { action: "push_order", order_id: id },
       });
       if (error) {
-        let msg = "השליחה לרווחית נכשלה.";
+        let msg = "השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב.";
         try {
           const ctx = (error as { context?: Response }).context;
           if (ctx && typeof ctx.json === "function") {
+            msg = "השליחה לרווחית נכשלה. נסו שוב בעוד דקה.";
             const b = await ctx.json();
-            if (b?.not_linked) msg = "הלקוח לא מקושר לרווחית — קשרו אותו בלשונית לקוחות.";
-            else if (b?.error) msg = b.error;
+            if (b?.not_linked) msg = "הלקוח לא מקושר לרווחית. קשרו אותו בלשונית ״לקוחות״ ושלחו שוב.";
+            else msg = inHebrew(b?.error, msg);
           }
         } catch { /* ignore */ }
-        setErr(msg);
+        failed(msg);
         return;
       }
       const docId = (data as { doc_id?: number })?.doc_id ?? null;
-      setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_doc_id: docId } : o)));
-      // Pick up the persisted doc link too, so "צפה במסמך" appears immediately
-      // without a manual refresh. Surgical single-row fetch — no list flash.
-      const { data: row } = await supabase
-        .from("orders")
-        .select("rivhit_doc_id,rivhit_doc_link,rivhit_error")
-        .eq("id", id)
-        .maybeSingle();
-      // Defensive merge: never let a stale/partial row regress the doc_id we
-      // just got from the push response (that would re-expose the push button).
-      if (row) setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...row, rivhit_doc_id: row.rivhit_doc_id ?? docId } : o)));
+      setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_doc_id: docId ?? o.rivhit_doc_id } : o)));
+      // Pick up the persisted doc link too, so "צפייה במסמך" appears immediately
+      // without a manual refresh.
+      const row = await readBack(id);
+      if (!docId && row && !row.rivhit_doc_id) setErr("רווחית לא אישרה את השליחה. בדקו ברווחית לפני ששולחים שוב.");
     } catch {
-      setErr("השליחה לרווחית נכשלה — בעיית רשת.");
+      failed("השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב.");
     } finally {
       setPushingId(null);
     }
-  }, []);
+  }, [readBack]);
 
   const shown = useMemo(
     () => (filter === "all" ? orders : orders.filter((o) => o.status === filter)),
@@ -294,7 +335,7 @@ function OrdersTab() {
     <>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.5rem", alignItems: "center" }}>
         <span role="status" style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem" }}>
-          {busy ? "טוען הזמנות…" : old ? "" : `${orders.length} הזמנות · ${newCount} חדשות`}
+          {busy ? "טוען הזמנות…" : old || (err && !orders.length) ? "" : howMany(orders.length, "הזמנה אחת", "הזמנות") + (newCount ? ` · ${howMany(newCount, "אחת התקבלה", "התקבלו")}` : "")}
         </span>
         <span style={{ flex: 1 }} />
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="סינון הזמנות לפי סטטוס" style={selStyle}>
@@ -306,10 +347,12 @@ function OrdersTab() {
         <button onClick={() => void load()} disabled={busy || saving > 0 || pushingId !== null} style={ghostBtn}>רענון</button>
       </div>
 
-      {err && <p style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{err}</p>}
+      {/* As long as the list is not the server's, it says why: then there is no ✕. */}
+      {err && <StickyAnswer text={err} onClose={orders.length && !old ? () => setErr("") : undefined} />}
 
       {shown.length === 0 ? (
-        <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>אין הזמנות להצגה.</p>
+        // Nothing was loaded, so nobody knows whether there are any.
+        !(err && !orders.length) && <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>אין הזמנות להצגה.</p>
       ) : (
         <fieldset disabled={locked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: locked ? 0.6 : 1 }}>
           <div style={{ display: "grid", gap: "1rem" }}>
@@ -333,24 +376,24 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
             {o.business_name || "—"}
           </div>
-          <div style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.85rem" }}>
+          <div style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
             {o.contact_name}{" "}
             {o.contact_phone && (
-              <a href={`tel:${o.contact_phone}`} style={{ color: tokens.accent }} dir="ltr">
+              <a href={`tel:${o.contact_phone}`} style={contactLink} dir="ltr">
                 {o.contact_phone}
               </a>
             )}{" "}
             {o.contact_email && (
-              <a href={`mailto:${o.contact_email}`} style={{ color: tokens.accent }} dir="ltr">
+              <a href={`mailto:${o.contact_email}`} style={contactLink} dir="ltr">
                 {o.contact_email}
               </a>
             )}
           </div>
           <div style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.8rem" }}>
-            <span dir="ltr">#{o.id.slice(0, 8)}</span> · {new Date(o.created_at).toLocaleString("he-IL")}
+            <span dir="ltr">#{o.id.slice(0, 8)}</span> · {dateTimeHe(o.created_at)}
           </div>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem" }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem", marginInlineStart: "auto" }}>
           <StatusBadge status={o.status} />
           <select value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label={`סטטוס הזמנה ${o.id.slice(0, 8)}`} style={selStyle}>
             {STATUSES.map((s) => (
@@ -359,13 +402,13 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
           </select>
           {o.rivhit_doc_id ? (
             <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.25rem" }}>
-              <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#25C77E", fontWeight: 700 }}>
+              <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#1A7A4D", fontWeight: 700 }}>
                 ✓ ברווחית — מסמך <span dir="ltr">#{o.rivhit_doc_id}</span>
               </span>
               {/^https:\/\//i.test(o.rivhit_doc_link ?? "") && (
                 <a href={o.rivhit_doc_link!} target="_blank" rel="noreferrer"
-                  style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem", color: "#fff", background: tokens.rainbow, padding: "0.4rem 1rem", borderRadius: 999, textDecoration: "none" }}>
-                  📄 צפה במסמך
+                  style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem", color: "#fff", background: tokens.accent, display: "inline-flex", alignItems: "center", minHeight: 44, padding: "0 1rem", borderRadius: 999, textDecoration: "none" }}>
+                  📄 צפייה במסמך
                 </a>
               )}
             </span>
@@ -374,14 +417,15 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
             // but it was never rendered — so an order that FAILED to reach
             // Rivhit looked exactly like one nobody had tried to send, and the
             // stored reason was lost on the next reload.
-            <span style={{ display: "grid", gap: "0.3rem", justifyItems: "start" }}>
-              <button onClick={() => onPush(o.id)} disabled={pushing}
+            <span style={{ display: "grid", gap: "0.3rem", justifyItems: "end" }}>
+              {/* A document for an order that was cancelled is never made by one slip of the finger. */}
+              <button onClick={() => { if (o.status !== "cancelled" || window.confirm("ההזמנה הזאת בוטלה. לשלוח אותה לרווחית בכל זאת?")) onPush(o.id); }} disabled={pushing}
                 style={{ ...ghostBtn, padding: "0.4rem 0.9rem", fontSize: "0.78rem", opacity: pushing ? 0.6 : 1 }}>
-                {pushing ? "שולח…" : o.rivhit_error ? "נסו לשלוח שוב ↗" : "שלח לרווחית ↗"}
+                {pushing ? "שולח…" : o.rivhit_error ? "שליחה חוזרת ↗" : "שליחה לרווחית ↗"}
               </button>
               {o.rivhit_error && (
                 <span style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: "#C0143C", maxWidth: 320 }}>
-                  ⚠ השליחה נכשלה: {o.rivhit_error}
+                  ⚠ השליחה נכשלה: {inHebrew(o.rivhit_error, "רווחית לא קיבלה את ההזמנה.")}
                 </span>
               )}
             </span>
@@ -390,17 +434,23 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
       </div>
 
       <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>
+        {/* The order is written before its lines: when the customer's line broke in between, he was told that it failed. */}
+        {!o.order_items?.length && <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#B45309" }}>אין מוצרים בהזמנה הזאת. כנראה השליחה נקטעה באמצע: כדאי לבדוק עם הלקוח אם הזמין שוב.</p>}
         {o.order_items?.map((it) => (
           <div key={it.id} style={{ display: "flex", justifyContent: "space-between", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
             <span>
-              {it.product_name} <span style={{ color: tokens.dim }}>× {it.quantity}</span>
-              {it.product_sku && <span style={{ color: tokens.dim }}> · קוד <span dir="ltr">{it.product_sku}</span></span>}
+              {/* bdi: after a name that ends in Latin letters ("מוצר A02") the quantity jumped into the middle of it. */}
+              <bdi>{it.product_name}</bdi>{" "}
+              <span style={{ color: tokens.dim, display: "inline-block" }}>
+                <span style={{ whiteSpace: "nowrap" }}>× {num(it.quantity)}</span>
+                {it.product_sku && <>{" "}<span style={{ whiteSpace: "nowrap" }}>· קוד <span dir="ltr">{it.product_sku}</span></span></>}
+              </span>
             </span>
             <span style={{ whiteSpace: "nowrap" }}>{ils(it.unit_price * it.quantity)}</span>
           </div>
         ))}
       </div>
-      {o.note && <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.5rem" }}>הערה: {o.note}</p>}
+      {o.note && <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.5rem", whiteSpace: "pre-line" }}>הערה: {o.note}</p>}
       <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem", display: "flex", justifyContent: "space-between", fontFamily: tokens.rubik, fontWeight: 800, color: tokens.text }}>
         <span>סה״כ</span>
         <span>{ils(o.total)}</span>
@@ -442,12 +492,12 @@ function dateTimeHe(iso: string | null | undefined): string {
  *  wrong price or name — a different problem with a different urgency. */
 function auditLine(sum: Record<string, unknown> | null | undefined): string {
   if (!sum) return "";
-  if (typeof sum.error === "string") return String(sum.error).slice(0, 140);
+  if (typeof sum.error === "string") return inHebrew(sum.error, "רווחית לא ענתה. הבדיקה תרוץ שוב לבד.").slice(0, 140);
   const n = (k: string) => Number(sum[k] ?? 0) || 0;
   const hid = (sum.hidden_on_purpose ?? {}) as Record<string, number>;
   const hidden = (Number(hid.by_product) || 0) + (Number(hid.by_group) || 0);
-  const head = `${n("rivhit_sellable").toLocaleString("he-IL")} פריטים למכירה ברווחית · ${n("site_active").toLocaleString("he-IL")} באתר`;
-  const tail = hidden > 0 ? ` · ${hidden.toLocaleString("he-IL")} הוסתרו על ידכם` : "";
+  const head = `${howMany(n("rivhit_sellable"), "פריט אחד", "פריטים")} למכירה ברווחית · ${num(n("site_active"))} באתר`;
+  const tail = hidden > 0 ? ` · ${howMany(hidden, "אחד הוסתר", "הוסתרו")} על ידכם` : "";
   if (sum.in_sync === true) return head + tail;
   return `${head}${tail} · חסרים ${n("missing").toLocaleString("he-IL")}, עודפים ${n("extra").toLocaleString("he-IL")}, שדות שונים ${n("field_diffs").toLocaleString("he-IL")}`;
 }
@@ -472,7 +522,7 @@ function heAgo(iso: string, now: number): string {
 const SYNC_WHAT_HE: Record<string, string> = { full: "מלא", both: "מלא", products: "מוצרים", customers: "לקוחות" };
 const SYNC_MODE_HE: Record<string, string> = { sync: "עדכון", dry: "בדיקה", test: "בדיקה", check: "בדיקה" };
 const SYNC_STATUS_HE: Record<string, { word: string; color: string }> = {
-  done: { word: "הצליח", color: "#25C77E" },
+  done: { word: "הצליח", color: "#1A7A4D" },
   error: { word: "נכשל", color: "#C0143C" },
   running: { word: "רץ עכשיו…", color: "#2563EB" },
 };
@@ -484,14 +534,16 @@ function syncNumbers(summary: SyncSummary): string {
   const parts: string[] = [];
   const p = summary?.products;
   if (p?.synced != null) {
-    let t = `עודכנו ${Number(p.synced).toLocaleString("he-IL")} מוצרים`;
-    if (p.from_rivhit != null) t += ` (מתוך ${Number(p.from_rivhit).toLocaleString("he-IL")} ברווחית)`;
+    const n = Number(p.synced);
+    let t = `${n === 1 ? "עודכן" : "עודכנו"} ${howMany(n, "מוצר אחד", "מוצרים")}`;
+    if (p.from_rivhit != null) t += ` (מתוך ${num(Number(p.from_rivhit))} ברווחית)`;
     parts.push(t);
   }
   const c = summary?.customers;
   if (c?.synced != null) {
-    const n = Number(c.synced).toLocaleString("he-IL");
-    parts.push(parts.length > 0 ? `${n} לקוחות` : `עודכנו ${n} לקוחות`);
+    const n = Number(c.synced);
+    const t = howMany(n, "לקוח אחד", "לקוחות");
+    parts.push(parts.length > 0 ? t : `${n === 1 ? "עודכן" : "עודכנו"} ${t}`);
   }
   return parts.join(" · ");
 }
@@ -542,7 +594,9 @@ function ProductsTab() {
   const [items, setItems] = useState<ProductRow[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  /** How many fit the search, and how many there are at all. null = nobody has said it yet. */
   const [count, setCount] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(true);
   const [syncing, setSyncing] = useState(false);
   // The watchdog's verdict. The sync reporting "done" only means it finished;
@@ -551,7 +605,8 @@ function ProductsTab() {
   const [audit, setAudit] = useState<{ checked_at: string; status: string; differences: number | null; summary: Record<string, unknown> } | null>(null);
   const [auditing, setAuditing] = useState(false);
   const [runs, setRuns] = useState<SyncRun[]>([]);
-  const [msg, setMsg] = useState("");
+  const [runsState, setRunsState] = useState<"wait" | "ok" | "failed">("wait");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   // Load errors get their own state (separate from sync messages) so a stale
   // "load failed" never lingers after a later successful load — and vice versa.
   const [loadErr, setLoadErr] = useState("");
@@ -608,26 +663,33 @@ function ProductsTab() {
 
   const showGroup = async (g: HiddenGroup) => {
     if (unhiding) return;
-    if (!window.confirm(`להציג באתר את הקבוצה "${g.name}" (${g.products.toLocaleString("he-IL")} מוצרים)? המוצרים שלה יופיעו ללקוחות בעדכון הבא, תוך 15 דקות לכל היותר.`)) return;
+    if (!window.confirm(`להציג באתר את הקבוצה ״${g.name}״ (${howMany(g.products, "מוצר אחד", "מוצרים")})? המוצרים שלה יופיעו ללקוחות בעדכון הבא, תוך 15 דקות לכל היותר.`)) return;
     setUnhiding(g.group_id);
+    setMsg(null);
     const { error } = await supabase.rpc("set_group_hidden", { p_group: g.group_id, p_hidden: false });
     setUnhiding(null);
-    if (error) { setMsg(`הצגת הקבוצה "${g.name}" נכשלה — לא השתנה כלום.`); return; }
-    setMsg(`הקבוצה "${g.name}" חזרה לאתר.`);
+    if (error) { setMsg({ ok: false, text: `הצגת הקבוצה ״${g.name}״ נכשלה — לא השתנה כלום.` }); return; }
+    setMsg({ ok: true, text: `הקבוצה ״${g.name}״ חזרה לאתר.` });
     loadHiddenGroups();
   };
 
   const runAudit = async () => {
     setAuditing(true);
-    await supabase.functions.invoke("rivhit-audit", { body: {} });
+    setMsg(null);
+    // The old verdict stays on the screen, so it has to be said when nothing was checked.
+    const { error } = await supabase.functions.invoke("rivhit-audit", { body: {} });
+    if (error) setMsg({ ok: false, text: "הבדיקה נכשלה. נסו שוב בעוד דקה." });
     await loadAudit();
     setAuditing(false);
   };
 
   const loadRuns = useCallback(async () => {
-    const { data } = await supabase.from("rivhit_sync_runs").select("*").order("created_at", { ascending: false }).limit(5);
+    const { data, error } = await supabase.from("rivhit_sync_runs").select("*").order("created_at", { ascending: false }).limit(5);
+    // No answer is not "never updated": what is known stays.
+    if (error) { setRunsState((s) => (s === "ok" ? s : "failed")); return []; }
     const rows = (data as SyncRun[]) ?? [];
     setRuns(rows);
+    setRunsState("ok");
     return rows;
   }, []);
 
@@ -647,18 +709,22 @@ function ProductsTab() {
     const no = ++loadNo.current;
     const read = list.current.begin();
     setBusy(true);
-    const s = sanitizeQuery(query);
+    // One condition for every word, in any order. As one piece of text a product was not found by its own name: Rivhit
+    // writes two spaces in every tenth name, and the screen shows one. "_" = any one character, for the quotation marks
+    // of a phone (Rivhit has only ' and ").
+    const words = sanitizeQuery(query).split(" ").filter(Boolean).map((w) => w.replace(/[`´‘’“”׳״\\]/g, "_"));
     let q = supabase.from("products").select("id,name,price,sku,picture_link,stock_quantity,rotation_override,display_qty,display_name,carton_qty,min_order_qty,order_step,sell_by", { count: "exact" }).eq("is_active", true);
-    if (s) q = q.or(`name.ilike.%${s}%,sku.ilike.%${s}%,barcode.ilike.%${s}%`);
+    for (const w of words) q = q.or(`name.ilike.%${w}%,sku.ilike.%${w}%,barcode.ilike.%${w}%`);
     const { data, count, error } = await q.order("name").range(0, 49);
     if (no !== loadNo.current) return;
     if (error) {
       // Don't render a fake "0 מוצרים" on a failed fetch — keep what we have.
-      setLoadErr("טעינת הקטלוג נכשלה, נסו שוב.");
+      setLoadErr("טעינת הקטלוג נכשלה.");
       setBusy(false);
       return;
     }
     setLoadErr("");
+    if (!words.length) setTotal(count ?? 0);
     setItems(list.current.take(read, (data as ProductRow[]) ?? []) ?? []); setCount(count ?? 0); setBusy(false);
   }, [query]);
 
@@ -687,7 +753,7 @@ function ProductsTab() {
   const selectedIds = useMemo(() => Array.from(selected), [selected]);
 
   const runSync = async () => {
-    setSyncing(true); setMsg("");
+    setSyncing(true); setMsg(null);
     try {
       const { data, error } = await supabase.functions.invoke("rivhit-sync", { body: { mode: "sync", what: "both" } });
       if (error) throw error;
@@ -711,11 +777,11 @@ function ProductsTab() {
       if (runId && !finished) {
         // Polling window elapsed while the sync is still running — say so
         // instead of silently re-enabling the button with no result.
-        setMsg("העדכון נמשך ברקע — הכותרת למעלה תתעדכן לבד כשהוא יסתיים.");
+        setMsg({ ok: true, text: "העדכון נמשך ברקע — הכותרת למעלה תתעדכן לבד כשהוא יסתיים." });
       }
       await load();
-    } catch (e) {
-      setMsg("העדכון נכשל: " + String((e as Error)?.message ?? e));
+    } catch {
+      setMsg({ ok: false, text: "העדכון לא יצא לדרך. בדקו את החיבור ונסו שוב בעוד דקה." });
     } finally {
       setSyncing(false);
     }
@@ -723,7 +789,9 @@ function ProductsTab() {
 
   // ---- status headline, computed from the freshest run ----
   const latest = runs[0];
-  let headText = "עוד לא בוצע עדכון — הוא יתחיל אוטומטית בקרוב";
+  let headText = runsState === "wait" ? "בודקים מתי היה העדכון האחרון…"
+    : runsState === "failed" ? "לא הצלחנו לבדוק מתי היה העדכון האחרון."
+      : "עוד לא בוצע עדכון — הוא יתחיל אוטומטית בקרוב";
   let headColor: string = tokens.dim;
   if (latest) {
     if (latest.status === "done") {
@@ -732,7 +800,7 @@ function ProductsTab() {
       // stopped — a plain green "succeeded 3h ago" would hide a real outage.
       const ageMin = Math.floor(Math.max(0, now - new Date(latest.finished_at ?? latest.created_at).getTime()) / 60000);
       if (ageMin > 40) {
-        headText = `⚠ הסנכרון לא רץ כבר ${heAgo(latest.finished_at ?? latest.created_at, now)} — אמור לרוץ כל 15 דקות. בדקו/לחצו "עדכן עכשיו".`;
+        headText = `⚠ הסנכרון האחרון היה ${heAgo(latest.finished_at ?? latest.created_at, now)}, והוא אמור לרוץ כל 15 דקות. לחצו על ״עדכון עכשיו״.`;
         headColor = "#C0143C";
       } else {
         headText = `✓ הסנכרון תקין — עודכן ${heAgo(latest.finished_at ?? latest.created_at, now)}`;
@@ -762,10 +830,10 @@ function ProductsTab() {
         <div>
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.25rem", color: headColor, lineHeight: 1.4 }}>{headText}</div>
           {latest?.status === "error" && latest.error && (
-            <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#C0143C", marginTop: "0.2rem", lineHeight: 1.5 }}>{latest.error}</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#C0143C", marginTop: "0.2rem", lineHeight: 1.5 }}>{inHebrew(latest.error, "רווחית לא ענתה. העדכון ינסה שוב לבד.")}</div>
           )}
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim, marginTop: "0.3rem" }}>
-            עדכון אוטומטי: מלאי ומחירים כל 15 דקות · קטלוג מלא כל לילה ב־03:00
+            עדכון אוטומטי: מלאי ומחירים כל 15 דקות · קטלוג ולקוחות: פעם ביום, לפנות בוקר
           </div>
         </div>
         {lastNumbers && (
@@ -773,10 +841,10 @@ function ProductsTab() {
         )}
         <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
           <div>
-            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>{count.toLocaleString("he-IL")} מוצרים פעילים</div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>{total === null ? "… מוצרים פעילים" : howMany(total, "מוצר פעיל אחד", "מוצרים פעילים")}</div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מסונכרן מרווחית (קריאה בלבד) — לא משנה דבר ברווחית.</div>
           </div>
-          <button onClick={runSync} disabled={syncing} style={solidBtnA(syncing)}>{syncing ? "מעדכן…" : "עדכן עכשיו"}</button>
+          <button onClick={runSync} disabled={syncing} style={solidBtnA(syncing)}>{syncing ? "מעדכן…" : "עדכון עכשיו"}</button>
         </div>
         {/* Sync HEALTH, which is a different question from "did the sync run".
             Every hour a watchdog compares all ~8,950 Rivhit items against the
@@ -787,7 +855,7 @@ function ProductsTab() {
           <div style={{ minWidth: 200, flex: 1 }}>
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: audit?.status === "in_sync" ? "#1A7A4D" : audit?.status === "drift" ? "#C0143C" : tokens.text }}>
               {audit?.status === "in_sync" && "✓ האתר תואם לרווחית ב-100%"}
-              {audit?.status === "drift" && `⚠ ${Number(audit.differences ?? 0).toLocaleString("he-IL")} הבדלים בין רווחית לאתר`}
+              {audit?.status === "drift" && `⚠ ${howMany(Number(audit.differences ?? 0), "הבדל אחד", "הבדלים")} בין רווחית לאתר`}
               {audit?.status === "error" && "⚠ בדיקת ההתאמה נכשלה"}
               {!audit && "בדיקת ההתאמה לרווחית"}
             </div>
@@ -810,17 +878,17 @@ function ProductsTab() {
             <div role="region" aria-label="מוצרים שהועברו לניגמרים ברווחית" style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem" }}>
               <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
                 {out.length > 0
-                  ? `✓ זוהו ${out.length.toLocaleString("he-IL")} מוצרים שהועברו ל״ניגמרים״ ברווחית — הוסתרו מהאתר`
+                  ? out.length === 1 ? "✓ זוהה מוצר אחד שהועבר ל״ניגמרים״ ברווחית — הוסתר מהאתר" : `✓ זוהו ${num(out.length)} מוצרים שהועברו ל״ניגמרים״ ברווחית — הוסתרו מהאתר`
                   : "✓ העברה ל״ניגמרים״ ברווחית מזוהה אוטומטית"}
               </div>
               <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body, lineHeight: 1.6 }}>
                 {out.length > 0 ? "ב-14 הימים האחרונים. " : "ב-14 הימים האחרונים לא הועבר מוצר. "}
-                מוצר שמועבר ל״ניגמרים״ ברווחית יורד מהאתר בעדכון הבא — תוך 15 דקות, או מיד עם ״עדכן עכשיו״ — ומופיע כאן.
-                {back.length > 0 ? ` ${back.length.toLocaleString("he-IL")} מוצרים חזרו מ״ניגמרים״ למכירה.` : ""}
+                מוצר שמועבר ל״ניגמרים״ ברווחית יורד מהאתר בעדכון הבא — תוך 15 דקות, או מיד עם ״עדכון עכשיו״ — ומופיע כאן.
+                {back.length > 0 ? ` ${howMany(back.length, "מוצר אחד חזר", "מוצרים חזרו")} מ״ניגמרים״ למכירה.` : ""}
               </div>
               {moves.length > 0 && (
                 <>
-                  <button onClick={() => setMovesOpen((v) => !v)} aria-expanded={movesOpen} style={{ ...ghostBtn, minHeight: 40, marginTop: "0.5rem" }}>
+                  <button onClick={() => setMovesOpen((v) => !v)} aria-expanded={movesOpen} style={{ ...ghostBtn, marginTop: "0.5rem" }}>
                     {movesOpen ? "הסתרת הרשימה" : `הצגת הרשימה (${moves.length.toLocaleString("he-IL")})`}
                   </button>
                   {movesOpen && (
@@ -831,7 +899,7 @@ function ProductsTab() {
                         return (
                           <div key={i} style={{ display: "flex", alignItems: "baseline", gap: "0.5rem", flexWrap: "wrap", border: `1px solid ${tokens.border}`, borderRadius: 8, padding: "0.35rem 0.6rem", background: "#fff" }}>
                             <span style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.72rem", whiteSpace: "nowrap", padding: "0.1rem 0.45rem", borderRadius: 999, color: gone ? "#C0143C" : returned ? "#1A7A4D" : tokens.body, background: gone ? "rgba(192,20,60,0.08)" : returned ? "rgba(37,199,126,0.12)" : tokens.surface }}>
-                              {gone ? "ירד מהאתר" : returned ? "חזר למכירה" : "הועבר קטגוריה"}
+                              {gone ? "ירד מהאתר" : returned ? "חזר למכירה" : "עבר קטגוריה"}
                             </span>
                             <span style={{ flex: 1, minWidth: 140, fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.text }}>{m.name}</span>
                             <span style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: tokens.dim }}>
@@ -853,16 +921,16 @@ function ProductsTab() {
               {hiddenGroups.length === 1 ? "קבוצה אחת" : `${hiddenGroups.length.toLocaleString("he-IL")} קבוצות`} שרווחית מוכרת והאתר מסתיר לפי בקשתכם
             </div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body, lineHeight: 1.6, maxWidth: 720 }}>
-              רווחית לא מוסרת לאתר את הסימון (״וי״) של הקבוצות, ולכן <strong>סימון ברווחית לא מחזיר קבוצה שהוסתרה כאן</strong> — גם אחרי ״עדכן עכשיו״.
+              רווחית לא מוסרת לאתר את הסימון (״וי״) של הקבוצות, ולכן <strong>סימון ברווחית לא מחזיר קבוצה שהוסתרה כאן</strong> — גם אחרי ״עדכון עכשיו״.
               כדי שקבוצה כזאת תופיע, לוחצים ״להציג״ כאן פעם אחת. מוצרים חדשים בקבוצה מוצגת מגיעים לבד תוך 15 דקות.
             </div>
             <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.6rem" }}>
               {hiddenGroups.map((g) => (
                 <div key={g.group_id} style={{ display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap", border: "1px solid rgba(180,83,9,0.35)", background: "rgba(180,83,9,0.06)", borderRadius: 10, padding: "0.5rem 0.7rem" }}>
                   <div style={{ flex: 1, minWidth: 160, fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.text }}>
-                    <strong>{g.name}</strong> <span style={{ color: tokens.dim }}>· קבוצה {g.group_id} · {g.products.toLocaleString("he-IL")} מוצרים ברווחית, 0 באתר</span>
+                    <strong>{g.name}</strong> <span style={{ color: tokens.dim }}>· קבוצה {g.group_id} · {howMany(g.products, "מוצר אחד", "מוצרים")} ברווחית, 0 באתר</span>
                   </div>
-                  <button onClick={() => showGroup(g)} disabled={unhiding !== null} aria-label={`להציג את הקבוצה ${g.name} באתר`} style={{ ...ghostBtn, minHeight: 40, whiteSpace: "nowrap", opacity: unhiding !== null ? 0.6 : 1 }}>
+                  <button onClick={() => showGroup(g)} disabled={unhiding !== null} aria-label={`להציג את הקבוצה ${g.name} באתר`} style={{ ...ghostBtn, whiteSpace: "nowrap", opacity: unhiding !== null ? 0.6 : 1 }}>
                     {unhiding === g.group_id ? "מציג…" : "להציג באתר"}
                   </button>
                 </div>
@@ -951,8 +1019,12 @@ function ProductsTab() {
           <Link href="/admin/fix-images" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת מסך התיקון ←</Link>
         </div>
       </div>
-      {msg && <p style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem", marginBottom: "1rem" }}>{msg}</p>}
-      {loadErr && <p style={{ fontFamily: tokens.assistant, color: "#C0143C", fontSize: "0.9rem", marginBottom: "1rem" }}>{loadErr}</p>}
+      {msg && <StickyAnswer text={msg.text} ok={msg.ok} onClose={() => setMsg(null)} />}
+      {loadErr && (
+        <StickyAnswer text={loadErr}>
+          <button onClick={() => void load()} style={ghostBtn}>נסו שוב</button>
+        </StickyAnswer>
+      )}
 
       {runs.length > 0 && (
         <div style={{ marginBottom: "1.25rem" }}>
@@ -967,7 +1039,7 @@ function ProductsTab() {
                 <span>{syncModeHe(r.mode)}{what ? ` ${what}` : ""}</span>
                 <span style={{ fontWeight: 700, color: st.color }}>{st.word}</span>
                 {nums && <span>· {nums}</span>}
-                {r.status === "error" && r.error && <span style={{ color: "#C0143C" }}>· {r.error}</span>}
+                {r.status === "error" && inHebrew(r.error) && <span style={{ color: "#C0143C" }}>· {inHebrew(r.error)}</span>}
               </div>
             );
           })}
@@ -980,7 +1052,7 @@ function ProductsTab() {
         </p>
       )}
 
-      <input aria-label="חיפוש מוצר לפי שם או קוד" placeholder="🔍 חיפוש מוצר / קוד…" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ width: "100%", fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.6rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, marginBottom: "0.5rem" }} />
+      <input aria-label="חיפוש מוצר לפי שם או קוד" placeholder="🔍 חיפוש מוצר / קוד…" value={typed} onChange={(e) => setTyped(e.target.value)} style={{ width: "100%", minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.6rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, marginBottom: "0.5rem" }} />
       <p style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim, marginBottom: "0.8rem" }}>
         לחצו על מוצר כדי לערוך את המארז שלו · סמנו ✓ כמה מוצרים יחד לעדכון קבוצתי
       </p>
@@ -1002,18 +1074,21 @@ function ProductsTab() {
             const sum = packagingSummary(p);
             return (
               <div key={p.id} style={{ border: `1px solid ${isOpen ? tokens.accent : tokens.border}`, borderRadius: 10, background: "#fff", overflow: "hidden" }}>
+                {/* On a phone the code and the price stand in a second line: in one they were pushed out of the card. */}
                 <div
                   onClick={() => setExpandedId(isOpen ? null : p.id)}
-                  style={{ display: "flex", alignItems: "center", gap: "0.8rem", padding: "0.5rem 0.9rem", cursor: "pointer" }}
+                  style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "0.2rem 0.8rem", padding: "0.5rem 0.9rem", cursor: "pointer" }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={selected.has(p.id)}
-                    onChange={() => toggleSelect(p.id)}
-                    onClick={(e) => e.stopPropagation()}
-                    aria-label={`סימון ${p.name} לעדכון קבוצתי`}
-                    style={{ width: 16, height: 16, flexShrink: 0, accentColor: tokens.accent, cursor: "pointer" }}
-                  />
+                  {/* As big as a finger, up to the edge of the card: a tap beside the box opened the editor. */}
+                  <label onClick={(e) => e.stopPropagation()} style={{ display: "grid", placeItems: "center", width: 44, height: 44, margin: "-0.5rem -0.9rem -0.5rem -0.4rem", flexShrink: 0, cursor: "pointer" }}>
+                    <input
+                      type="checkbox"
+                      checked={selected.has(p.id)}
+                      onChange={() => toggleSelect(p.id)}
+                      aria-label={`סימון ${p.name} לעדכון קבוצתי`}
+                      style={{ width: 20, height: 20, accentColor: tokens.accent, cursor: "pointer" }}
+                    />
+                  </label>
                   <span style={{ width: 40, height: 40, flexShrink: 0, borderRadius: 8, border: `1px solid ${tokens.border}`, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center", fontSize: "1.3rem" }}>
                     <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} />
                   </span>
@@ -1023,15 +1098,18 @@ function ProductsTab() {
                       📦 {sum.text}
                     </span>
                   </span>
-                  <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim }} dir="ltr">{p.sku}</span>
+                  <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim, marginInlineStart: "auto" }} dir="ltr">{p.sku}</span>
                   <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", color: tokens.text, minWidth: 64, textAlign: "left" }}>{ils(p.price)}</span>
-                  <span aria-hidden style={{ fontFamily: tokens.assistant, fontSize: "0.7rem", color: tokens.dim, flexShrink: 0 }}>{isOpen ? "▲" : "▼"}</span>
+                  {/* For the keyboard. Its click goes on to the row, which opens. */}
+                  <button type="button" aria-expanded={isOpen} aria-label={`עריכת המארז של ${p.name}`}
+                    style={{ width: 44, height: 44, margin: "-0.6rem -0.4rem -0.6rem -0.9rem", flexShrink: 0, background: "none", border: "none", fontFamily: tokens.assistant, fontSize: "0.7rem", color: tokens.dim, cursor: "pointer" }}>{isOpen ? "▲" : "▼"}</button>
                 </div>
                 {isOpen && <PackagingEditor key={p.id} p={p} onSaved={(patch) => mergeRows([p.id], patch)} />}
               </div>
             );
           })}
-          {count > items.length && <p style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.82rem", textAlign: "center", marginTop: "0.5rem" }}>מציג 50 ראשונים · השתמשו בחיפוש למציאת מוצר</p>}
+          {count > items.length && <p style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.82rem", textAlign: "center", marginTop: "0.5rem" }}>מוצגים {items.length} הראשונים · השתמשו בחיפוש למציאת מוצר</p>}
+          {!busy && !loadErr && items.length === 0 && <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>{query.trim() ? `לא נמצא מוצר עבור ״${query.trim()}״.` : "אין מוצרים פעילים."}</p>}
         </div>
       )}
     </>
@@ -1039,7 +1117,7 @@ function ProductsTab() {
 }
 
 function solidBtnA(busy: boolean): React.CSSProperties {
-  return { fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: "#fff", background: tokens.rainbow, border: "none", padding: "0.7rem 1.4rem", borderRadius: 999, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 };
+  return { fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: "#fff", background: tokens.accent, border: "none", minHeight: 44, padding: "0.7rem 1.4rem", borderRadius: 999, cursor: busy ? "default" : "pointer", opacity: busy ? 0.7 : 1 };
 }
 
 /* --------- Wave 3: per-product packaging (מארז) editor --------- */
@@ -1049,7 +1127,7 @@ const fieldHint: React.CSSProperties = { fontFamily: tokens.assistant, fontSize:
 // Validation notes are warm amber, not alarm-red — the manager just needs a nudge.
 const softWarn: React.CSSProperties = { fontFamily: tokens.assistant, fontSize: "0.78rem", color: "#B45309", lineHeight: 1.5 };
 const editInput: React.CSSProperties = {
-  fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.5rem 0.7rem", borderRadius: 10,
+  fontFamily: tokens.assistant, fontSize: "0.9rem", minHeight: 44, padding: "0.5rem 0.7rem", borderRadius: 10,
   border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, width: "100%",
 };
 
@@ -1059,10 +1137,11 @@ function ToggleChip({ active, disabled, onClick, children }: { active: boolean; 
       type="button"
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={active}
       style={{
-        fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", padding: "0.45rem 1rem", borderRadius: 999,
+        fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", minHeight: 44, padding: "0.45rem 1rem", borderRadius: 999,
         border: `1px solid ${active ? "transparent" : tokens.border}`,
-        background: active ? tokens.rainbow : "#fff", color: active ? "#fff" : tokens.body,
+        background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body,
         cursor: disabled ? "default" : "pointer", opacity: disabled ? 0.6 : 1,
       }}
     >
@@ -1134,7 +1213,7 @@ function PackagingEditor({ p, onSaved }: { p: ProductRow; onSaved: (patch: Parti
     };
     const { data, error } = await supabase.from("products").update(patch).eq("id", p.id).select("id");
     if (error || !data || data.length === 0) {
-      setErr("השמירה נכשלה, נסו שוב." + (error?.message ? ` (${error.message})` : ""));
+      setErr("השמירה נכשלה. נסו שוב.");
     } else {
       onSaved(patch);
       setSaved(true);
@@ -1162,7 +1241,7 @@ function PackagingEditor({ p, onSaved }: { p: ProductRow; onSaved: (patch: Parti
             inputMode="numeric"
             style={editInput}
           />
-          <span style={fieldHint}>כמה יחידות יש במארז/מגש אחד? 1 = נמכר ביחידות</span>
+          <span style={fieldHint}>1 = נמכר ביחידות</span>
           {qtyWarn && <span style={softWarn}>{qtyWarn}</span>}
         </label>
 
@@ -1196,7 +1275,7 @@ function PackagingEditor({ p, onSaved }: { p: ProductRow; onSaved: (patch: Parti
             placeholder="לא חובה"
             style={editInput}
           />
-          <span style={fieldHint}>כמה יחידות בקרטון שלם? לא חובה — אפשר להשאיר ריק</span>
+          <span style={fieldHint}>לא חובה — אפשר להשאיר ריק</span>
           {cartonWarn && <span style={softWarn}>{cartonWarn}</span>}
         </label>
       </div>
@@ -1211,8 +1290,8 @@ function PackagingEditor({ p, onSaved }: { p: ProductRow; onSaved: (patch: Parti
         <button onClick={save} disabled={!canSave} style={{ ...solidBtnA(saving), padding: "0.55rem 1.4rem", fontSize: "0.85rem", opacity: canSave ? 1 : 0.6 }}>
           {saving ? "שומר…" : "שמירה"}
         </button>
-        {saved && <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#25C77E", fontWeight: 700 }}>✓ נשמר</span>}
-        {err && <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#C0143C" }}>{err}</span>}
+        {saved && <span role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#1A7A4D", fontWeight: 700 }}>✓ נשמר</span>}
+        {err && <span role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#C0143C" }}>{err}</span>}
       </div>
     </div>
   );
@@ -1243,26 +1322,29 @@ function BulkBar({ ids, onApplied, onClear }: {
     const patch: Partial<ProductRow> = { display_qty: n, sell_by: n > 1 ? "display" : "unit" };
     const { data, error } = await supabase.from("products").update(patch).in("id", ids).select("id");
     if (error) {
-      setMsg("העדכון הקבוצתי נכשל, נסו שוב." + (error.message ? ` (${error.message})` : ""));
+      setMsg("העדכון הקבוצתי נכשל. נסו שוב.");
       setIsErr(true);
     } else {
       const updated = ((data as { id: string }[]) ?? []).map((r) => r.id);
       onApplied(updated, patch);
       // Report the ACTUAL count the DB confirmed — if fewer rows came back
       // than were selected, say so instead of claiming full success.
-      setMsg(updated.length < ids.length
-        ? `✓ עודכנו ${updated.length} מתוך ${ids.length} מוצרים`
-        : `✓ עודכנו ${updated.length} מוצרים`);
+      const some = updated.length < ids.length;
+      setIsErr(some);
+      setMsg(!updated.length ? "לא עודכן אף מוצר. נסו שוב."
+        : some ? `${updated.length === 1 ? "עודכן רק מוצר אחד" : `עודכנו רק ${updated.length}`} מתוך ${ids.length}. נסו שוב.`
+          : updated.length === 1 ? "✓ עודכן מוצר אחד" : `✓ עודכנו ${updated.length} מוצרים`);
     }
     setSaving(false);
   };
 
   return (
-    <div style={{ background: "#fff", border: `1px solid ${tokens.accent}`, borderRadius: 12, padding: "0.8rem 1rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
+    // It stays in the window: he ticks products far down in the list, and the field to fill in is up here.
+    <div style={{ position: "sticky", top: "calc(var(--kt-header-h, 96px) + 6px)", zIndex: 29, boxShadow: "0 6px 18px rgba(0,0,0,0.12)", background: "#fff", border: `1px solid ${tokens.accent}`, borderRadius: 12, padding: "0.8rem 1rem", marginBottom: "1rem", display: "flex", alignItems: "center", gap: "0.6rem", flexWrap: "wrap" }}>
       <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.text }}>
-        עדכון קבוצתי · {ids.length} מסומנים
+        עדכון קבוצתי · {howMany(ids.length, "מוצר אחד מסומן", "מסומנים")}
       </span>
-      <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>קבע לכל המסומנים: יחידות במארז =</span>
+      <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>לכל המסומנים: יחידות במארז =</span>
       <input
         value={val}
         onChange={(e) => setVal(e.target.value.replace(/\D/g, ""))}
@@ -1274,11 +1356,11 @@ function BulkBar({ ids, onApplied, onClear }: {
       <button onClick={apply} disabled={!valid || saving} style={{ ...solidBtnA(saving), padding: "0.5rem 1.2rem", fontSize: "0.8rem", opacity: valid && !saving ? 1 : 0.6 }}>
         {saving ? "מעדכן…" : "עדכון"}
       </button>
-      <button onClick={onClear} disabled={saving} style={{ ...ghostBtn, padding: "0.5rem 1rem", fontSize: "0.8rem" }}>נקה בחירה</button>
-      {msg && <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", fontWeight: 700, color: isErr ? "#C0143C" : "#25C77E" }}>{msg}</span>}
+      <button onClick={onClear} disabled={saving} style={{ ...ghostBtn, padding: "0.5rem 1rem", fontSize: "0.8rem" }}>ניקוי הבחירה</button>
+      {msg && <span role={isErr ? "alert" : "status"} style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", fontWeight: 700, color: isErr ? "#C0143C" : "#1A7A4D" }}>{msg}</span>}
       {!valid && val.trim() !== "" && <span style={softWarn}>כמות היחידות צריכה להיות מספר שלם בין 1 ל־1000.</span>}
       <span style={{ ...fieldHint, flexBasis: "100%" }}>
-        מארז של יחידה אחת = נמכר ביחידות · יותר מיחידה אחת = נמכר במארזים שלמים. שם המארז והקרטון לא משתנים כאן.
+        1 = נמכר ביחידות, יותר מ־1 = במארזים שלמים. שם המארז והקרטון לא משתנים.
       </span>
     </div>
   );
@@ -1287,7 +1369,7 @@ function BulkBar({ ids, onApplied, onClear }: {
 /* ---------------- Customers (site accounts ↔ Rivhit) ---------------- */
 type SiteProfile = {
   id: string;
-  email: string;
+  email: string | null;
   full_name: string;
   business_name: string;
   phone: string;
@@ -1332,7 +1414,7 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
   // owner sets one here and tells the customer.
   const [pwFor, setPwFor] = useState<string | null>(null);
   const [pwVal, setPwVal] = useState("");
-  const [pwMsg, setPwMsg] = useState<{ id: string; ok: boolean; text: string } | null>(null);
+  const [pwMsg, setPwMsg] = useState<{ id: string; ok: boolean; text: string; password?: string } | null>(null);
   // Taken once per mount — render itself must stay pure.
   const [recent] = useState(() => Date.now() - 30 * 86_400_000);
 
@@ -1341,7 +1423,7 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
     void expressCall({ action: "admin_list" }).then((r) => {
       if (!live) return;
       if (Array.isArray(r.rows)) { setRows(r.rows as ExpressRow[]); setErr(""); }
-      else setErr(typeof r.error === "string" ? r.error : "טעינת הרשימה נכשלה.");
+      else setErr(inHebrew(r.error, "טעינת הרשימה נכשלה."));
     });
     return () => { live = false; };
   }, [reloadKey]);
@@ -1352,18 +1434,20 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
     const r = await expressCall({ action: "admin_revoke", user_id: row.id });
     setBusyId(null);
     if (r.ok === true) { setReloadKey((n) => n + 1); onChanged(); }
-    else setErr(typeof r.error === "string" ? r.error : "הניתוק נכשל.");
+    else setErr(inHebrew(r.error, "הניתוק נכשל. נסו שוב."));
   };
 
   const savePassword = async (row: ExpressRow) => {
-    if (pwVal.length < 6) { setPwMsg({ id: row.id, ok: false, text: "לפחות 6 תווים." }); return; }
+    // What is saved is what he reads out: a phone's keyboard likes to put a space after a word, and nobody sees it.
+    const password = pwVal.trim();
+    if (password.length < 6) { setPwMsg({ id: row.id, ok: false, text: "לפחות 6 תווים." }); return; }
     setBusyId(row.id);
-    const r = await expressCall({ action: "admin_set_password", user_id: row.id, password: pwVal });
+    const r = await expressCall({ action: "admin_set_password", user_id: row.id, password });
     setBusyId(null);
     if (r.ok === true) {
-      setPwMsg({ id: row.id, ok: true, text: `נשמר. מסרו ל${row.full_name || "לקוח"}: טלפון ${row.phone || "—"} והסיסמה ${pwVal}` });
+      setPwMsg({ id: row.id, ok: true, text: "", password });
       setPwFor(null); setPwVal("");
-    } else setPwMsg({ id: row.id, ok: false, text: typeof r.error === "string" ? r.error : "השמירה נכשלה." });
+    } else setPwMsg({ id: row.id, ok: false, text: inHebrew(r.error, "השמירה נכשלה. נסו שוב.") });
   };
 
   const n = rows?.length ?? 0;
@@ -1395,28 +1479,31 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
               </span>
               <span style={{ marginInlineStart: "auto", display: "inline-flex", gap: "0.4rem", flexWrap: "wrap" }}>
                 <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setPwVal(""); setPwMsg(null); }} disabled={busyId === p.id}
-                  style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 36, padding: "0.35rem 0.8rem", borderRadius: 999, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, cursor: "pointer" }}>
+                  style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 44, padding: "0.35rem 0.8rem", borderRadius: 999, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, cursor: "pointer" }}>
                   סיסמה חדשה
                 </button>
                 {!p.revoked && (
                   <button onClick={() => void revoke(p)} disabled={busyId === p.id}
-                    style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 36, padding: "0.35rem 0.8rem", borderRadius: 999, border: "1px solid rgba(192,20,60,0.4)", background: "#fff", color: "#C0143C", cursor: "pointer" }}>
+                    style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 44, padding: "0.35rem 0.8rem", borderRadius: 999, border: "1px solid rgba(192,20,60,0.4)", background: "#fff", color: "#C0143C", cursor: "pointer" }}>
                     {busyId === p.id ? "רגע…" : "ניתוק מהכרטיס"}
                   </button>
                 )}
               </span>
               {pwFor === p.id && (
                 <span style={{ flexBasis: "100%", display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                  <input value={pwVal} onChange={(e) => setPwVal(e.target.value)} dir="ltr" autoComplete="off" aria-label={`סיסמה חדשה ל${p.full_name || "לקוח"}`} placeholder="סיסמה חדשה (לפחות 6 תווים)"
-                    style={{ flex: "1 1 180px", minHeight: 40, fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.4rem 0.7rem", borderRadius: 10, border: `1px solid ${tokens.border}` }} />
+                  <input value={pwVal} onChange={(e) => setPwVal(e.target.value)} dir="ltr" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} aria-label={`סיסמה חדשה ל${p.full_name || "לקוח"}`} placeholder="סיסמה חדשה (לפחות 6 תווים)"
+                    style={{ flex: "1 1 180px", minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.95rem", padding: "0.4rem 0.7rem", borderRadius: 10, border: `1px solid ${tokens.border}` }} />
                   <button onClick={() => void savePassword(p)} disabled={busyId === p.id}
-                    style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", minHeight: 40, padding: "0.4rem 1rem", borderRadius: 999, border: "none", background: tokens.accent, color: "#fff", cursor: "pointer" }}>
+                    style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", minHeight: 44, padding: "0.4rem 1rem", borderRadius: 999, border: "none", background: tokens.accent, color: "#fff", cursor: "pointer" }}>
                     {busyId === p.id ? "שומר…" : "שמירה"}
                   </button>
                 </span>
               )}
               {pwMsg?.id === p.id && (
-                <span role={pwMsg.ok ? "status" : "alert"} style={{ flexBasis: "100%", fontFamily: tokens.assistant, fontSize: "0.88rem", color: pwMsg.ok ? "#1A7A4D" : "#C0143C" }}>{pwMsg.text}</span>
+                <span role={pwMsg.ok ? "status" : "alert"} style={{ flexBasis: "100%", fontFamily: tokens.assistant, fontSize: "0.88rem", color: pwMsg.ok ? "#1A7A4D" : "#C0143C" }}>
+                  {/* Each of the two on its own, from the left: "Kerem2026!" was read out as "!Kerem2026". */}
+                  {pwMsg.password ? <>נשמר. מסרו ל{p.full_name || "לקוח"}: טלפון <bdi dir="ltr">{p.phone || "—"}</bdi> והסיסמה <bdi dir="ltr" style={{ fontWeight: 700 }}>{pwMsg.password}</bdi></> : pwMsg.text}
+                </span>
               )}
             </li>
           ))}
@@ -1432,7 +1519,7 @@ function CustomersTab() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [msg, setMsg] = useState("");
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
   const load = useCallback(async () => {
@@ -1445,7 +1532,7 @@ function CustomersTab() {
     ]);
     if (ps.error || cs.error) {
       // A failed fetch is not "0 לקוחות" — surface it and keep existing data.
-      setLoadErr("טעינת הלקוחות נכשלה, נסו שוב.");
+      setLoadErr("טעינת הלקוחות נכשלה.");
       setBusy(false);
       return;
     }
@@ -1480,42 +1567,44 @@ function CustomersTab() {
 
   const link = async (p: SiteProfile, rivhitId: number | null) => {
     setSavingId(p.id);
-    setMsg("");
-    const { error } = await supabase.from("profiles").update({ rivhit_customer_id: rivhitId }).eq("id", p.id);
-    if (error) setMsg("שמירת הקישור נכשלה: " + error.message);
-    else setProfiles((ps) => ps.map((x) => (x.id === p.id ? { ...x, rivhit_customer_id: rivhitId } : x)));
+    setMsg(null);
+    // The answer is the row as it is now: in the same moment the database gave the account the discount of the card
+    // (trg_pull_discount_on_link), and that is the one the customer pays with.
+    const { data, error } = await supabase.from("profiles").update({ rivhit_customer_id: rivhitId }).eq("id", p.id).select("*").maybeSingle();
+    const row = data as SiteProfile | null;
+    if (error || !row) setMsg({ ok: false, text: rivhitId === null ? "הניתוק נכשל. נסו שוב." : "שמירת הקישור נכשלה. נסו שוב." });
+    else {
+      setProfiles((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...row } : x)));
+      // It does not go away with the card. Whoever linked the wrong one has to know.
+      const left = discountPct(row.discount_percent);
+      if (rivhitId === null && left > 0) setMsg({ ok: true, text: `״${nameOf(p)}״ נותק מהכרטיס. ההנחה הקבועה שלו, ${left}%, נשארה. אפשר לשנות אותה כאן.` });
+    }
     setSavingId(null);
   };
 
-  // Set a customer's fixed discount (%) — same manager→profiles update path
-  // that link() already uses in production.
-  const saveDiscount = async (p: SiteProfile, n: number) => {
+  // The same way as in /admin/customers: the function checks the number again and writes the change into the log. Only
+  // customers have a fixed discount; one that is left on another account can still be changed here, as before.
+  const saveDiscount = async (p: SiteProfile, percent: number) => {
     setSavingId(p.id);
-    setMsg("");
-    const d = Math.min(Math.max(Number(n) || 0, 0), 99);
-    const { error } = await supabase.from("profiles").update({ discount_percent: d }).eq("id", p.id);
-    if (error) setMsg("שמירת ההנחה נכשלה: " + error.message + " (אם העמודה חסרה — יש להריץ קודם את supabase/discount-setup.sql)");
-    else setProfiles((ps) => ps.map((x) => (x.id === p.id ? { ...x, discount_percent: d } : x)));
+    setMsg(null);
+    const { error } = p.role === "customer"
+      ? await supabase.rpc("set_customer_discount", { p_customer: p.id, p_percent: percent })
+      : await supabase.from("profiles").update({ discount_percent: percent }).eq("id", p.id);
+    if (error) setMsg({ ok: false, text: inHebrew(error.message, "שמירת ההנחה נכשלה. נסו שוב.") });
+    else setProfiles((ps) => ps.map((x) => (x.id === p.id ? { ...x, discount_percent: percent } : x)));
     setSavingId(null);
   };
 
   // Search over everything the manager knows a customer by — business name,
   // contact name, email, phone — AND the name of the linked Rivhit card, so
   // typing the name as it appears in Rivhit finds the site account too. The
-  // exact same rules as /admin/customers: normalizeHe folds final letters,
-  // punctuation and case (a dashed phone becomes space-separated digit runs,
-  // so it matches however it was typed), and every word must appear
-  // somewhere, in any order.
+  // same rules as in /admin/customers (components/people.ts).
   const shown = useMemo(() => {
-    const q = normalizeHe(query);
-    if (!q) return profiles;
-    const words = q.split(" ").filter(Boolean);
+    const fits = finder(query);
+    if (!fits) return profiles;
     return profiles.filter((p) => {
       const linked = p.rivhit_customer_id != null ? cards.byId.get(p.rivhit_customer_id) : undefined;
-      const hay = normalizeHe(
-        [p.business_name, p.full_name, p.email, p.phone, linked?.name].filter(Boolean).join(" ")
-      );
-      return words.every((w) => hay.includes(w));
+      return fits([p.business_name, p.full_name, p.email, linked?.name], [p.phone]);
     });
   }, [profiles, cards, query]);
 
@@ -1525,18 +1614,15 @@ function CustomersTab() {
     <>
       <div style={{ background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "1rem 1.2rem", marginBottom: "1.25rem" }}>
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem", lineHeight: 1.6 }}>
-          {profiles.length} חשבונות באתר · {rivhit.length} לקוחות ברווחית. קשרו כל חשבון לכרטיס
+          {(!loadErr || profiles.length > 0) && `${howMany(profiles.length, "חשבון אחד", "חשבונות")} באתר · ${howMany(rivhit.length, "לקוח אחד", "לקוחות")} ברווחית. `}קשרו כל חשבון לכרטיס
           הלקוח שלו ברווחית — כך נזהה אוטומטית כל הזמנה, ובעתיד גם מחירון אישי. (קריאה בלבד — לא משנה כלום ברווחית.)
         </p>
       </div>
-      {msg && <p style={{ fontFamily: tokens.assistant, color: "#C0143C", fontSize: "0.9rem", marginBottom: "1rem" }}>{msg}</p>}
+      {msg && <StickyAnswer text={msg.text} ok={msg.ok} onClose={() => setMsg(null)} />}
       {loadErr && (
-        <p style={{ fontFamily: tokens.assistant, color: "#C0143C", fontSize: "0.9rem", marginBottom: "1rem" }}>
-          {loadErr}{" "}
-          <button onClick={load} style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.accent, background: "none", border: "none", cursor: "pointer", textDecoration: "underline" }}>
-            נסו שוב
-          </button>
-        </p>
+        <StickyAnswer text={loadErr}>
+          <button onClick={() => void load()} style={ghostBtn}>נסו שוב</button>
+        </StickyAnswer>
       )}
 
       {featureFlags.ff_rivhit_express && (
@@ -1546,7 +1632,7 @@ function CustomersTab() {
       <input
         type="search"
         aria-label="חיפוש לקוח לפי שם, טלפון או אימייל"
-        placeholder="🔍 חיפוש לקוח — שם העסק / איש קשר / טלפון / אימייל…"
+        placeholder="🔍 חיפוש לקוח…"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         style={{ width: "100%", fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.8rem 1rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text, marginBottom: "0.9rem" }}
@@ -1555,7 +1641,7 @@ function CustomersTab() {
         <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
           {shown.length === 0
             ? "לא נמצא לקוח שמתאים לחיפוש — בודקים איות, או מחפשים לפי הטלפון."
-            : `נמצאו ${shown.length.toLocaleString("he-IL")} מתוך ${profiles.length.toLocaleString("he-IL")}`}
+            : `${shown.length === 1 ? "נמצא אחד" : `נמצאו ${num(shown.length)}`} מתוך ${num(profiles.length)}`}
         </p>
       )}
 
@@ -1568,19 +1654,21 @@ function CustomersTab() {
             <div key={p.id} style={{ border: `1px solid ${tokens.border}`, borderRadius: 14, padding: "1rem 1.2rem", background: "#fff" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: "0.8rem", flexWrap: "wrap", alignItems: "center" }}>
                 <div>
-                  <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", color: tokens.text }}>
-                    {p.business_name || p.full_name || p.email}
-                    {p.role === "manager" && <span style={{ marginInlineStart: 8, fontFamily: tokens.rubik, fontSize: "0.68rem", color: tokens.accent, background: "rgba(138,63,252,0.078)", padding: "0.15rem 0.6rem", borderRadius: 999 }}>מנהל</span>}
+                  <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", color: tokens.text, overflowWrap: "anywhere" }}>
+                    <bdi>{nameOf(p)}</bdi>{" "}
+                    {(p.role === "manager" || p.role === "agent") && <span style={{ marginInlineStart: 8, fontFamily: tokens.rubik, fontSize: "0.68rem", color: "#fff", background: tokens.accent, padding: "0.15rem 0.6rem", borderRadius: 999 }}>{p.role === "manager" ? "מנהל" : "סוכן"}</span>}
                   </div>
-                  <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.body }}>
-                    {p.full_name} · <span dir="ltr">{p.email}</span> {p.phone && <span dir="ltr">· {p.phone}</span>}
+                  <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.body, overflowWrap: "anywhere" }}>
+                    {/* A phone account has no e-mail, and some have no name: a dot only between two things. */}
+                    {[p.full_name, p.email && !isPhoneLoginEmail(p.email) && <span dir="ltr">{p.email}</span>, p.phone && <span dir="ltr" style={{ display: "inline-block" }}>{p.phone}</span>]
+                      .filter(Boolean).map((x, i) => <span key={i}>{i > 0 && " · "}{x}</span>)}
                   </div>
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap" }}>
                   {linked ? (
                     <>
-                      <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#25C77E", fontWeight: 700 }}>
-                        ✓ מקושר: {linked.name} <span dir="ltr">#{linked.rivhit_id}</span>
+                      <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#1A7A4D", fontWeight: 700 }}>
+                        ✓ מקושר: <bdi>{linked.name}</bdi> <span dir="ltr">#{linked.rivhit_id}</span>
                       </span>
                       <button onClick={() => link(p, null)} disabled={savingId === p.id} style={{ ...ghostBtn, padding: "0.4rem 0.9rem", fontSize: "0.78rem" }}>ניתוק</button>
                     </>
@@ -1589,11 +1677,14 @@ function CustomersTab() {
                   )}
                 </div>
               </div>
-              <DiscountEditor
-                current={discountPct(p.discount_percent)}
-                saving={savingId === p.id}
-                onSave={(n) => saveDiscount(p, n)}
-              />
+              {(p.role === "customer" || discountPct(p.discount_percent) > 0) && (
+                <DiscountEditor
+                  name={nameOf(p)}
+                  current={discountPct(p.discount_percent)}
+                  saving={savingId === p.id}
+                  onSave={(n) => saveDiscount(p, n)}
+                />
+              )}
             </div>
           );
         })}
@@ -1602,16 +1693,17 @@ function CustomersTab() {
   );
 }
 
-// Inline editor for a customer's fixed discount, shown on every account row.
-function DiscountEditor({ current, saving, onSave }: { current: number; saving: boolean; onSave: (n: number) => void }) {
+const nameOf = (p: SiteProfile) => p.business_name || p.full_name || (isPhoneLoginEmail(p.email) ? "" : p.email) || "לקוח";
+
+// Inline editor for a customer's fixed discount, shown on every customer's row.
+function DiscountEditor({ name, current, saving, onSave }: { name: string; current: number; saving: boolean; onSave: (n: number) => void }) {
   const [val, setVal] = useState(String(current || 0));
   useEffect(() => { setVal(String(current || 0)); }, [current]);
-  // Malformed input (e.g. "7..5" or an emptied field) must never silently
-  // save as 0 and wipe a customer's discount — it simply isn't savable.
-  const n = Number(val);
-  const valid = val.trim() !== "" && Number.isFinite(n);
-  const parsed = valid ? Math.min(Math.max(n, 0), 99) : current;
-  const dirty = valid && parsed !== current;
+  // What is no discount (an emptied field, "7..5", 150) can not be saved, and never becomes another number.
+  const n = percentOf(val, 99);
+  const empty = val.trim() === "";
+  const dirty = n !== null && n !== current;
+  const save = () => { if (n !== null && sureOfDiscount(n, name)) onSave(n); };
   return (
     <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.7rem", paddingTop: "0.7rem", borderTop: `1px dashed ${tokens.border}`, flexWrap: "wrap" }}>
       <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: current > 0 ? "#1A7A4D" : tokens.body, fontWeight: current > 0 ? 700 : 400 }}>
@@ -1619,20 +1711,31 @@ function DiscountEditor({ current, saving, onSave }: { current: number; saving: 
       </span>
       <input
         value={val}
-        onChange={(e) => setVal(e.target.value.replace(/[^\d.]/g, ""))}
+        onChange={(e) => setVal(e.target.value)}
+        // What he types takes the place of the old number: with the cursor before a 0, a 5 became 50.
+        onFocus={(e) => e.currentTarget.select()}
+        // Left empty, it shows again what he really has.
+        onBlur={() => { if (empty) setVal(String(current || 0)); }}
+        onKeyDown={(e) => { if (e.key === "Enter" && dirty && !saving) save(); }}
         disabled={saving}
         inputMode="decimal"
+        autoComplete="off"
+        dir="ltr"
         aria-label="אחוז הנחה קבועה"
-        style={{ width: 64, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", padding: "0.35rem 0.5rem", borderRadius: 8, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, textAlign: "center" }}
+        aria-invalid={(n === null && !empty) || undefined}
+        // A stored number is not something that he is just typing (components/AutoUpdate.tsx).
+        data-autoupdate={val === String(current || 0) ? "ignore" : undefined}
+        style={{ width: 64, minHeight: 44, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", padding: "0.35rem 0.5rem", borderRadius: 8, border: `1px solid ${n === null && !empty ? "#B45309" : tokens.border}`, background: "#fff", color: tokens.text, textAlign: "center" }}
       />
       <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>%</span>
       {dirty && (
-        <button onClick={() => onSave(parsed)} disabled={saving}
+        <button onClick={save} disabled={saving}
           style={{ ...ghostBtn, padding: "0.35rem 0.9rem", fontSize: "0.78rem", opacity: saving ? 0.6 : 1 }}>
           {saving ? "שומר…" : "שמירה"}
         </button>
       )}
-      {current > 0 && !dirty && (
+      {n === null && !empty && <span role="alert" style={softWarn}>הנחה היא מספר בין 0 ל־99.</span>}
+      {current > 0 && (n === current || empty) && (
         <span style={{ fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim }}>
           הלקוח רואה את כל המחירים אחרי {current}% הנחה
         </span>
@@ -1648,39 +1751,37 @@ function LinkPicker({ rivhit, suggestion, saving, onPick }: {
   onPick: (rivhitId: number) => void;
 }) {
   const [q, setQ] = useState("");
-  const needle = q.trim().toLowerCase();
-  // Only match by phone when the query actually contains digits — otherwise
-  // includes("") is true for every customer and a name search shows arbitrary
-  // results (risking linking the account to the WRONG Rivhit card).
-  const nd = digits(needle);
-  const matches = needle
-    ? rivhit.filter((c) => c.name.toLowerCase().includes(needle) || (nd !== "" && digits(c.phone).includes(nd))).slice(0, 6)
-    : [];
+  const found = useMemo(() => cardsFor(rivhit, q), [rivhit, q]);
+  const matches = found.slice(0, 6);
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "0.35rem", minWidth: 240 }}>
       {suggestion && (
         <button onClick={() => onPick(suggestion.rivhit_id)} disabled={saving}
-          style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#1A1730", background: "rgba(37,199,126,0.12)", border: "1px solid rgba(37,199,126,0.4)", borderRadius: 10, padding: "0.45rem 0.7rem", cursor: "pointer", textAlign: "right" }}>
-          💡 הצעה: {suggestion.name} ({suggestion.city || "—"}) — לחצו לקישור
+          style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#1A1730", background: "rgba(37,199,126,0.12)", border: "1px solid rgba(37,199,126,0.4)", borderRadius: 10, minHeight: 44, padding: "0.45rem 0.7rem", cursor: "pointer", textAlign: "right" }}>
+          💡 הצעה: <bdi>{suggestion.name}</bdi>{suggestion.city && ` (${suggestion.city})`} — לחצו לקישור
         </button>
       )}
       <input value={q} onChange={(e) => setQ(e.target.value)} aria-label="חיפוש לקוח רווחית לפי שם או טלפון" placeholder="🔍 חיפוש לקוח רווחית לפי שם/טלפון…"
-        style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", padding: "0.45rem 0.7rem", borderRadius: 10, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text }} />
+        style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", minHeight: 44, padding: "0.45rem 0.7rem", borderRadius: 10, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text }} />
       {matches.map((c) => (
         <button key={c.rivhit_id} onClick={() => onPick(c.rivhit_id)} disabled={saving}
-          style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.text, background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: 10, padding: "0.45rem 0.7rem", cursor: "pointer", textAlign: "right" }}>
-          {c.name} {c.city && `· ${c.city}`} {c.phone && <span dir="ltr">· {c.phone}</span>}
+          style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.text, background: tokens.surface, border: `1px solid ${tokens.border}`, borderRadius: 10, minHeight: 44, padding: "0.45rem 0.7rem", cursor: "pointer", textAlign: "right" }}>
+          <bdi>{c.name}</bdi>{c.city && ` · ${c.city}`}{c.phone && <> · <span dir="ltr">{c.phone}</span></>}
         </button>
       ))}
+      {found.length > matches.length && <span style={fieldHint}>ועוד {num(found.length - matches.length)}. כדאי להקליד עוד.</span>}
+      {q.trim() !== "" && !found.length && <span role="status" style={fieldHint}>לא נמצא כרטיס כזה ברווחית.</span>}
     </div>
   );
 }
 
 const ghostBtn: React.CSSProperties = {
-  fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.accent,
-  background: "#fff", border: `1px solid ${tokens.border}`, padding: "0.6rem 1.2rem", borderRadius: 999, cursor: "pointer",
+  fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.accent, display: "inline-flex", alignItems: "center", justifyContent: "center",
+  background: "#fff", border: `1px solid ${tokens.border}`, minHeight: 44, padding: "0.6rem 1.2rem", borderRadius: 999, cursor: "pointer",
 };
 const selStyle: React.CSSProperties = {
-  fontFamily: tokens.assistant, fontSize: "0.9rem", padding: "0.5rem 0.8rem", borderRadius: 10,
+  fontFamily: tokens.assistant, fontSize: "0.9rem", minHeight: 44, padding: "0.5rem 0.8rem", borderRadius: 10,
   border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text,
 };
+/** The phone and the e-mail in an order: two links side by side, each as high as a finger. (marginLeft: the links themselves are ltr.) */
+const contactLink: React.CSSProperties = { color: tokens.accent, display: "inline-flex", alignItems: "center", minHeight: 44, marginLeft: "0.8rem" };

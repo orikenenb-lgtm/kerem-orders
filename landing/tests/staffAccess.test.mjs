@@ -93,7 +93,7 @@ t("whoever is removed loses the price quotes too, and the question says so", () 
 });
 
 t("staffErrorText maps server errors to Hebrew", () => {
-  assert.equal(sa.staffErrorText("STAFF_LAST_OWNER"), "אי אפשר להסיר את הבעלים האחרון");
+  assert.equal(sa.staffErrorText("STAFF_LAST_OWNER"), "אי אפשר להסיר את הבעלים האחרון.");
   assert.match(sa.staffErrorText("לבעלים בלבד"), /רק בעלים/);
   assert.match(sa.staffErrorText("INV_BAD_INPUT:level"), /לא תקינה/);
   assert.match(sa.staffErrorText("TypeError: Failed to fetch"), /חיבור/);

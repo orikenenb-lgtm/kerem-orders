@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
-import AdminFrame from "../components/AdminFrame";
+import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import SiteFooter from "../../components/SiteFooter";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
@@ -21,6 +21,7 @@ import { tokens } from "../../../lib/ui";
 import { normalizeHe } from "../../../lib/searchRank";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isMissingBackend } from "../../../lib/inventory";
+import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
 import {
   confirmText, LEVEL_DESC, LEVEL_HE, levelLabel, needsConfirm, quotesLevelText, STAFF_LEVELS, staffErrorText, type QuotesLevel, type StaffChoice,
 } from "../../../lib/staffAccess";
@@ -36,6 +37,8 @@ type Member = {
 };
 
 const CHOICES: StaffChoice[] = [...STAFF_LEVELS, "none"];
+/** His e-mail, for a reader. Whoever signs in with his phone has only an inner address of the system. */
+const mailOf = (m: Member) => (isPhoneLoginEmail(m.email) ? null : m.email);
 
 export default function TeamPage() {
   const router = useRouter();
@@ -58,12 +61,14 @@ export default function TeamPage() {
   useEffect(() => {
     if (!allowed) return;
     let live = true;
+    // staffErrorText speaks of a save that failed. Here only its answer about the rights fits.
+    const failed = (why = "") => { if (live) { setErr(why.includes("לבעלים בלבד") ? staffErrorText(why) : "טעינת הרשימה נכשלה. בדקו את החיבור."); setRows([]); } };
     void Promise.resolve(supabase.rpc("team_list")).then(({ data, error }) => {
+      if (error) { failed(error.message); return; }
       if (!live) return;
-      if (error) { setErr(staffErrorText(error.message)); setRows([]); return; }
       setErr("");
       setRows((data ?? []) as Member[]);
-    }, () => { if (live) { setErr(staffErrorText("network")); setRows([]); } });
+    }, () => failed());
     return () => { live = false; };
   }, [allowed, reload]);
 
@@ -92,7 +97,7 @@ export default function TeamPage() {
     if (!words.length) return [...list.filter(has), ...list.filter((m) => !has(m)).slice(0, 40)];
     return list.filter((m) => {
       const q = quotes[m.user_id];
-      const h = normalizeHe([m.full_name, m.business_name, m.email, levelLabel(m.level), q && quotesLevelText(q)].filter(Boolean).join(" "));
+      const h = normalizeHe([m.full_name, m.business_name, mailOf(m), levelLabel(m.level), q && quotesLevelText(q)].filter(Boolean).join(" "));
       return words.every((w) => h.includes(w));
     }).slice(0, 100);
   }, [rows, input, quotes]);
@@ -112,7 +117,7 @@ export default function TeamPage() {
       <SiteHeader />
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem", boxSizing: "border-box" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> · ניהול הרשאות
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · ניהול הרשאות
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text, margin: 0 }}>ניהול הרשאות</h1>
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.4rem", maxWidth: 720 }}>
@@ -141,7 +146,7 @@ export default function TeamPage() {
             style={{ ...field, background: tokens.surface }}
           />
           <p style={note}>
-            {rows === null ? "טוען…" : input.trim()
+            {rows === null ? "טוען…" : err ? "" : input.trim()
               ? `${shown.length.toLocaleString("he-IL")} מתוך ${rows.length.toLocaleString("he-IL")}`
               : `${staffCount.toLocaleString("he-IL")} עם הרשאה · ${rows.length.toLocaleString("he-IL")} רשומים`}
           </p>
@@ -149,7 +154,7 @@ export default function TeamPage() {
 
         {err && (
           <div role="alert" style={{ ...msgStyle(false), display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", marginTop: "0.8rem" }}>
-            <span style={{ flex: 1 }}>טעינת הרשימה נכשלה. {err}</span>
+            <span style={{ flex: 1 }}>{err}</span>
             <button type="button" onClick={() => { setRows(null); setReload((n) => n + 1); }} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>
           </div>
         )}
@@ -180,7 +185,7 @@ function MemberRow({ m, quotes, onSaved, onQuotesEnded }: {
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
-  const name = m.full_name || m.business_name || m.email || "משתמש";
+  const name = m.full_name || m.business_name || mailOf(m) || "משתמש";
   const changed = choice !== current;
 
   const save = async () => {
@@ -228,7 +233,7 @@ function MemberRow({ m, quotes, onSaved, onQuotesEnded }: {
       </div>
       <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body, overflowWrap: "anywhere" }}>
         {m.business_name && m.business_name !== name ? <span>{m.business_name} · </span> : null}
-        {m.email ? <span dir="ltr">{m.email}</span> : <span style={{ color: tokens.dim }}>בלי אימייל</span>}
+        {mailOf(m) ? <span dir="ltr">{m.email}</span> : <span style={{ color: tokens.dim }}>{m.email ? "נכנס עם מספר טלפון" : "בלי אימייל"}</span>}
       </div>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
         <select aria-label={`הרשאה של ${name}`} value={choice} onChange={(e) => { setChoice(e.target.value as StaffChoice); setMsg(null); }} disabled={busy}
