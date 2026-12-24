@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
-import { bootstrapAnswer, KNOWN_REFS, newShop, PRODUCTS, PROFILE, projectRef, SESSION, USER, type Shop } from "./mockSupabase";
+import { bootstrapAnswer, KNOWN_REFS, newShop, PRODUCTS, PROFILE, projectRef, publicSnapshotAnswer, SESSION, USER, type Shop } from "./mockSupabase";
 
 // What a walk over the shop found (December 2026), one test for each thing that was broken or was about money: typed
 // quantities, sums, cartons, the cart and its back button, sending, "order again", ranges by price. OFFLINE, on a phone.
@@ -732,4 +732,37 @@ test("what stays at the top of a phone leaves most of the screen to the products
     await expect(more).toBeVisible();
     await x.done();
   }
+});
+
+test("the big tile of the sales on the home page: today's name of the category, or the one before it, or no tile", async ({ browser, baseURL }) => {
+  const good = (id: string, category: string) => make(id, `מוצר ${id}`, 10, { category });
+  for (const [names, says] of [[["מבצעים נטו", "50 אחוז הנחה"], "מבצעים נטו"], [["50 אחוז הנחה"], "50 אחוז הנחה"], [[], null]] as const) {
+    const db = new Db([good("a", "כדורים"), ...names.flatMap((c, i) => [good(`x${i}`, c), good(`y${i}`, c)])]), x = await phone(browser, baseURL, db), { page } = x;
+    for (const name of ["catalog_public_snapshot", "catalog_public_categories", "catalog_public"]) db.instead[`POST ${name}`] = (r) => { const a = publicSnapshotAnswer(db.shop, false); return r.fulfill({ json: name.endsWith("snapshot") ? a : name.endsWith("categories") ? a.categories : a.products }); };
+    await page.goto("");
+    await expect(page.getByRole("link", { name: /כדורים/ }).first()).toBeVisible();
+    const tile = page.getByRole("region", { name: "חדש במלאי ומבצעים" }).getByRole("link");
+    if (!says) await expect(tile).toHaveCount(0);
+    else {
+      await expect(tile).toHaveText(new RegExp(`מבצעים2 מוצרים בקטגוריה ״${says}״`));
+      await tile.click();
+      await expect(page).toHaveURL((url) => url.searchParams.get("cat") === says);
+      await expect(page.locator("[data-pid]")).toHaveCount(2);
+    }
+    await x.done();
+  }
+});
+
+test("a lost phone: the way to a new password stands on the page of the orders", async ({ browser, baseURL }) => {
+  const db = new Db(), x = await phone(browser, baseURL, db), { page } = x;
+  let sent: unknown = null;
+  db.instead["PUT user"] = async (r) => { sent = r.request().postDataJSON(); await r.fulfill({ json: USER }); };
+  await page.goto("account/");
+  await expect(page.getByText("החלפת סיסמה מנתקת את כל שאר המכשירים.")).toBeVisible();
+  await page.getByRole("link", { name: "החלפת סיסמה" }).tap();
+  await page.getByLabel("סיסמה חדשה").fill("חדשה-1234");
+  await page.getByLabel("אימות סיסמה").fill("חדשה-1234");
+  await page.getByRole("button", { name: "שמירת הסיסמה" }).tap();
+  await expect.poll(() => (sent as { password?: string } | null)?.password).toBe("חדשה-1234");
+  await x.done();
 });
