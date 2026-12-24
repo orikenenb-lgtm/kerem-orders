@@ -91,6 +91,11 @@ t("isBrokenScan: a barcode without its rhythm is announced; words and quantities
   for (const s of ["7290000000017", "D-10244", "00000017", "729000"]) assert.equal(inv.isBrokenScan(s), true, s);
   for (const s of ["", "120", "12345", "הצעה", "abcdef", "1/12"]) assert.equal(inv.isBrokenScan(s), false, s);
 });
+t("isWholeBarcode: a code whose last digit fits; its pieces and a number before it do not make one", () => {
+  for (const s of ["6928810168960", "6924050751115", "96385074", "036000291452", "10614141000415"]) assert.equal(inv.isWholeBarcode(s), true, s);
+  for (let cut = 1; cut < 12; cut++) assert.equal(inv.isWholeBarcode("6928810168960".slice(cut)), false, `from digit ${cut + 1}`);
+  for (const s of ["", "69", "00777", "6928810168961", "56928810168960", "126928810168960", "D-10244", "6928810168960 "]) assert.equal(inv.isWholeBarcode(s), false, s);
+});
 t("isWedgeBurst: a person typing (150 ms) is not", () => {
   assert.equal(inv.isWedgeBurst(times(13, 150), "7290000000017"), false);
 });
@@ -166,7 +171,15 @@ t("the reviewer's example: site 8, Rivhit 10, counted 8 → -2, not 'no differen
   assert.equal(s.down, 1);
   assert.equal(s.same, 0);
   assert.equal(inv.rivhitDiff({ counted_qty: 8, rivhit_baseline_qty: null }), null);
-  assert.equal(inv.UNVERIFIED_REVIEW_TEXT, "לא אומת מול רווחית — יסומן 'ספור מחדש' ולא יעודכן");
+  assert.equal(inv.UNVERIFIED_REVIEW_TEXT, "לא אומת מול רווחית — יסומן ״ספור מחדש״ ולא יעודכן");
+  // In a draft the approval checks it first: there the other sentence would not be true.
+  assert.equal(inv.UNVERIFIED_DRAFT_TEXT, "לא אומת מול רווחית — ייבדק בלחיצה על ״אישור הספירה״");
+});
+t("one item is 'פריט אחד', with the verb that belongs to it", () => {
+  assert.deepEqual([0, 1, 2, 1234].map(inv.itemsHe), ["0 פריטים", "פריט אחד", "2 פריטים", "1,234 פריטים"]);
+  assert.deepEqual([0, 1, 12].map(inv.countedHe), ["נספרו 0 פריטים", "נספר פריט אחד", "נספרו 12 פריטים"]);
+  assert.match(inv.rpcErrorText({ kind: "not_reopenable", busy: 1 }), /פריט אחד עוד ממתין לעדכון/);
+  assert.match(inv.rpcErrorText({ kind: "not_reopenable", busy: 3 }), /3 פריטים עוד ממתינים לעדכון/);
 });
 
 // ---- status labels
@@ -199,6 +212,25 @@ t("lineAttention gives reason + action", () => {
   assert.equal(f.action, "none");
   assert.match(f.reason, /פריט לא קיים/);
   assert.equal(inv.lineAttention("done"), null);
+});
+t("lineAttention: one full stop at the end, and what was and what is now in words", () => {
+  // The texts of engine.ts. In a Hebrew line "(1700 → 1712)" says that 1712 became 1700.
+  assert.equal(inv.lineAttention("changed", "המלאי ברווחית השתנה מאז הספירה (1700 → 1712) — יש לספור שוב").reason,
+    "המלאי ברווחית השתנה מאז הספירה (היה \u200E1700, עכשיו \u200E1712) — יש לספור שוב.");
+  assert.equal(inv.lineAttention("changed", "המלאי ברווחית השתנה מאז הספירה (-3 → 0) — יש לספור שוב").reason,
+    "המלאי ברווחית השתנה מאז הספירה (היה \u200E-3, עכשיו \u200E0) — יש לספור שוב.");
+  assert.equal(inv.lineAttention("failed", "פריט לא קיים").reason, "רווחית דחתה את העדכון: פריט לא קיים. שום מסמך לא נוצר.");
+  assert.equal(inv.lineAttention("failed", "פריט לא קיים.").reason, "רווחית דחתה את העדכון: פריט לא קיים. שום מסמך לא נוצר.");
+  assert.equal(inv.lineAttention("failed").reason, "רווחית דחתה את העדכון. שום מסמך לא נוצר.");
+});
+t("editErrorHe: why a change was refused, in the words of the form", () => {
+  assert.equal(inv.editErrorHe("הפריט שונה ברווחית מאז הבקשה (item_name, price) — לא עודכן"), "הפריט שונה ברווחית מאז הבקשה (שם הפריט, מחיר) — לא עודכן");
+  assert.equal(inv.editErrorHe("INV_DUPLICATE_CODE:רובוט צהוב 72 יח"), "הקוד כבר שייך למוצר אחר: רובוט צהוב 72 יח");
+  assert.equal(inv.editErrorHe("ערך לא צפוי ברווחית (item_part_num, sale_nis) — לא נשלח עדכון"), "ערך לא צפוי ברווחית (מק״ט, מחיר) — לא נשלח עדכון");
+  assert.equal(inv.editErrorHe("שדות אחרים בפריט שונו ברווחית מאז הצילום (item_group_id, barcode) — לא נשלח עדכון"), "שדות אחרים בפריט שונו ברווחית מאז הצילום (ברקוד נוסף) — לא נשלח עדכון");
+  assert.equal(inv.editErrorHe("תקלת תקשורת עם רווחית (fetch failed)."), "תקלת תקשורת עם רווחית");
+  assert.equal(inv.editErrorHe("המחיר (25) לא חוקי"), "המחיר (25) לא חוקי");
+  assert.equal(inv.editErrorHe(null), "");
 });
 t("editStatusLabel", () => {
   assert.equal(inv.editStatusLabel("pending"), "ממתין לעדכון");
@@ -244,6 +276,12 @@ t("parseRpcError: network vs server", () => {
   assert.equal(inv.parseRpcError({ message: "permission denied", code: "42501", status: 403 }).kind, "other");
   assert.equal(inv.isNetworkError({ message: "INV_CONFLICT", code: "P0001" }), false);
   assert.equal(E("something odd").kind, "other");
+});
+t("rpcErrorText: a line of the database in English is not shown", () => {
+  assert.equal(inv.rpcErrorText(E("permission denied for function inv_lookup", "42501")), "הפעולה נכשלה. נסו שוב.");
+  assert.equal(inv.rpcErrorText(E("")), "הפעולה נכשלה. נסו שוב.");
+  assert.equal(inv.rpcErrorText(E("הספירה נעולה")), "השרת דחה את הפעולה: הספירה נעולה");
+  assert.match(inv.rpcErrorText(E("INV_CONFLICT:37:4")), /^מישהו אחר שמר/, "it can be a worker");
 });
 
 // ---- pending entries
@@ -301,6 +339,7 @@ t("closing a stuck item-edit request", () => {
   for (const st of ["in_progress", "done", "cancelled"]) assert.equal(inv.canCloseEdit(st), false, st);
   assert.equal(inv.editStatusLabel("cancelled"), "בוטלה");
   assert.match(inv.CLOSE_EDIT_WARNING, /ייתכן שהשינוי כבר קיים ברווחית/);
+  assert.ok(!inv.CLOSE_EDIT_WARNING.includes("דורש בדיקה"), "no screen shows a status of that name");
   assert.deepEqual(E("INV_NOT_RESOLVABLE:done"), { kind: "not_resolvable", countStatus: "done", lineStatus: null });
   assert.match(inv.rpcErrorText(E("INV_NOT_RESOLVABLE:done")), /הבקשה/);
   assert.equal(inv.eventLabel("item_edit_cancelled"), "בקשת עריכה נסגרה (החלטת מנהל)");
@@ -312,6 +351,24 @@ t("misc: shortId, formatWhen, eventLabel", () => {
   assert.match(inv.formatWhen("2026-11-24T10:05:00Z"), /24/);
   assert.equal(inv.eventLabel("line_saved"), "כמות נשמרה");
   assert.equal(inv.eventLabel("weird_kind"), "weird_kind");
+  assert.equal(inv.eventLabel("count_reopened"), "הספירה נפתחה מחדש להמשך");
+});
+t("history: every kind of event and every reason that the server writes has Hebrew words", () => {
+  const read = (...f) => readFileSync(join(root, "..", "supabase", ...f), "utf8");
+  const engine = read("functions", "inventory-sync", "engine.ts");
+  const named = (src, re) => [...src.matchAll(re)].map((m) => m[1]);
+  const kinds = new Set([
+    ...named(engine, /\bev\('([a-z_]+)'/g), ...named(engine, /ev\(docMayExist \? '([a-z_]+)'/g), ...named(engine, /(?:log|logEvent)\(\{ kind: '([a-z_]+)'/g),
+    ...["2026-11-inventory-count.sql", "2026-12-inventory-reopen-count.sql"].flatMap((f) => named(read(f), /'((?:count_(?:opened|approved|cancelled|reopened))|(?:line_(?:saved|deleted|skipped)))'/g)),
+  ]);
+  assert.ok(kinds.size > 20, `only ${kinds.size} kinds found: did the engine change?`);
+  for (const k of kinds) assert.match(inv.eventLabel(k), /[א-ת]/, k);
+  const reasons = new Set([...named(engine, /reason: '([a-z_]+)'/g), "timeout", "network", "rate_limited"]);
+  assert.ok(reasons.size > 9, `only ${reasons.size} reasons found: did the engine change?`);
+  for (const r of reasons) assert.match(inv.eventReason(r), /[א-ת]/, r);
+  assert.equal(inv.eventReason("פריט לא קיים"), "פריט לא קיים", "Rivhit's own words stay");
+  assert.equal(inv.eventReason("some_new_word"), "", "an English word tells him nothing");
+  assert.equal(inv.eventReason(undefined), "");
 });
 
 // ---- Addendum 1
@@ -324,7 +381,8 @@ t("R2: skipped lines, done-with-skips label, skip rules and note", () => {
   for (const st of ["failed", "unknown", "changed"]) assert.equal(inv.canSkipLine(st, "needs_attention"), true, st);
   assert.equal(inv.canSkipLine("pending", "needs_attention"), false);
   assert.equal(inv.canSkipLine("failed", "syncing"), false);
-  assert.equal(inv.SKIP_WARNING, "הפריט לא יעודכן בספירה הזו. אם הסטטוס היה 'דורש בדיקה' — ייתכן שתעודה כבר נוצרה ברווחית; בדקו ברווחית ידנית");
+  assert.equal(inv.SKIP_WARNING, "הפריט לא יעודכן בספירה הזו. אם ליד הפריט כתוב ״לא ידוע אם רווחית קלטה את העדכון״ — ייתכן שתעודה כבר נוצרה ברווחית; בדקו שם ידנית.");
+  assert.ok(inv.lineAttention("unknown").reason.includes("לא ידוע אם רווחית קלטה את העדכון"), "the words that the warning names stand beside such an item");
   assert.equal(inv.validateSkipNote(" ab ").ok, false);
   assert.deepEqual(inv.validateSkipNote(" abc "), { ok: true, note: "abc" });
   assert.equal(inv.validateSkipNote("x".repeat(501)).ok, false);

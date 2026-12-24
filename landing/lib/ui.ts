@@ -33,9 +33,12 @@ export const tokens = {
 const byThree = (digits: string) => digits.replace(/\B(?=(\d{3})+$)/g, ",");
 let shekels: Intl.NumberFormat | undefined;
 
-/** ₪1,234.50 */
+/** ₪1,234.50, and -₪44.00 for a return: the one thing that he-IL writes in another way. There the minus comes behind the ₪,
+ *  and in a Hebrew line the ₪ then stands on the other side of the number. U+200E: all of it is read from left to right.
+ *  U+2060: no line ends between the minus and the ₪. */
 export const ils = (n: number): string => {
   const x = Number(n || 0);
+  if (x < 0) { const plain = ils(-x); return plain === "₪0.00" ? plain : `\u200E-\u2060${plain}`; }
   // Moved by two places as text: 1.005 is 100.5 agorot here, and not 100.49999.
   const agorot = Math.round(Number(`${x}e2`));
   if (!(x >= 0 && agorot < 1e11)) return "₪" + (shekels ??= new Intl.NumberFormat("he-IL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(x);
@@ -44,11 +47,28 @@ export const ils = (n: number): string => {
 };
 /** A whole number: 1,234 */
 export const num = (n: number): string => (Number.isInteger(n) && n >= 0 && n < 1e15 ? byThree(String(n)) : n.toLocaleString("he-IL"));
+/** "שורה אחת", but "3 שורות" and "1,234 שורות". */
+export const countHe = (n: number, one: string, many: string): string => (n === 1 ? one : `${num(n)} ${many}`);
+/** "מוצר אחד", "12 מוצרים" */
+export const countLabel = (n: number): string => countHe(n, "מוצר אחד", "מוצרים");
 /** 3.12.2026, here where the phone is. */
 export const day = (iso: string): string => {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? d.toLocaleDateString("he-IL") : `${d.getDate()}.${d.getMonth() + 1}.${d.getFullYear()}`;
 };
+
+/** For a window over the page: the page behind it does not scroll. On a computer it loses
+ *  its scrollbar by that, and would jump sideways: the place of the bar is kept. (Not with
+ *  `scrollbar-gutter`: the dark layer behind the window does not cover that, and a light
+ *  strip stays beside it.) Returns the way back. */
+export function holdPage(): () => void {
+  const { body, documentElement: html } = document;
+  const { overflow, paddingLeft, paddingRight } = body.style;
+  const bar = window.innerWidth - html.clientWidth;
+  if (bar > 0) body.style[html.getBoundingClientRect().left > 0 ? "paddingLeft" : "paddingRight"] = `${bar}px`;
+  body.style.overflow = "hidden";
+  return () => { Object.assign(body.style, { overflow, paddingLeft, paddingRight }); };
+}
 
 // ---- הנחה קבועה ללקוח (per-customer fixed discount) ----
 // Single source of truth for discount math: the SAME functions are used when a

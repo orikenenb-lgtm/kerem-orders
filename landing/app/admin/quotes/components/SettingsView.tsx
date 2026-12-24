@@ -7,11 +7,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ils, tokens } from "../../../../lib/ui";
+import { isPhoneLoginEmail } from "../../../../lib/phoneLogin";
 import { normalizeHe } from "../../../../lib/searchRank";
 import { quoteErrorText, type Correction, type QuoteError, type QuoteSettings } from "../../../../lib/quotes";
 import { fetchAccessList, fetchPending, fetchTeam, saveSettings, searchCustomers, setAccess, type SettingsViewProps, type TeamRow } from "./api";
 import CustomerPicker from "./CustomerPicker";
-import { ErrorBox, Notice, Pill } from "./StatusBits";
+import { approvedBy, ErrorBox, Notice, Pill } from "./StatusBits";
 import { card, choiceBtn, field, h2, muted, row, smallBtn, stack, TONE } from "./styles";
 
 type Level = "worker" | "approver" | "none";
@@ -97,7 +98,7 @@ export default function SettingsView({ sending, refreshSending }: SettingsViewPr
             <>
               <p style={{ ...muted, color: tokens.text }}><strong>{ask.out.length === 1 ? "תיקון אחד שמחכה יישלח" : `${ask.out.length} תיקונים שמחכים יישלחו`} לרווחית בדקות הקרובות:</strong></p>
               <ul style={{ margin: 0, paddingInlineStart: "1.1rem", maxHeight: 260, overflowY: "auto" }}>
-                {ask.out.map((c) => <li key={c.id} style={{ ...muted, overflowWrap: "anywhere" }}>{c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`} · {c.customer_name} · {c.total_nis === null ? "" : ils(c.total_nis)} · אישר: {c.approved_name || "לא ידוע"}</li>)}
+                {ask.out.map((c) => <li key={c.id} style={{ ...muted, overflowWrap: "anywhere" }}>{c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`} · {c.customer_name} · {c.total_nis === null ? "" : ils(c.total_nis)} · {approvedBy(c.approved_name)}</li>)}
               </ul>
             </>
           ) : <p style={{ ...muted, color: tokens.text }}>אין תיקונים מחכים שיישלחו בגלל השינוי הזה.</p>}
@@ -112,7 +113,7 @@ export default function SettingsView({ sending, refreshSending }: SettingsViewPr
       <section aria-label="שליחה לרווחית" style={{ ...card, padding: "0.8rem", ...stack("0.6rem") }}>
         <h2 style={h2}>שליחה לרווחית</h2>
         <span style={row}><Pill tone={s.writes_enabled ? "ok" : "warn"}>{s.writes_enabled ? "דולקת" : "כבויה"}</Pill></span>
-        {sending?.env_off && <Notice tone="warn">השליחה כבויה גם במתג של השרת (QUOTES_RIVHIT_WRITES). כל עוד הוא כבוי, שום דבר לא יישלח.</Notice>}
+        {sending?.env_off && <Notice tone="warn">השליחה כבויה גם במתג של השרת. כל עוד הוא כבוי, שום דבר לא יישלח.</Notice>}
         <p style={muted}>כשהשליחה דולקת, תיקון מאושר יוצר ברווחית הצעה חדשה ומבטל את הישנה.</p>
         {s.writes_enabled
           ? <button type="button" data-testid="q-writes-off" disabled={busy} onClick={() => void change({ title: "", confirm: "", next: { ...s, writes_enabled: false }, args: { writes_enabled: false } }, false)} style={{ ...smallBtn, minHeight: 50, background: TONE.bad.fg, color: "#fff", border: "none" }}>כיבוי השליחה</button>
@@ -159,6 +160,9 @@ export default function SettingsView({ sending, refreshSending }: SettingsViewPr
   );
 }
 
+/** How the person signs in. An account opened by phone has an address made up by the site, which nobody may see: t501234567@… */
+const loginOf = (m: TeamRow) => (m.email && isPhoneLoginEmail(m.email) ? `0${m.email.slice(1).split("@")[0]}` : m.email);
+
 function Access() {
   const [team, setTeam] = useState<TeamRow[] | null>(null);
   /** name: how the person is written in approvals and in the history. Undefined = just changed here. */
@@ -182,11 +186,11 @@ function Access() {
   }, [no]);
 
   const words = useMemo(() => normalizeHe(q).split(" ").filter(Boolean), [q]);
-  const nameOf = (m: TeamRow) => m.full_name || m.business_name || m.email || "ללא שם";
+  const nameOf = (m: TeamRow) => m.full_name || m.business_name || loginOf(m) || "ללא שם";
   // Customers are in this list too: they show up only in a search, never by themselves.
   const shown = (team ?? []).filter((m) => {
     if (!words.length) return !!levels[m.user_id] || !!m.level;
-    const h = normalizeHe([m.full_name, m.business_name, m.email].filter(Boolean).join(" "));
+    const h = normalizeHe([m.full_name, m.business_name, loginOf(m)].filter(Boolean).join(" "));
     return words.every((w) => h.includes(w));
   }).slice(0, 50);
 
@@ -194,10 +198,10 @@ function Access() {
   const set = async (m: TeamRow, level: Level) => {
     const was: Level = levels[m.user_id]?.level ?? "none";
     if (busy || was === level) return;
-    const isNewPerson = was === "none";
-    const text = level === "none" ? (isManagerTier(m.level) ? `להסיר את ההרשאה האישית של ${nameOf(m)}? הוא יישאר מנהל, ולכן ימשיך לראות הצעות.` : `להסיר את הגישה של ${nameOf(m)} להצעות המחיר?`)
-      : level === "approver" ? `לתת ל${nameOf(m)} הרשאת מאשר? הוא יוכל לאשר תיקונים, לשנות מחירים ולעצור את השליחה.`
-      : `לתת ל${nameOf(m)} גישת עובד? הוא יראה את הצעות המחיר של כל הלקוחות, כולל המחירים.`;
+    const isNewPerson = was === "none", to = nameOf(m).replace(/^(?=\d)/, "-"); // "לדנה", "ל-0501234567"
+    const text = level === "none" ? (isManagerTier(m.level) ? `להסיר את ההרשאה האישית של ${nameOf(m)}? הרשאת המנהל נשארת, ולכן ההצעות ימשיכו להופיע.` : `להסיר את הגישה של ${nameOf(m)} להצעות המחיר?`)
+      : level === "approver" ? `לתת ל${to} הרשאת מאשר? ההרשאה מאפשרת לאשר תיקונים, לשנות מחירים ולעצור את השליחה.`
+      : `לתת ל${to} גישת עובד? הגישה מראה את הצעות המחיר של כל הלקוחות, כולל המחירים.`;
     if (!window.confirm(text)) return;
     setBusy(m.user_id);
     setSaid(null);
@@ -208,6 +212,9 @@ function Access() {
     setSaid({ ok: true, text: level === "none" ? (isManagerTier(m.level) ? `ההרשאה האישית של ${nameOf(m)} הוסרה.` : `הגישה של ${nameOf(m)} הוסרה.`) : `${nameOf(m)}: ${LEVEL_HE[level]}.`, link: isNewPerson });
   };
   const [copied, setCopied] = useState(false);
+  // The answer stands above the list, and the person may be far down in it.
+  const answer = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (said) answer.current?.scrollIntoView({ block: "nearest" }); }, [said]);
 
   return (
     <section aria-label="מי יכול להיכנס" data-testid="q-access" style={{ ...card, padding: "0.8rem", ...stack("0.6rem") }}>
@@ -215,18 +222,18 @@ function Access() {
       <p style={muted}><strong>עובד:</strong> רואה הצעות, מלקט ומכין תיקונים. <strong>מאשר:</strong> גם מאשר, משנה מחירים ועוצר שליחה. מנהלים יכולים הכול, חוץ מההגדרות.</p>
       <input type="search" data-testid="q-access-search" aria-label="חיפוש אדם" value={q} onChange={(e) => setQ(e.target.value)} placeholder="חיפוש לפי שם או אימייל" autoComplete="off" style={field} />
       {err && <ErrorBox text={err} onRetry={() => { setErr(""); setNo((n) => n + 1); }} />}
-      {said && (
+      {said && <div ref={answer} style={{ scrollMargin: "110px 0 16px" }}>
         <Notice tone={said.ok ? "ok" : "bad"} alert={!said.ok}>
           {said.text}
           {said.link && (
             <span style={{ display: "grid", gap: "0.35rem", marginTop: "0.35rem", color: tokens.text }}>
-              <span>&quot;הצעות מחיר&quot; יופיע אצלו בתפריט אחרי שיסגור את האתר ויפתח שוב. אפשר גם לשלוח לו את הקישור הזה.</span>
+              <span>&quot;הצעות מחיר&quot; יופיע בתפריט אחרי סגירה ופתיחה של האתר. אפשר גם לשלוח את הקישור הזה.</span>
               <bdi dir="ltr" style={{ overflowWrap: "anywhere" }}>{link()}</bdi>
               <button type="button" onClick={() => { void navigator.clipboard?.writeText(link()).then(() => setCopied(true), () => undefined); }} style={{ ...smallBtn, justifySelf: "start" }}>{copied ? "הועתק" : "העתקת הקישור"}</button>
             </span>
           )}
         </Notice>
-      )}
+      </div>}
       {!team && !err && <p role="status" style={muted}>טוען…</p>}
       {team && !shown.length && <p style={muted}>{words.length ? "לא נמצא אף אחד." : "עוד אין מי שקיבל גישה. חפשו אדם כדי להוסיף."}</p>}
       <ul style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
@@ -238,7 +245,7 @@ function Access() {
             <li key={m.user_id} data-testid={`q-person-${m.user_id}`} style={{ listStyle: "none", border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.6rem 0.7rem", ...stack("0.4rem") }}>
               <span style={{ minWidth: 0 }}>
                 <strong style={{ fontFamily: tokens.assistant, color: tokens.text, overflowWrap: "anywhere" }}>{nameOf(m)}</strong>
-                {m.email && <span style={{ ...muted, display: "block", overflowWrap: "anywhere" }}><bdi dir="ltr">{m.email}</bdi></span>}
+                {loginOf(m) && <span style={{ ...muted, display: "block", overflowWrap: "anywhere" }}><bdi dir="ltr">{loginOf(m)}</bdi></span>}
                 {shownAs && <span style={{ ...muted, display: "block", overflowWrap: "anywhere" }}>השם באישורים ובהיסטוריה: <strong>{shownAs}</strong></span>}
               </span>
               {isManagerTier(m.level) ? (

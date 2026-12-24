@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { UpdateButton } from "./AutoUpdate";
 import { noteRoute } from "../../lib/catalogReturn";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
@@ -199,11 +200,9 @@ export default function SiteHeader() {
               <TruckIcon />
               משלוח לכל הארץ
             </span>
-            <span className={styles.stripSep} aria-hidden="true">·</span>
             <span className={styles.stripPart}>
               מינימום הזמנה <bdi className={styles.num}>₪{num(minOrder)}</bdi>
             </span>
-            <span className={styles.stripSep} aria-hidden="true">·</span>
             <span className={styles.stripPart}>המחירים כוללים מע״מ</span>
           </p>
           <span className={styles.stripContact}>
@@ -220,6 +219,7 @@ export default function SiteHeader() {
                 {CONTACT.phone}
               </a>
             )}
+            {(pathname === "/admin" || pathname.startsWith("/admin/")) && <UpdateButton className={styles.update} face={styles.updateFace} />}
           </span>
         </div>
       </div>

@@ -52,7 +52,7 @@ const WANT = {
 };
 let answers = {};
 for (const [name, side, text] of steps) {
-  if (/^create extension if not exists http/.test(text)) continue; // the stand-in is there already
+  if (/^create extension if not exists (http|pg_cron)/.test(text)) continue; // the stand-ins are there already
   if (/move\.http\('GET'/.test(text)) sql(side, "insert into extensions.http_answers (path, status, answer) values ('%/v1/move-files', 200, '{}')");
   if (/move\.probe\('/.test(text)) sql(side, readFileSync(join(root, "scripts/move/test/web-answers.sql"), "utf8"));
   if (/move\.check\(\)/.test(text)) { // what a person does between the steps, see R12 and R11

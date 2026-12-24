@@ -20,10 +20,12 @@ import Turnstile from "../Turnstile";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { isTurnstileConfigured } from "../../../lib/turnstile";
-import { canonPhone } from "../../../lib/phoneLogin";
+import { canonPhone, cleanInput } from "../../../lib/phoneLogin";
+import { phoneToKeep } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import { CONTACT } from "../SiteHeader";
 import type { AuthTab } from "./AuthShell";
+import { showAnswer, shown, toSight } from "./shown";
 
 type Option = { ticket: string; label: string; city: string };
 type Step =
@@ -33,6 +35,13 @@ type Step =
   | { kind: "blocked" }
   | { kind: "created" }
   | { kind: "found"; options: Option[] };
+
+/** The phone he will sign in with, as digits. "" when it is not a whole number, or not one
+ *  the sign-in can be made of (a ח״פ, 1-700, a number from abroad). */
+const phoneToSignInWith = (raw: string): string => {
+  const phone = phoneToKeep(raw);
+  return canonPhone(phone) ? phone : "";
+};
 
 async function callExpress(body: Record<string, unknown>): Promise<Record<string, unknown>> {
   const { data, error } = await supabase.functions.invoke("rivhit-express", { body });
@@ -58,7 +67,6 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   const [step, setStep] = useState<Step>({ kind: "search" });
   const [choice, setChoice] = useState(0);
   const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -68,19 +76,27 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   const resetTurnstile = () => { setToken(null); setTsKey((k) => k + 1); };
 
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => { if (step.kind !== "search") panelRef.current?.focus(); }, [step.kind]);
+  useEffect(() => { if (step.kind !== "search") showAnswer(panelRef.current); }, [step.kind]);
 
-  const searchReady = ident.trim() !== "" && first.trim() !== "" && last.trim() !== "" && !!token && !busy;
-
-  const onSearch = async (e: React.FormEvent) => {
+  const onSearch = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    // What the fields show is what is searched for (see shown.ts).
+    const seen = shown(e.currentTarget);
+    setIdent(seen.ident);
+    setFirst(seen.first);
+    setLast(seen.last);
+    // Asked for here: on the next screen they are missing, and there is no field for them.
+    if (!seen.first.trim() || !seen.last.trim()) {
+      setError("מלאו שם פרטי ושם משפחה.");
+      return;
+    }
     if (!turnstileConfigured || !token) {
       setError(turnstileConfigured ? "אנא השלימו את אימות האבטחה כדי להמשיך." : "אימות האבטחה אינו זמין כרגע. נסו שוב מאוחר יותר או הירשמו רגיל.");
       return;
     }
     setBusy(true);
-    const r = await callExpress({ action: "lookup", ident: ident.trim(), turnstileToken: token });
+    const r = await callExpress({ action: "lookup", ident: cleanInput(seen.ident), turnstileToken: token });
     setBusy(false);
     resetTurnstile(); // the token is spent either way
     if (typeof r.error === "string") { setError(r.error); return; }
@@ -89,19 +105,28 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     if (r.status === "blocked") { setStep({ kind: "blocked" }); return; }
     if (r.status === "found" && Array.isArray(r.options) && r.options.length > 0) {
       setChoice(0);
-      // The phone he typed is the obvious one to sign in with; a ח״פ is not.
-      setPhone(/^\s*(\+|0|972)/.test(ident) && canonPhone(ident) ? ident.trim() : "");
+      // The mobile he typed is the obvious one to sign in with; a ח״פ is not. Nine digits
+      // may be either: many a ת״ז looks like a landline (034567890), and the account was
+      // opened under it. So then the field waits for his mobile.
+      const typed = phoneToSignInWith(seen.ident);
+      setPhone(typed.length === 10 ? typed : "");
       setStep({ kind: "found", options: r.options as Option[] });
       return;
     }
     setError("החיפוש נכשל. נסו שוב בעוד רגע.");
   };
 
-  const onCreate = async (e: React.FormEvent) => {
+  const onCreate = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (step.kind !== "found") return;
     setError("");
-    if (!canonPhone(phone)) { setError("הקלידו מספר טלפון תקין — איתו תתחברו."); return; }
+    const seen = shown(e.currentTarget);
+    const { password } = seen;
+    // This phone is the name of the account. With a digit missing it was opened all the
+    // same, and at the next sign-in his real number did not exist.
+    const phone = phoneToSignInWith(seen.phone);
+    setPhone(phone || seen.phone);
+    if (!phone) { setError("הקלידו מספר טלפון מלא, למשל 0501234567 — איתו תתחברו."); return; }
     if (password.length < 6) { setError("הסיסמה צריכה להיות באורך 6 תווים לפחות."); return; }
     setBusy(true);
     const r = await callExpress({
@@ -109,13 +134,15 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       ticket: step.options[choice]?.ticket,
       first_name: first.trim(),
       last_name: last.trim(),
-      phone: phone.trim(),
+      phone,
       password,
     });
     if (typeof r.error === "string") {
       setBusy(false);
       if (r.status === "already_linked") { setStep({ kind: "already_linked" }); return; }
       if (r.status === "blocked") { setStep({ kind: "blocked" }); return; }
+      // "Search again" (20 minutes have passed): back to the search, where he can.
+      if (r.error.includes("חפשו שוב")) setStep({ kind: "search" });
       setError(r.error);
       return;
     }
@@ -125,7 +152,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       // The account exists; only the automatic sign-in failed. Say so here —
       // and hand the phone to the login tab, which pre-fills it.
       setBusy(false);
-      try { localStorage.setItem("kt_last_email", phone.trim()); } catch { /* ignore */ }
+      try { localStorage.setItem("kt_last_email", phone); } catch { /* ignore */ }
       setStep({ kind: "created" });
       return;
     }
@@ -134,7 +161,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   };
 
   const errorBox = error && (
-    <div role="alert" className={s.alert}>
+    <div key={error} ref={toSight} role="alert" className={s.alert}>
       {error}
     </div>
   );
@@ -163,7 +190,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       <div ref={panelRef} tabIndex={-1} role="status" className={s.statusPanel}>
         <p className={`${s.statusTitle} ${s.statusOk}`}>✓ החשבון נפתח</p>
         <p className={s.body}>
-          התחברו עכשיו עם מספר הטלפון <span dir="ltr" className={s.strong}>{phone.trim()}</span> והסיסמה שבחרתם.
+          התחברו עכשיו עם מספר הטלפון <span dir="ltr" className={s.strong}>{phone}</span> והסיסמה שבחרתם.
         </p>
         <button type="button" onClick={() => onSwitch("login")} className={s.primary}>להתחברות</button>
       </div>
@@ -205,9 +232,13 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
           ✓ מצאנו אתכם ברווחית
         </p>
         <p className={s.body} style={{ marginBottom: "1.2rem" }}>
-          עוד צעד אחד: מספר טלפון וסיסמה. מעכשיו האתר יזכור אתכם בטלפון הזה.
+          עוד צעד אחד: מספר טלפון וסיסמה. מעכשיו האתר יזכור אתכם במכשיר הזה.
         </p>
         <form onSubmit={onCreate} className={s.form}>
+          {!many && step.options[0].label && (
+            // Whose card it is, masked by the server: enough to know whether "זה לא העסק שלי" is true.
+            <p className={s.body}>העסק: <span className={s.strong}>{step.options[0].label}</span></p>
+          )}
           {many && (
             <fieldset className={s.fieldset}>
               <legend className={s.label}>איזה מהעסקים שלכם?</legend>
@@ -221,11 +252,11 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
           )}
           <label className={s.field}>
             <span className={s.label}>מספר טלפון (איתו תתחברו)</span>
-            <input type="tel" inputMode="tel" autoComplete="tel" dir="ltr" required value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="מספר הנייד שלכם" className={s.input} />
+            <input type="tel" inputMode="tel" autoComplete="tel" dir="ltr" required data-k="phone" defaultValue={phone} placeholder="מספר הנייד שלכם" className={s.input} />
           </label>
           <div className={s.field}>
             <label htmlFor="express-password" className={s.label}>בחרו סיסמה (לפחות 6 תווים)</label>
-            <PasswordInput id="express-password" autoComplete="new-password" required value={password} onChange={(e) => setPassword(e.target.value)} className={s.input} />
+            <PasswordInput id="express-password" autoComplete="new-password" required data-k="password" className={s.input} />
           </div>
           {errorBox}
           <button type="submit" disabled={busy} className={s.primary}>{busy ? "רגע…" : "כניסה לאתר"}</button>
@@ -245,21 +276,21 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       <form onSubmit={onSearch} className={s.form}>
         <label className={s.field}>
           <span className={s.label}>ח״פ או מספר טלפון</span>
-          <input inputMode="numeric" autoComplete="off" dir="ltr" required value={ident} onChange={(e) => setIdent(e.target.value)} className={s.input} />
+          <input inputMode="numeric" autoComplete="off" dir="ltr" required data-k="ident" defaultValue={ident} className={s.input} />
         </label>
         <div className={s.twoCol}>
           <label className={s.field}>
             <span className={s.label}>שם פרטי</span>
-            <input autoComplete="given-name" required value={first} onChange={(e) => setFirst(e.target.value)} className={s.input} />
+            <input autoComplete="given-name" required data-k="first" defaultValue={first} className={s.input} />
           </label>
           <label className={s.field}>
             <span className={s.label}>שם משפחה</span>
-            <input autoComplete="family-name" required value={last} onChange={(e) => setLast(e.target.value)} className={s.input} />
+            <input autoComplete="family-name" required data-k="last" defaultValue={last} className={s.input} />
           </label>
         </div>
         <Turnstile key={tsKey} onToken={setToken} action="express" />
         {errorBox}
-        <button type="submit" disabled={!searchReady} className={s.primary}>{busy ? "מחפש…" : "חיפוש ברווחית"}</button>
+        <button type="submit" disabled={!token || busy} className={s.primary}>{busy ? "מחפש…" : "חיפוש ברווחית"}</button>
       </form>
       <p className={s.center}>
         לקוחות חדשים?{" "}

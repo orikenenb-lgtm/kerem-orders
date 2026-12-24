@@ -261,8 +261,10 @@
   background: color-mix(in srgb, var(--kt-bg, #FBFAFF) 92%, transparent);
   -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
-  padding: 0.8rem 0 0.55rem;
-  margin-top: 0.5rem;
+  /* As wide as the page (.main): in the gaps beside it one saw the cards pass by. */
+  --side: clamp(1rem, 4vw, 2.5rem);
+  padding: 0.8rem var(--side) 0.55rem;
+  margin: 0.5rem calc(-1 * var(--side)) 0;
 }
 .searchWrap {
   position: relative;
@@ -287,12 +289,30 @@
   background: var(--kt-surface, #F4F0FF);
   border: 1.5px solid rgba(109, 40, 217, 0.14);
   border-radius: var(--kp-radius-pill, 999px);
-  padding: 0.8rem 1.2rem;
-  padding-inline-start: 3rem;
+  padding: 0.8rem 3rem;
+  text-overflow: ellipsis;
   box-shadow: inset 0 1px 2px rgba(39, 22, 63, 0.04);
   transition: border-color var(--kp-fast, 160ms) var(--kp-ease, ease), box-shadow var(--kp-fast, 160ms) var(--kp-ease, ease), background-color var(--kp-fast, 160ms) var(--kp-ease, ease);
   -webkit-appearance: none;
   appearance: none;
+}
+/* With a clear button of our own: the browser's answers only on 12 by 12 pixels. (LegacyCatalog.tsx has only that one.) */
+.searchOwn::-webkit-search-cancel-button {
+  display: none;
+}
+.searchClear {
+  position: absolute;
+  inset-inline-end: 5px;
+  top: 5px;
+  width: 44px;
+  height: 44px;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  color: var(--kp-purple, #6D28D9);
+  font-size: 1.5rem;
+  line-height: 1;
+  cursor: pointer;
 }
 .search::placeholder {
   color: var(--kt-dim, #6B6185);
@@ -313,12 +333,13 @@
 
 .catRow {
   /* the flex/wrap/overflow/max-height values stay inline (expand/collapse logic) */
-  padding: 4px 4px 6px;
-  margin-inline: -4px;
+  padding: 5px 5px 6px; /* or the focus frame of a chip is cut off */
+  margin-inline: -5px;
   scrollbar-width: thin;
   scrollbar-color: rgba(109, 40, 217, 0.3) transparent;
 }
 .chip {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -334,6 +355,20 @@
   padding: 0.4rem 1rem;
   cursor: pointer;
   transition: transform var(--kp-fast, 160ms) var(--kp-ease, ease), box-shadow var(--kp-fast, 160ms) var(--kp-ease, ease), border-color var(--kp-fast, 160ms) var(--kp-ease, ease);
+}
+/* What one presses is 44px high, also where it looks smaller. (Counted from inside the border.) */
+.chip::after,
+.catToggle::after,
+.bucket::after {
+  content: "";
+  position: absolute;
+  inset: -3.5px 0;
+}
+.catToggle::after {
+  inset: -5.5px 0;
+}
+.bucket::after {
+  inset: -6px 0;
 }
 .chip:hover {
   border-color: rgba(109, 40, 217, 0.35);
@@ -369,13 +404,15 @@
   background: var(--kp-purple, #6D28D9);
   color: #fff;
   border-color: transparent;
-  box-shadow: 0 6px 16px rgba(109, 40, 217, 0.3);
+  /* Small enough for the row, which cuts off everything beyond it. */
+  box-shadow: 0 1px 3px rgba(109, 40, 217, 0.35);
 }
 .chipActive .chipCount {
   opacity: 0.9;
 }
 
 .catToggle {
+  position: relative;
   display: inline-flex;
   align-items: center;
   min-height: 36px;
@@ -413,7 +450,7 @@
   display: flex;
   gap: 0.4rem;
   overflow-x: auto;
-  padding: 3px 3px 4px;
+  padding: 5px 3px;
   margin-inline: -3px;
   scrollbar-width: thin;
   scrollbar-color: rgba(109, 40, 217, 0.25) transparent;
@@ -427,6 +464,7 @@
   margin-inline-end: 0.15rem;
 }
 .bucket {
+  position: relative;
   flex-shrink: 0;
   min-height: 34px;
   white-space: nowrap;
@@ -469,15 +507,19 @@
   color: var(--kt-dim, #6B6185);
 }
 .sort {
-  min-height: 40px;
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 44px;
   font-family: var(--font-rubik), system-ui, sans-serif;
   font-weight: 600;
   font-size: 0.82rem;
   color: var(--kt-text, #27163F);
-  background: var(--kp-white, #fff);
+  /* An arrow of its own: the browser's stuck to the round edge. */
+  background: var(--kp-white, #fff) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%2327163F' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat left 1rem center / 12px 8px;
   border: 1px solid var(--kt-border, rgba(39, 22, 63, 0.1));
   border-radius: var(--kp-radius-pill, 999px);
   padding: 0.35rem 0.9rem;
+  padding-inline-end: 2.3rem;
   cursor: pointer;
 }
 .sort:hover {
@@ -533,6 +575,8 @@
   align-items: center;
   justify-content: center;
   font-size: 2.6rem;
+  /* The photo takes the tint of the frame. Here and not on the <img>: under the mouse this box is a layer of its own, and the tint jumped to white. */
+  mix-blend-mode: multiply;
   transition: transform 200ms var(--kp-ease, ease);
 }
 @media (hover: hover) {
@@ -610,11 +654,13 @@
   color: var(--kp-ink, #27163F);
   unicode-bidi: isolate;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .priceGood {
   color: #1A7A4D;
 }
 .perUnit {
+  white-space: normal;
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-weight: 400;
   font-size: 0.78rem;
@@ -634,18 +680,26 @@
   padding: 0.15rem 0.55rem;
   border-radius: var(--kp-radius-pill, 999px);
 }
+/* Side by side where the words fit, "קרטון" over its number; otherwise one above the other. */
 .actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
 }
 .addBtn {
   flex: 1;
-  padding: 0.55rem 0.8rem;
+  padding: 0.55rem 0.35rem;
 }
 .cartonBtn {
-  flex: 1;
-  padding: 0.5rem 0.45rem;
+  flex: 1.5;
+  padding: 0.5rem 0.25rem;
   font-size: 0.8rem;
+}
+@media (max-width: 345px) {
+  .addBtn,
+  .cartonBtn {
+    flex-basis: 100%;
+  }
 }
 .hint {
   font-family: var(--font-assistant), system-ui, sans-serif;
@@ -655,6 +709,7 @@
 }
 .inCart {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.4rem;
   animation: kpPop 220ms var(--kp-ease, ease) both;
 }
@@ -672,7 +727,6 @@
   padding: 0.45rem 0.65rem;
 }
 .cartonMore {
-  min-height: 40px;
   padding: 0.4rem 0.6rem;
   font-size: 0.78rem;
 }
@@ -743,34 +797,77 @@
 }
 .stepInputCompact {
   flex: 0 0 auto;
-  width: 46px;
+  width: 2.9rem;
+}
+/* On a card the number keeps its room, and − and + give way in a narrow one. The room grows with the letters, which can be
+   made bigger (A11yWidget.tsx), as far as the two buttons leave it. */
+.inCart .stepper {
+  gap: 0;
+}
+.inCart .stepInput {
+  flex: 1 0 min(2.9rem, calc(100% - 56px));
+  max-width: none;
+}
+.inCart .stepBtn {
+  flex-shrink: 1;
+  min-width: 28px;
+  border-radius: 999px;
 }
 
-/* dense grids (globals.css already tightens .kt-card padding/gap there) */
-[data-density="3"] .price,
-[data-density="4"] .price {
-  font-size: 1.05rem;
+/* dense grids (globals.css already tightens .kt-card padding/gap there). Only on a narrow screen: on a wide one three or
+   four in a row make the cards bigger than usual, and nothing in them gets smaller. */
+@media (max-width: 767px) {
+  [data-density="3"] .price,
+  [data-density="4"] .price {
+    font-size: 1.05rem;
+  }
+  [data-density="3"] .stepper,
+  [data-density="4"] .stepper {
+    gap: 2px;
+    padding: 2px;
+  }
+  [data-density="3"] .stepBtn,
+  [data-density="4"] .stepBtn {
+    width: 40px;
+    height: 40px;
+    font-size: 1rem;
+  }
+  [data-density="3"] .stepInput,
+  [data-density="4"] .stepInput {
+    height: 40px;
+    font-size: 0.86rem;
+  }
+  [data-density="3"] .frame,
+  [data-density="4"] .frame {
+    border-radius: 12px;
+  }
 }
-[data-density="3"] .stepper,
-[data-density="4"] .stepper {
-  gap: 2px;
-  padding: 2px;
+/* ₪150.00 has to fit into one line. */
+@media (max-width: 374px) {
+  [data-density="3"] .price {
+    font-size: 0.92rem;
+  }
 }
-[data-density="3"] .stepBtn,
-[data-density="4"] .stepBtn {
-  width: 30px;
-  height: 30px;
-  font-size: 1rem;
+/* There every text may break anywhere (globals.css), so the buttons shrank to one letter per line. */
+[data-density="3"] .actions button,
+[data-density="4"] .actions button {
+  overflow-wrap: normal;
 }
-[data-density="3"] .stepInput,
-[data-density="4"] .stepInput {
-  width: 18px;
-  height: 30px;
-  font-size: 0.86rem;
-}
-[data-density="3"] .frame,
-[data-density="4"] .frame {
-  border-radius: 12px;
+/* Three in a row on a phone: the number above − and +. Between them it had 21 pixels, and 2880 read 380. */
+@media (max-width: 639px) {
+  [data-density="3"] .stepper {
+    flex-wrap: wrap;
+    border-radius: 18px;
+  }
+  [data-density="3"] .stepInput {
+    order: -1;
+    flex-basis: 100%;
+    height: 34px;
+    font-size: 1rem;
+  }
+  [data-density="3"] .stepBtn {
+    flex: 1 0 28px;
+  }
 }
 
 /* ---------- states ---------- */
@@ -886,6 +983,9 @@
   max-width: 460px;
   background: var(--kp-pink, #FFE3F1);
   border-radius: var(--kp-radius-md, 18px);
+}
+.named {
+  flex-wrap: wrap;
 }
 .endNote {
   display: flex;
@@ -1004,6 +1104,13 @@
   animation: kpRise 320ms var(--kp-ease, ease) both;
   transition: transform var(--kp-fast, 160ms) var(--kp-ease, ease), box-shadow var(--kp-fast, 160ms) var(--kp-ease, ease);
 }
+@media (max-width: 345px) {
+  .fab {
+    max-width: calc(100vw - 40px);
+    padding-inline: 1rem;
+    font-size: 0.88rem;
+  }
+}
 .fab:hover {
   transform: translateY(-2px);
   box-shadow: 0 18px 40px rgba(76, 29, 149, 0.45);
@@ -1116,6 +1223,10 @@
   line-height: 1.45;
 }
 .undo {
+  /* In sight wherever he is in a long cart, right under its header. */
+  position: sticky;
+  top: 84px;
+  z-index: 1;
   display: flex;
   align-items: center;
   gap: 0.6rem;
@@ -1123,9 +1234,14 @@
   background: var(--kp-lav, #EEE5FF);
   border-radius: 16px;
   padding-block: 0.5rem;
-  padding-inline: 0.9rem 0.4rem;
+  padding-inline: 0.9rem 3.1rem;
   margin-bottom: 0.9rem;
   animation: kpRise 220ms var(--kp-ease, ease) both;
+}
+.undo > .iconBtn {
+  position: absolute;
+  top: 2px;
+  inset-inline-end: 2px;
 }
 .undoText {
   font-family: var(--font-assistant), system-ui, sans-serif;
@@ -1176,6 +1292,13 @@
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 1rem;
   color: var(--kt-body, #4A3D63);
+}
+.contents {
+  min-width: 0;
+  border: 0;
+}
+.lineNote {
+  flex: 1 0 100%;
 }
 .lines {
   display: grid;
@@ -1332,7 +1455,8 @@
   width: 100%;
   min-height: 46px;
   font-family: var(--font-assistant), system-ui, sans-serif;
-  font-size: 0.98rem;
+  /* Not below 16px: an iPhone zooms the whole page in for a smaller field. */
+  font-size: 1rem;
   color: var(--kt-text, #27163F);
   background: var(--kt-surface, #F4F0FF);
   border: 1.5px solid rgba(109, 40, 217, 0.12);
@@ -1456,4 +1580,21 @@
 .card :is(a, button, input) {
   scroll-margin-top: calc(var(--kt-header-h, 96px) + 200px);
   scroll-margin-bottom: 96px;
+}
+
+/* In a low window (a phone on its side, a computer at 200%) the bar left no room for the products, and on paper it lay
+   over them. The same condition as for the header (SiteHeader.module.css). */
+@media (max-height: 520px) and (min-width: 560px), (max-height: 520px) and (pointer: fine), print {
+  .sticky {
+    position: relative;
+    top: 0;
+  }
+  .card :is(a, button, input) {
+    scroll-margin-top: calc(var(--kt-header-h, 96px) + 12px);
+  }
+}
+@media print {
+  .fab {
+    display: none;
+  }
 }

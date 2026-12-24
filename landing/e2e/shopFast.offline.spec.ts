@@ -59,6 +59,10 @@ class Server {
   calls: { name: string; who: string | null; args: Record<string, unknown> }[] = [];
   /** No network. */
   down = false;
+  /** The answer to this call gets lost: the server has done it, and the phone hears nothing. */
+  lost = "";
+  /** Answers that come later than the others, by the name of the call. */
+  late: Record<string, Promise<void> | undefined> = {};
   private gate: Promise<void> | null = null;
   constructor(rows: Product[] = LIST) {
     this.shop = newShop({ products: rows, categories: categoriesOf(sorted(rows)), overrides: [] });
@@ -91,11 +95,14 @@ class Server {
     const who = (Object.keys(this.people) as Who[]).find((k) => this.people[k].id === token) ?? null;
     const name = url.pathname.split("/").pop()!;
     const args = (req.method() === "GET" || req.method() === "HEAD" ? {} : req.postDataJSON() ?? {}) as Record<string, unknown>;
-    const done = (body: unknown, status = 200, headers: Record<string, string> = {}) => route.fulfill({ status, json: body, headers }).catch(() => undefined); // the page may be gone
+    const what = url.pathname.includes("/auth/") ? `auth:${url.searchParams.get("grant_type") ?? name}` : `${req.method() === "GET" || url.pathname.includes("/rpc/") ? "" : `${req.method()} `}${name}`;
+    const done = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+      (this.lost === what ? route.abort("connectionreset") : route.fulfill({ status, json: body, headers })).catch(() => undefined); // the page may be gone
     if (this.down) return route.abort("internetdisconnected");
     if (url.pathname.includes("/functions/v1/rivhit-img")) return route.fulfill({ contentType: "image/svg+xml", body: "<svg xmlns='http://www.w3.org/2000/svg' width='480' height='480'><rect width='480' height='480' fill='#cde'/></svg>" });
-    this.calls.push({ name: url.pathname.includes("/auth/") ? `auth:${url.searchParams.get("grant_type") ?? name}` : `${req.method() === "GET" || url.pathname.includes("/rpc/") ? "" : `${req.method()} `}${name}`, who, args });
+    this.calls.push({ name: what, who, args });
     if (this.gate) await this.gate;
+    await this.late[what];
     if (this.down) return route.abort("internetdisconnected");
     if (url.pathname.includes("/auth/v1/")) {
       const him = (Object.keys(this.people) as Who[]).find((k) => this.people[k].email === args.email || `refresh-${k}` === args.refresh_token) ?? who;
@@ -135,7 +142,10 @@ class Server {
       case "orders":
         if (req.method() === "POST") { const o = { ...args, id: `aaaaaaaa-0000-4000-8000-${String(this.orders.length + 1).padStart(12, "0")}` } as unknown as Order; this.orders.push(o); return done({ id: o.id }, 201); }
         return done(this.orders.filter((o) => o.user_id === me?.id));
-      case "order_items": this.items.push(...(args as unknown as Record<string, unknown>[])); return done(null, 201);
+      case "order_items":
+        if (req.method() === "HEAD") return done(null, 200, { "content-range": `*/${this.items.filter((i) => url.searchParams.get("order_id") === `eq.${i.order_id}`).length}`, "access-control-expose-headers": "content-range" });
+        this.items.push(...(args as unknown as Record<string, unknown>[]));
+        return done(null, 201);
       default: return done([]);
     }
   }
@@ -179,7 +189,8 @@ const list = "main:not([hidden]) .kt-card[data-pid]";
 const cards = (page: Page) => page.locator(list);
 const card = (page: Page, p: { id: string }) => page.locator(`.kt-card[data-pid="${p.id}"]`);
 const money = (n: number) => `₪${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const names = (page: Page) => page.locator("main:not([hidden]) .kt-card h3").allTextContents();
+/** "72 יח" on a card is one piece (a space that does not break). */
+const names = async (page: Page) => (await page.locator("main:not([hidden]) .kt-card h3").allTextContents()).map((n) => n.replace(/\u00a0/g, " "));
 const search = (page: Page) => page.locator("#kt-catalog-search");
 const chip = (page: Page, name: string) => page.locator('[aria-label="סינון לפי קטגוריה"] button').filter({ hasText: name }).first();
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}") as Record<string, { qty: number; price: number }>);
@@ -284,7 +295,7 @@ for (const rocket of [true, false]) {
       const s = server(), x = await phone(browser, baseURL, s);
       await x.page.clock.install();
       await x.page.goto("catalog/");
-      await expect(cards(x.page)).toHaveCount(96); // the next page came by itself
+      await expect(cards(x.page)).toHaveCount(96, { timeout: 15_000 }); // the next page came by itself
       const [here, below] = [s.nth(30), s.nth(60)];
       await card(x.page, here).evaluate((e) => e.scrollIntoView({ block: "center" }));
       await x.page.waitForTimeout(500); // the cards that came into sight have their real heights now
@@ -314,12 +325,12 @@ for (const rocket of [true, false]) {
       await x.page.getByRole("button", { name: /העגלה \(/ }).tap();
       await expect(drawer.getByText(gone.name)).toBeVisible();
       await send.tap();
-      await expect(drawer.getByRole("alert")).toHaveText(`חלק מהמוצרים אזלו והוסרו מהעגלה: ${gone.name}. בדקו את העגלה ואשרו שוב.`);
+      await expect(drawer.getByRole("alert")).toHaveText(`מוצר אחד כבר לא זמין והוסר מהעגלה: ${gone.name}. בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.`);
       expect(Object.keys(await stored(x.page)).sort()).toEqual([stays.id, dearer.id].sort());
       expect(s.orders).toEqual([]);
       s.change(dearer.id, { price: dearer.price + 1 });
       await send.tap();
-      await expect(drawer.getByRole("alert")).toHaveText("המחירים התעדכנו מאז שהוספתם לעגלה. בדקו את הסכום ואשרו שוב.");
+      await expect(drawer.getByRole("alert")).toHaveText(`המחיר התעדכן מאז שהוספתם לעגלה: ${dearer.name}. בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.`);
       expect((await stored(x.page))[dearer.id].price).toBe(s.pays("dana", s.nth(5)));
       expect(s.orders).toEqual([]);
       await drawer.getByLabel("הערה להזמנה (לא חובה)").fill("לפני חמישי");
@@ -397,7 +408,8 @@ test("search on the screen: the products and the order of the server's rules, wi
   await x.page.goto("catalog/");
   await expect(cards(x.page).first()).toBeVisible();
   const rows = sorted(s.shop.products) as unknown as Parameters<typeof runQuery>[0]["rows"];
-  const expected = (q: Partial<Query>) => runQuery({ rows }, { text: "", category: "all", sort: "name", ...q }, "member");
+  // Prices: what she pays, as on the cards.
+  const expected = (q: Partial<Query>) => runQuery({ rows }, { text: "", category: "all", sort: "name", ...q }, "member", (r) => s.pays("dana", r as unknown as Product));
   const one = s.nth(100), words = one.name.split(" ");
   // A word, two words, part of a code, a slip of the finger, a wrong letter, nothing like it, signs with a meaning in SQL.
   const texts = [words[0], `${words[0]} ${words[1]}`, one.sku!.slice(0, 9), one.sku!.slice(3), `${words[0].slice(0, -1)}ל`, `${words[1]}${words[1].slice(-1)}`, "קסילופון", "100%", "_", "ב", " ", `${words[0]}  `, "(,)"];
@@ -409,7 +421,7 @@ test("search on the screen: the products and the order of the server's rules, wi
     await expect(x.page.getByText("לא מצאנו התאמה מדויקת"), text).toHaveCount(want.fuzzy ? 1 : 0);
   }
   await search(x.page).fill("");
-  for (const [label, lo, hi] of [["עד ₪5", undefined, 5], ["₪10–20", 10, 20], ["₪100+", 100, undefined]] as const) {
+  for (const [label, lo, hi] of [["פחות מ־₪5", undefined, 5], ["₪10–20", 10, 20], ["₪100+", 100, undefined]] as const) {
     await x.page.getByRole("group", { name: "סינון לפי מחיר" }).getByRole("button", { name: label, exact: true }).tap();
     for (const sort of ["price_desc", "price_asc", "name"] as const) {
       await x.page.locator("#kt-sort").selectOption(sort);
@@ -479,13 +491,12 @@ test.describe("a product opens inside the catalogue", () => {
     const back: [string, () => Promise<unknown>][] = [
       ["the back button", () => x.page.goBack()],
       ["the breadcrumb", () => x.page.getByRole("navigation", { name: "נתיב" }).getByRole("link", { name: "הקטלוג" }).tap()],
-      ["to the cart", async () => { await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap(); await x.page.getByRole("link", { name: /למעבר לעגלה/ }).tap(); }],
     ];
     for (const [how, go] of back) {
       const was = await openAt(x.page, p);
       await expect(heading(x.page, p), how).toBeVisible();
       await expect(x.page).toHaveURL(new RegExp(`/product/\\?id=${p.id}$`));
-      await expect(x.page).toHaveTitle("פרטי מוצר — כרם טויס");
+      await expect(x.page).toHaveTitle(`${p.name} — כרם טויס`);
       await expect(x.page.locator("main#main-content")).toHaveCount(1);
       await expect(x.page.locator("main#main-content")).toBeFocused();
       expect(await x.page.evaluate(() => scrollY)).toBe(0);
@@ -499,11 +510,23 @@ test.describe("a product opens inside the catalogue", () => {
       await expect(openLink(x.page, p), how).toBeFocused();
       await expect(cards(x.page)).toHaveCount(96);
     }
+    // "To the cart" opens it, over the list at the same place.
+    const was = await openAt(x.page, p);
+    await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+    await x.page.getByRole("link", { name: /למעבר לעגלה/ }).tap();
+    await expect(drawerOf(x.page).getByText(p.name)).toBeVisible();
+    await expect(x.page).toHaveURL(/\/catalog\/$/);
+    await expect(x.page).toHaveTitle(title);
+    await x.page.goBack();
+    await expect(drawerOf(x.page)).toHaveCount(0);
+    await expect(x.page).toHaveURL(/\/catalog\/$/);
+    await expect(card(x.page, p)).toBeInViewport();
+    expect(Math.abs((await topOf(x.page, p)) - was)).toBeLessThan(2);
     // A moment later the list is as it always is: nothing starts late, and what she adds now shows it.
     await expect(x.page.locator("main")).not.toHaveAttribute("data-back");
     expect(await entrances()).toBe(0);
     const other = s.nth(60);
-    await card(x.page, other).getByRole("button", { name: "הוספה", exact: true }).tap();
+    await card(x.page, other).getByRole("button", { name: `הוספה לעגלה — ${other.name}` }).tap();
     await expect(card(x.page, other).getByText("✓ בעגלה")).toHaveCSS("animation-duration", "0.22s");
     expect(s.names(asked)).toEqual([]);
     expect(files, "nothing is downloaded for it").toEqual([]);
@@ -514,7 +537,11 @@ test.describe("a product opens inside the catalogue", () => {
   test("similar products one after the other; back goes one step, the catalogue is one tap away from all of them", async ({ browser, baseURL }) => {
     const { x, s, p } = await deepInTheList(browser, baseURL);
     const was = await openAt(x.page, p);
-    const similarTo = (to: Product) => sorted(s.shop.products).filter((r) => r.category === to.category && r.id !== to.id).slice(0, 8);
+    /** The neighbours by name: four on each side, and at an end of the list as many as there are. */
+    const similarTo = (to: Product) => {
+      const all = sorted(s.shop.products).filter((r) => r.category === to.category), from = Math.max(0, Math.min(all.findIndex((r) => r.id === to.id) - 4, all.length - 9));
+      return all.slice(from, from + 9).filter((r) => r.id !== to.id);
+    };
     const similar = similarTo(p);
     const strip = x.page.getByRole("region", { name: "מוצרים דומים" });
     await expect(strip.getByRole("link")).toHaveCount(similar.length);
@@ -560,7 +587,7 @@ test.describe("a product opens inside the catalogue", () => {
     await later(x.page);
     await backToTheTab(x.page);
     await expect(x.page.getByRole("heading", { name: "המוצר לא נמצא" })).toBeVisible();
-    await x.page.getByRole("link", { name: "← חזרה לקטלוג" }).tap();
+    await x.page.getByRole("link", { name: "→ חזרה לקטלוג" }).tap();
     await expect(cards(x.page).first()).toBeVisible();
     await expect(card(x.page, p)).toHaveCount(0);
     await x.done();
@@ -584,7 +611,7 @@ test.describe("a product opens inside the catalogue", () => {
     await x.page.getByRole("button", { name: "תפריט" }).tap();
     await x.page.getByRole("link", { name: "ההזמנות שלי" }).first().tap();
     await expect(x.page.getByRole("heading", { name: "ההזמנות שלי" })).toBeVisible();
-    await expect(x.page).toHaveTitle(/^(?!פרטי מוצר)/);
+    await expect(x.page).not.toHaveTitle(new RegExp(p.name));
     await x.page.goBack();
     await expect(heading(x.page, p)).toBeVisible();
     await x.page.goBack();
@@ -681,8 +708,8 @@ test.describe("one cart", () => {
     await field.fill("13");
     await field.press("Enter");
     await expect(field).toHaveValue("24");
-    await expect(card(x.page, pack).getByRole("status")).toContainText("עיגלנו ל־24 יחידות (2 מארזים (24 יח׳))");
-    await x.page.getByRole("button", { name: /העגלה \(48\)/ }).tap();
+    await expect(card(x.page, pack).getByRole("status")).toContainText("עיגלנו ל־24 יחידות — המוצר נמכר במארזים שלמים.");
+    await x.page.getByRole("button", { name: /העגלה \(48 יח׳\)/ }).tap();
     const drawer = x.page.getByRole("dialog", { name: "עגלת הקניות" });
     await expect(drawer.getByRole("img", { name: turned.name })).toHaveAttribute("src", BUILT.length ? /_r180\.webp$|rot=180/ : /rot=180/);
     await drawer.getByRole("button", { name: `מחיקת ${pack.name} מהעגלה` }).tap();
@@ -691,7 +718,7 @@ test.describe("one cart", () => {
     expect((await stored(x.page))[pack.id].qty).toBe(24);
     await x.page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
-    await expect(x.page.getByRole("button", { name: /העגלה \(48\)/ })).toBeFocused();
+    await expect(x.page.getByRole("button", { name: /העגלה \(48 יח׳\)/ })).toBeFocused();
     await x.done();
   });
 
@@ -704,11 +731,30 @@ test.describe("one cart", () => {
     ] }];
     const x = await phone(browser, baseURL, s, "dana", { cart: { [before.id]: lineOf(before, 12, 1) } });
     await x.page.goto("account/");
-    await x.page.getByRole("button", { name: "🔁 הזמן שוב" }).tap();
-    await expect(x.page.getByRole("status")).toContainText("נוספו 2 מוצרים לעגלה. לא זמינים יותר: מוצר שנעלם");
+    await x.page.getByRole("button", { name: "הזמינו שוב" }).tap();
+    await expect(x.page.getByRole("status")).toContainText("2 מוצרים נוספו לעגלה. מוצר אחד כבר לא זמין: מוצר שנעלם.");
     expect(await stored(x.page)).toMatchObject({ [before.id]: { qty: 12 }, [single.id]: { qty: 5, price: 7.77 }, [pack.id]: { qty: 24, price: s.pays("dana", pack) } });
     await x.page.getByRole("link", { name: "מעבר לעגלה" }).tap();
-    await expect(x.page.getByRole("button", { name: /העגלה \(41\)/ })).toBeVisible();
+    await expect(drawerOf(x.page).getByRole("heading", { name: /העגלה \(41 יח׳\)/ })).toBeVisible();
+    await x.done();
+  });
+
+  test("an old order again, and her own prices do not come: said, and the list price does not go into the cart as hers", async ({ browser, baseURL }) => {
+    const s = new Server(), single = s.first((p) => p.display_qty === 1);
+    s.shop.overrides = [{ product_id: single.id, user_id: s.people.dana.id, price: 7.77 }];
+    s.orders = [{ ...orderOf(s.people.dana, single.name), order_items: [{ id: "i1", product_id: single.id, product_name: single.name, unit_price: 1, quantity: 5 }] }];
+    const x = await phone(browser, baseURL, s), again = x.page.getByRole("button", { name: "הזמינו שוב" });
+    await x.page.goto("account/");
+    await expect(again).toBeEnabled();
+    const prices = /\/rest\/v1\/price_overrides/;
+    await x.context.route(prices, (r) => r.fulfill({ status: 500, json: { message: "no" } }));
+    await again.tap();
+    await expect(x.page.getByRole("status")).toHaveText("ההזמנה החוזרת נכשלה. נסו שוב בעוד רגע.");
+    expect(await stored(x.page)).toEqual({});
+    await x.context.unroute(prices);
+    await again.tap();
+    await expect(x.page).toHaveURL(/\/catalog\/$/);
+    expect(await stored(x.page)).toMatchObject({ [single.id]: { qty: 5, price: 7.77 } });
     await x.done();
   });
 });
@@ -735,8 +781,8 @@ test("no network: the last visit, a quiet line, everything but sending works, an
   await x.page.getByRole("button", { name: /העגלה \(/ }).tap();
   const drawer = x.page.getByRole("dialog", { name: "עגלת הקניות" });
   await drawer.getByRole("button", { name: "שליחת הזמנה למנהל" }).tap();
-  // The library tries each of the three reads four times, so it takes about 21 seconds; the clock helps.
-  await expect.poll(async () => { await later(x.page, 5000); return drawer.getByRole("alert").allTextContents(); }, { timeout: 20_000 }).toEqual(["שליחת ההזמנה נכשלה. נסו שוב בעוד רגע."]);
+  // The library tries every read four times, so it takes about 7 seconds; the clock helps.
+  await expect.poll(async () => { await later(x.page, 5000); return drawer.getByRole("alert").allTextContents(); }, { timeout: 20_000 }).toEqual([failed]);
   expect(Object.keys(await stored(x.page)).length).toBe(2);
   expect(s.orders).toEqual([]);
   s.down = false;
@@ -850,6 +896,35 @@ for (const before of ["הזמנה ישנה", "עוד לא ביצעתם הזמנ�
   });
 }
 
+test("an order was sent, and she goes back: the product she had left through the menu, then the catalogue, and nothing says \"sent\" any more", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) }), p = s.nth(3);
+  const name = x.page.locator("main:not([hidden])").getByRole("heading", { level: 1, name: p.name }), sent = x.page.getByText("ההזמנה נשלחה!");
+  await x.page.goto("catalog/");
+  await openLink(x.page, p).tap();
+  await expect(name).toBeVisible();
+  await x.page.getByRole("button", { name: "תפריט" }).tap();
+  await x.page.locator("header").getByRole("link", { name: "קטלוג", exact: true }).tap();
+  await expect(x.page).toHaveURL(/\/catalog\/$/);
+  await cartButton(x.page).tap();
+  await drawerOf(x.page).getByRole("button", { name: "שליחת הזמנה למנהל" }).tap();
+  await expect(sent).toBeVisible();
+  // The link of the keyboard user leads to the text, not away from the number of the order.
+  await x.page.locator(".skip-link").evaluate((a) => (a as HTMLElement).click());
+  await expect(x.page).toHaveURL(/#main-content$/);
+  await expect(sent).toBeVisible();
+  await x.page.goBack();
+  await expect(sent).toBeVisible();
+  await x.page.goBack();
+  await expect(name).toBeVisible();
+  await expect(sent).toHaveCount(0);
+  await expect(x.page.locator("#main-content")).toBeFocused();
+  await x.page.goBack();
+  await expect(card(x.page, p)).toBeInViewport();
+  await expect(sent).toHaveCount(0);
+  expect(s.orders).toHaveLength(1);
+  await x.done();
+});
+
 // ------------------------------------------------------------------------------------------------ two people, one phone --
 
 test("two customers on one phone: nobody sees prices, orders or the cart of the other", async ({ browser, baseURL }) => {
@@ -861,7 +936,7 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
   await expect(x.page.getByText("הזמנה של דנה")).toBeVisible();
   await x.page.goto("catalog/");
   await expect(card(x.page, special)).toContainText(money(7.77));
-  await expect(x.page.getByRole("button", { name: /העגלה \(12\)/ })).toBeVisible();
+  await expect(x.page.getByRole("button", { name: /העגלה \(12 יח׳\)/ })).toBeVisible();
   await search(x.page).fill("סוד של דנה");
   await search(x.page).fill("");
   await openLink(x.page, special).tap();
@@ -894,8 +969,202 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
   await expect(x.page.getByText("הזמנה של דנה")).toBeVisible();
   await expect(x.page.getByText("הזמנה של נועה")).toHaveCount(0);
   await x.page.goto("catalog/");
-  await expect(x.page.getByRole("button", { name: /העגלה \(12\)/ })).toBeVisible();
+  await expect(x.page.getByRole("button", { name: /העגלה \(12 יח׳\)/ })).toBeVisible();
   await expect(card(x.page, special)).toContainText(money(7.77));
+  await x.done();
+});
+
+// ------------------------------------------------------------------------------------- an order whose answer does not come --
+
+const sendButton = (page: Page) => drawerOf(page).getByRole("button", { name: "שליחת הזמנה למנהל" });
+const failed = "שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב. אם זה חוזר, התקשרו אלינו: 050-852-4448";
+
+test("only the answer to the order gets lost: she reads that it was sent, and the shop has it once", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  s.lost = "POST order_items";
+  await sendButton(x.page).tap();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toBeVisible();
+  expect(s.orders).toHaveLength(1);
+  expect(s.items).toMatchObject([{ order_id: s.orders[0].id }]);
+  expect(await stored(x.page)).toEqual({});
+  await x.done();
+});
+
+test("the line is dead right after the order: nobody can say whether it arrived, and the second press does not order again", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
+  let dead = true;
+  await x.context.route(/\/rest\/v1\/order_items/, (r) => (dead && r.request().method() === "HEAD" ? r.abort("internetdisconnected") : r.fallback()));
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  s.lost = "POST order_items";
+  await sendButton(x.page).tap();
+  await expect(drawerOf(x.page).getByRole("alert")).toHaveText(failed, { timeout: 15_000 }); // the library asks for 7 seconds
+  s.lost = "";
+  dead = false;
+  await sendButton(x.page).tap();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toBeVisible();
+  expect(s.orders).toHaveLength(1);
+  expect(s.items).toHaveLength(1);
+  expect(await stored(x.page)).toEqual({});
+  await x.done();
+});
+
+test("the lines are written only after the question about them: the second press finds them, and does not order again", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
+  let early = true;
+  await x.context.route(/\/rest\/v1\/order_items/, (r) => (early && r.request().method() === "HEAD" ? r.fulfill({ status: 200, headers: { "content-range": "*/0", "access-control-allow-origin": "*", "access-control-expose-headers": "content-range" } }) : r.fallback()));
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  s.lost = "POST order_items";
+  await sendButton(x.page).tap();
+  await expect(drawerOf(x.page).getByRole("alert")).toHaveText(failed);
+  s.lost = "";
+  early = false;
+  await sendButton(x.page).tap();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toBeVisible();
+  expect(s.orders).toHaveLength(1);
+  expect(await stored(x.page)).toEqual({});
+  await x.done();
+});
+
+test("nobody can say whether it arrived, and she adds a note before the second press: the note is in an order", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
+  let dead = true;
+  await x.context.route(/\/rest\/v1\/order_items/, (r) => (dead && r.request().method() === "HEAD" ? r.abort("internetdisconnected") : r.fallback()));
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  s.lost = "POST order_items";
+  await sendButton(x.page).tap();
+  await expect(drawerOf(x.page).getByRole("alert")).toHaveText(failed, { timeout: 15_000 });
+  s.lost = "";
+  dead = false;
+  await drawerOf(x.page).locator("textarea").fill("להתקשר לפני המשלוח");
+  await sendButton(x.page).tap();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toBeVisible();
+  expect(s.orders.map((o) => (o as unknown as { note: string }).note)).toEqual(["", "להתקשר לפני המשלוח"]);
+  await x.done();
+});
+
+test("the order is there without its lines: she is never told that it was sent, and her cart stays", async ({ browser, baseURL }) => {
+  const s = new Server(), cart = enough(s), x = await phone(browser, baseURL, s, "dana", { cart });
+  // A gateway answers in the place of the server, so there is no code in it.
+  await x.context.route(/\/rest\/v1\/order_items/, (r) => (r.request().method() === "POST" ? r.fulfill({ status: 503, json: { message: "no healthy upstream" } }) : r.fallback()));
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  await sendButton(x.page).tap();
+  await expect(drawerOf(x.page).getByRole("alert")).toHaveText(failed);
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toHaveCount(0);
+  expect(await stored(x.page)).toEqual(cart);
+  await x.done();
+});
+
+test("the prices changed since she filled her cart: she sees the message where she pressed, and the second press sends the new price", async ({ browser, baseURL }) => {
+  const s = new Server(), many = Object.fromEntries(sorted(s.shop.products).filter((p) => p.display_qty === 1).slice(5, 15).map((p) => [p.id, lineOf(p, 60, s.pays("dana", p))]));
+  const x = await phone(browser, baseURL, s, "dana", { cart: many }), id = Object.keys(many)[4];
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  await expect(sendButton(x.page)).toBeEnabled();
+  s.change(id, { price: s.shop.products.find((p) => p.id === id)!.price + 10 });
+  await sendButton(x.page).tap();
+  const message = drawerOf(x.page).getByRole("alert");
+  await expect(message).toContainText("המחיר התעדכן");
+  await expect(message).toBeInViewport({ ratio: 1 });
+  expect(s.orders).toEqual([]);
+  await sendButton(x.page).tap();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toBeVisible();
+  expect(s.items.find((i) => i.product_id === id)!.unit_price).toBe(s.pays("dana", s.shop.products.find((p) => p.id === id)!));
+  await x.done();
+});
+
+test("she looks at her orders while the new one is still being sent: the next look does not open without it", async ({ browser, baseURL }) => {
+  const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
+  s.orders = [orderOf(s.people.dana, "הזמנה ישנה")];
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  let arrive = () => {};
+  s.late["POST orders"] = new Promise((ok) => { arrive = ok; });
+  await sendButton(x.page).tap();
+  await drawerOf(x.page).getByRole("button", { name: "סגירת העגלה" }).tap();
+  const go = async (name: string) => { await x.page.getByRole("button", { name: "תפריט" }).tap(); await x.page.locator("header").getByRole("link", { name, exact: true }).tap(); };
+  await go("ההזמנות שלי");
+  await expect(x.page.getByText("הזמנה ישנה")).toBeVisible();
+  await kept(x.page, `last:${s.people.dana.id}:orders`);
+  arrive();
+  await expect.poll(() => s.names().includes("rivhit-push") || s.names().includes("POST rivhit-push")).toBe(true);
+  await go("קטלוג");
+  await expect(cards(x.page).first()).toBeVisible();
+  const answer = s.hold();
+  await go("ההזמנות שלי");
+  await x.page.waitForTimeout(500); // time enough to read what the phone keeps
+  await expect(x.page.getByText("הזמנה ישנה")).toHaveCount(0);
+  answer();
+  await expect(x.page.getByText("#aaaaaaaa")).toBeVisible();
+  await x.done();
+});
+
+test("\"order again\" waits until her discount is known: the cart gets her prices", async ({ browser, baseURL }) => {
+  const s = new Server(), p = s.first((r) => r.display_qty === 1 && r.price > 20), x = await phone(browser, baseURL, s, "dana");
+  s.orders = [{ ...orderOf(s.people.dana, p.name), order_items: [{ id: "line-1", product_id: p.id, product_name: p.name, unit_price: p.price, quantity: 5 }] }];
+  let answer = () => {};
+  s.late.app_bootstrap = new Promise((ok) => { answer = ok; });
+  await x.page.goto("account/");
+  const again = x.page.getByRole("button", { name: "הזמינו שוב" });
+  await expect(again).toBeDisabled();
+  answer();
+  await expect(again).toBeEnabled();
+  await again.tap();
+  await expect.poll(async () => (await stored(x.page))[p.id]?.price).toBe(s.pays("dana", p));
+  await x.done();
+});
+
+test("somebody else signs in while an order is still being checked: his cart stays his, and so does what is typed in it", async ({ browser, baseURL }) => {
+  const s = new Server(), his = { [LIST[9].id]: lineOf(LIST[9], 12, LIST[9].price) }, { noa } = s.people;
+  const x = await phone(browser, baseURL, s, "dana", { cart: enough(s), stored: { [`kt_cart_v2:${noa.id}`]: JSON.stringify(his) } });
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  await expect(sendButton(x.page)).toBeEnabled();
+  await drawerOf(x.page).getByLabel("שם איש קשר").fill("השם שדנה הקלידה");
+  await drawerOf(x.page).locator("textarea").fill("הערה של דנה");
+  for (const id of Object.keys(await stored(x.page))) s.change(id, { price: 99 }); // so the check writes her cart anew
+  let answer = () => {};
+  s.late.products = new Promise((ok) => { answer = ok; });
+  await sendButton(x.page).tap();
+  await expect.poll(() => s.names()).toContain("products");
+  const other = await x.context.newPage();
+  await other.goto("accessibility/");
+  await signIn(other, s, "noa");
+  await expect(cartButton(x.page)).toContainText("(12 יח׳)");
+  answer();
+  await x.page.waitForTimeout(500);
+  expect(await stored(x.page)).toEqual(his);
+  await cartButton(x.page).tap();
+  await expect(drawerOf(x.page).getByLabel("שם איש קשר")).toHaveValue(noa.full_name);
+  await expect(drawerOf(x.page).locator("textarea")).toHaveValue("");
+  expect(s.orders).toEqual([]);
+  await x.done();
+});
+
+test("somebody else signs in while the last answer to an order is on its way: he reads nothing of it, and her lines do not wait for her", async ({ browser, baseURL }) => {
+  const s = new Server(), his = { [LIST[9].id]: lineOf(LIST[9], 12, LIST[9].price) }, { dana, noa } = s.people, hers = `kt_cart_v2:${dana.id}`;
+  const x = await phone(browser, baseURL, s, "dana", { cart: enough(s), stored: { [`kt_cart_v2:${noa.id}`]: JSON.stringify(his) } });
+  await x.page.goto("catalog/");
+  await cartButton(x.page).tap();
+  let answer = () => {};
+  s.late["POST order_items"] = new Promise((ok) => { answer = ok; });
+  await sendButton(x.page).tap();
+  await expect.poll(() => s.names()).toContain("POST order_items");
+  const other = await x.context.newPage();
+  await other.goto("accessibility/");
+  await signIn(other, s, "noa");
+  await expect(cartButton(x.page)).toContainText("(12 יח׳)");
+  expect(await x.page.evaluate((k) => localStorage.getItem(k), hers)).not.toBeNull();
+  answer();
+  await expect.poll(() => x.page.evaluate((k) => localStorage.getItem(k), hers)).toBeNull();
+  await expect(x.page.getByText("ההזמנה נשלחה!")).toHaveCount(0);
+  expect(await stored(x.page)).toEqual(his);
+  expect([s.orders.length, s.items.length]).toEqual([1, 1]);
   await x.done();
 });
 
@@ -918,6 +1187,7 @@ test("the menu: price quotes for whoever has them, without a question of its own
 // ----------------------------------------------------------------------------------- links, and products in the HTML --
 
 test("a link to a category: only its products are ever drawn, also from the home page; an unknown one opens everything", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000); // ten page loads
   for (const who of [null, "dana"] as const) {
     const s = new Server(), x = await phone(browser, baseURL, s, who);
     const { category } = s.shop.categories[3];
@@ -927,7 +1197,7 @@ test("a link to a category: only its products are ever drawn, also from the home
     await x.page.addInitScript(() => {
       const seen = ((window as unknown as { shown: Set<string> }).shown = new Set<string>());
       const look = () => {
-        if (/\/(view|catalog)\//.test(location.pathname)) for (const h of document.querySelectorAll(".kt-card h3")) if (h.checkVisibility({ visibilityProperty: true })) seen.add(h.textContent ?? "");
+        if (/\/(view|catalog)\//.test(location.pathname)) for (const h of document.querySelectorAll(".kt-card h3")) if (h.checkVisibility({ visibilityProperty: true })) seen.add((h.textContent ?? "").replace(/\u00a0/g, " "));
         requestAnimationFrame(look);
       };
       requestAnimationFrame(look);
@@ -979,6 +1249,7 @@ test("the home page has the right buttons from the first paint: a customer's, or
 });
 
 test("no page corrects its HTML with an error: guest and customer, first and next visit, three in a row", async ({ browser, baseURL }) => {
+  test.setTimeout(180_000); // 52 pages, and a quarter of a second to look at each: 17 s on GitHub's machine, over a minute on a very busy one
   const s = new Server();
   s.orders = Array.from({ length: 30 }, (_, n) => orderOf(s.people.dana, LIST[n].name, n + 1)); // so many that the last ones are not drawn at first
   for (const who of [null, "dana"] as const) {
@@ -987,7 +1258,7 @@ test("no page corrects its HTML with an error: guest and customer, first and nex
       await x.page.goto(path);
       await x.page.waitForTimeout(250);
       // An unfinished animation or a mark that was forgotten would hide the page for good.
-      expect(await x.page.evaluate(() => document.documentElement.dataset.deep), path).toBeUndefined();
+      await expect.poll(() => x.page.evaluate(() => document.documentElement.dataset.deep), path).toBeUndefined();
       expect(await x.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), path).toBeLessThanOrEqual(1);
     }
     await x.done();

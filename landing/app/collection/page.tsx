@@ -21,9 +21,13 @@ import { useSearchParams } from "next/navigation";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
 import LoadMoreTail from "../components/LoadMoreTail";
+import PaperNote from "../components/PaperNote";
 import ProductImage from "../components/ProductImage";
+import ProductPreview from "../components/ProductPreview";
+import { useFromTheStart } from "../components/usePages";
+import { usePreview } from "../components/usePreview";
 import { supabase } from "../../lib/supabaseClient";
-import { tokens, ils } from "../../lib/ui";
+import { countLabel, tokens, ils, num } from "../../lib/ui";
 import { orderExactFirst, sanitizeQuery } from "../../lib/searchRank";
 import { BUSINESS_NAME } from "../../lib/config";
 // Same premium look as the public catalogue (/view, /prices) — one stylesheet.
@@ -65,6 +69,10 @@ function CollectionCatalog() {
   const [page, setPage] = useState(0);
   const [products, setProducts] = useState<CollectionProduct[]>([]);
   const [total, setTotal] = useState(0);
+  /** Products in the whole catalogue; `total` is what the search found. null = not known yet. */
+  const [all, setAll] = useState<number | null>(null);
+  /** The search that the products on the screen answer. "" and unknown = no list yet. */
+  const [answered, setAnswered] = useState("");
   const [collectionName, setCollectionName] = useState("");
   const [showPrices, setShowPrices] = useState(false);
   const [discount, setDiscount] = useState(0);
@@ -73,8 +81,10 @@ function CollectionCatalog() {
   // Distinguish "collection empty/unknown" from "search found nothing".
   const [known, setKnown] = useState<boolean | null>(null);
 
-  const [preview, setPreview] = useState<CollectionProduct | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const [preview, openPreview, closePreview] = usePreview<CollectionProduct>();
+  const bar = useRef<HTMLDivElement>(null);
+  const results = useRef<HTMLDivElement>(null);
+  useFromTheStart(known ? `q|${answered}` : "", bar, results);
 
   // Same staleness guards as the public catalog: sequence + filter generation.
   const loadSeq = useRef(0);
@@ -125,11 +135,13 @@ function CollectionCatalog() {
       return [...prev, ...rows.filter((r) => !seen.has(r.id))];
     });
     gridGen.current = gen;
+    setAnswered(s);
     setEndReached(rows.length < PAGE_SIZE);
     const head = rows[0] ?? header;
     if (head) {
       setKnown(true);
       setCollectionName(head.collection_name);
+      if (!s) setAll(Number(rows[0]?.total ?? 0));
       setShowPrices(head.show_prices);
       setDiscount(Number(head.discount_percent) || 0);
       setTotal(Number(rows[0]?.total ?? 0));
@@ -165,12 +177,6 @@ function CollectionCatalog() {
     return () => obs.disconnect();
   }, [hasMore, loading, loadErr, products.length]);
 
-  const closePreview = useCallback(() => {
-    setPreview(null);
-    openerRef.current?.focus();
-    openerRef.current = null;
-  }, []);
-
   if (known === false) {
     return (
       <main id="main-content" tabIndex={-1} className={ui.main}>
@@ -196,18 +202,19 @@ function CollectionCatalog() {
             {collectionName || "קטלוג מותאם"}
           </h1>
           <p className={ui.meta}>
-            קטלוג מותאם אישית · {total.toLocaleString("he-IL")} מוצרים · לצפייה בלבד
+            קטלוג מותאם אישית{all === null ? "" : ` · ${countLabel(all)}`} · לצפייה בלבד
             {showPrices ? " · המחירים כוללים מע״מ" : ""}
           </p>
           {showPrices && discount > 0 && (
             <p className={ui.offer}>
-              🎁 הנחה של {discount}% על כל המוצרים בקטלוג — כבר מחושבת במחירים
+              {/* Not "on every product": a price that was set by hand is not reduced by it. */}
+              🎁 הנחה של {discount}% — כבר מחושבת במחירים
             </p>
           )}
         </div>
       </section>
 
-      <div className={ui.toolbar}>
+      <div ref={bar} className={ui.toolbar}>
         <div className={ui.searchWrap}>
           <svg className={ui.searchIcon} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true" focusable="false">
             <circle cx="11" cy="11" r="7" />
@@ -219,6 +226,8 @@ function CollectionCatalog() {
             placeholder="חיפוש מוצר…"
             value={input}
             onChange={(e) => setInput(e.target.value)}
+            enterKeyHint="search"
+            onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
             className={ui.search}
           />
         </div>
@@ -234,9 +243,14 @@ function CollectionCatalog() {
         </div>
       )}
 
+      <div ref={results}>
+        <h2 className={ui.srOnly}>המוצרים</h2>
+        <p role="status" className={ui.srOnly}>{known && !loading ? countLabel(total) : ""}</p>
+      </div>
+
       {loading && products.length === 0 ? (
         <div className={ui.state} role="status">
-          <p className={ui.loadingText}><span className="kt-spinner" aria-hidden="true" /> טוען מוצרים…</p>
+          {LOADING}
         </div>
       ) : loadErr && products.length === 0 ? (
         <div className={ui.state}>
@@ -249,21 +263,22 @@ function CollectionCatalog() {
           <div className={ui.stateIcon} aria-hidden="true">{query ? "🔎" : "📦"}</div>
           <p className={ui.stateText}>
             {query
-              ? `לא נמצאו מוצרים עבור “${query}”.`
+              ? `לא נמצאו מוצרים עבור ״${query}״.`
               : "הקטלוג הזה עדיין ריק. נוסיף אליו מוצרים בקרוב — הקישור עצמו תקין וימשיך לעבוד."}
           </p>
         </div>
       ) : (
         <>
+          <PaperNote shown={products.length} total={total} />
           <div data-density={density} className={ui.grid} style={{ gridTemplateColumns: gridColumns(density) }}>
             {products.map((p, i) => (
               <button
                 key={p.id}
                 type="button"
                 className={`kt-card ${ui.card}`}
-                onClick={(e) => { openerRef.current = e.currentTarget; setPreview(p); }}
+                onClick={(e) => openPreview(p, e.currentTarget)}
                 aria-haspopup="dialog"
-                aria-label={`תצוגה מקדימה: ${p.name}`}
+                aria-label={`תצוגה מקדימה: ${p.name}${showPrices && p.price != null ? `, ${ils(Number(p.price) || 0)}` : ""}`}
                 // Inline on purpose: tokens.css lifts the card on hover by
                 // re-declaring --kt-shadow-card, which this re-resolves.
                 style={{ boxShadow: tokens.shadowCard }}
@@ -312,7 +327,7 @@ function CollectionCatalog() {
           ) : products.length > PAGE_SIZE ? (
             <div className={ui.endNote}>
               <p>
-                זהו — רואים את כל {total.toLocaleString("he-IL")} המוצרים ✔
+                זהו — רואים את כל {num(total)} המוצרים ✔
               </p>
             </div>
           ) : null}
@@ -320,120 +335,35 @@ function CollectionCatalog() {
       )}
 
       {preview && (
-        <CollectionPreview product={preview} showPrice={showPrices} onClose={closePreview} />
+        <ProductPreview product={preview} onClose={closePreview}>
+          {showPrices && preview.price != null && (() => {
+            // Same per-row rule as the grid: cheaper-than-list decides the
+            // green and the strikethrough, whatever produced the price.
+            const cheaper = preview.list_price != null && Number(preview.price) < Number(preview.list_price);
+            return (
+              <p className={ui.dialogPrice} style={{ color: cheaper ? "#1A7A4D" : tokens.text }}>
+                {ils(Number(preview.price) || 0)}
+                {cheaper && (
+                  <>{" "}<s style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.9rem", color: tokens.dim }}>{ils(Number(preview.list_price) || 0)}</s></>
+                )}
+                <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.85rem", color: tokens.dim }}> · כולל מע״מ</span>
+              </p>
+            );
+          })()}
+        </ProductPreview>
       )}
     </main>
   );
 }
 
-// Same accessible dialog pattern as the public catalog preview: Escape,
-// backdrop click, Tab trap, focus restore, tap-to-zoom.
-function CollectionPreview({ product, showPrice, onClose }: {
-  product: CollectionProduct;
-  showPrice: boolean;
-  onClose: () => void;
-}) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [zoomed, setZoomed] = useState(false);
-
-  useEffect(() => {
-    closeBtnRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { onClose(); return; }
-      if (e.key === "Tab" && panelRef.current) {
-        const focusables = panelRef.current.querySelectorAll<HTMLElement>('button:not([disabled]), a[href]');
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey && active === first) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus(); }
-        else if (!panelRef.current.contains(active)) { e.preventDefault(); first.focus(); }
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [onClose]);
-
-  return (
-    <div onClick={onClose} className={ui.backdrop}>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={product.name}
-        onClick={(e) => e.stopPropagation()}
-        className={ui.panel}
-      >
-        <div className={ui.panelTop}>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            aria-label="סגירת התצוגה המקדימה"
-            className={ui.closeBtn}
-          >
-            ✕
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => setZoomed((z) => !z)}
-          aria-pressed={zoomed}
-          aria-label={zoomed ? "הקטנת התמונה" : "הגדלת התמונה"}
-          className={ui.zoomBtn}
-          style={{ maxHeight: zoomed ? "70dvh" : 340 }}
-        >
-          <ProductImage
-            pictureLink={product.picture_link}
-            name={product.name}
-            width={zoomed ? 960 : 480}
-            rotation={product.rotation_override ?? 0}
-            imgStyle={{ maxWidth: "100%", maxHeight: zoomed ? "68dvh" : 320, objectFit: "contain" }}
-          />
-        </button>
-        <p className={ui.hint}>
-          {zoomed ? "לחיצה נוספת מקטינה חזרה" : "אפשר ללחוץ על התמונה להגדלה"}
-        </p>
-        <h2 className={ui.dialogTitle}>
-          {product.name}
-        </h2>
-        {product.category && (
-          <p className={ui.dialogCat}>
-            קטגוריה: {product.category}
-          </p>
-        )}
-        {showPrice && product.price != null && (() => {
-          // Same per-row rule as the grid: cheaper-than-list decides the
-          // green and the strikethrough, whatever produced the price.
-          const cheaper = product.list_price != null && Number(product.price) < Number(product.list_price);
-          return (
-            <p className={ui.dialogPrice} style={{ color: cheaper ? "#1A7A4D" : tokens.text }}>
-              {ils(Number(product.price) || 0)}
-              {cheaper && (
-                <s style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.9rem", color: tokens.dim }}> {ils(Number(product.list_price) || 0)}</s>
-              )}
-              <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.85rem", color: tokens.dim }}> · כולל מע״מ</span>
-            </p>
-          );
-        })()}
-      </div>
-    </div>
-  );
-}
+const LOADING = <p className={ui.loadingText}><span className="kt-spinner" aria-hidden="true" /> טוען מוצרים…</p>;
 
 // useSearchParams requires a Suspense boundary in the App Router.
 export default function CollectionPage() {
   return (
     <>
       <SiteHeader />
-      <Suspense fallback={null}>
+      <Suspense fallback={<main id="main-content" tabIndex={-1} className={ui.main}><div className={ui.state} role="status">{LOADING}</div></main>}>
         <CollectionCatalog />
       </Suspense>
       <SiteFooter />

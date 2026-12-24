@@ -7,6 +7,12 @@
   margin: 0 auto;
   padding: clamp(1.5rem, 4vw, 3rem) clamp(1rem, 4vw, 2.5rem) clamp(2.5rem, 6vw, 4.5rem);
 }
+/* One order or none: no empty strip under the footer. 478px: see product/page.module.css. */
+@media (min-width: 900px) {
+  .main {
+    min-height: calc(100vh - 478px);
+  }
+}
 
 .head {
   position: relative;
@@ -130,6 +136,10 @@
 .noticeCta {
   margin-top: 0.75rem;
 }
+/* The answer to "order again", under its button. */
+.card > .notice {
+  margin-top: 0.75rem;
+}
 
 .card {
   background: var(--kp-white, #FFFFFF);
@@ -208,6 +218,11 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.itemQty {
+  display: block;
+  font-size: 0.86rem;
+  color: var(--kt-dim, #6B6185);
+}
 .price {
   flex: none;
   unicode-bidi: isolate;
@@ -225,6 +240,7 @@
   padding: 0.5rem 0.8rem;
   margin: 0 0 0.8rem;
   overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 
 .total {
@@ -280,7 +296,7 @@
   transform: translateY(-1px);
 }
 
-/* "הזמן שוב" — one per card, so outlined rather than a wall of solid purple. */
+/* "הזמינו שוב" — one per card, so outlined rather than a wall of solid purple. */
 .secondary {
   width: 100%;
   margin-top: 0.9rem;

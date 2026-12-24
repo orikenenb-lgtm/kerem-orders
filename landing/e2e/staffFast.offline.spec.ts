@@ -400,13 +400,13 @@ test.describe("quotes", () => {
     d.open();
     await expect(box).toContainText("חסר פריט");
     await expect(box).toHaveCSS("opacity", "1");
-    await expect(btn(box, "תקן ושלח שוב")).toBeEnabled();
+    await expect(btn(box, "לתקן ולשלוח שוב")).toBeEnabled();
     // And without an answer: to look at only.
     x.net.late = {};
     x.net.fail.quotes_mine = { status: 503 };
     await x.page.goto(mine);
     await expect(x.page.getByRole("alert").filter({ hasText: "השרת לא ענה" })).toBeVisible();
-    await expect(btn(box, "תקן ושלח שוב")).toBeDisabled();
+    await expect(btn(box, "לתקן ולשלוח שוב")).toBeDisabled();
     await x.done();
   });
 
@@ -421,8 +421,10 @@ test.describe("quotes", () => {
       let cut = true;
       await x.page.route(/\/_next\/static\/chunks\/.*\.js/, (r) => { later.push(r.request().url()); return cut ? r.abort("connectionreset") : r.fallback(); });
       await x.page.waitForTimeout(1800);
-      if (who === "worker") { expect(later.length, "a worker does not need it").toBe(0); await x.done(); continue; }
-      expect(later.length).toBeGreaterThan(0);
+      // The menu fetches pages ahead too: only the file with the approvals counts.
+      const asked = (await Promise.all(later.map(async (u) => (await (await x.page.request.get(u)).text()).includes("q-pending-")))).filter(Boolean).length;
+      if (who === "worker") { expect(asked, "a worker does not need it").toBe(0); await x.done(); continue; }
+      expect(asked).toBeGreaterThan(0);
       cut = false;
       await btn(x.page, /^אישורים/).click();
       await expect(x.page.getByTestId(/^q-pending-/)).toBeVisible({ timeout: 15_000 });
@@ -436,7 +438,7 @@ test.describe("quotes", () => {
     const x = await open(browser, baseURL, s, "approver");
     const h = await hold(x.page, /\/functions\/v1\/quotes.*/);
     await x.page.goto(itemUrl(id));
-    await expect(x.page.getByText("הכין: דנה לוי")).toBeVisible();
+    await expect(x.page.getByText("הוכן על ידי: דנה לוי")).toBeVisible();
     await expect(x.page.getByText("טוען ובודק מול רווחית…")).toBeVisible();
     for (const b of ["q-approve", "q-reject-open", "q-cancel"]) await expect(t(x.page, b)).toHaveCount(0);
     h.open();
@@ -547,8 +549,8 @@ test.describe("stock count", () => {
     const read = door(); const rivhit = door();
     s.late = { inventory_counts: read.shut, inventory_count_lines: read.shut, "sync:capture_baseline": rivhit.shut };
     await save(x.page, "42");
-    await expect(said(x.page, `נשמר: ${ROBOT.name} — 42 יח׳. נספרו 1 פריטים.`)).toBeVisible();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 42 יח׳. נספר פריט אחד.`)).toBeVisible();
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     await expect(x.page.getByTestId("inv-recent")).toContainText(ROBOT.name);
     await expect(x.page.getByTestId("inv-scan-input")).toBeFocused();
     await scan(x.page, HELI.sku);
@@ -577,7 +579,7 @@ test.describe("stock count", () => {
     s.late = { inventory_count_lines: first.shut };
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     s.late = { inventory_count_lines: second.shut };
     await scan(x.page, HELI.sku);
     await save(x.page, "7");
@@ -603,7 +605,7 @@ test.describe("stock count", () => {
     s.late = { inventory_count_lines: new Promise(() => undefined), "sync:capture_baseline": new Promise(() => undefined) };
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     Object.assign(s.lines[0], { counted_qty: 50, version: 2 });
     await scan(x.page, ROBOT.sku);
     await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("42");
@@ -651,7 +653,7 @@ test.describe("stock count", () => {
     await expect(x.page.getByTestId("inv-qty")).toHaveValue("42");
     await expect(counter(x.page)).toHaveText("נספרו 0 פריטים");
     await btn(x.page, "נסו שוב").first().click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(s.lines).toHaveLength(1);
     await x.done();
   });
@@ -664,10 +666,13 @@ test.describe("stock count", () => {
     await scan(x.page, ROBOT.sku);
     const d = door();
     s.late = { "sync:capture_baseline": d.shut };
+    const list = await hold(x.page, /\/rest\/v1\/inventory_count_lines/); // the read behind the save
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
+    await expect.poll(() => callsOf(s, "sync:capture_baseline").length).toBe(1);
     // The server's list does not have it yet either.
     s.lines[0].rivhit_baseline_qty = null;
+    list.open();
     await btn(x.page, "סיכום ואישור").click();
     const row = x.page.getByTestId("inv-review-table").locator("tbody tr").last();
     await expect(row).toHaveAttribute("data-unverified", "1");
@@ -760,7 +765,7 @@ test.describe("stock count", () => {
     await expect(alert(x.page, "42")).toBeVisible();
     pause.on = false;
     await btn(x.page, "נסו שוב").first().click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(s.lines.map((l) => [l.product_id, l.counted_qty])).toEqual([[ROBOT.id, 42]]);
     await scan(x.page, ROBOT.sku);
     await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("42");
@@ -772,7 +777,7 @@ test.describe("stock count", () => {
     const id = seedDraftCount(s, [[HELI.sku, 10]]);
     const x = await count(browser, baseURL, s);
     await x.page.goto(`admin/inventory/?count=${id}`);
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     const pause = await paused(x.page);
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
@@ -824,6 +829,59 @@ test.describe("stock count", () => {
     await x.done();
   });
 
+  test("the item is open, with the cursor in its quantity, in the very step in which the answer comes: no key of a second read is left behind", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    // Where a key would go that is the next thing to happen after the answer.
+    await x.page.addInitScript(() => {
+      const text = Response.prototype.text;
+      Response.prototype.text = function (this: Response) {
+        const answer = text.call(this);
+        if (/inv_lookup/.test(this.url)) void answer.then(() => {
+          const next = new MessageChannel();
+          next.port1.onmessage = () => { document.documentElement.dataset.next = document.activeElement?.getAttribute("data-testid") ?? "nowhere"; };
+          next.port2.postMessage(0);
+        });
+        return answer;
+      };
+    });
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await scan(x.page, ROBOT.sku);
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.locator("html")).toHaveAttribute("data-next", "inv-qty");
+    await x.done();
+  });
+
+  test("the next box is scanned before the first one has opened: it is said, and the first opens. The same code twice is only a second read", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await expect(counter(x.page)).toHaveText("נספרו 0 פריטים");
+    let answer = () => {};
+    s.late = { inv_lookup: new Promise<void>((ok) => { answer = ok; }) };
+    const missed = x.page.getByRole("alert").filter({ hasText: "הסריקה לא נקלטה. סרקו שוב." });
+    await scan(x.page, ROBOT.sku);
+    await expect(x.page.getByText("מחפש…")).toBeVisible();
+    await keys(x.page, ROBOT.sku);
+    await keys(x.page, "12"); // a quantity, typed too early
+    await expect(x.page.getByTestId("inv-scan-input")).toHaveValue("");
+    await expect(missed).toHaveCount(0);
+    await keys(x.page, HELI.sku);
+    await expect(missed).toBeVisible();
+    answer();
+    s.late = {};
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.getByTestId("inv-qty")).toHaveValue("");
+    await expect(missed).toBeVisible();
+    await keys(x.page, HELI.sku);
+    await expect(item(x.page)).toHaveText(HELI.name);
+    await expect(missed).toHaveCount(0);
+    expect(callsOf(s, "inv_save_line")).toHaveLength(0);
+    await x.done();
+  });
+
   test("the save fails in the middle of the next scan: the end of the code does not become a part of the quantity", async ({ browser, baseURL }) => {
     for (const nth of [1, 4, 8]) {
       const s = newInvState();
@@ -867,6 +925,64 @@ test.describe("stock count", () => {
     }
   });
 
+  test("two people add the same number to what was counted: the second one is asked, and nothing is lost", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [[ROBOT.sku, 12]]);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await scan(x.page, ROBOT.sku);
+    await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("12");
+    await btn(x.page, "הוספה לכמות").click();
+    // The other one found five on his shelf as well, and was a moment faster: 12 + 5.
+    Object.assign(s.lines[0], { counted_qty: 17, version: s.lines[0].version + 1, counted_by: "99999999-0000-4000-8000-000000000009" });
+    await save(x.page, "5");
+    await expect(x.page.getByTestId("inv-conflict-theirs")).toHaveText("17");
+    await btn(x.page, "להוסיף 5 ל-17 = 22").click();
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 22 יח׳`)).toBeVisible();
+    expect(s.lines.map((l) => l.counted_qty)).toEqual([22]);
+    await x.done();
+  });
+
+  test("an amount that was added waits on the phone, and another person saves the same total meanwhile: he is asked, and can add his", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [[ROBOT.sku, 12]]);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    const pause = await paused(x.page);
+    await scan(x.page, ROBOT.sku);
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await btn(x.page, "הוספה לכמות").click();
+    await save(x.page, "5");
+    await expect(alert(x.page, "השמירה נכשלה — הערך נשמר במכשיר")).toBeVisible();
+    await btn(x.page.getByTestId("inv-item-card"), "ביטול").click();
+    pause.on = false;
+    Object.assign(s.lines[0], { counted_qty: 17, version: s.lines[0].version + 1, counted_by: "99999999-0000-4000-8000-000000000009" });
+    await btn(x.page, "נסו שוב").first().click();
+    await btn(x.page, "להוסיף 5 ל-17 = 22").click();
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 22 יח׳`)).toBeVisible();
+    expect(s.lines.map((l) => l.counted_qty)).toEqual([22]);
+    await x.done();
+  });
+
+  test("a quantity that was typed before the item was open does not stand before the next code", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    const d = door();
+    s.late = { inv_lookup: d.shut };
+    await scan(x.page, ROBOT.sku);
+    await x.page.keyboard.type("12", { delay: 150 });
+    d.open();
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.getByTestId("inv-scan-input")).toHaveValue("");
+    await save(x.page, "12");
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 12 יח׳`)).toBeVisible();
+    await keys(x.page, HELI.sku);
+    await expect(item(x.page)).toHaveText(HELI.name);
+    await x.done();
+  });
+
   test("the count was approved on another phone: a number that waits here stays, and the message names it", async ({ browser, baseURL }) => {
     const s = newInvState();
     const id = seedDraftCount(s, [[HELI.sku, 10]]);
@@ -892,7 +1008,7 @@ test.describe("stock count", () => {
     const id = seedDraftCount(s, [[ROBOT.sku, 42]]);
     const x = await count(browser, baseURL, s);
     await x.page.goto(`admin/inventory/?count=${id}`);
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     const list = await hold(x.page, /\/rest\/v1\/inventory_count_lines/); // the read behind the next save
     await scan(x.page, HELI.sku);
     await save(x.page, "7");
@@ -966,7 +1082,7 @@ test.describe("stock count", () => {
     s.late = {};
     await btn(x.page, "המשך ספירה").click();
     await expect(x.page).toHaveURL(new RegExp(open2));
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(done).not.toBe(open2);
 
     // And without a server: to look at only.
@@ -1008,7 +1124,7 @@ test.describe("stock count", () => {
     await x.page.goto("admin/inventory/");
     await expect(x.page.getByTestId("inv-sim-banner")).toBeVisible();
     await btn(x.page, "המשך ספירה").click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     await x.page.goBack();
     await x.page.locator("#main-content").getByRole("link", { name: "ניהול" }).click();
     await btn(x.page, "קטלוג").click();
@@ -1066,7 +1182,7 @@ test.describe("admin", () => {
     });
     const status = (n: number) => x.page.getByLabel(`סטטוס הזמנה ${String(n).padStart(8, "0")}`);
     await x.page.goto("admin/");
-    await expect(x.page.getByText("3 הזמנות · 3 חדשות")).toBeVisible();
+    await expect(x.page.getByText("3 הזמנות · 3 התקבלו")).toBeVisible();
     await expect(status(3)).toBeEnabled();
     await kept(x.page, "admin-orders");
 
@@ -1077,10 +1193,10 @@ test.describe("admin", () => {
     await expect(x.page.getByText("עסק 3")).toBeVisible();
     await expect(x.page.getByText("טוען הזמנות…")).toBeVisible();
     await expect(status(3)).toBeDisabled();
-    await expect(btn(x.page, "שלח לרווחית ↗").first()).toBeDisabled();
+    await expect(btn(x.page, "שליחה לרווחית ↗").first()).toBeDisabled();
     await expect(x.page.getByText("עסק 4")).toHaveCount(0);
     d.open();
-    await expect(x.page.getByText("4 הזמנות · 3 חדשות")).toBeVisible();
+    await expect(x.page.getByText("4 הזמנות · 3 התקבלו")).toBeVisible();
     await expect(x.page.getByText("עסק 4")).toBeVisible();
     await expect(status(3)).toHaveValue("done");
     await status(3).selectOption("processing");
@@ -1128,7 +1244,7 @@ test.describe("admin", () => {
       await c.route(/\/rest\/v1\/orders/, async (r) => { await late; return json(r, orders); });
     });
     await x.page.goto("admin/");
-    await expect(x.page.getByText("20 הזמנות · 20 חדשות")).toBeVisible();
+    await expect(x.page.getByText("20 הזמנות · 20 התקבלו")).toBeVisible();
     await kept(x.page, "admin-orders");
     late = new Promise(() => undefined);
     await x.page.goto("admin/");
@@ -1274,6 +1390,7 @@ test.describe("admin", () => {
     await x.page.locator("#col-toggle-c1").click();
     const list = x.page.getByText(/^בקטלוג \(/);
     await expect(list).toHaveText("בקטלוג (1)");
+    await btn(x.page, "הצגת הרשימה").click();
     const d = door();
     late = d.shut;
     await btn(x.page, "+ הוספה לקטלוג").click();
@@ -1282,7 +1399,7 @@ test.describe("admin", () => {
     await x.page.getByLabel("שינוי מחיר למוצר מספר 1 בקטלוג").click();
     await x.page.locator('input[value="9"]').fill("7");
     await x.page.keyboard.press("Enter");
-    await expect(x.page.getByText('נקבע מחיר ₪7 ל"מוצר מספר 1"', { exact: false })).toBeVisible();
+    await expect(x.page.getByText("נקבע מחיר ₪7.00 ל״מוצר מספר 1״", { exact: false })).toBeVisible();
     await x.page.getByLabel("הסרת מוצר מספר 2 מהקטלוג").first().click();
     await expect(list).toHaveText("בקטלוג (1)");
     d.open(); // the list of before both

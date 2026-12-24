@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import ProductImage from "../../components/ProductImage";
+import PriceBox from "./PriceBox";
 import ui from "../p.module.css";
 import { rivhitImg } from "../../../lib/images";
 import { categoryAnchor, getPublicCatalog, PLACEHOLDER_ID } from "../../../lib/publicProducts";
@@ -96,16 +97,7 @@ export default async function PublicProductPage({ params }: { params: Promise<{ 
               מוצר מקטלוג הסיטונאות של כרם טויס — יבוא ושיווק צעצועים לחנויות, לרשתות ולעסקים, עם משלוח לכל הארץ.
             </p>
 
-            <section aria-label="מחירים והזמנה" className={ui.ctaBox}>
-              <p className={ui.ctaTitle}>המחירים מוצגים ללקוחות עסקיים רשומים</p>
-              <p className={ui.ctaText}>
-                פותחים חשבון סיטונאי בחינם, ורואים את המחירים ומזמינים אונליין מכל הקטלוג.
-              </p>
-              <div className={ui.ctaRow}>
-                <Link href="/register" className={ui.btnPrimary}>פתיחת חשבון סיטונאי</Link>
-                <Link href="/login" className={ui.btnGhost}>התחברות ללקוחות</Link>
-              </div>
-            </section>
+            <PriceBox id={product.id} />
 
             <p className={ui.moreLink}>
               <Link href="/view">לקטלוג המלא ←</Link>

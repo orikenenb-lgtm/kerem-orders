@@ -65,7 +65,7 @@ await t("whole packs, whatever is asked; the cap never breaks a pack; 0 takes th
   const got = tab.putInCart(pack, 2, () => 13);
   assert.deepEqual([got.units, got.wasAdjusted], [24, true]);
   assert.equal(tab.putInCart(pack, 2, (have) => have + 12).units, 36);
-  assert.equal(tab.putInCart(pack, 2, () => 1e9).units, 10008);
+  assert.equal(tab.putInCart(pack, 2, () => 1e9).units, 100_008);
   assert.equal(phone.stored().a.display_qty, 12);
   tab.putInCart(pack, 2, () => 0);
   assert.deepEqual(phone.stored(), {});
@@ -228,6 +228,77 @@ await t("nearly full storage and another person: everybody keeps his own lines",
   assert.deepEqual(phone.stored(), hers);
   tab.becomes("noa");
   assert.deepEqual(Object.keys(phone.stored()), ["b", "c"]);
+});
+
+await t("cartons of 2,880 add up: the fourth is not cut to 9,999", async () => {
+  const phone = newPhone(), tab = await phone.open();
+  const cards = row("a", { display_qty: 36, sell_by: "display" });
+  for (const units of [2880, 5760, 8640, 11_520, 14_400]) assert.equal(tab.putInCart(cards, 2, (have) => have + 2880).units, units);
+});
+
+await t("a cart of exactly the minimum comes to exactly the minimum", async () => {
+  const { cartSum } = await newPhone().open();
+  // A real cart with 20% off. Added up as they are it is 3499.9999999999995.
+  const real = [{ price: 4.8, qty: 2 }, { price: 2, qty: 96 }, { price: 5.6, qty: 589 }];
+  assert.ok(real.reduce((s, l) => s + l.price * l.qty, 0) < 3500);
+  assert.equal(cartSum(real), 3500);
+  assert.equal(cartSum([]), 0);
+  assert.equal(cartSum([{ price: 0.01, qty: 1 }]), 0.01);
+  assert.equal(cartSum([{ price: undefined, qty: 5 }, { price: 1.1, qty: 3 }]), 3.3, "a damaged line does not spoil the others");
+  // Against the same sum counted in whole agorot from the start, with every price that a discount can make.
+  let seed = 11;
+  const random = (max) => (seed = (seed * 48271) % 2147483647) % max;
+  for (let i = 0; i < 20_000; i++) {
+    const lines = Array.from({ length: 1 + random(40) }, () => ({ agorot: 1 + random(30_000), qty: 1 + random(i % 10 ? 600 : 99_999) }));
+    const want = lines.reduce((s, l) => s + BigInt(l.agorot) * BigInt(l.qty), 0n);
+    assert.equal(cartSum(lines.map((l) => ({ price: l.agorot / 100, qty: l.qty }))), Number(want) / 100);
+  }
+});
+
+await t("an order is in: what was sent leaves the cart, and what she added while it was on its way stays", async () => {
+  const phone = newPhone(), tab = await phone.open("dana");
+  tab.putInCart(row("a"), 5, () => 144);
+  tab.putInCart(row("b"), 5, () => 3);
+  tab.putInCart(row("less"), 5, () => 10);
+  const sent = tab.getCart();
+  tab.putInCart(row("a"), 5, () => 146);
+  tab.putInCart(row("less"), 5, () => 4);
+  tab.putInCart(row("new"), 5, () => 7);
+  tab.takeOutOfCart("dana", sent);
+  assert.deepEqual(Object.entries(phone.stored()).map(([id, l]) => [id, l.qty]), [["a", 2], ["new", 7]]);
+  assert.deepEqual(tab.getCart(), phone.stored());
+});
+
+await t("an order is in: the lines of the one who sent it go, wherever they are by now", async () => {
+  const phone = newPhone(), tab = await phone.open("dana");
+  const send = (id, qty) => { tab.putInCart(row(id), 5, () => qty); return tab.getCart(); };
+  tab.takeOutOfCart("dana", send("a", 2)); // she is still here
+  assert.deepEqual([tab.getCart(), phone.stored()], [{}, {}]);
+  let sent = send("b", 2);
+  tab.becomes("noa");
+  send("c", 3);
+  tab.takeOutOfCart("dana", sent); // hers wait, and the cart of this phone is Noa's
+  assert.deepEqual(Object.keys(phone.stored()), ["c"]);
+  tab.becomes("dana");
+  assert.deepEqual(tab.getCart(), {});
+  sent = send("d", 1);
+  send("e", 6); // not in the order
+  tab.becomes(null); // she signed out meanwhile, and nobody came after her
+  tab.takeOutOfCart("dana", sent);
+  tab.becomes("dana");
+  assert.deepEqual(Object.keys(tab.getCart()), ["e"]);
+  phone.blocked = true;
+  tab.takeOutOfCart("noa", sent);
+});
+
+await t("\"to the cart\": asked for on one page, and good for one opening", async () => {
+  const tab = await newPhone().open();
+  assert.equal(tab.cartWanted(), false);
+  tab.wantCart();
+  assert.equal(tab.cartWanted(), true);
+  assert.equal(tab.cartWanted(), true, "looking at it is not opening it");
+  tab.cartIsOpen();
+  assert.equal(tab.cartWanted(), false);
 });
 
 console.log(`\n${n} cartStore tests passed`);

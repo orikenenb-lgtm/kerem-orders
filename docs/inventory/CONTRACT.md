@@ -121,6 +121,9 @@ A row is inserted with defaults.
   - Only `is_active and rivhit_id is not null`. Order by name. Limit 20.
 - **`inv_search(p_q text)`** → same columns. `ilike` on name/sku/barcode
   (`sanitizeQuery`-like: strip `%_,()`). Active with rivhit_id. Limit 30.
+  Since `2026-12-walk-stock.sql`: every word that was typed, in any order (74 names
+  have two spaces in a row); quote marks do not count; one of several words is looked
+  for in the codes only from four characters on.
 - **`inv_open_count(p_storage_id int, p_storage_name text, p_note text)`** → `uuid`.
   - If an active count exists for that warehouse, raises `INV_ACTIVE_EXISTS:<id>`.
   - Logs event `count_opened`.
@@ -243,7 +246,7 @@ Anything else stays `unknown`.
     `line_skipped` {before_status, note, sync_ref, rivhit_doc_number}.
   - Recomputes the count roll-up: every line in done / no_change / skipped →
     `done` + finished_at; otherwise it stays `needs_attention`.
-- The UI must warn: "הפריט לא יעודכן בספירה הזו. אם הסטטוס היה 'דורש בדיקה' — ייתכן שתעודה כבר נוצרה ברווחית; בדקו ברווחית ידנית".
+- The UI must warn: "הפריט לא יעודכן בספירה הזו. אם ליד הפריט כתוב ״לא ידוע אם רווחית קלטה את העדכון״ — ייתכן שתעודה כבר נוצרה ברווחית; בדקו שם ידנית."
 - The engine treats `skipped` as terminal and never touches it.
 
 ### R3 — the baseline comes from Rivhit itself
@@ -289,7 +292,8 @@ effective value. When `item_part_num` is empty, a sku edit sets `item_part_num`.
 
 ### R8 — plausibility check
 - Counted quantity > max(1000, 10 × displayed record) → explicit confirmation
-  "הכמות גבוהה מאוד — לאשר?".
+  "הכמות גבוהה מאוד — לאשר?". Asked in the page with a button of its own, never with
+  `window.confirm`: the Enter of the next scan would answer that one.
 - When a burst ends inside the quantity field, it is not saved silently.
 
 ### Other

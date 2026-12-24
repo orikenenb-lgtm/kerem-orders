@@ -36,6 +36,11 @@ as $function$
     from public.collections col
     where col.slug = cslug and col.is_active
   ),
+  -- walk-stock: the words that were typed. Quote marks do not count: Rivhit has ' and ", an iPhone types ׳ and ״.
+  asked as (
+    select coalesce(array_agg('%' || w || '%') filter (where w <> ''), '{}') as words
+    from unnest(string_to_array(translate(left(q, 100), U&'\0027\0022\0060\00B4\05F3\05F4\2018\2019\201C\201D\201E', ''), ' ')) w
+  ),
   base as (
     select p.id, p.name, p.category, p.picture_link, p.in_stock,
            p.rotation_override,
@@ -45,11 +50,14 @@ as $function$
            cp.price_override as col_price,
            cp.sort_order, c.name as collection_name, c.show_prices, c.discount_percent
     from c
+    cross join asked
     join public.collection_products cp on cp.collection_id = c.id
     join public.products p on p.id = cp.product_id
     where p.is_active
-      and (q is null or q = '' or p.name ilike '%' || q || '%'
-           or p.sku ilike '%' || q || '%' or p.barcode ilike '%' || q || '%')
+      and (q is null or q = ''
+           or p.sku ilike '%' || q || '%' or p.barcode ilike '%' || q || '%'
+           -- every word in the name, in any order
+           or translate(p.name, U&'\0027\0022\0060\00B4\05F3\05F4\2018\2019\201C\201D\201E', '') ilike all (asked.words))
   ),
   page as (
     select b.id, b.name, b.category, b.picture_link, b.in_stock,

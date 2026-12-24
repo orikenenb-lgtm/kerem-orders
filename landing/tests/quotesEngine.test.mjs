@@ -1233,7 +1233,8 @@ await test("a quote with its own address, city and phone keeps them; what still 
   x.srv.corrupt = (d) => Object.assign(d, { customer_address: "רחוב 1", customer_city: "חיפה", customer_phone: "" });
   assert.equal((await x.send()).status, "done");
   assert.match(x.db.alerts[0].message, /הכתובת, העיר, הטלפון, האסמכתא/);
-  for (const { db } of [w, x]) assert.ok(!/סניף|אילת|6300000|4455/.test(JSON.stringify(db.alerts)));
+  // Without the id: a random one holds "4455" now and then.
+  for (const { db } of [w, x]) assert.ok(!/סניף|אילת|6300000|4455/.test(JSON.stringify(db.alerts.map((a) => ({ ...a, id: "" })))));
   // Nothing of its own: the fields are not sent at all, so that an empty text cannot wipe what the card has.
   const y = await world({ source: details(SOURCE, smallItems(), { customer_address: " ", customer_city: null, customer_phone: "" }) });
   assert.equal((await y.send()).status, "done");

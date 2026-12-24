@@ -9,6 +9,13 @@
   margin: 0 auto;
   padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 4vw, 2.5rem) 4rem;
 }
+/* A product that is gone: no empty strip under the footer. 478px: the header, the footer (as a customer sees it, without
+   the links of a guest) and the space before it. */
+@media (min-width: 900px) {
+  .main {
+    min-height: calc(100vh - 478px);
+  }
+}
 
 .crumbs {
   display: flex;
@@ -23,8 +30,8 @@
 .crumbLink {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  padding: 0 0.85rem;
+  min-height: 44px;
+  padding: 0 1rem;
   border-radius: var(--kp-radius-pill, 999px);
   background: var(--kp-lav, #EEE5FF);
   color: var(--kp-purple-deep, var(--kt-accent, #8A3FFC));
@@ -144,6 +151,21 @@
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 0.88rem;
   color: var(--kt-dim, #8B8898);
+}
+.pack {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.92rem;
+  color: var(--kt-text, #1A1730);
+}
+/* The number he typed became whole packs. */
+.rounded {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: var(--kp-ink, var(--kt-text, #1A1730));
+  background: var(--kp-peach, #FFE8D6);
+  border-radius: 14px;
+  padding: 0.55rem 0.9rem;
 }
 .buyRow {
   display: flex;
@@ -282,6 +304,12 @@
 .relGrid {
   display: grid;
   gap: clamp(0.75rem, 1.6vw, 1.25rem);
+}
+/* Eight of them: two full rows. (The columns of the list are written on the element.) */
+@media (min-width: 900px) {
+  .relGrid[data-density="auto"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+  }
 }
 .relCard {
   text-decoration: none;

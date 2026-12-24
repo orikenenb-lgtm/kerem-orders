@@ -3,7 +3,7 @@
 // /product/?id=…: a link to a product, a reload, a new tab. From the catalogue a
 // product opens without leaving the page (app/catalog/Catalog.tsx).
 
-import { Suspense, useEffect } from "react";
+import { Suspense, useEffect, useRef } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import SiteFooter from "../components/SiteFooter";
 import SiteHeader from "../components/SiteHeader";
@@ -22,8 +22,11 @@ function OpenProduct() {
 export default function ProductRoute() {
   const router = useRouter();
   const { session, loading } = useAuth();
+  // "ended": as in catalog/Catalog.tsx.
+  const wasIn = useRef(false);
   useEffect(() => {
-    if (!loading && !session) router.replace("/login");
+    if (session) wasIn.current = true;
+    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
   }, [loading, session, router]);
   return (
     <>

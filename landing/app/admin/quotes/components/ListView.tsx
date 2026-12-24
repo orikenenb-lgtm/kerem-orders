@@ -14,9 +14,9 @@ import { draftsOnDevice, marksOnDevice } from "../../../../lib/quotesDevice";
 import { seesQuotes, whenWiped } from "../../../../lib/identity";
 import { askSoon, lastSoon, openedAt } from "../../components/headStart";
 import {
-  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchMine, getPickStore, openMine, PAGE_SIZE, refreshList, reopenCorrection, searchQuotes, type Navigate, type ViewProps,
+  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchMine, getPickStore, MAX_ROWS, openMine, overHere, PAGE_SIZE, refreshList, reopenCorrection, searchQuotes, type Navigate, type ViewProps,
 } from "./api";
-import { CorrectionPill, ErrorBox, NOT_ALLOWED_TEXT, Notice, PickPill, Pill } from "./StatusBits";
+import { CorrectionPill, ErrorBox, notAllowedText, Notice, PickPill, Pill } from "./StatusBits";
 import { bigBtn, card, choiceBtn, field, labelStyle, muted, row, smallBtn, stack, TONE } from "./styles";
 
 const ffFast = featureFlags.ff_staff_fast;
@@ -64,17 +64,29 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
     const opens = first.current;
     first.current = false;
     let on = true;
+    // "Back" from a quote, after "עוד הצעות": as many as there were, or the place in the list is lost.
+    const back = opens && last && keyOf(last.params) === key && last.rows.length > PAGE_SIZE ? last : null;
+    const limit = back ? MAX_ROWS : PAGE_SIZE;
     const ask = () => {
-      void (ffFast && opens && key === keyOf(START) ? opening.take() : searchQuotes({ ...p, offset: 0 })).then((r) => {
+      void (ffFast && opens && !back && key === keyOf(START) ? opening.take() : searchQuotes({ ...p, offset: 0, limit })).then((r) => {
         if (!on || my !== seq.current) return;
         setShown(key);
-        if (!r.ok) { setErr(r.err); return; }
+        if (!r.ok) {
+          setErr(r.err);
+          // The quotes of another filter under the pressed button would look like the answer.
+          if (keyOf(last?.params ?? START) !== key) { setRows(null); setMore(false); }
+          return;
+        }
+        // One answer brings 100 at most. What stood after the last of them stays as it was.
+        const at = back && r.data.length === limit ? back.rows.findIndex((x) => x.number === r.data[limit - 1].number) : -1;
+        const all = back && at >= 0 ? [...r.data, ...back.rows.slice(at + 1)] : r.data;
+        const goesOn = back && at >= 0 ? back.more : r.data.length === limit;
         setErr(null);
         setOld(false);
-        setRows(r.data);
-        setMore(r.data.length === PAGE_SIZE);
-        last = { params: p, rows: r.data, more: r.data.length === PAGE_SIZE };
-        if (key === keyOf(START)) saveLast(LAST_LIST, r.data);
+        setRows(all);
+        setMore(goesOn);
+        last = { params: p, rows: all, more: goesOn };
+        if (key === keyOf(START)) saveLast(LAST_LIST, r.data.slice(0, PAGE_SIZE));
       });
     };
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -166,7 +178,7 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
       {offerLive && asNumber !== null && !rows?.length && (
         <div style={{ ...card, ...stack("0.5rem") }}>
           <p style={muted}>הצעה {asNumber} לא ברשימה. הצעות מלפני 2025 ומסמכי ביטול נמצאים רק לפי מספר.</p>
-          <button type="button" onClick={() => void findLive(asNumber)} disabled={live?.busy} style={bigBtn(!!live?.busy)}>{live?.busy ? "מחפש ברווחית…" : "חפש ברווחית"}</button>
+          <button type="button" onClick={() => void findLive(asNumber)} disabled={live?.busy} style={bigBtn(!!live?.busy)}>{live?.busy ? "מחפש ברווחית…" : "לחפש ברווחית"}</button>
           {live && !live.busy && <p role="alert" style={muted}>{live.text}</p>}
         </div>
       )}
@@ -174,7 +186,7 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
         {loading ? "טוען…" : rows && !err ? (rows.length ? (more ? `${rows.length}+ הצעות` : countHe(rows.length, "הצעה אחת", "הצעות")) : "לא נמצאו הצעות.") : ""}
       </p>
       <ul data-testid="q-list" style={{ ...stack("0.6rem"), margin: 0, padding: 0, opacity: loading || old ? 0.6 : 1 }}>
-        {(drawAll ? rows : rows?.slice(0, FIRST_CARDS))?.map((x) => <QuoteCard key={x.number} x={x} navigate={navigate} onPress={ffFast ? () => void getPickStore(user, x.number).look() : undefined} />)}
+        {(drawAll ? rows : rows?.slice(0, FIRST_CARDS))?.map((x) => <QuoteCard key={x.number} x={x} me={user.name} navigate={navigate} onPress={ffFast ? () => void getPickStore(user, x.number).look() : undefined} />)}
       </ul>
       {more && rows && !loading && <button type="button" onClick={() => void loadMore()} disabled={busyMore} style={{ ...smallBtn, minHeight: 52 }}>{busyMore ? "טוען…" : "עוד הצעות"}</button>}
       {/* A number that only begins like the quotes above: they come first, and this is the way out. */}
@@ -191,18 +203,18 @@ export default function ListView({ user, navigate, mine }: ViewProps & { mine: r
 /** A real link: long-press and "open in a new tab" work. */
 const go = (e: MouseEvent, fn: () => void) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); fn(); };
 
-/** `onPress`: the finger is down, and by the time it is up the quote is on its way. */
-function QuoteCard({ x, navigate, onPress }: { x: QuoteRow; navigate: Navigate; onPress?: () => void }) {
+/** `onPress`: the finger is down, and by the time it is up the quote is on its way. `me`: my own edit lock is no news to me. */
+function QuoteCard({ x, me, navigate, onPress }: { x: QuoteRow; me: string; navigate: Navigate; onPress?: () => void }) {
   const pair = openPairText(x);
   return (
     <li style={{ listStyle: "none", minWidth: 0 }}>
       <a href={`?q=${x.number}`} data-testid={`q-card-${x.number}`} onPointerDown={(e) => { if (e.button === 0) onPress?.(); }} onClick={(e) => go(e, () => navigate({ q: x.number }))}
-        style={{ ...card, padding: "0.75rem 0.85rem", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.35rem", textDecoration: "none", color: tokens.text, opacity: x.is_cancelled || x.replaced_by ? 0.75 : 1, ...(pair ? { borderColor: TONE.bad.fg, background: TONE.bad.bg } : {}) }}>
+        style={{ ...card, padding: "0.75rem 0.85rem", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gap: "0.35rem", textDecoration: "none", color: tokens.text, opacity: x.is_cancelled || x.replaced_by ? 0.75 : 1, ...(pair ? { border: `1px solid ${TONE.bad.fg}`, background: TONE.bad.bg } : {}) }}>
         <span style={{ display: "flex", justifyContent: "space-between", gap: "0.6rem", alignItems: "baseline" }}>
           <strong style={{ fontFamily: tokens.rubik, fontSize: "1.05rem", minWidth: 0, overflowWrap: "anywhere" }}>{x.customer_name || "ללא שם"}</strong>
           <span style={{ fontFamily: tokens.rubik, fontWeight: 700, whiteSpace: "nowrap" }}>{x.amount === null ? "" : ils(x.amount)}</span>
         </span>
-        <span style={muted}>הצעה {x.number} · {formatQuoteDate(x.doc_date)}{x.line_count ? ` · ${countHe(x.line_count, "שורה אחת", "שורות")}` : ""}{x.marked_count ? ` · סומנו ${x.marked_count}` : ""}</span>
+        <span style={muted}>הצעה {x.number} · {formatQuoteDate(x.doc_date)}{x.line_count ? ` · ${countHe(x.line_count, "שורה אחת", "שורות")}` : ""}{x.marked_count ? ` · ${x.marked_count === 1 ? "סומנה אחת" : `סומנו ${x.marked_count}`}` : ""}</span>
         {pair && <strong data-testid="q-card-pair" style={{ ...muted, fontWeight: 700, color: TONE.bad.fg }}>{pair}</strong>}
         <span style={{ ...row, gap: "0.35rem" }}>
           <PickPill status={x.pick_status} />
@@ -211,7 +223,7 @@ function QuoteCard({ x, navigate, onPress }: { x: QuoteRow; navigate: Navigate; 
           {x.is_cancelled && <Pill tone="bad">בוטלה</Pill>}
           {x.is_closed && <Pill tone="neutral">סגורה</Pill>}
           {x.replaced_by && <Pill tone="info">הוחלפה ב-{x.replaced_by}</Pill>}
-          {x.lock_name && <Pill tone="warn">בעריכה אצל {x.lock_name}</Pill>}
+          {x.lock_name && x.lock_name !== me && <Pill tone="warn">בעריכה אצל {x.lock_name}</Pill>}
           {x.open_correction && <Pill tone="info">תיקון פתוח{x.open_correction.created_name ? ` של ${x.open_correction.created_name}` : ""}</Pill>}
         </span>
         {x.note && <span style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{x.note}</span>}
@@ -224,7 +236,7 @@ function QuoteCard({ x, navigate, onPress }: { x: QuoteRow; navigate: Navigate; 
  *  without a word, and he would believe that it went out. */
 export function UnsentDrafts({ userId, mine, navigate, only, number }: { userId: string; mine: readonly Correction[] | null; navigate: Navigate; only?: "device"; number?: number }) {
   const [device] = useState(() => draftsOnDevice(browserStorage()).filter((d) => d.user === userId && (number === undefined || d.number === number)));
-  const list = unsentDrafts(device, mine).filter((d) => !only || device.some((x) => x.id === d.id && x.dirty));
+  const list = unsentDrafts(device, mine && mine.filter((c) => c.version > (overHere.get(c.id) ?? -1))).filter((d) => !only || device.some((x) => x.id === d.id && x.dirty));
   if (!list.length) return null;
   const to = (d: Unsent) => (d.kind === "new" ? { view: "new" as const } : { q: d.number, view: "edit" as const });
   return (
@@ -275,7 +287,7 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
         <Notice key={q.number} tone={q.conflicts || q.failed ? "bad" : "warn"}>
           <span style={row}>
             <span style={{ flex: "1 1 160px", minWidth: 0 }}>
-              הצעה {q.number}: {[q.waiting - q.conflicts > 0 && `${countHe(q.waiting - q.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה`, q.conflicts > 0 && `${countHe(q.conflicts, "סימון אחד מחכה", "סימונים מחכים")} להחלטה שלך`, q.failed > 0 && `${countHe(q.failed, "סימון אחד לא נשמר", "סימונים לא נשמרו")}`].filter(Boolean).join(", ")}
+              הצעה {q.number}: {[q.waiting - q.conflicts > 0 && `${countHe(q.waiting - q.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה`, q.conflicts > 0 && `${countHe(q.conflicts, "סימון אחד מחכה", "סימונים מחכים")} להחלטה שלכם`, q.failed > 0 && `${countHe(q.failed, "סימון אחד לא נשמר", "סימונים לא נשמרו")}`].filter(Boolean).join(", ")}
             </span>
             <button type="button" onClick={() => navigate({ q: q.number })} style={smallBtn}>פתיחה</button>
           </span>
@@ -287,7 +299,8 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
 
 // ------------------------------------------------------------------ mine ---
 
-export function MineView({ user, navigate }: ViewProps) {
+/** `onRows`: the page counts from them what waits for him, and lists what he has not sent. */
+export function MineView({ user, navigate, onRows }: ViewProps & { onRows: (rows: Correction[]) => void }) {
   const [rows, setRows] = useState<Correction[] | null>(null);
   /** From his last visit: what changes something waits for the server's answer. */
   const [old, setOld] = useState(false);
@@ -306,8 +319,9 @@ export function MineView({ user, navigate }: ViewProps) {
   }, []);
   const load = useCallback(async () => {
     const r = await fetchMine();
+    if (r.ok) onRows(r.data);
     if (alive.current) take(r);
-  }, [take]);
+  }, [take, onRows]);
   useEffect(() => {
     let live = true;
     let answered = false;
@@ -336,7 +350,7 @@ export function MineView({ user, navigate }: ViewProps) {
     if (r.ok) open(c); else fail(r.err);
   };
   const cancel = async (c: Correction) => {
-    if (!window.confirm("לבטל את התיקון?")) return;
+    if (!window.confirm(c.kind === "new" ? "לבטל את ההצעה החדשה?" : "לבטל את התיקון?")) return;
     setBusy(c.id);
     setMsg(null);
     const r = await cancelCorrection(c.id, c.version);
@@ -363,16 +377,16 @@ export function MineView({ user, navigate }: ViewProps) {
           <span style={{ ...muted, overflowWrap: "anywhere" }}>{c.customer_name} · {c.total_nis === null ? "" : ils(c.total_nis)} · {formatWhen(c.created_at)}</span>
           {c.status === "rejected" && c.reject_reason && <Notice tone="warn">סיבת ההחזרה: {c.reject_reason}</Notice>}
           {c.two_open && <Notice tone="bad">שתי הצעות פתוחות: {c.source_number ? `${c.source_number} ו-` : ""}{c.new_number}. מנהל צריך לטפל.</Notice>}
-          {c.status === "needs_attention" && !c.two_open && <Notice tone="bad">מנהל צריך לטפל בתיקון הזה.</Notice>}
+          {c.status === "needs_attention" && !c.two_open && <Notice tone="bad">מנהל צריך לטפל {c.kind === "new" ? "בהצעה הזאת" : "בתיקון הזה"}.</Notice>}
           {c.status === "failed" && <Notice tone="bad">השליחה לרווחית נכשלה. לא נוצר מסמך.</Notice>}
           {c.status === "submitted" && c.lines.some((l) => l.price_source === "missing") && <Notice tone="info">יש פריט בלי מחיר. המנהל קובע לו מחיר לפני האישור.</Notice>}
-          {c.status === "approved" && !c.customer_allowed && <Notice tone="warn">{NOT_ALLOWED_TEXT}</Notice>}
-          {c.new_number && <span style={muted}>מספר ההצעה החדשה: <a href={`?q=${c.new_number}`} onClick={(e) => go(e, () => navigate({ q: c.new_number }))} style={{ color: tokens.accent, fontWeight: 700, display: "inline-block", padding: "0.7rem 0.3rem" }}>{c.new_number}</a></span>}
+          {c.status === "approved" && !c.customer_allowed && <Notice tone="warn">{notAllowedText(c.kind === "new")}</Notice>}
+          {c.new_number && <span style={muted}>מספר ההצעה החדשה: <a href={`?q=${c.new_number}`} onClick={(e) => go(e, () => navigate({ q: c.new_number }))} style={{ color: tokens.accent, fontWeight: 700, display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 44 }}>{c.new_number}</a></span>}
           {msg?.id === c.id && <Notice tone="bad" alert>{msg.text}</Notice>}
           <div style={row}>
             {c.status === "draft" && <button type="button" onClick={() => open(c)} style={smallBtn}>המשך עריכה</button>}
-            {(c.status === "rejected" || c.status === "failed") && <button type="button" disabled={old || busy !== null} onClick={() => void fix(c)} style={smallBtn}>{busy === c.id ? "פותח…" : "תקן ושלח שוב"}</button>}
-            {["draft", "submitted", "rejected", "failed"].includes(c.status) && <button type="button" disabled={old || busy !== null} onClick={() => void cancel(c)} style={smallBtn}>ביטול התיקון</button>}
+            {(c.status === "rejected" || c.status === "failed") && <button type="button" disabled={old || busy !== null} onClick={() => void fix(c)} style={smallBtn}>{busy === c.id ? "פותח…" : "לתקן ולשלוח שוב"}</button>}
+            {["draft", "submitted", "rejected", "failed"].includes(c.status) && <button type="button" disabled={old || busy !== null} onClick={() => void cancel(c)} style={smallBtn}>{c.kind === "new" ? "ביטול ההצעה" : "ביטול התיקון"}</button>}
             {c.source_number && <button type="button" onClick={() => navigate({ q: c.source_number, old: c.status === "done" })} style={smallBtn}>להצעה {c.source_number}</button>}
           </div>
         </section>

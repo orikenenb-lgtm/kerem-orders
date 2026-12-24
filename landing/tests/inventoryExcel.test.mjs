@@ -69,8 +69,8 @@ try {
     const firsts = rows.map((r) => r[0]);
     assert.deepEqual(firsts, [
       "קטגוריה",
-      "קטגוריה: בובות (1 פריטים)", "בובות", "סה״כ בובות",
-      "קטגוריה: ניגמרים (1 פריטים)", "ניגמרים", "סה״כ ניגמרים",
+      "קטגוריה: בובות (פריט אחד)", "בובות", "סה״כ בובות",
+      "קטגוריה: ניגמרים (פריט אחד)", "ניגמרים", "סה״כ ניגמרים",
       "קטגוריה: רכבים (2 פריטים)", "רכבים", "רכבים", "סה״כ רכבים",
       "סה״כ כולל של כל הקטגוריות (4 פריטים)",
     ]);
@@ -138,9 +138,22 @@ try {
     assert.ok(!rowsOf(wb.getWorksheet("ספירה")).flat().includes(25.9));
   });
 
+  await at("count export: an item that was not checked against Rivhit has no difference, and the summary says so", async () => {
+    const lines = [COUNT.lines[0], { ...COUNT.lines[2], before_qty: null, diff: null, sync_status: "pending" }];
+    const wb = await roundTrip(x.buildCountWorkbook({ ...COUNT, lines }));
+    const rows = rowsOf(wb.getWorksheet("ספירה"));
+    const open = rows.find((r) => r[1] === "מסוק מכבי אש");
+    assert.equal(open[4], undefined); assert.equal(open[5], 50); assert.equal(open[6], undefined);
+    assert.equal(rows.at(-1)[6], 2, "only the difference that is known");
+    assert.equal(rows.at(-1)[5], 92);
+    const note = (w) => rowsOf(w.getWorksheet("סיכום")).some((r) => String(r[0]).startsWith("פריטים בלי ״כמות לפני״ לא אומתו מול רווחית"));
+    assert.equal(note(wb), true);
+    assert.equal(note(await roundTrip(x.buildCountWorkbook(COUNT))), false);
+  });
+
   await at("count export with a missing category and no lines", async () => {
     const wb = await roundTrip(x.buildCountWorkbook({ ...COUNT, lines: [{ ...COUNT.lines[0], category: null }] }));
-    assert.equal(rowsOf(wb.getWorksheet("ספירה"))[1][0], "קטגוריה: ללא קטגוריה (1 פריטים)");
+    assert.equal(rowsOf(wb.getWorksheet("ספירה"))[1][0], "קטגוריה: ללא קטגוריה (פריט אחד)");
     const empty = await roundTrip(x.buildCountWorkbook({ ...COUNT, lines: [] }));
     assert.deepEqual(rowsOf(empty.getWorksheet("ספירה")).map((r) => r[0]), ["קטגוריה", "סה״כ כולל של כל הקטגוריות (0 פריטים)"]);
   });
@@ -161,7 +174,7 @@ try {
     assert.equal(ws.views[0].rightToLeft, true);
     assert.deepEqual(header(ws), ["קטגוריה", "שם", "מק\"ט", "ברקוד", "מלאי", "מוצג באתר", "מחיר מכירה", "שווי מלאי במכירה", "מחיר עלות", "שווי מלאי בעלות"]);
     const rows = rowsOf(ws);
-    assert.deepEqual(rows.map((r) => r[0]), ["קטגוריה", "קטגוריה: בובות (2 פריטים)", "בובות", "בובות", "סה״כ בובות", "קטגוריה: רכבים (1 פריטים)", "רכבים", "סה״כ רכבים", "סה״כ כולל של כל הקטגוריות (3 פריטים)"]);
+    assert.deepEqual(rows.map((r) => r[0]), ["קטגוריה", "קטגוריה: בובות (2 פריטים)", "בובות", "בובות", "סה״כ בובות", "קטגוריה: רכבים (פריט אחד)", "רכבים", "סה״כ רכבים", "סה״כ כולל של כל הקטגוריות (3 פריטים)"]);
     assert.equal(rows[2][1], "אנה");
     assert.equal(rows[2][5], "לא");
     assert.equal(rows[4][4], 4);

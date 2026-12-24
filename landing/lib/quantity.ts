@@ -32,6 +32,15 @@ export type ResolvedQuantity = {
   step: number;
 };
 
+/** The most of one product in one cart. Four cartons of 2,880 have to fit; a wrong key on the number pad should not go on for ever. */
+export const MAX_UNITS = 99_999;
+
+/** What is typed or pasted into a quantity field: its digits, and never more than MAX_UNITS. "" = the field is empty. */
+export function typedQuantity(text: string): string {
+  const digits = text.replace(/\D/g, "");
+  return digits && String(Math.min(Number(digits), MAX_UNITS));
+}
+
 const intOr = (v: unknown, fallback: number): number => {
   const n = Number(v);
   return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
@@ -103,4 +112,32 @@ export function describeQuantity(p: QuantityProduct, units: number): string {
     return `${packs.toLocaleString("he-IL")} ${packWord} (${units.toLocaleString("he-IL")} ${unitWord})`;
   }
   return `${units.toLocaleString("he-IL")} ${unitWord}`;
+}
+
+/** Why the number he asked for became another one: the same words on the card, on
+ *  the product and in the cart. */
+export function roundedNote(p: QuantityProduct, units: number): string {
+  return `עיגלנו ל־${units.toLocaleString("he-IL")} יחידות — המוצר נמכר ב${pluralPack(p.display_name || "", 2)} שלמים.`;
+}
+
+/** A carton holds at least so many packs. */
+const PACKS_IN_CARTON = 3;
+
+/** How many units are in a carton, as the wholesaler writes it into the name:
+ *  "קרטון 864", "ק 216", "144 יח". null = the name does not say. (The number in the
+ *  database, carton_qty, comes before it.)
+ *
+ *  "N יח" is also how he writes what ONE item holds, and a button that takes that
+ *  for the carton put 2,000 units into the cart instead of 40:
+ *  * "כדורי ג'לי 2000 יח ענק 40 יח": what is inside comes first, the carton last;
+ *  * "מכוניות 5 יח בקופסא": five in the box, and no carton;
+ *  * "קלפי פוקימון 1/25 … 20 יח": twenty cards, because less than some packs of 25
+ *    is no carton. The same for "1/36 ק 80 חבילות", which counts packs. */
+export function cartonInName(name: string): number | null {
+  const n = name || "";
+  const said = (n.match(/קרטון\s*(\d+)/) ?? n.match(/(?:^|[\s/])ק\s+(\d+)/))?.[1]
+    ?? [...n.matchAll(/(\d+)\s*יח(?![^\s\d]*\s+בקופס)/g)].pop()?.[1];
+  const carton = parseInt(said ?? "", 10);
+  const pack = Number(n.match(/(?:^|\D)1\s*\/\s*(\d+)/)?.[1] ?? 0);
+  return carton >= 2 && carton <= 10000 && (pack < 2 || carton >= PACKS_IN_CARTON * pack) ? carton : null;
 }

@@ -24,7 +24,7 @@ import SiteHeader from "../../components/SiteHeader";
 import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
-import { countStatusLabel, formatWhen, rpcErrorText, type RpcError } from "../../../lib/inventory";
+import { countedHe, countStatusLabel, formatWhen, normalizeCode, rpcErrorText, type RpcError } from "../../../lib/inventory";
 import { FreshList } from "../components/freshList";
 import { startSyncRunner } from "./syncRunner";
 import { fetchCount, fetchLines, fetchSettings, infoOf, infoStore, invokeSync, type Count, type Line, type Settings, type SyncInfo } from "./components/api";
@@ -65,6 +65,8 @@ function navigate(p: { count?: string | null; view?: View | null; product?: stri
   window.dispatchEvent(new Event(NAV_EVT));
   window.scrollTo({ top: 0 });
 }
+/** The item or the code in the address was used: a refresh of the page does not open it again. */
+const forgetArrival = (count: string) => window.history.replaceState(null, "", `?count=${count}&view=count`);
 
 /** The last answer of `status`: which mode the server is in changes once in months, not between two screens. */
 let status: { info: SyncInfo; at: number } | null = null;
@@ -120,6 +122,9 @@ export default function InventoryPage() {
     return () => { live = false; if (t) clearTimeout(t); };
   }, [allowed]);
 
+  /** What the count that was just opened by a scan in another one says first. */
+  const [hello, setHello] = useState<{ count: string; text: string } | null>(null);
+
   if (!allowed && !(ffFast && ff)) return null;
   const access: Access | null = allowed && staff ? { count: staff.count, approve: staff.approve, manage: staff.manage, cost: staff.cost, report: staff.report } : null;
 
@@ -127,12 +132,15 @@ export default function InventoryPage() {
     <>
       <SiteHeader />
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1rem,4vw,2.5rem) clamp(0.9rem,4vw,2.5rem) 5rem", boxSizing: "border-box", overflowX: "clip" }}>
-        <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.6rem" }}>
-          {isManager && <><Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> ·{" "}</>}
-          {countId ? (
-            <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={{ color: tokens.accent, textDecoration: "none" }}>ספירת מלאי</a>
-          ) : "ספירת מלאי"}
-        </div>
+        {/* On the first screen of a worker it would only say the title twice. */}
+        {(isManager || countId) && (
+          <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, display: "flex", alignItems: "center", gap: "0.3rem", marginTop: "-0.8rem" }}>
+            {isManager && <><Link href="/admin/?tab=products" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
+            {countId ? (
+              <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={crumb}>ספירת מלאי</a>
+            ) : "ספירת מלאי"}
+          </div>
+        )}
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text, margin: "0 0 0.6rem" }}>ספירת מלאי</h1>
 
         {syncState === "ok" && sync?.mode === "simulation" && (
@@ -156,9 +164,10 @@ export default function InventoryPage() {
 
         {!access ? <p role="status" style={note}>טוען…</p> : countId ? (
           <Workspace key={countId} countId={countId} view={view} productParam={productParam} scanParam={scanParam} access={access}
+            hello={hello?.count === countId ? hello.text : null} onHello={setHello}
             simulationHint={syncState === "ok" ? sync?.mode === "simulation" : null} syncUnknown={syncState === "unknown" || syncState === "missing"} />
         ) : (
-          <StartView sync={sync} syncState={syncState} onOpen={(id) => navigate({ count: id, view: "count" })}
+          <StartView sync={sync} syncState={syncState} onOpen={(id, at) => navigate({ count: id, view: at ?? "count" })}
             canOpen={access.count} canExport={access.report} />
         )}
       </main>
@@ -166,13 +175,17 @@ export default function InventoryPage() {
   );
 }
 
+/** A finger high. */
+const crumb: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-flex", alignItems: "center", minHeight: 44, paddingInline: "0.25rem", marginInline: "-0.25rem" };
 const LIVE_TEXT = "מצב אמת: אישור ספירה מעדכן את המלאי ברווחית — רק לפריטים שנספרו.";
 
 /** What the signed-in staff member may do here (from my_staff_access). */
 type Access = { count: boolean; approve: boolean; manage: boolean; cost: boolean; report: boolean };
 
-function Workspace({ countId, view, productParam, scanParam, simulationHint, syncUnknown, access }: {
+function Workspace({ countId, view, productParam, scanParam, simulationHint, syncUnknown, access, hello, onHello }: {
   access: Access;
+  hello: string | null;
+  onHello: (h: { count: string; text: string } | null) => void;
   countId: string;
   view: View;
   productParam: string | null;
@@ -255,25 +268,36 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
 
   const named = !ffFast || lines.every((l) => l.products !== undefined);
   const simulation = count.mode ? count.mode === "simulation" : !!simulationHint;
+  // Counted while the server was in the other mode (simulation / live): it never goes on (INV_MODE_MISMATCH), so nothing opens it again.
+  const otherMode = !!count.mode && simulationHint !== null && (count.mode === "simulation") !== simulationHint;
   const status = countStatusLabel(count.status, lines.some((l) => l.sync_status === "skipped"));
   const tabs: { v: View; label: string }[] = [
     { v: "count", label: "ספירה" },
     { v: "items", label: `רשימה (${lines.length.toLocaleString("he-IL")})` },
-    { v: "review", label: count.status === "draft" ? "סיכום ואישור" : "סיכום ומצב" },
+    { v: "review", label: count.status !== "draft" ? "סיכום ומצב" : access.approve ? "סיכום ואישור" : "סיכום" },
     { v: "history", label: "היסטוריה" },
   ];
+  /** A scan outside the count screen: its item opens there. Otherwise the answer is why not: a count that was approved is not opened again by the way. */
+  const scanTo = (raw: string): string | null => {
+    if (!access.count) return "אין לכם הרשאה לספור.";
+    if (count.status === "cancelled") return "הספירה הזאת בוטלה. כדי לספור פותחים ספירה חדשה.";
+    if (count.status !== "draft") return "הספירה הזאת כבר לא פתוחה. כדי לספור עוד פריט עברו למסך ״ספירה״ וסרקו שם.";
+    const code = normalizeCode(raw);
+    if (!code.ok) return code.error;
+    navigate({ count: countId, view: "count", scan: code.code });
+    return null;
+  };
 
   return (
     <div style={{ display: "grid", gap: "0.9rem" }}>
-      <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
+      <div style={{ display: "flex", gap: "0.5rem", alignItems: "baseline", flexWrap: "wrap", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
         <span data-testid="inv-status" style={pill(status)}>{status}</span>
         {count.mode === "simulation" && <span style={pill("טיוטה")}>סימולציה</span>}
-        <span>נפתחה {formatWhen(count.created_at)}</span>
-        {count.storage_name && <span>· {count.storage_name}</span>}
-        {count.note && <span>· {count.note}</span>}
+        {/* One text: a dot never begins a line, and a long word breaks. */}
+        <span style={{ flex: "1 1 200px", minWidth: 0, overflowWrap: "anywhere" }}>{[`נפתחה ${formatWhen(count.created_at)}`, count.storage_name, count.note].filter(Boolean).join("\u00A0· ")}</span>
       </div>
       <div data-testid="inv-counter" aria-live="polite" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>
-        נספרו {lines.length.toLocaleString("he-IL")} פריטים
+        {countedHe(lines.length)}
       </div>
       {syncUnknown && <p role="note" style={note}>מצב העדכון לרווחית לא ידוע כרגע (השירות לא ענה). אפשר להמשיך לספור.</p>}
 
@@ -283,7 +307,7 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
             style={{
               minHeight: 48, borderRadius: 12, padding: "0.3rem 0.25rem", cursor: "pointer", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.86rem", lineHeight: 1.2,
               border: view === t.v ? `2px solid ${tokens.accent}` : `1px solid ${tokens.border}`,
-              background: view === t.v ? "rgba(138,63,252,0.08)" : "#fff", color: view === t.v ? tokens.accent : tokens.body,
+              background: view === t.v ? "rgba(198,75,0,0.08)" : "#fff", color: view === t.v ? tokens.accent : tokens.body,
             }}>
             {t.label}
           </button>
@@ -292,21 +316,21 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
 
       {view === "count" && (
         <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} onConfirmed={confirm} initialProductId={productParam}
-          initialScan={scanParam} canApprove={access.approve}
-          onNewCount={(id, scan) => navigate({ count: id, view: "count", scan })}
+          initialScan={scanParam} hello={hello} onArrived={() => { forgetArrival(countId); onHello(null); }} canReopen={access.approve && !otherMode}
+          onNewCount={(id, next, text) => { onHello({ count: id, text }); navigate({ count: id, view: "count", ...next }); }}
           canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
       {/* Both are in the order of the categories. */}
       {(view === "items" || view === "review") && !named && <p role="status" style={note}>טוען את הספירה…</p>}
-      {view === "items" && named && <ItemsView count={count} lines={lines} onReload={reload} onConfirmed={confirm} canWrite={access.count} canExport={access.report} />}
+      {view === "items" && named && <ItemsView count={count} lines={lines} onReload={reload} onConfirmed={confirm} onScan={scanTo} canWrite={access.count} canExport={access.report} />}
       {view === "review" && named && (
         <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reloadToApprove}
           onRecount={(pid) => navigate({ count: countId, view: "count", product: pid })}
           onReopened={() => navigate({ count: countId, view: "count" })}
-          onCancelled={() => navigate({})}
-          canApprove={access.approve} canCount={access.count} canExport={access.report} />
+          onCancelled={() => navigate({})} onScan={scanTo}
+          canApprove={access.approve} mayReopen={!otherMode} canCount={access.count} canExport={access.report} />
       )}
-      {view === "history" && <HistoryView countId={countId} lines={lines} canExport={access.report} />}
+      {view === "history" && <HistoryView countId={countId} lines={lines} onScan={scanTo} />}
     </div>
   );
 }

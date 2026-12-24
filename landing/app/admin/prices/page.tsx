@@ -18,9 +18,11 @@ import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame from "../components/AdminFrame";
 import AdminProductBrowser, { type BrowserProduct } from "../components/AdminProductBrowser";
+import Answer, { intoView, type Said } from "../components/Answer";
+import { countHe, priceAsTyped, tooLow } from "../../../lib/adminLists";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
-import { tokens, ils } from "../../../lib/ui";
+import { tokens, ils, num } from "../../../lib/ui";
 
 type ProductRow = BrowserProduct;
 
@@ -38,18 +40,48 @@ type CustomerRow = {
   discount_percent: number | string | null;
 };
 
+/** What is set for one product: a price for everybody, and the prices of single customers. */
+type Prices = { global?: OverrideRow; customers: OverrideRow[] };
+const NONE: Prices = { customers: [] };
+
+/** Does set_price_override leave the prices of all other customers alone? It does since supabase/2026-12-walk-lists.sql;
+ *  the function before it deletes them. Asked with an empty list, both refuse before they touch anything, and the new
+ *  one says so in its hint. A yes is remembered. */
+let leavesOthers = false;
+async function touchesOnlyThese(productId: string): Promise<boolean> {
+  if (!leavesOthers) {
+    const { error } = await supabase.rpc("set_price_override", { p_product_id: productId, p_price: 0, p_user_ids: [] });
+    leavesOthers = error?.hint === "only_these_customers";
+  }
+  return leavesOthers;
+}
+
+/** One price for these customers. Every other customer keeps the price that was agreed with him. */
+async function setPriceFor(product_id: string, price: number, ids: string[]) {
+  if (await touchesOnlyThese(product_id)) return supabase.rpc("set_price_override", { p_product_id: product_id, p_price: price, p_user_ids: ids });
+  // The function of before: their own rows and no others. Two steps, but nothing is deleted, and a second try does the rest.
+  const by = { price, updated_by: (await supabase.auth.getSession()).data.session?.user.id };
+  const had = await supabase.from("price_overrides").update(by).eq("product_id", product_id).in("user_id", ids).select("user_id");
+  if (had.error) return had;
+  const fresh = ids.filter((id) => !had.data.some((o) => o.user_id === id));
+  return fresh.length ? supabase.from("price_overrides").insert(fresh.map((user_id) => ({ product_id, user_id, ...by }))) : had;
+}
+
 export default function PricesAdminPage() {
   const router = useRouter();
   const { session, isManager, loading, confirmed } = useAuth();
 
   // ── prices ──
-  // product_id → { global?: OverrideRow; customers: OverrideRow[] }
-  const [ovMap, setOvMap] = useState<Map<string, { global?: OverrideRow; customers: OverrideRow[] }>>(new Map());
-  const [customers, setCustomers] = useState<CustomerRow[]>([]);
+  const [ovMap, setOvMap] = useState<Map<string, Prices>>(new Map());
+  /** Are the special prices here? "Not read" must never look like "none". */
+  const [ovState, setOvState] = useState<"loading" | "ok" | "failed">("loading");
+  /** null = on their way. */
+  const [customers, setCustomers] = useState<CustomerRow[] | "failed" | null>(null);
   const [editing, setEditing] = useState<ProductRow | null>(null);
-  const [total, setTotal] = useState(0);
-  const [notice, setNotice] = useState("");
-  const [err, setErr] = useState("");
+  const [total, setTotal] = useState<number | null>(null);
+  const [answer, setAnswer] = useState<Said | null>(null);
+  // The same function every time: with a new one the dialog put the cursor on its ✕ again whenever an answer came, in the middle of the price.
+  const closeEditor = useCallback(() => setEditing(null), []);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -64,53 +96,65 @@ export default function PricesAdminPage() {
     else if (!isManager && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, confirmed, router]);
 
-  // categories + customers, once
-  useEffect(() => {
-    if (!isManager) return;
-    supabase
+  const loadCustomers = useCallback(async () => {
+    const { data, error } = await supabase
       .from("profiles")
       .select("id,full_name,business_name,discount_percent")
       .eq("role", "customer")
-      .order("business_name")
-      .then(({ data }) => {
-        if (mountedRef.current) setCustomers((data as CustomerRow[]) ?? []);
-      });
-  }, [isManager]);
+      .order("business_name");
+    if (mountedRef.current) setCustomers(error ? "failed" : (data as CustomerRow[]) ?? []);
+  }, []);
 
   // Every override in one read, indexed by product — the grid needs to badge
   // any card that already has a price, not just the one being edited.
+  const loadNo = useRef(0);
   const loadOverrides = useCallback(async () => {
-    const { data, error } = await supabase
-      .from("price_overrides")
-      .select("id,product_id,user_id,price");
-    if (!mountedRef.current || error) return;
-    const m = new Map<string, { global?: OverrideRow; customers: OverrideRow[] }>();
-    for (const o of (data as OverrideRow[]) ?? []) {
+    const no = ++loadNo.current;
+    const STEP = 1000; // the most rows in one answer
+    const rows: OverrideRow[] = [];
+    for (let from = 0; rows.length === from; from += STEP) {
+      const { data, error } = await supabase
+        .from("price_overrides")
+        .select("id,product_id,user_id,price")
+        .order("id")
+        .range(from, from + STEP - 1);
+      // An older answer must not cover the one that knows the last price.
+      if (!mountedRef.current || no !== loadNo.current) return;
+      if (error) { setOvState("failed"); return; }
+      rows.push(...((data as OverrideRow[]) ?? []));
+    }
+    const m = new Map<string, Prices>();
+    for (const o of rows) {
       const e = m.get(o.product_id) ?? { customers: [] };
       if (o.user_id === null) e.global = o;
       else e.customers.push(o);
       m.set(o.product_id, e);
     }
     setOvMap(m);
+    setOvState("ok");
   }, []);
 
-  useEffect(() => { if (isManager) loadOverrides(); }, [isManager, loadOverrides]);
+  useEffect(() => { if (isManager) { loadCustomers(); loadOverrides(); } }, [isManager, loadCustomers, loadOverrides]);
 
   const customerName = useCallback((id: string) => {
-    const c = customers.find((x) => x.id === id);
+    const c = Array.isArray(customers) ? customers.find((x) => x.id === id) : undefined;
     return c?.business_name || c?.full_name || "לקוח";
   }, [customers]);
 
   if (loading || !isManager) return <AdminFrame title="שינוי מחירים" crumb="מחירים" width={1280} />;
 
   const pricedCount = ovMap.size;
+  const counts = [
+    total !== null && countHe(total, "מוצר אחד", "מוצרים"),
+    pricedCount > 0 && `בכל הקטלוג יש ${countHe(pricedCount, "מוצר אחד", "מוצרים")} עם מחיר מיוחד`,
+  ].filter(Boolean).join(" · ");
 
   return (
     <>
       <SiteHeader />
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 1280, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={{ color: tokens.accent, textDecoration: "none" }}>ניהול</Link> · מחירים
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · מחירים
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
           שינוי מחירים
@@ -121,13 +165,14 @@ export default function PricesAdminPage() {
           המחיר נשמר בנפרד ממחיר רווחית, כך שהסנכרון האוטומטי לא מוחק אותו.
         </p>
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim, fontSize: "0.88rem", marginTop: "0.3rem" }}>
-          {total.toLocaleString("he-IL")} מוצרים
-          {pricedCount > 0 ? ` · ${pricedCount.toLocaleString("he-IL")} מהם עם מחיר מיוחד` : ""}
+          {counts || "\u00a0"}
         </p>
 
-        {notice && <p role="status" style={{ fontFamily: tokens.assistant, color: "#1A7A4D", background: "rgba(37,199,126,0.12)", border: "1px solid rgba(37,199,126,0.4)", borderRadius: 10, padding: "0.5rem 0.8rem" }}>{notice}</p>}
-        {err && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{err}</p>}
-
+        {ovState === "failed" && (
+          <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C", marginTop: "0.5rem" }}>
+            המחירים המיוחדים לא נטענו, ומה שמופיע על המוצרים אולי לא מעודכן. <button onClick={loadOverrides} style={miniBtn}>נסו שוב</button>
+          </p>
+        )}
         <AdminProductBrowser
           searchLabel="חיפוש מוצר (שם / קוד / ברקוד)"
           onTotal={setTotal}
@@ -147,12 +192,12 @@ export default function PricesAdminPage() {
                 )}
                 {ov && ov.customers.length > 0 && (
                   <div style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: "#1A7A4D" }}>
-                    מחיר מיוחד ל־{ov.customers.length.toLocaleString("he-IL")} לקוחות
+                    {ov.customers.length === 1 ? "מחיר מיוחד ללקוח אחד" : `מחיר מיוחד ל־${num(ov.customers.length)} לקוחות`}
                   </div>
                 )}
                 <button
-                  onClick={() => { setEditing(p); setNotice(""); setErr(""); }}
-                  style={{ marginTop: "auto", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: tokens.accent, border: "none", padding: "0.55rem 0.9rem", borderRadius: 12, cursor: "pointer", width: "100%" }}
+                  onClick={() => { setEditing(p); setAnswer(null); }}
+                  style={{ marginTop: "auto", minHeight: 44, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: tokens.accent, border: "none", padding: "0.55rem 0.9rem", borderRadius: 12, cursor: "pointer", width: "100%" }}
                 >
                   שינוי מחיר
                 </button>
@@ -165,14 +210,17 @@ export default function PricesAdminPage() {
       {editing && (
         <PriceEditor
           product={editing}
-          existing={ovMap.get(editing.id) ?? { customers: [] }}
+          existing={ovMap.get(editing.id) ?? NONE}
+          known={ovState}
           customers={customers}
           customerName={customerName}
-          onClose={() => setEditing(null)}
-          onSaved={(msg) => { setNotice(msg); loadOverrides(); }}
-          onError={(msg) => setErr(msg)}
+          onClose={closeEditor}
+          say={setAnswer}
+          readAgain={loadOverrides}
+          readCustomers={() => { setCustomers(null); loadCustomers(); }}
         />
       )}
+      <Answer said={answer} say={setAnswer} />
       <SiteFooter />
     </>
   );
@@ -182,24 +230,26 @@ export default function PricesAdminPage() {
 // `managerId` used to be threaded in so the client could stamp updated_by.
 // set_price_override records auth.uid() server-side instead, which the caller
 // cannot misreport, so the prop is gone.
-function PriceEditor({ product, existing, customers, customerName, onClose, onSaved, onError }: {
+function PriceEditor({ product, existing, known, customers, customerName, onClose, say, readAgain, readCustomers }: {
   product: ProductRow;
-  existing: { global?: OverrideRow; customers: OverrideRow[] };
-  customers: CustomerRow[];
+  existing: Prices;
+  /** Whether `existing` could be read. */
+  known: "loading" | "ok" | "failed";
+  customers: CustomerRow[] | "failed" | null;
   customerName: (id: string) => string;
   onClose: () => void;
-  onSaved: (msg: string) => void;
-  onError: (msg: string) => void;
+  /** On the page, not in the dialog. */
+  say: (said: Said) => void;
+  readAgain: () => void;
+  readCustomers: () => void;
 }) {
   const [scope, setScope] = useState<"all" | "some">("all");
   const [newPrice, setNewPrice] = useState("");
-  // Seed from the customers who already have a price on this product: an empty
-  // set meant the manager had to re-pick from memory, and anyone they forgot
-  // silently kept their old price (the delete is scoped to `picked`).
-  const [picked, setPicked] = useState<Set<string>>(
-    () => new Set((existing?.customers ?? []).map((o) => o.user_id!).filter(Boolean))
-  );
-  const [saving, setSaving] = useState(false);
+  // Nobody is ticked at the start: whoever is ticked gets this price, and the
+  // others keep what was agreed with them. Those who have a price of their own
+  // stand first in the list, with it.
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState<"" | "save" | "delete">("");
   const [localErr, setLocalErr] = useState("");
   const [confirmFree, setConfirmFree] = useState(false);
 
@@ -227,6 +277,12 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
     return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
   }, [onClose]);
 
+  // On a slow line he may have closed this dialog before the answer comes, and opened another one: that one stays open, and a failure is said on the page.
+  const here = useRef(true);
+  useEffect(() => { here.current = true; return () => { here.current = false; }; }, []);
+  const done = (text: string) => { say({ text: `${product.name}: ${text}`, bad: false }); readAgain(); if (here.current) onClose(); };
+  const failed = (text: string) => { if (here.current) setLocalErr(text); else say({ text: `${product.name}: ${text}`, bad: true }); readAgain(); };
+
   const priceNum = Number(newPrice);
   const priceValid = newPrice.trim() !== "" && Number.isFinite(priceNum) && priceNum >= 0;
   // A price of 0 makes the product free, and the order trigger accepts it, so
@@ -237,9 +293,11 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
   // missing decimal point). Warn, but never block — a real repricing is legal.
   const listPrice = Number(product.price) || 0;
   const suspiciouslyHigh = priceValid && listPrice > 0 && priceNum > listPrice * 5;
+  // The other way round it costs money at once, so the save asks as well.
+  const suspiciouslyLow = priceValid && tooLow(priceNum, listPrice);
 
   const save = async () => {
-    if (!priceValid || saving) return;
+    if (!priceValid || busy) return;
     if (wouldBeFree && !confirmFree) {
       setLocalErr("מחיר 0 יהפוך את המוצר לחינם. סמנו את האישור אם זו הכוונה.");
       return;
@@ -248,9 +306,10 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
       setLocalErr("בחרו לפחות לקוח אחד, או עברו ל״כל הלקוחות״.");
       return;
     }
-    setSaving(true);
-    setLocalErr("");
     const rounded = Math.round(priceNum * 100) / 100;
+    if (suspiciouslyLow && !window.confirm(`${ils(rounded)} הוא עשירית מהמחיר ברווחית (${ils(listPrice)}) או פחות. לשמור את המחיר בכל זאת?`)) return;
+    setBusy("save");
+    setLocalErr("");
     // One RPC, one transaction. This used to be a DELETE round trip followed by
     // an INSERT round trip: in between, the product had no override at all, and
     // if the INSERT failed — dropped connection, a customer id that no longer
@@ -262,33 +321,33 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
     //
     // The manager check lives inside the function, which is SECURITY DEFINER —
     // it is the gate, not the RLS policy.
-    const { error } = await supabase.rpc("set_price_override", {
-      p_product_id: product.id,
-      p_price: rounded,
-      p_user_ids: scope === "all" ? null : [...picked],
-    });
-    setSaving(false);
-    if (error) {
-      // Truthful again: nothing was written, so the previous price is still
-      // exactly where it was.
-      setLocalErr("השמירה נכשלה — המחיר הקודם נשאר כפי שהיה. נסו שוב.");
-      onError("השמירה נכשלה. שום דבר לא השתנה.");
-      return;
-    }
-    onSaved(
-      scope === "all"
-        ? `${product.name}: ${ils(rounded)} לכל הלקוחות.`
-        : `${product.name}: ${ils(rounded)} ל־${picked.size} לקוחות.`
-    );
-    onClose();
+    const ids = [...picked];
+    const { error } = scope === "all"
+      ? await supabase.rpc("set_price_override", { p_product_id: product.id, p_price: rounded, p_user_ids: null })
+      : await setPriceFor(product.id, rounded, ids);
+    setBusy("");
+    // No answer is not a no: it may be saved. The prices that are set are read again and stand in the dialog.
+    if (error) { failed("השמירה נכשלה. בדקו את החיבור ונסו שוב."); return; }
+    done(`${ils(rounded)} ${scope === "all" ? "לכל הלקוחות" : ids.length === 1 ? `ללקוח ${customerName(ids[0])}` : `ל־${num(ids.length)} לקוחות`}.`);
   };
 
   const cancelOverride = async (o: OverrideRow) => {
-    const { error } = await supabase.from("price_overrides").delete().eq("id", o.id);
-    if (error) { onError("הביטול נכשל."); return; }
-    onSaved("המחיר בוטל — חזרה למחיר מרווחית.");
-    onClose();
+    if (busy) return;
+    const who = o.user_id === null ? null : customerName(o.user_id);
+    if (!window.confirm(who === null ? `למחוק את המחיר ${ils(o.price)} שנקבע לכל הלקוחות?` : `למחוק את המחיר המיוחד של ${who} (${ils(o.price)})?`)) return;
+    setBusy("delete");
+    setLocalErr("");
+    const { data, error } = await supabase.from("price_overrides").delete().eq("id", o.id).select("id");
+    setBusy("");
+    if (error) { failed("המחיר לא נמחק. בדקו את החיבור ונסו שוב."); return; }
+    // A price that was set again meanwhile (another tab, another manager) is another row, and it is still in force.
+    if (!data?.length) { failed("המחיר הזה השתנה בינתיים. עכשיו מופיע כאן מה שקבוע."); return; }
+    done(who === null ? "המחיר לכל הלקוחות נמחק — חזרה למחיר מרווחית."
+      : existing.global ? `המחיר של ${who} נמחק. עכשיו חל עליו המחיר לכל הלקוחות, ${ils(existing.global.price)}.`
+      : `המחיר של ${who} נמחק — חזרה למחיר מרווחית.`);
   };
+
+  const special = new Map(existing.customers.map((o) => [o.user_id, o.price]));
 
   return (
     <div
@@ -314,6 +373,11 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
         </div>
 
         {/* what is already set */}
+        {known !== "ok" && (
+          <p role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.86rem", color: tokens.body, margin: 0 }}>
+            {known === "loading" ? "בודק אילו מחירים כבר נקבעו למוצר…" : "לא הצלחנו לבדוק אילו מחירים כבר נקבעו למוצר."}
+          </p>
+        )}
         {(existing.global || existing.customers.length > 0) && (
           <div style={{ display: "grid", gap: "0.4rem" }}>
             {existing.global && (
@@ -322,7 +386,7 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
                   לכל הלקוחות: <strong>{ils(existing.global.price)}</strong>{" "}
                   <span style={{ color: tokens.dim }}>(ההנחה הקבועה עדיין חלה על זה)</span>
                 </span>
-                <button onClick={() => cancelOverride(existing.global!)} style={miniBtn}>ביטול</button>
+                <button onClick={() => cancelOverride(existing.global!)} disabled={!!busy} style={miniBtn}>מחיקת המחיר</button>
               </div>
             )}
             {existing.customers.map((o) => (
@@ -331,7 +395,7 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
                   {customerName(o.user_id!)}: <strong>{ils(o.price)}</strong>{" "}
                   <span style={{ color: tokens.dim }}>(מחיר סופי)</span>
                 </span>
-                <button onClick={() => cancelOverride(o)} style={miniBtn}>מחיקת המחיר</button>
+                <button onClick={() => cancelOverride(o)} disabled={!!busy} style={miniBtn}>מחיקת המחיר</button>
               </div>
             ))}
           </div>
@@ -341,20 +405,10 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
           <span style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.text }}>מחיר חדש (₪)</span>
           <input
             value={newPrice}
-            // A comma must become a decimal point, not vanish: stripping it turned
-            // "12,50" into 1250 — a 100x price — with the comma disappearing as you
-            // typed, so nobody watching the keyboard would notice. Hebrew and Arabic
-            // keyboards both put a comma next to the dot in the decimal keypad.
-            onChange={(e) =>
-              setNewPrice(
-                e.target.value
-                  .replace(/[\u066B\u060C,]/g, ".")
-                  .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
-                  .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
-                  .replace(/[^\d.]/g, "")
-                  .replace(/^(\d*\.\d*).*$/, "$1")
-              )
-            }
+            // Another number: what was said about the last one, and a yes to ₪0, are not about it.
+            onChange={(e) => { setNewPrice(priceAsTyped(e.target.value)); setLocalErr(""); setConfirmFree(false); }}
+            // On to the next question, "for whom". Not a save: the dialog opens with "all customers", and on a phone this is the key that puts the keyboard away.
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); panelRef.current?.querySelector<HTMLElement>("[name=scope]:checked")?.focus(); } }}
             dir="ltr"
             inputMode="decimal"
             placeholder="לדוגמה: 12.50"
@@ -363,8 +417,8 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
         </label>
 
         {wouldBeFree && (
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: "#8A4A00", cursor: "pointer" }}>
-            <input type="checkbox" checked={confirmFree} onChange={(e) => setConfirmFree(e.target.checked)} />
+          <label style={{ ...tickRow, fontSize: "0.9rem", color: "#8A4A00" }}>
+            <input type="checkbox" checked={confirmFree} onChange={(e) => { setConfirmFree(e.target.checked); setLocalErr(""); }} style={tick} />
             אני מאשר/ת שהמוצר יהיה חינם (₪0) עבור מי שנבחר.
           </label>
         )}
@@ -373,51 +427,74 @@ function PriceEditor({ product, existing, customers, customerName, onClose, onSa
             ⚠ המחיר גבוה פי {Math.round(priceNum / listPrice)} מהמחיר ברווחית ({ils(listPrice)}). בדקו שלא חסרה נקודה עשרונית.
           </p>
         )}
+        {suspiciouslyLow && (
+          <p role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: "#8A4A00", margin: 0 }}>
+            ⚠ המחיר הוא עשירית מהמחיר ברווחית ({ils(listPrice)}) או פחות. בדקו שלא חסרה ספרה.
+          </p>
+        )}
 
-        <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid", gap: "0.4rem" }}>
+        <fieldset style={{ border: "none", padding: 0, margin: 0, display: "grid" }}>
           <legend style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: tokens.text, padding: 0 }}>על מי המחיר חל?</legend>
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.body, cursor: "pointer" }}>
-            <input type="radio" name="scope" checked={scope === "all"} onChange={() => setScope("all")} />
+          <label style={{ ...tickRow, fontSize: "0.92rem", color: tokens.body }}>
+            <input type="radio" name="scope" checked={scope === "all"} onChange={() => { setScope("all"); setLocalErr(""); }} style={tick} />
             על כל הלקוחות
           </label>
-          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.body, cursor: "pointer" }}>
-            <input type="radio" name="scope" checked={scope === "some"} onChange={() => setScope("some")} />
+          <label style={{ ...tickRow, fontSize: "0.92rem", color: tokens.body }}>
+            <input type="radio" name="scope" checked={scope === "some"} onChange={() => { setScope("some"); setLocalErr(""); }} style={tick} />
             על לקוחות מסוימים
           </label>
         </fieldset>
 
         {scope === "some" && (
-          <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.6rem", maxHeight: 220, overflowY: "auto", display: "grid", gap: "0.25rem" }}>
-            {customers.length === 0 ? (
-              <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>אין עדיין לקוחות רשומים.</span>
-            ) : customers.map((c) => (
-              <label key={c.id} style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.text, cursor: "pointer", padding: "0.25rem" }}>
+          // It never gives up its height: on a small phone, or below a few prices, no customer at all was left in it. The dialog scrolls.
+          <div style={{ flexShrink: 0, border: `1px solid ${tokens.border}`, borderRadius: 12, padding: "0.3rem 0.8rem", maxHeight: 240, overflowY: "auto", display: "grid" }}>
+            {customers === null ? (
+              <span role="status" style={listNote}>טוען…</span>
+            ) : customers === "failed" ? (
+              <span role="alert" style={{ ...listNote, color: "#C0143C" }}>רשימת הלקוחות לא נטענה. <button onClick={readCustomers} style={miniBtn}>נסו שוב</button></span>
+            ) : customers.length === 0 ? (
+              <span style={listNote}>אין עדיין לקוחות רשומים.</span>
+            ) : [...customers].sort((a, b) => Number(special.has(b.id)) - Number(special.has(a.id))).map((c) => (
+              <label key={c.id} style={{ ...tickRow, fontSize: "0.88rem", color: tokens.text }}>
                 <input
                   type="checkbox"
                   checked={picked.has(c.id)}
-                  onChange={(e) => setPicked((s) => {
-                    const n = new Set(s);
-                    if (e.target.checked) n.add(c.id); else n.delete(c.id);
-                    return n;
-                  })}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setLocalErr("");
+                    setPicked((s) => {
+                      const n = new Set(s);
+                      if (on) n.add(c.id); else n.delete(c.id);
+                      return n;
+                    });
+                  }}
+                  style={tick}
                 />
                 <span>{c.business_name || c.full_name || "לקוח"}</span>
-                {Number(c.discount_percent) > 0 && (
+                {special.has(c.id) ? (
+                  <span style={{ fontSize: "0.78rem", color: "#1A7A4D" }}>· היום {ils(special.get(c.id)!)}</span>
+                ) : Number(c.discount_percent) > 0 && (
                   <span style={{ fontSize: "0.72rem", color: tokens.dim }}>· הנחה {Number(c.discount_percent)}% (לא תתווסף)</span>
                 )}
               </label>
             ))}
           </div>
         )}
+        {existing.customers.length > 0 && (
+          <p style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.body, margin: 0 }}>
+            {scope === "some" ? "מי שלא מסומן נשאר עם המחיר שלו." : "לקוח שיש לו מחיר מיוחד משלו נשאר איתו."}
+          </p>
+        )}
 
-        {localErr && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C", fontSize: "0.9rem", margin: 0 }}>{localErr}</p>}
+        {/* On a small phone the dialog is longer than the screen, and he may have pressed a button at its top. */}
+        {localErr && <p ref={intoView} role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C", fontSize: "0.9rem", margin: 0 }}>{localErr}</p>}
 
         <button
           onClick={save}
-          disabled={!priceValid || saving}
-          style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.92rem", color: "#fff", background: tokens.rainbow, border: "none", padding: "0.75rem 1.6rem", borderRadius: 999, cursor: "pointer", opacity: !priceValid || saving ? 0.6 : 1 }}
+          disabled={!priceValid || !!busy}
+          style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.92rem", color: "#fff", background: tokens.accent, border: "none", minHeight: 44, padding: "0.75rem 1.6rem", borderRadius: 999, cursor: "pointer", opacity: !priceValid || busy ? 0.6 : 1 }}
         >
-          {saving ? "שומר…" : "שמירת המחיר"}
+          {busy === "save" ? "שומר…" : "שמירת המחיר"}
         </button>
       </div>
     </div>
@@ -432,6 +509,12 @@ const miniBtn: React.CSSProperties = {
   background: "#fff",
   border: `1px solid ${tokens.border}`,
   padding: "0.35rem 0.8rem",
+  minHeight: 44,
   borderRadius: 999,
   cursor: "pointer",
 };
+const tickRow: React.CSSProperties = { display: "flex", alignItems: "center", gap: "0.5rem", minHeight: 44, fontFamily: tokens.assistant, cursor: "pointer" };
+const tick: React.CSSProperties = { width: 20, height: 20, flexShrink: 0, accentColor: tokens.accent };
+const listNote: React.CSSProperties = { fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, padding: "0.5rem 0" };
+/** As big as a finger, in the same place as before. */
+const crumbLink: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-block", padding: "0.8rem 0.6rem", margin: "-0.8rem -0.6rem" };

@@ -96,8 +96,19 @@ await t("quantity and price fields: nothing is guessed", () => {
   assert.equal(Q.parseQuotePrice("0", false).ok, true);
   assert.equal(Q.parseQuotePrice("0", true).ok, false, "an added line needs a price");
 });
+await t("words: the hyphen after ו stands only before a digit; a date looks as formatWhen writes it", () => {
+  assert.equal(Q.andHe(["2 שורות חסרות", "שורה אחת חלקית"]), "2 שורות חסרות ושורה אחת חלקית");
+  assert.equal(Q.andHe(["שורה אחת חסרה", "3 שורות חלקיות"]), "שורה אחת חסרה ו-3 שורות חלקיות");
+  assert.equal(Q.andHe([false, "שורה אחת חלקית"]), "שורה אחת חלקית");
+  assert.equal(Q.formatQuoteDate("2026-12-01"), "01.12.2026");
+  assert.equal(Q.formatQuoteDate(null), "");
+});
 
 // ------------------------------------------------------------------ scan ---
+await t("isWholeBarcode: a code, and not its rest, nor a typed number with a code behind it", () => {
+  for (const code of ["6929420705910", "0012345678905", "036000291452", "96385074", "10012345678902"]) assert.equal(Q.isWholeBarcode(code), true, code);
+  for (const rest of ["929420705910", "29420705910", "0705910", "05910", "6929420705911", "KT-302", "", "06929420705910", "206929420705910"]) assert.equal(Q.isWholeBarcode(rest), false, rest);
+});
 await t("matchScan: sku, barcode, UPC/EAN zero, several lines, free text never", () => {
   const lines = [L(1, 11, 5, 2), L(2, 12, 1, 3), L(3, 0, 1, 0), L(4, 11, 7, 2), L(5, 13, 2, 1, { catalog_number: "" })];
   const products = { 11: P(11), 12: P(12, { barcode: "071234567892" }), 13: P(13, { sku: "", barcode: null }) };
@@ -126,7 +137,7 @@ await t("diffLines: only changes, old and new totals", () => {
   assert.deepEqual(d.changes.map((c) => c.kind), ["changed", "removed", "added"]);
   assert.equal(d.old_total, 71);
   assert.equal(d.new_total, 20 + 6 + 3.03);
-  assert.equal(d.same_count, 2);
+  assert.equal(d.same_count, 1, "the line of text is not counted, as in the list and in the bar");
   assert.equal(d.changes[2].new_price, 1.01, "the catalogue price rounded to 2 decimals");
   assert.deepEqual(Q.diffLines(base, Q.baseToEdit(base)).changes, []);
   const manual = Q.diffLines(base, Q.baseToEdit(base).map((l) => (l.src_line === 4 ? { ...l, price_nis: 0.9 } : l)));
@@ -693,7 +704,7 @@ await t("device: whose marks and drafts wait here, and the question before a log
   storage.setItem(key("u1", 7741), JSON.stringify({ v: 1, id: "a", kind: "correction", number: 7741, customer: null, version: 0, lines: [], dirty: true }));
   storage.setItem(key("u1", 7740), JSON.stringify({ v: 1, id: "b", kind: "correction", number: 7740, customer: null, version: 2, lines: [], dirty: false }));
   storage.setItem(key("u1", "x"), "{broken");
-  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו ו-תיקון אחד שלא שלחתם/);
+  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו ותיקון אחד שלא שלחתם/);
   assert.deepEqual(D.draftsOnDevice(storage).map((d) => [d.id, d.dirty]), [["a", true], ["b", false]]);
 
   // Sent from another device meanwhile: b is no longer waiting here. c was saved and never sent.

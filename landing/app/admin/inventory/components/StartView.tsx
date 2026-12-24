@@ -14,8 +14,10 @@ import { parseStaffAccess } from "../../../../lib/staffAccess";
 import { askSoon, lastSoon, openedAt } from "../../components/headStart";
 import BackendMissing from "./BackendMissing";
 import ExportButton from "./ExportButton";
-import { fetchCounts, openCount, type Count, type SyncInfo } from "./api";
-import { bigBtn, card, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, selStyle } from "./styles";
+import Said from "./Said";
+import { SCAN_MISSED, useWedge } from "./WedgeInput";
+import { COUNTS_MAX, fetchCounts, openCount, type Count, type SyncInfo } from "./api";
+import { bigBtn, card, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, selStyle, summaryRow } from "./styles";
 
 const ffFast = featureFlags.ff_staff_fast;
 const LAST = "inventory-counts";
@@ -28,7 +30,7 @@ const opening = askSoon(
 export default function StartView({ sync, syncState, onOpen, canOpen = true, canExport = true }: {
   sync: SyncInfo | null;
   syncState: "loading" | "ok" | "unknown" | "missing";
-  onOpen: (countId: string) => void;
+  onOpen: (countId: string, at?: "review") => void;
   /** staff.count — open a new count / continue counting. */
   canOpen?: boolean;
   /** staff.report — Excel exports. */
@@ -46,6 +48,11 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
   const [msg, setMsg] = useState<{ text: string; openId?: string } | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  // A scan here never presses the button that he tapped last.
+  const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
+  useWedge(
+    () => setScanned({ ok: false, text: canOpen ? "כדי לסרוק פתחו קודם ספירה: ״המשך ספירה״ או ״ספירה חדשה״." : "אין לכם הרשאה לספור." }),
+    () => setScanned({ ok: false, text: SCAN_MISSED }));
 
   useEffect(() => {
     let live = true;
@@ -101,19 +108,22 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
 
   return (
     <div style={{ display: "grid", gap: "1.1rem" }}>
+      {scanned && <Said m={scanned} />}
       {active.length > 0 && (
         <section aria-label="ספירות פתוחות" style={{ display: "grid", gap: "0.6rem", ...dim }}>
           {active.map((c) => (
-            <div key={c.id} style={{ ...card, borderColor: "rgba(138,63,252,0.35)", display: "grid", gap: "0.5rem" }}>
+            <div key={c.id} style={{ ...card, borderColor: "rgba(198,75,0,0.35)", display: "grid", gap: "0.5rem", minWidth: 0 }}>
               <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                <strong style={{ fontFamily: tokens.rubik, fontSize: "1.05rem", color: tokens.text }}>ספירה פתוחה</strong>
+                <strong style={{ fontFamily: tokens.rubik, fontSize: "1.05rem", color: tokens.text }}>{c.status === "draft" ? "ספירה פתוחה" : "ספירה שאושרה"}</strong>
                 <span style={pill(countStatusLabel(c.status))}>{countStatusLabel(c.status)}</span>
                 {c.mode === "simulation" && <span style={pill("טיוטה")}>סימולציה</span>}
               </div>
-              <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body }}>
+              <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, overflowWrap: "anywhere", minWidth: 0 }}>
                 נפתחה {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""}{c.note ? ` · ${c.note}` : ""}
               </div>
-              <button type="button" onClick={() => onOpen(c.id)} style={bigBtn(false)}>{canOpen ? "המשך ספירה" : "צפייה בספירה"}</button>
+              {c.status === "draft"
+                ? <button type="button" onClick={() => onOpen(c.id)} style={bigBtn(false)}>{canOpen ? "המשך ספירה" : "צפייה בספירה"}</button>
+                : <button type="button" onClick={() => onOpen(c.id, "review")} style={bigBtn(false)}>למצב הספירה</button>}
               {canExport && <ExportButton kind="count" countId={c.id} label="ייצוא הספירה הזאת לאקסל (רק מה שנספר)" />}
             </div>
           ))}
@@ -162,11 +172,12 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
         <section aria-label="ייצוא מלאי" style={{ ...card, display: "grid", gap: "0.5rem" }}>
           <h2 style={h2}>ייצוא לאקסל</h2>
           <p style={note}>
-            אקסל של <strong>מה שספרתם</strong> בלבד: {active.length > 0 ? "בכפתור „ייצוא הספירה הזאת” בספירה הפתוחה למעלה, " : "פותחים ספירה, מכניסים פריטים, ואז "}
-            או בתוך הספירה (מסך „רשימה” או „סיכום”). לספירה קודמת — פותחים אותה מהרשימה למטה.
+            אקסל של <strong>מה שספרתם</strong> בלבד: {active.length > 0
+              ? "בכפתור ״ייצוא הספירה הזאת״ בספירה הפתוחה למעלה, או בתוך הספירה"
+              : "פותחים ספירה, מכניסים פריטים, ואז מייצאים מתוך הספירה"} (מסך ״רשימה״ או ״סיכום״). לספירה קודמת — פותחים אותה מהרשימה למטה.
           </p>
           <details>
-            <summary data-testid="inv-export-stock-toggle" style={{ cursor: "pointer", minHeight: 44, display: "flex", alignItems: "center", fontFamily: tokens.assistant, color: tokens.body }}>
+            <summary data-testid="inv-export-stock-toggle" style={{ ...summaryRow, fontFamily: tokens.assistant, color: tokens.body }}>
               דוח כל המלאי מרווחית (כל המוצרים, לא קשור לספירה)
             </summary>
             <div style={{ display: "grid", gap: "0.4rem", marginTop: "0.4rem" }}>
@@ -190,13 +201,14 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
         {past.map((c) => (
           <button key={c.id} type="button" onClick={() => onOpen(c.id)}
             style={{ ...card, padding: "0.7rem 0.9rem", minHeight: 56, display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", cursor: "pointer", textAlign: "right", width: "100%", ...dim }}>
-            <span style={{ flex: 1, minWidth: 150, fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text }}>
-              {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""} <span style={{ color: tokens.dim }} dir="ltr">#{shortId(c.id)}</span>
+            <span style={{ flex: 1, minWidth: 150, fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text, overflowWrap: "anywhere" }}>
+              {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""}{c.note ? ` · ${c.note}` : ""} <span style={{ color: tokens.dim }} dir="ltr">#{shortId(c.id)}</span>
             </span>
             {c.mode === "simulation" && <span style={pill("טיוטה")}>סימולציה</span>}
             <span style={pill(countStatusLabel(c.status))}>{countStatusLabel(c.status)}</span>
           </button>
         ))}
+        {counts?.length === COUNTS_MAX && <p style={note}>מוצגות {COUNTS_MAX} הספירות האחרונות.</p>}
       </section>
     </div>
   );

@@ -13,7 +13,7 @@ import { putInCart, useCartQty } from "../../lib/cartStore";
 import type { CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
 import { warmBigPhoto } from "../../lib/imageMirror";
-import { describeQuantity, pluralPack, resolveQuantity, stepOf } from "../../lib/quantity";
+import { cartonInName, describeQuantity, pluralPack, resolveQuantity, roundedNote, stepOf } from "../../lib/quantity";
 import { ils, num, tokens } from "../../lib/ui";
 import { productHref } from "../product/address";
 import type { Price } from "./price";
@@ -21,7 +21,7 @@ import Stepper from "./Stepper";
 import css from "./catalog.module.css";
 
 const ffQty = featureFlags.ff_display_quantities;
-// 3B wave 1: redesigned product card (neutral frame, 2-line name, barcode||sku).
+// 3B wave 1: redesigned product card (neutral frame, room for a 2-line name, barcode||sku).
 const ffCardV2 = featureFlags.ff_card_v2;
 // 3B wave 2: at-a-glance "in cart" state (corner badge + green ring).
 const ffCardIncart = featureFlags.ff_card_incart;
@@ -35,24 +35,10 @@ const FRAME_TINTS = [css.frameLav, css.frameMint, css.frameSky, css.framePeach, 
 const PRIORITY_IMAGES = 6;
 /** From here on the browser may skip a card that is far from the screen. */
 const FAR = 12;
-const MULTIPLY = { mixBlendMode: "multiply" } as const;
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 /** Tapping a card. The card knows which product; what happens then is the page's. */
 export type OpenCard = (e: MouseEvent<HTMLElement>, id: string) => void;
-
-// Extract the carton (wholesale pack) quantity embedded in the product name,
-// as the wholesaler writes it: "קרטון 864" / "ק 216" / "144 יח".
-function cartonSize(name: string): number | null {
-  const n = name || "";
-  const m =
-    n.match(/קרטון\s*(\d+)/) ||
-    n.match(/(?:^|[\s/])ק\s+(\d+)/) ||
-    n.match(/(\d+)\s*יח/);
-  if (!m) return null;
-  const v = parseInt(m[1], 10);
-  return Number.isFinite(v) && v >= 2 && v <= 10000 ? v : null;
-}
 
 const ProductCard = memo(function ProductCard({ row, place, pays, list, special, discount, onOpen }: Price & {
   row: CatalogRow;
@@ -73,14 +59,12 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
 
   const setQty = (want: number) => {
     const { units, wasAdjusted } = putInCart(row, pays, () => want);
-    setNote(wasAdjusted && units > 0 && dq > 1
-      ? `עיגלנו ל־${num(units)} יחידות (${describeQuantity(p, units)}) — המוצר נמכר ב${pluralPack(packName, 2)} שלמים`
-      : "");
+    setNote(wasAdjusted && units > 0 && dq > 1 ? roundedNote(p, units) : "");
   };
 
   // The DB carton_qty wins; the name-parse stays as fallback.
   const dbCarton = ffQty ? Math.floor(Number(p.carton_qty) || 0) : 0;
-  const carton = dbCarton >= 2 ? dbCarton : cartonSize(p.name);
+  const carton = dbCarton >= 2 ? dbCarton : cartonInName(p.name);
   // What the button will ACTUALLY put in the cart. A carton is not always a
   // whole number of packs — e.g. a carton of 100 on a product sold in packs of
   // 8 — and the cart rounds up to the next whole pack. Label the real number.
@@ -108,17 +92,18 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           </span>
         )}
         <span className={css.frameImg}>
-          <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={place < PRIORITY_IMAGES} imgStyle={MULTIPLY} />
+          <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={place < PRIORITY_IMAGES} placeholderStyle={{ background: "none" }} />
         </span>
       </a>
       <a {...link} className={css.nameLink}>
         {/* Clamped to keep every card the same height. Rivhit names run long, and
             one long name stretched its card to 453px against 300px for its
             neighbours — which stretches the whole grid row. title keeps the full
-            name one hover away; the product page always shows it. ff_card_v2: 2
-            lines (the longest live name is 54 chars, so a third line was almost
-            always empty) reclaims a row of vertical space. */}
-        <h3 className={css.name} style={{ minHeight: ffCardV2 ? "2.6em" : "2.3em", WebkitLineClamp: ffCardV2 ? 2 : 3 }} title={p.name}>{p.name}</h3>
+            name one hover away; the product page always shows it. ff_card_v2 keeps
+            room for two lines; a third comes only where a name needs it: with two,
+            every fourth name lost its end on a computer, and that is where the
+            carton is. "72 יח" stays in one piece: cut in the middle it said 2. */}
+        <h3 className={css.name} style={{ minHeight: ffCardV2 ? "2.6em" : "2.3em", WebkitLineClamp: 3 }} title={p.name}>{p.name.replace(/(\d) +(?=יח)/g, "$1\u00a0")}</h3>
       </a>
       {/* ff_card_v2: prefer the barcode, fall back to sku — the same rule the
           Excel export uses. Today every active product's barcode is empty and the
@@ -157,15 +142,16 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
       {qty === 0 ? (
         <>
           <div className={css.actions}>
-            {/* One press adds one whole step. */}
-            <button onClick={() => setQty(step)} className={cx(css.btnPrimary, css.addBtn)}>הוספה</button>
+            {/* One press adds one whole step. The names are for whoever hears hundreds of these buttons one after the other. */}
+            <button onClick={() => setQty(step)} aria-label={`הוספה לעגלה — ${p.name}`} className={cx(css.btnPrimary, css.addBtn)}>הוספה</button>
             {carton && cartonUnits && (
               <button
                 onClick={() => setQty(cartonUnits)}
+                aria-label={`קרטון (${num(cartonUnits)}) — ${p.name}`}
                 title={
                   cartonUnits === carton
-                    ? `הוספת קרטון של ${carton} יחידות`
-                    : `קרטון = ${carton} יחידות, והמוצר נמכר ב${pluralPack(packName, 2)} שלמים — יתווספו ${cartonUnits} יחידות`
+                    ? `הוספת קרטון של ${num(carton)} יחידות`
+                    : `קרטון = ${num(carton)} יחידות, והמוצר נמכר ב${pluralPack(packName, 2)} שלמים — יתווספו ${num(cartonUnits)} יחידות`
                 }
                 // No whiteSpace:nowrap: in the 136px column of a 320px phone the
                 // text may take two lines, or the page grows wider than the screen.
@@ -176,7 +162,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           </div>
           {displaySold && (
             <div className={css.hint}>
-              +1 {packName}
+              {"\u200e+1 "}{packName}
             </div>
           )}
         </>
@@ -192,16 +178,17 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
               סה״כ: {describeQuantity(p, qty)}
             </div>
           )}
+          {carton && cartonUnits && (
+            <button onClick={() => setQty(qty + cartonUnits)} aria-label={`+ קרטון (${num(cartonUnits)}) — ${p.name}`}
+              className={cx(css.btnGhost, css.cartonMore)}>
+              📦 ‎+ קרטון ({num(cartonUnits)})
+            </button>
+          )}
+          {/* Last: above the carton button it pushed it away from the finger that came straight from the field, and the press was lost. */}
           {ffQty && note && (
             <div role="status" className={css.qtyNote}>
               {note}
             </div>
-          )}
-          {carton && cartonUnits && (
-            <button onClick={() => setQty(qty + cartonUnits)}
-              className={cx(css.btnGhost, css.cartonMore)}>
-              📦 ‎+ קרטון ({num(cartonUnits)})
-            </button>
           )}
         </div>
       )}

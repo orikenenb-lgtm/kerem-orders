@@ -23,9 +23,9 @@ export const toneBox = (tone: Tone): CSSProperties => ({
   border: `1px solid ${TONE[tone].line}`, borderRadius: 12, padding: "0.6rem 0.8rem", overflowWrap: "anywhere",
 });
 
-/** A button in a row of equal ones. Never under 44px. */
+/** A button in a row of equal ones. Never under 44px. The thicker frame of the chosen one is taken from its padding, or its words would break into two lines. */
 export const choiceBtn = (on: boolean, tone: Tone = "info"): CSSProperties => ({
-  minHeight: 46, minWidth: 0, borderRadius: 12, padding: "0.3rem 0.4rem", cursor: "pointer", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", lineHeight: 1.2,
+  minHeight: 46, minWidth: 0, borderRadius: 12, padding: on ? "calc(0.3rem - 1px) calc(0.4rem - 1px)" : "0.3rem 0.4rem", cursor: "pointer", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.95rem", lineHeight: 1.2,
   border: on ? `2px solid ${TONE[tone].fg}` : `1px solid ${tokens.border}`,
   background: on ? TONE[tone].bg : "#fff", color: on ? TONE[tone].fg : tokens.body,
 });

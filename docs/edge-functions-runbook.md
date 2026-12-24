@@ -4,7 +4,8 @@ Status: **owner-gated. Nothing here is executed by CI or by merging this PR.**
 Deploying an Edge Function is a manual, one-function-at-a-time operation that
 only the owner performs, with the gates below all green.
 
-Project ref: `mcdchalyzeqjkkgfeznd` (already public in this repo).
+Project ref: `vpfyrbkczmdkbzezwwpb` (Frankfurt, live since 24 December 2026; already public in this repo).
+The old one, `mcdchalyzeqjkkgfeznd` (Sydney), is frozen and only kept for the way back: `docs/performance/MOVE-TO-FRANKFURT.md`.
 
 ## Active-function inventory — discover it, don't assume it
 
@@ -12,7 +13,7 @@ Do **not** assume a fixed count. The active inventory is whatever the platform
 reports; list it before any deploy or rollback:
 
 ```bash
-npx supabase functions list --project-ref mcdchalyzeqjkkgfeznd
+npx supabase functions list --project-ref vpfyrbkczmdkbzezwwpb
 ```
 
 As of the last check there were **11** active functions (`rivhit-img`,
@@ -60,10 +61,10 @@ repo — is what a rollback redeploys.
 
 ```bash
 # Record the current deployed version + config FIRST (rollback needs it):
-npx supabase functions list --project-ref mcdchalyzeqjkkgfeznd   # note rivhit-img version
+npx supabase functions list --project-ref vpfyrbkczmdkbzezwwpb   # note rivhit-img version
 # Deploy. --no-verify-jwt is belt-and-braces with config.toml so public <img>
 # access is preserved even if the config file is ever ignored:
-npx supabase functions deploy rivhit-img --project-ref mcdchalyzeqjkkgfeznd --no-verify-jwt
+npx supabase functions deploy rivhit-img --project-ref vpfyrbkczmdkbzezwwpb --no-verify-jwt
 ```
 
 Never deploy any other function in the same operation.
@@ -74,7 +75,7 @@ Never deploy any other function in the same operation.
 # 1. known-good cached product — GET, must stay 200 image/jpeg (NO auth header):
 curl -s -o /dev/null --max-time 20 \
   -w "status=%{http_code} type=%{content_type} bytes=%{size_download}\n" \
-  "https://mcdchalyzeqjkkgfeznd.supabase.co/functions/v1/rivhit-img?u=<enc>&w=480&v=2"
+  "https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/rivhit-img?u=<enc>&w=480&v=2"
 # expect: status=200 type=image/jpeg bytes>0  — proves unauthenticated access works.
 # 2. rot=90 product — orientation matches the pre-deploy screenshot (low risk:
 #    pipeline mirrors deployed v11). If wrong, roll back.
@@ -104,7 +105,7 @@ access breaks.
    `"$TMP/deploy/supabase/functions/rivhit-img/index.ts"`.
 5. Add a `config.toml` in `"$TMP/deploy/supabase/"` with
    `[functions.rivhit-img] verify_jwt = false` (preserve public access).
-6. `cd "$TMP/deploy" && npx supabase functions deploy rivhit-img --project-ref mcdchalyzeqjkkgfeznd --no-verify-jwt`.
+6. `cd "$TMP/deploy" && npx supabase functions deploy rivhit-img --project-ref vpfyrbkczmdkbzezwwpb --no-verify-jwt`.
 7. Re-run the post-deploy smoke test; confirm version and unauthenticated access.
 8. Remove only `"$TMP"` after success. **Never** modify or delete the private archive.
 
@@ -122,7 +123,7 @@ grants manager / never pre-confirms.
 
 1. **`TURNSTILE_SECRET`** stored as a Supabase Edge Function secret
    (Dashboard → Project Settings → Edge Functions → Secrets, or
-   `npx supabase secrets set TURNSTILE_SECRET=… --project-ref mcdchalyzeqjkkgfeznd`).
+   `npx supabase secrets set TURNSTILE_SECRET=… --project-ref vpfyrbkczmdkbzezwwpb`).
    Never paste the value into chat/commits. The signup gate fails **closed**
    when it is absent, so deploying without it blocks every registration.
 2. **`TURNSTILE_SITE_KEY`** repository Actions **Variable** (public value) so
@@ -142,7 +143,7 @@ official **test** keys and `TURNSTILE_ENV=test`, and verify registration →
 email-verification → existing-user login **without creating a production
 customer**. `config.toml` pins `[functions.signup] verify_jwt=false`. Deploy
 one function only:
-`npx supabase functions deploy signup --project-ref mcdchalyzeqjkkgfeznd --no-verify-jwt`.
+`npx supabase functions deploy signup --project-ref vpfyrbkczmdkbzezwwpb --no-verify-jwt`.
 Rollback restores the private pre-deploy `signup` v3 snapshot via the
 temp-workspace procedure above.
 

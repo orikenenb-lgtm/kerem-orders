@@ -19,21 +19,21 @@ import {
   type ApprovalsViewProps, type Navigate, type NavTarget, type PendingList, type ResolveOutcome, type SendAnswer, type SendingStatus, type ViewProps,
 } from "./api";
 import DiffTable, { CommentsDiff, ReviewWarnings } from "./DiffTable";
-import { CorrectionPill, ErrorBox, NOT_ALLOWED_TEXT, Notice, Pill } from "./StatusBits";
+import { approvedBy, CorrectionPill, ErrorBox, notAllowedText, Notice, Pill } from "./StatusBits";
 import { bigBtn, card, field, h2, labelStyle, muted, row, smallBtn, stack, TONE } from "./styles";
 
 const ffFast = featureFlags.ff_staff_fast;
 const POLL_MS = 20_000;
 
-/** The engine's codes, for people. Text after the colon is Rivhit's or ours. */
-export function lastErrorText(raw: string | null | undefined): string | null {
+/** The engine's codes, for people. Text after the colon is Rivhit's or ours. `isNew` = a new quote, which corrects nothing. */
+export function lastErrorText(raw: string | null | undefined, isNew = false): string | null {
   if (!raw) return null;
   const at = raw.indexOf(":");
   const code = at < 0 ? raw : raw.slice(0, at);
   const rest = at < 0 ? "" : raw.slice(at + 1).trim();
   const more = rest ? ` ${rest}` : "";
   switch (code) {
-    case "SENDING_OFF": return "השליחה לרווחית כבויה, או שהלקוח לא ברשימת הלקוחות המותרים. התיקון ממתין.";
+    case "SENDING_OFF": return `השליחה לרווחית כבויה, או שהלקוח לא ברשימת הלקוחות המותרים. ${isNew ? "ההצעה ממתינה" : "התיקון ממתין"}.`;
     case "RIVHIT_UNREACHABLE": return "רווחית לא ענתה.";
     case "RIVHIT_REFUSED": return `רווחית סירבה ליצור את ההצעה.${more}`;
     case "PREFLIGHT": return `אי אפשר להעתיק את ההצעה הזאת.${more}`;
@@ -47,8 +47,8 @@ export function lastErrorText(raw: string | null | undefined): string | null {
     case "NEW_CHANGED": return "ההצעה הישנה כבר בוטלה, אבל ההצעה החדשה ברווחית לא זהה למה שאושר. מישהו שינה או ביטל אותה. בדקו אותה ברווחית.";
     case "NEW_TIMEOUT": return "לא התקבלה תשובה מרווחית, ולא ברור אם ההצעה החדשה נוצרה.";
     case "DUPLICATE_REF": return "רווחית אומרת שההצעה כבר נשלחה, אבל היא לא נמצאה בחיפוש.";
-    case "SEVERAL_FOUND": return "נמצאו ברווחית כמה הצעות מאותו תיקון.";
-    case "COMPARE_DIFF": return "ההצעה החדשה ברווחית לא זהה למה שאושר, ולכן ההצעה הישנה לא בוטלה.";
+    case "SEVERAL_FOUND": return isNew ? "ההצעה החדשה נמצאה ברווחית כמה פעמים." : "נמצאו ברווחית כמה הצעות מאותו תיקון.";
+    case "COMPARE_DIFF": return `ההצעה החדשה ברווחית לא זהה למה שאושר${isNew ? "" : ", ולכן ההצעה הישנה לא בוטלה"}.`;
     case "PROOF_MISMATCH": return "חסרים נתוני השליחה, ולכן המערכת לא ממשיכה לבד.";
     case "CANCEL_REFUSED": return `רווחית סירבה לבטל את ההצעה הישנה.${more}`;
     case "CANCEL_FAILED": return "רווחית לא אישרה שההצעה הישנה בוטלה.";
@@ -59,8 +59,15 @@ export function lastErrorText(raw: string | null | undefined): string | null {
 const isSourceError = (e: string | null) => /^SOURCE_/.test(e ?? "");
 const isOff = (s: SendingStatus) => !s.writes_enabled || s.env_off;
 const lacksPrice = (c: Correction) => c.lines.some((l) => l.price_source === "missing");
+const isNewQuote = (c: Correction) => c.kind === "new";
 /** Approved, sending is on, and it still waits: the customer is not on the list of the pilot. */
 const waitsForList = (c: Correction, sending: SendingStatus | null) => c.status === "approved" && c.customer_allowed === false && !(sending && isOff(sending));
+/** The engine's reason in words. SENDING_OFF has two causes: where this screen knows which one it is, it says that one. */
+function whyText(raw: string | null | undefined, c: Correction, sending: SendingStatus | null): string | null {
+  if (raw === "SENDING_OFF" && sending && isOff(sending)) return `${SENDING_OFF_TEXT}.`;
+  if (raw === "SENDING_OFF" && c.customer_allowed === false) return notAllowedText(isNewQuote(c));
+  return lastErrorText(raw, isNewQuote(c));
+}
 
 /** Why the source can no longer be corrected at all. Then updating the correction cannot help. */
 function deadSource(d: LiveQuote): { text: string; go?: { label: string; to: NavTarget } } | null {
@@ -78,16 +85,16 @@ const GROUPS: { id: string; title: string; has: CorrectionStatus[] }[] = [
   { id: "sending", title: "בדרך לרווחית", has: ["approved", "sending", "unknown"] },
 ];
 
-const nameOf = (c: Correction) => (c.kind === "new" ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`);
+const nameOf = (c: Correction) => (isNewQuote(c) ? "הצעה חדשה" : `תיקון להצעה ${c.source_number}`);
 
 export default function ApprovalsView({ correctionId, onPending, ...common }: ApprovalsViewProps) {
-  if (correctionId) return <Item key={correctionId} id={correctionId} {...common} />;
+  if (correctionId) return <Item key={correctionId} id={correctionId} {...common} onPending={onPending} />;
   return <Pending {...common} onPending={onPending} />;
 }
 
 // ---------------------------------------------------------------- the list --
 
-function Pending({ access, navigate, sending, refreshSending, onPending }: ViewProps & { onPending: (p: PendingList) => void }) {
+function Pending({ access, navigate, sending, refreshSending, onPending }: ViewProps & Pick<ApprovalsViewProps, "onPending">) {
   const [data, setData] = useState<PendingList | null>(null);
   const [err, setErr] = useState<QuoteError | null>(null);
   const [no, setNo] = useState(0);
@@ -128,7 +135,7 @@ function Pending({ access, navigate, sending, refreshSending, onPending }: ViewP
             {!rows.length && <p style={muted}>אין תיקונים שממתינים לאישור.</p>}
             {rows.map((c) => (
               <a key={c.id} href={`?view=approvals&c=${c.id}`} data-testid={`q-pending-${c.id}`} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); navigate({ view: "approvals", c: c.id }); }}
-                style={{ ...card, padding: "0.75rem 0.85rem", textDecoration: "none", color: tokens.text, ...(c.two_open ? { borderColor: TONE.bad.fg, background: TONE.bad.bg } : {}), ...stack("0.3rem") }}>
+                style={{ ...card, padding: "0.75rem 0.85rem", textDecoration: "none", color: tokens.text, ...(c.two_open ? { border: `1px solid ${TONE.bad.fg}`, background: TONE.bad.bg } : {}), ...stack("0.3rem") }}>
                 <span style={{ ...row, justifyContent: "space-between" }}>
                   <strong style={{ fontFamily: tokens.rubik }}>{nameOf(c)}</strong>
                   <span style={{ fontFamily: tokens.rubik, fontWeight: 700 }}>{c.total_nis === null ? "" : ils(c.total_nis)}</span>
@@ -139,8 +146,8 @@ function Pending({ access, navigate, sending, refreshSending, onPending }: ViewP
                   {c.two_open && <Pill tone="bad">שתי הצעות פתוחות{c.source_number ? `: ${c.source_number} ו-${c.new_number}` : ""}</Pill>}
                   {lacksPrice(c) && <Pill tone="warn">חסר מחיר</Pill>}
                 </span>
-                {waitsForList(c, sending) ? <span style={muted}>{NOT_ALLOWED_TEXT}</span>
-                  : c.last_error && c.status !== "submitted" && <span style={{ ...muted, color: g.id === "problems" ? TONE.bad.fg : tokens.body }}>{lastErrorText(c.last_error)}</span>}
+                {waitsForList(c, sending) ? <span style={muted}>{notAllowedText(isNewQuote(c))}</span>
+                  : c.last_error && c.status !== "submitted" && <span style={{ ...muted, color: g.id === "problems" ? TONE.bad.fg : tokens.body }}>{whyText(c.last_error, c, sending)}</span>}
               </a>
             ))}
           </section>
@@ -210,7 +217,8 @@ const FIELD: Record<string, string> = {
   customer_id: "לקוח", customer_name: "שם הלקוח", agent_id: "סוכן", sort_code: "קוד מיון", price_include_vat: "כולל מע״מ", comments: "הערות", order: "מספר הזמנה", document_total: "סה״כ", line_count: "מספר השורות",
   item_id: "פריט", quantity: "כמות", price_nis: "מחיר", bruto_price_nis: "מחיר לפני הנחה", description: "תיאור", storage_id: "מחסן", total_line: "סה״כ לשורה", is_cancelled: "מבוטלת", is_closed: "סגורה", document_number: "מספר הצעה",
 };
-const plain = (v: unknown) => (v === "true" || v === true ? "כן" : v === "false" || v === false ? "לא" : v === "" || v === null || v === undefined ? "ריק" : String(v));
+const plain = (v: unknown, field = "") => (v === "true" || v === true ? "כן" : v === "false" || v === false ? "לא" : v === "" || v === null || v === undefined ? "ריק"
+  : /_nis$|total/.test(field) && Number.isFinite(Number(v)) ? ils(Number(v)) : String(v));
 
 /** What differs between the approved content (or what it was before) and the document in Rivhit. */
 function Diffs({ detail, was = "אושר" }: { detail: Record<string, unknown> | null; was?: string }) {
@@ -221,7 +229,7 @@ function Diffs({ detail, was = "אושר" }: { detail: Record<string, unknown> |
     <details>
       <summary style={{ ...muted, minHeight: 44, lineHeight: "44px", cursor: "pointer", fontWeight: 700 }}>מה שונה ({count})</summary>
       <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
-        {diffs.map((d, i) => <li key={i} style={{ ...muted, overflowWrap: "anywhere" }}>{d.line ? `שורה ${d.line}, ` : ""}{FIELD[d.field ?? ""] ?? d.field}: {was} {plain(d.expected)}, ברווחית {plain(d.actual)}</li>)}
+        {diffs.map((d, i) => <li key={i} style={{ ...muted, overflowWrap: "anywhere" }}>{d.line ? `שורה ${d.line}, ` : ""}{FIELD[d.field ?? ""] ?? d.field}: {was} {plain(d.expected, d.field)}, ברווחית {plain(d.actual, d.field)}</li>)}
       </ul>
     </details>
   );
@@ -233,7 +241,7 @@ function Diffs({ detail, was = "אושר" }: { detail: Record<string, unknown> |
 type Said = { tone: Tone; text: string; why?: string | null };
 type Busy = "" | "approve" | "send" | "reject" | "withdraw" | "cancel" | "retry" | "resolve" | "reopen";
 
-function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: string }) {
+function Item({ id, navigate, sending, refreshSending, onPending }: ViewProps & Pick<ApprovalsViewProps, "onPending"> & { id: string }) {
   const [g, setG] = useState<CorrectionGet | null>(null);
   const [err, setErr] = useState<QuoteError | null>(null);
   /** The source as Rivhit has it now, or why it could not be read. */
@@ -271,11 +279,14 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
     } else if (live) setSrc({ live: null, err: null });
     setErr(null);
     setG(fresh);
+    // The number on the tab follows at once what is known here, without another question to the server.
+    onPending((old) => (old?.corrections.some((x) => x.id === id && x.version < fresh.correction.version)
+      ? { ...old, corrections: old.corrections.map((x) => (x.id === id ? fresh.correction : x)) } : old));
     if (["COMPARE_DIFF", "NEW_CHANGED"].includes(fresh.correction.last_error ?? "") && fresh.correction.new_number) {
       const q = await fetchQuote(fresh.correction.new_number);
       if (alive.current && q.ok) setDiff(q.data.events.find((e) => e.kind === "compare_diff" && e.correction_id === id) ?? null);
     }
-  }, [id, refreshSending]);
+  }, [id, refreshSending, onPending]);
   useEffect(() => { void Promise.resolve().then(() => load(true)); }, [load]);
 
   // While the server works on it, show how it goes on.
@@ -289,7 +300,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
 
   if (!g) return err ? <ErrorBox text={quoteErrorText(err)} onRetry={() => { setErr(null); void load(true); }} /> : <p role="status" style={muted}>טוען ובודק מול רווחית…</p>;
   const c = g.correction;
-  const isNew = c.kind === "new";
+  const isNew = isNewQuote(c);
   const off = !!sending && isOff(sending);
   const missing = lacksPrice(c);
   const hasDoc = ["unknown", "created", "needs_attention"].includes(c.status);
@@ -319,15 +330,14 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
       return r.err.code === "NETWORK" || r.err.code === "SERVER"
         ? { tone: "warn", text: "לא קיבלנו תשובה, אבל המערכת ממשיכה לשלוח לבד. המצב מתעדכן כאן." } : { tone: "bad", text: quoteErrorText(r.err) };
     }
-    const why = lastErrorText(r.data.last_error);
+    const why = whyText(r.data.last_error, c, sending);
     switch (r.data.status) {
       case "done": return { tone: "ok", text: isNew ? `✓ ההצעה נוצרה ברווחית. המספר: ${r.data.new_number}.` : `✓ הושלם. ההצעה החדשה ברווחית: ${r.data.new_number}. הישנה בוטלה.` };
-      case "approved": return { tone: "warn", text: "האישור שמור.", why: c.customer_allowed === false && !off ? NOT_ALLOWED_TEXT : why ?? `${SENDING_OFF_TEXT}.` };
+      case "approved": return { tone: "warn", text: "האישור שמור.", why: why ?? (off ? `${SENDING_OFF_TEXT}.` : null) };
       case "failed": return { tone: "bad", text: "השליחה נכשלה ולא נוצר מסמך.", why };
-      case "needs_attention": case "created":
-        // Nobody has to do anything yet: the next run goes on by itself.
-        if (r.data.last_error === "CANCEL_WAIT") return { tone: "warn", text: "ההצעה החדשה קיימת, והישנה עוד פתוחה.", why };
-        return { tone: "bad", text: "ההצעה דורשת טיפול.", why };
+      // Nobody has to do anything yet: the next run goes on by itself. Told to "take care of it", he would cancel by hand, and we would cancel a second time.
+      case "created": return { tone: "warn", text: isNew ? "ההצעה החדשה קיימת ברווחית, והבדיקה שלה עוד לא הסתיימה." : "ההצעה החדשה קיימת, והישנה עוד פתוחה.", why };
+      case "needs_attention": return { tone: "bad", text: "ההצעה דורשת טיפול.", why };
       default: return { tone: "warn", text: "השליחה עוד בדרך. המצב מתעדכן כאן.", why };
     }
   };
@@ -352,11 +362,11 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
   const openEdit = () => navigate(isNew ? { view: "new", c: c.id } : { q: c.source_number, view: "edit", c: c.id });
 
   const cancel = () => {
-    if (window.confirm("לבטל לגמרי? אי אפשר להחזיר אחרי ביטול.")) void simple("cancel", () => cancelCorrection(c.id, c.version), "בוטל.");
+    if (window.confirm("לבטל לגמרי? אי אפשר להחזיר אחרי ביטול.")) void simple("cancel", () => cancelCorrection(c.id, c.version), isNew ? "ההצעה בוטלה." : "בוטל.");
   };
 
   const isSource = isSourceError(c.last_error);
-  const whyNow = c.status === "submitted" || c.status === "done" ? null : waitsForList(c, sending) ? NOT_ALLOWED_TEXT : lastErrorText(c.last_error);
+  const whyNow = c.status === "submitted" || c.status === "done" ? null : waitsForList(c, sending) ? notAllowedText(isNew) : whyText(c.last_error, c, sending);
   const again = c.attempts > 0 && c.status !== "needs_attention" && c.status !== "failed" ? ` ניסיון ${c.attempts} מתוך 5. ננסה שוב לבד.` : "";
   // Our cancel may still arrive. Rivhit takes a second one too, and then the old quote is cancelled twice.
   const handsOff = c.status === "created" && /^CANCEL_/.test(c.last_error ?? "") ? " בינתיים לא לבטל אותה ביד." : "";
@@ -372,8 +382,8 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
           <CorrectionPill status={c.status} />
         </span>
         <strong style={{ fontFamily: tokens.assistant, color: tokens.text, overflowWrap: "anywhere" }}>{c.customer_name}</strong>
-        <span style={muted}>הכין: {c.created_name || "ללא שם"} · {formatWhen(c.submitted_at ?? c.created_at)}</span>
-        {c.approved_name && <span style={muted}>אישר: {c.approved_name} · {formatWhen(c.approved_at)}</span>}
+        <span style={muted}>הוכן על ידי: {c.created_name || "ללא שם"} · {formatWhen(c.submitted_at ?? c.created_at)}</span>
+        {c.approved_name && <span style={muted}>{approvedBy(c.approved_name)} · {formatWhen(c.approved_at)}</span>}
         {c.reason && <span style={{ ...muted, color: tokens.text, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{isNew ? "הערה" : "סיבה"}: {c.reason}</span>}
         {c.reject_reason && c.status === "rejected" && <span style={muted}>סיבת ההחזרה: {c.reject_reason}</span>}
         {c.resolve_note && <span style={muted}>איך טופל: {c.resolve_note}</span>}
@@ -397,7 +407,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
       {changed && ["submitted", "failed", "rejected"].includes(c.status) && (
         <Notice tone="bad" alert testId="q-source-changed">
           <strong>ההצעה השתנתה ברווחית.</strong> אי אפשר לאשר את התיקון כמו שהוא.
-          <span style={{ ...row, marginTop: "0.4rem" }}><button type="button" onClick={openEdit} style={smallBtn}>עדכון התיקון להצעה החדשה</button></span>
+          <span style={{ ...row, marginTop: "0.4rem" }}><button type="button" onClick={openEdit} style={smallBtn}>עדכון התיקון לפי ההצעה המעודכנת</button></span>
         </Notice>
       )}
       {errorBox && !(dead && isSource) && (
@@ -407,13 +417,13 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
         </Notice>
       )}
       {c.status === "unknown" && !c.last_error && <Notice tone="warn">{correctionStatusLabel(c.status)}. לא ברור עדיין אם ההצעה החדשה נוצרה.</Notice>}
-      {off && c.status === "submitted" && !dead && <p style={muted}>השליחה כבויה: אחרי האישור התיקון ימתין עד שידליקו אותה.</p>}
+      {off && c.status === "submitted" && !dead && <p style={muted}>השליחה כבויה: אחרי האישור {isNew ? "ההצעה תמתין" : "התיקון ימתין"} עד שידליקו אותה.</p>}
 
       {(c.status === "submitted" || c.status === "approved") && (
         <ReviewWarnings customer={g.customer} duplicateOf={g.duplicate_of} lines={c.lines} canPrice onOpenDuplicate={g.duplicate_of ? () => navigate({ view: "approvals", c: g.duplicate_of }) : undefined} />
       )}
       <DiffTable kind={c.kind} base={g.base_lines ?? []} lines={c.lines} products={g.products} />
-      {src && <CommentsDiff kind={c.kind} before={!isNew && !g.source_changed && src.live ? String((src.live.quote.details as { comments?: unknown } | null)?.comments ?? src.live.quote.quote.comments ?? "") : null} after={c.comments} />}
+      {src && <CommentsDiff kind={c.kind} before={!isNew && !g.source_changed && src.live ? String((src.live.quote.details as { comments?: unknown } | null)?.comments ?? src.live.quote.quote.comments ?? "") : null} after={c.comments} done={c.status === "done"} />}
 
       {/* Next to the buttons: after a long list of changes nobody sees the top of the page. */}
       <div ref={answer} style={{ ...stack("0.5rem"), scrollMargin: "110px 0 16px" }}>
@@ -442,7 +452,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
         )}
         {c.status === "approved" && (
           <Act busy={busy} what="withdraw" label="ביטול האישור" testId="q-withdraw" onClick={() => {
-            if (window.confirm("לבטל את האישור? התיקון יחזור להמתין לאישור.")) void simple("withdraw", () => reopenCorrection(c.id, c.version), "האישור בוטל. התיקון שוב ממתין לאישור.");
+            if (window.confirm(`לבטל את האישור? ${isNew ? "ההצעה תחזור" : "התיקון יחזור"} להמתין לאישור.`)) void simple("withdraw", () => reopenCorrection(c.id, c.version), `האישור בוטל. ${isNew ? "ההצעה שוב ממתינה" : "התיקון שוב ממתין"} לאישור.`);
           }} />
         )}
         {/* A changed source with a document already made: trying again cannot help. */}
@@ -460,7 +470,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
           <Act busy={busy} what="cancel" label={isNew ? "ביטול ההצעה" : "ביטול התיקון"} testId="q-cancel" onClick={cancel} />
         )}
       </div>}
-      {panel === "reject" && c.status === "submitted" && <Reject busy={!!busy} onSend={(reason) => void simple("reject", () => rejectCorrection(c.id, reason, c.version), "הוחזר לעובד.")} />}
+      {panel === "reject" && c.status === "submitted" && <Reject busy={!!busy} onSend={(reason) => void simple("reject", () => rejectCorrection(c.id, reason, c.version), isNew ? "ההצעה הוחזרה לעובד." : "הוחזר לעובד.")} />}
       {panel === "resolve" && hasDoc && (
         <Resolve c={c} busy={busy === "resolve"} askSearched={askSearched} onSend={(outcome, text, searched) => void act("resolve", async () => {
           const r = await resolveCorrection(c.id, outcome, text, c.version, searched);
@@ -517,7 +527,7 @@ function Resolve({ c, busy, askSearched, onSend }: { c: Correction; busy: boolea
       {needSearch && (
         <label data-testid="q-resolve-searched" style={{ display: "flex", gap: "0.6rem", alignItems: "center", minHeight: 48, fontFamily: tokens.assistant, color: TONE.bad.fg, fontWeight: 700, cursor: "pointer" }}>
           <input type="checkbox" checked={searched} onChange={(e) => setSearched(e.target.checked)} style={{ width: 22, height: 22, flex: "0 0 auto" }} />
-          <span>חיפשתי ברווחית, גם אצל לקוחות אחרים, ואין שם הצעה חדשה פתוחה מהתיקון הזה.</span>
+          <span>חיפשתי ברווחית, גם אצל לקוחות אחרים, ואין שם הצעה חדשה פתוחה {isNew ? "כזאת" : "מהתיקון הזה"}.</span>
         </label>
       )}
       <label style={labelStyle}>מה עשיתם?<textarea data-testid="q-resolve-note" rows={2} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} style={{ ...field, resize: "vertical" }} /></label>

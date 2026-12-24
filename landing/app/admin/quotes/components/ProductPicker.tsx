@@ -10,8 +10,9 @@ import { ils, tokens } from "../../../../lib/ui";
 import { codeMatchesProduct, normalizeCode } from "../../../../lib/inventory";
 import { quoteErrorText, toCents, type ProductInfo, type Products, type QuoteError } from "../../../../lib/quotes";
 import Scanner from "../../inventory/components/Scanner";
-import WedgeInput, { SCAN_MISSED } from "../../inventory/components/WedgeInput";
+import WedgeInput, { scannerQuiet } from "../../inventory/components/WedgeInput";
 import { searchProducts } from "./api";
+import { useNoteScan } from "./noteScan";
 import { ErrorBox, feedback, Pill } from "./StatusBits";
 import { choiceBtn, field, labelStyle, muted, row, smallBtn, stack, toneBox } from "./styles";
 
@@ -20,51 +21,74 @@ export type Said = { tone: "ok" | "warn" | "bad"; text: string };
 
 export type ScanFn = (code: string) => void;
 
+/** How long the scans of one code wait for the server, all together, when a product of the quote has it. */
+const ASK_MS = 2_500;
+
 /**
  * Scans are looked up one after the other, so a fast scanner loses none and
- * they are applied in order. A product we already know needs no network.
+ * they are applied in order. The server is asked once about every code: some
+ * codes stand on several products (four colours of one ball), and the quote
+ * knows only its own. Without its answer a product we already know is used.
  */
-export function useProductScan({ known, onPick, say, onSeveral }: {
+export function useProductScan({ known, onPick, say, onSeveral, onLook }: {
   known: Products;
   onPick: (p: ProductInfo, by: "scan" | "tap") => void;
   say: (m: Said) => void;
   onSeveral: (code: string, rows: ProductInfo[]) => void;
+  /** 1 = a scan came in, -1 = it was answered: until then nobody may leave with the quote. */
+  onLook: (n: 1 | -1) => void;
 }): ScanFn {
-  const ref = useRef({ known, onPick, say, onSeveral });
-  useEffect(() => { ref.current = { known, onPick, say, onSeveral }; });
+  const ref = useRef({ known, onPick, say, onSeveral, onLook });
+  useEffect(() => { ref.current = { known, onPick, say, onSeveral, onLook }; });
   const chain = useRef<Promise<void>>(Promise.resolve());
+  const asked = useRef(new Map<string, { answer: ReturnType<typeof searchProducts>; until: number }>());
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const ask = (code: string) => {
+    const before = asked.current.get(code);
+    if (before) return before;
+    const a = { answer: searchProducts(code), until: performance.now() + ASK_MS };
+    asked.current.set(code, a);
+    void a.answer.then((r) => { if (!r.ok || !r.data.some((p) => codeMatchesProduct(code, p.sku, p.barcode))) asked.current.delete(code); });
+    return a;
+  };
   const [scan] = useState<ScanFn>(() => (raw: string) => {
     const bad = (text: string) => { feedback("bad"); ref.current.say({ tone: "bad", text }); };
+    const n = normalizeCode(raw);
+    // Asked now, and not when its turn comes: on a slow line the scans wait together, and not one after the other.
+    const a = n.ok ? ask(n.code) : null;
     const one = async () => {
       if (!alive.current) return;
-      const n = normalizeCode(raw);
       if (!n.ok) { bad(n.error); return; }
       const is = (p: ProductInfo) => codeMatchesProduct(n.code, p.sku, p.barcode);
-      let hits = Object.values(ref.current.known).filter(is);
-      if (hits.length !== 1) {
-        const r = await searchProducts(n.code);
-        if (!alive.current) return;
-        if (!r.ok) { bad(`${n.code} לא נוסף. ${quoteErrorText(r.err)}`); return; }
-        hits = r.data.filter(is);
-      }
+      const mine = Object.values(ref.current.known).filter(is);
+      const { answer, until } = a!;
+      const late = until - performance.now();
+      const r = await (mine.length === 1 ? Promise.race([answer, new Promise<null>((ok) => setTimeout(() => ok(null), late))]) : answer);
+      // The next code is just being scanned into a field of a line: until it is out again, that line holds half a number.
+      if (document.activeElement?.closest(".kt-q-eline")) await scannerQuiet();
+      if (!alive.current) return;
+      if (r && !r.ok && mine.length !== 1) { bad(`${n.code} לא נוסף. ${quoteErrorText(r.err)}`); return; }
+      const found = r?.ok ? r.data.filter(is) : [];
+      const hits = [...found, ...mine.filter((m) => !found.some((p) => p.rivhit_id === m.rivhit_id))];
       if (!hits.length) { bad(`לא נמצא מוצר עם הקוד ${n.code}`); return; }
       if (hits.length > 1) { feedback("ok"); ref.current.say({ tone: "warn", text: "כמה מוצרים עם אותו קוד. בחרו אחד." }); ref.current.onSeveral(n.code, hits); return; }
       ref.current.onPick(hits[0], "scan");
     };
-    chain.current = chain.current.then(one, one);
+    ref.current.onLook(1);
+    chain.current = chain.current.then(one).catch(() => undefined).then(() => ref.current.onLook(-1));
   });
   return scan;
 }
 
-export default function ProductPicker({ scan, say, several, onClearSeveral, onPick, autoFocus = false }: {
+export default function ProductPicker({ scan, missed, several, onClearSeveral, onPick, autoFocus = false }: {
   scan: ScanFn;
-  say: (m: Said) => void;
-  /** One code, several products: the user chooses. */
-  several: { code: string; rows: ProductInfo[] } | null;
+  /** A scan that cannot be used. */
+  missed: () => void;
+  /** One code, several products: the user chooses. `n` = so many times it was scanned until he did. */
+  several: { code: string; rows: ProductInfo[]; n: number } | null;
   onClearSeveral: () => void;
-  onPick: (p: ProductInfo, by: "scan" | "tap") => void;
+  onPick: (p: ProductInfo, by: "scan" | "tap", n?: number) => void;
   autoFocus?: boolean;
 }) {
   const [camera, setCamera] = useState(false);
@@ -82,28 +106,32 @@ export default function ProductPicker({ scan, say, several, onClearSeveral, onPi
     return () => { live = false; clearTimeout(t); };
   }, [term, tryNo]);
   const now = term.length >= 2 && answer?.q === term ? answer : null;
+  // Also while the camera is open: the scanner was quicker, and the camera goes. Unheard, its Enter would press "close the camera".
+  const take = (code: string) => { setCamera(false); scan(code); };
+  const searchScan = useNoteScan({ getValue: () => q, setValue: setQ, onScan: scan });
 
   return (
     <div style={stack("0.6rem")}>
       <div style={{ display: "flex", gap: "0.45rem", alignItems: "end" }}>
-        <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput onScan={scan} onMissed={() => { feedback("bad"); say({ tone: "bad", text: SCAN_MISSED }); }} listenGlobally={!camera} /></div>
+        <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput onScan={take} onMissed={() => { setCamera(false); missed(); }} /></div>
         <button type="button" onClick={() => { setCamErr(""); setCamera(true); }} aria-label="סריקה במצלמה" style={{ ...smallBtn, minHeight: 48, padding: "0.4rem 0.7rem", flex: "0 0 auto" }}>מצלמה</button>
       </div>
       {camErr && <p role="alert" style={{ ...toneBox("warn") }}>{camErr}</p>}
 
       {several && (
-        <div style={stack("0.4rem")} data-testid="q-several">
-          <strong style={{ fontFamily: tokens.rubik, color: tokens.text }}>לקוד {several.code} יש כמה מוצרים:</strong>
-          <Results rows={several.rows} onPick={(p) => { onClearSeveral(); onPick(p, "tap"); }} />
+        <div style={stack("0.4rem")} data-testid="q-several" data-bad="">
+          <strong style={{ fontFamily: tokens.rubik, color: tokens.text }}>לקוד {several.code} יש כמה מוצרים{several.n > 1 ? ` (נסרק ${several.n} פעמים)` : ""}:</strong>
+          <Results rows={several.rows} onPick={(p) => { onClearSeveral(); onPick(p, "scan", several.n); }} />
           <button type="button" onClick={onClearSeveral} style={{ ...smallBtn, justifySelf: "start" }}>ביטול</button>
         </div>
       )}
       <label style={labelStyle}>חיפוש מוצר לפי שם או קוד
         <input data-testid="q-product-search" type="search" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" enterKeyHint="search" autoFocus={autoFocus}
           onKeyDown={(e) => {
-            // A scanner that types into this field ends with Enter: treat a code as a scan.
+            searchScan(e);
+            // From a scanner too slow for that, or by hand: a code and Enter is a scan too.
             const v = e.currentTarget.value.trim();
-            if (e.key === "Enter" && /^\d{6,}$/.test(v)) { e.preventDefault(); setQ(""); scan(v); }
+            if (e.key === "Enter" && !e.defaultPrevented && /^\d{6,}$/.test(v)) { e.preventDefault(); setQ(""); scan(v); }
           }}
           placeholder="לפחות 2 אותיות" style={field} />
       </label>
@@ -116,7 +144,7 @@ export default function ProductPicker({ scan, say, several, onClearSeveral, onPi
           <button type="button" onClick={() => setQ("")} style={{ ...smallBtn, justifySelf: "start" }}>סגירת החיפוש</button>
         </>
       )}
-      {camera && <Scanner onDetected={(code) => { setCamera(false); scan(code); }} onClose={(e) => { setCamera(false); if (e) setCamErr(e); }} />}
+      {camera && <Scanner onDetected={take} onClose={(e) => { setCamera(false); if (e) setCamErr(e); }} />}
     </div>
   );
 }

@@ -4,7 +4,7 @@
 // (see AuthShell). Renders the card's contents only; the page chrome belongs
 // to the shell.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import PasswordInput from "../PasswordInput";
 import { supabase } from "../../../lib/supabaseClient";
@@ -14,36 +14,33 @@ import s from "./auth.module.css";
 import { featureFlags } from "../../../lib/featureFlags";
 import { loginIdentifier } from "../../../lib/phoneLogin";
 import type { AuthTab } from "./AuthShell";
+import { shown, toSight } from "./shown";
 
 // Accounts opened through "לקוח קיים" sign in with their phone (ff_rivhit_express).
 const PHONE_LOGIN = featureFlags.ff_rivhit_express;
 
+// /login/?ended=1: a page sent him here because his sign-in was over, not because he is new.
+const never = () => () => {};
+const hasEnded = () => new URLSearchParams(window.location.search).has("ended");
+
 export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void }) {
   const router = useRouter();
   const { session } = useAuth();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [lastEmail, setLastEmail] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const ended = useSyncExternalStore(never, hasEnded, () => false);
 
   useEffect(() => {
     if (session) router.replace("/catalog");
   }, [session, router]);
-
-  // What he typed before the code was here: the fields show it, and nobody knows of it yet.
-  const form = useRef<HTMLFormElement>(null);
-  useLayoutEffect(() => {
-    const [name, secret] = form.current?.querySelectorAll("input") ?? [];
-    if (name?.value) setEmail(name.value);
-    if (secret?.value) setPassword(secret.value);
-  }, []);
 
   // Email handed off from the register tab (account already existed etc.)
   useEffect(() => {
     try {
       const last = localStorage.getItem("kt_last_email");
       if (last) {
-        setEmail(last);
+        setLastEmail(last);
         localStorage.removeItem("kt_last_email");
       }
     } catch {
@@ -51,9 +48,10 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
     }
   }, []);
 
-  const onSubmit = async (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    const { email, password } = shown(e.currentTarget);
     setBusy(true);
     try {
       const { error: err } = await supabase.auth.signInWithPassword({
@@ -61,7 +59,11 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
         password,
       });
       if (err) {
-        setError(authErrorHe(err.message));
+        // The field takes a phone too, but only accounts of "לקוח קיים" have one: whoever
+        // registered with an email tried his own phone and the right password again and again.
+        setError(PHONE_LOGIN && !email.includes("@") && /invalid login credentials/i.test(err.message)
+          ? "מספר הטלפון או הסיסמה שגויים. נרשמתם עם אימייל? הקלידו את האימייל במקום הטלפון."
+          : authErrorHe(err.message));
         setBusy(false);
         return;
       }
@@ -77,8 +79,13 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
       <p className={s.intro}>
         ברוכים השבים לכרם טויס.
       </p>
+      {ended && (
+        <p role="status" className={s.notice}>ההתחברות הסתיימה. התחברו שוב — העגלה שלכם שמורה.</p>
+      )}
 
-      <form ref={form} onSubmit={onSubmit} className={s.form}>
+      {/* method="dialog": pressed before the code of the page is here, the browser does
+          nothing. Otherwise it would load the page again, and empty what he typed. */}
+      <form method="dialog" onSubmit={onSubmit} className={s.form}>
         <label className={s.field}>
           <span className={s.label}>{PHONE_LOGIN ? "אימייל או טלפון" : "אימייל"}</span>
           <input
@@ -86,9 +93,14 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
             autoComplete={PHONE_LOGIN ? "username" : "email"}
             inputMode={PHONE_LOGIN ? "text" : "email"}
             dir={PHONE_LOGIN ? "ltr" : undefined}
+            // A name to sign in with, not a sentence: no capital, no corrections.
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            data-k="email"
+            // Not `value`: see shown.ts.
+            defaultValue={lastEmail}
             className={s.input}
           />
         </label>
@@ -100,14 +112,13 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
             id="login-password"
             autoComplete="current-password"
             required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
+            data-k="password"
             className={s.input}
           />
         </div>
 
         {error && (
-          <div role="alert" className={s.alert}>
+          <div key={error} ref={toSight} role="alert" className={s.alert}>
             {error}
           </div>
         )}

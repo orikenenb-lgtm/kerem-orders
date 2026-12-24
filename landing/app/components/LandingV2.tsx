@@ -13,7 +13,7 @@ import { useShopSettings } from "../../lib/siteSettings";
 import { useAuth } from "../../lib/auth";
 import type { FirstScreen } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
-import { num } from "../../lib/ui";
+import { countLabel, num } from "../../lib/ui";
 import {
   PHONE_DISPLAY,
   PHONE_TEL,
@@ -31,8 +31,6 @@ import {
 // Pastel tile fills, rotated in order. Light fills always carry ink text.
 const TILE_TONES = [styles.toneLav, styles.toneMint, styles.toneSky, styles.tonePeach, styles.tonePink, styles.toneSun];
 
-const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מוצרים`);
-
 export default function LandingV2({ first }: { first: FirstScreen }) {
   const { session, loading } = useAuth();
   const signedIn = !!session;
@@ -47,16 +45,19 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
   // Guests browse the public catalogue (no prices); customers their own.
   const catalogBase = signedIn ? "/catalog/" : "/view/";
   const catHref = (name: string) => `${catalogBase}?cat=${encodeURIComponent(name)}`;
-  // The showcase reads the live catalogue, but /p/<id>/ pages are generated at
-  // deploy time (daily) — a product added since then would 404. Link to the
-  // product's category in the catalogue instead, which always exists.
-  const productHref = (category: string | null | undefined) => (category ? catHref(category) : catalogBase);
+  // A customer's product has one page for every id. A guest's /p/<id>/ is generated
+  // at deploy time (daily), and a product added since then would 404: so only for
+  // the products of this very build, and the others lead to their category.
+  const productHref = (p: { id: string; category: string }) =>
+    signedIn ? `/product/?id=${p.id}`
+      : featureFlags.ff_public_product_pages && first.rows.some((r) => r.id === p.id) ? `/p/${p.id}/`
+        : p.category ? catHref(p.category) : catalogBase;
 
   const catList = Array.isArray(categories) ? categories : [];
   const newStock = catList.find((c) => c.category === NEW_STOCK_CATEGORY);
   const sale = catList.find((c) => c.category === SALE_CATEGORY);
   const minOrderText = (
-    <span className={styles.num}>{num(minOrder)} ₪</span>
+    <span className={styles.num}>₪{num(minOrder)}</span>
   );
 
   return (
@@ -102,9 +103,11 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
                   כבר קונים אצלנו? כניסה מהירה עם ח״פ או טלפון ←
                 </Link>
               )}
-              <Link href="/view" className={styles.heroLink}>
-                לצפייה בקטלוג — בלי צורך בחשבון ←
-              </Link>
+              {!signedIn && (
+                <Link href="/view" className={`${styles.heroLink} ${forGuest}`}>
+                  לצפייה בקטלוג — בלי צורך בחשבון ←
+                </Link>
+              )}
             </div>
           </div>
 
@@ -171,8 +174,10 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
                 </div>
               ) : (
                 <ul className={styles.catGrid}>
+                  {/* The place is the key: when the order changes, a phone holds on to the tile that stood first, and
+                      the strip would open somewhere in the middle. */}
                   {categories.map((c, i) => (
-                    <li key={c.category} className={styles.catItem}>
+                    <li key={i} className={styles.catItem}>
                       <Link href={catHref(c.category)} className={`${styles.catTile} ${TILE_TONES[i % TILE_TONES.length]}`}>
                         <span className={styles.catEmoji} aria-hidden="true">{categoryEmoji(c.category)}</span>
                         <span className={styles.catName}>{c.category}</span>
@@ -210,7 +215,8 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
                 <ul className={styles.prodGrid}>
                   {products.map((p) => (
                     <li key={p.id} className={styles.catItem}>
-                      <Link href={productHref(p.category)} className={styles.prodCard}>
+                      {/* No look ahead: eight pages that nobody has asked for. */}
+                      <Link href={productHref(p)} prefetch={false} className={styles.prodCard}>
                         <span className={styles.prodFrame}>
                           <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override} width={480} />
                         </span>

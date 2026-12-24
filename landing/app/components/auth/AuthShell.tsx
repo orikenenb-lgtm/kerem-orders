@@ -24,6 +24,7 @@ import { useShopSettings } from "../../../lib/siteSettings";
 import { num } from "../../../lib/ui";
 import { BUSINESS_NAME, BUSINESS_TAGLINE, PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
 import s from "./auth.module.css";
+import { toTitle } from "./shown";
 
 export type AuthTab = "login" | "express" | "register" | "forgot";
 
@@ -57,6 +58,9 @@ export default function AuthShell({ initial = "login" }: { initial?: AuthTab }) 
   // where you are, so a refresh or a shared URL lands on the same tab.
   const onSwitch = useCallback((next: AuthTab) => {
     setTab(next);
+    // The links at the end of a form open another one that is shorter: from the long
+    // registration to the sign-in he landed in the footer, without any form in sight.
+    requestAnimationFrame(toTitle);
     try {
       const url = new URL(window.location.href);
       // Always write the tab explicitly. Deleting the param is only correct when

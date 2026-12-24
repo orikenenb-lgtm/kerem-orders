@@ -63,7 +63,7 @@ test("count_only: scans and saves; no approve, no item edit, no prices, no expor
   await expect(page.getByText(/נשמר: .* — 7 יח׳/)).toBeVisible();
   expect(callsOf(s, "inv_save_line")).toHaveLength(1);
 
-  await page.getByRole("button", { name: "סיכום ואישור" }).click();
+  await page.getByRole("button", { name: "סיכום", exact: true }).click();
   await expect(page.getByTestId("inv-review-table")).toBeVisible();
   await expect(page.getByTestId("inv-approve")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "ביטול הספירה" })).toHaveCount(0);
@@ -98,7 +98,7 @@ test("viewer: sees lines and history read-only, cannot open a count", async ({ b
   await expect(page.getByRole("button", { name: /^שינוי הכמות/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^מחיקת / })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "סיכום ואישור" }).click();
+  await page.getByRole("button", { name: "סיכום", exact: true }).click();
   await expect(page.getByTestId("inv-review-table")).toBeVisible();
   await expect(page.getByTestId("inv-approve")).toHaveCount(0);
 
@@ -202,7 +202,7 @@ test("owner: cost on the item card; team page lists, changes a level, last owner
   await expect(rows).toHaveCount(3);
   await page.getByLabel("הרשאה של מנהלת בדיקה").selectOption("none");
   await rows.nth(0).getByRole("button", { name: "שמירה" }).click();
-  await expect(rows.nth(0).getByRole("alert")).toHaveText("אי אפשר להסיר את הבעלים האחרון");
+  await expect(rows.nth(0).getByRole("alert")).toHaveText("אי אפשר להסיר את הבעלים האחרון.");
   expect(dialogs.seen).toHaveLength(1);
   expect(callsOf(s, "set_staff_level").at(-1)!.args).toEqual({ p_user_id: OWNER_ID, p_level: "none" });
   await expect(rows.nth(0).getByTestId("team-level")).toHaveText("בעלים");

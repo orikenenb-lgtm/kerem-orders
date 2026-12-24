@@ -475,9 +475,10 @@ Pure helpers in `lib/quotes.ts` (tested): `matchScan(code, lines, products)` (sk
 the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports, the site header uses it): what waits on this phone, of every user, and the question before a logout.
 
 - **List** (default): search box, filters, date range, "רענון מרווחית", cards: number, customer, date, amount, pick status,
-  "בעריכה אצל …", "הוחלפה ב-…", missing and partial lines. Pages of 50. A numeric search that finds nothing offers `חפש ברווחית` (`details`), and says that quotes from before 2025 and reversals are found by number only;
+  "בעריכה אצל …", "הוחלפה ב-…", missing and partial lines. Pages of 50. A numeric search that finds nothing offers `לחפש ברווחית` (`details`), and says that quotes from before 2025 and reversals are found by number only;
   when other quotes only begin like the number, the offer is a small button after them.
-  Above the search: marks that wait to be sent, corrections that were begun and not sent (this phone's drafts and the server's `draft` rows), and marks of another user of this phone. An approver
+  Back from a quote after `עוד הצעות`: one question for the first 100, and what stood after them stays, so the place in the list is kept. When a filter gives an error, the quotes of the one before are not shown under it.
+  Above the search: marks that wait to be sent, corrections that were begun and not sent (this phone's drafts and the server's `draft` rows; one that was just sent or cancelled here is not listed, also before the server has answered), and marks of another user of this phone. An approver
   also sees a red line for every pair of open quotes. The **אישורים** tab and the admin home show how many items wait, red when something is wrong (`pendingCount`).
 - **Two open quotes** (`openPairText`): both cards are red with both numbers. The new quote shows its lines and nothing to work with (S11); the old one can be picked, with the warning on top and in every status question.
 - **Quote** `?q=<number>`: opens from quote_get at once and refreshes with `details`; quote_get again every 20 seconds while visible and on focus. Lines with description, code, quantity,
@@ -492,30 +493,40 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
     chooser, unfinished first. No match → loud "הפריט לא בהצעה".
   - A scanner types with 60 ms per key or less, measured by the time of the key press. Its Enter never reaches a button: a barcode that came too slowly or with a hole is not used and says loudly
     `הסריקה לא נקלטה. סרקו שוב.`, and a tapped button gives the focus back. A code with a space in it is refused as a whole: its tail could be another product.
+  - A barcode that lands in a text (note of a line or of the quote, and in the editor the comments and the reason) is taken out of it and used as a scan (`noteScan.ts`). Only what looks like a code is taken; a person's words and his Enter stay. The same in the product search. While the camera is open a scan counts too, and the camera closes.
+  - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A typed note is saved by it. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
+  - Cancelled in Rivhit while it is picked: `ההצעה בוטלה ברווחית. לא ללקט אותה.` in the bar. As long as nothing may be marked, every scan is answered loudly that it does not count.
+  - On a phone the site header goes away with the page here, and the bar takes its place; typing or scanning into the bar does not move the list.
   - After lines moved or the page jumped by itself, a tap does nothing for 0.4 seconds (`tapGuard.ts`), here and in the editor: the second half of a double tap must not press another button. In "רק מה שנשאר" the
     line tapped last stays until the next one.
   - Marks and notes are applied at once and go through a localStorage queue (per user and quote; one waiting entry per line, the last wins), replayed in order when the network is back,
-    with a visible `N סימונים ממתינים לשליחה`. A real conflict shows both values, with the name of the other worker, and asks; the bar leads to it. Before a logout the user is asked when marks or a draft wait on this phone. `QUOTE_LINE_CHANGED` / `QUOTE_REPLACED` / `QUOTE_CANCELLED`: the entry leaves the queue and is listed
+    with a visible `N סימונים ממתינים לשליחה`. A real conflict shows both values, with the name of the other worker, and asks; the bar leads to it, to a note that two people changed, and to marks that were not saved. Before a logout the user is asked when marks or a draft wait on this phone. `QUOTE_LINE_CHANGED` / `QUOTE_REPLACED` / `QUOTE_CANCELLED`: the entry leaves the queue and is listed
     under `סימונים שלא נשמרו`; for a replaced quote the user is moved to the new one with a notice. Queued marks are never re-applied to another document automatically.
 - **Correct** `?q=<number>&view=edit`: takes the lock; a live `details` must succeed before the first edit; offline, editing is allowed with a warning and the hash decides at save. `correctable.ok = false` → the reason and no editing.
   The answer to a scan, the way back from a removed product and the question "another line?" are in the bar at the bottom, on the screen wherever the page is scrolled; a scanned item that is in the quote brings its line into view.
+  The server is asked once about every scanned code, at the moment of the scan: one code can stand on several products (four colours), and the quote knows only its own. When a product of the quote has it, all scans of the code together wait 2.5 seconds at most.
+  Several products: he is asked which one it was, and every piece that is scanned until then counts. Two such codes wait one behind the other, and there is no review before they are answered.
+  A number field shows what its line holds: a button, a scan or "undo" that changes the line takes away what was typed. An illegal number stays on the screen, red, also when its line would be filtered out, and nothing can be sent. A barcode scanned into it leaves no trace; one with a hole in it is not used and says so, and what stood in the field comes back.
+  A whole barcode (its last digit fits) right behind a number that was typed is no hole: he has the scanner in his other hand, the number stays and the scan counts. In "רק מה ששיניתי" the line that was changed last stays until the next one.
+  What is changed while the review is prepared is saved once more before the review opens, and a scan that is still being looked for is waited for.
   Quantity per line, remove/restore, add an item; "לעדכן כמויות לפי מה שלוקט" sets partial lines to the picked quantity and removes missing ones (unmarked lines stay as they are); price fields only with `prices`.
   The localStorage draft holds `{id, base_hash, base_lines, lines, comments, reason, version}`; the id is made before the first save; the draft is cleared only after the server confirmed that exact content.
   Before submit: the **before/after screen** (only changed lines, old→new, old total → new total). An item without a price: a worker sends it to a manager, whoever has `prices` sets the price first.
   - `QUOTE_SOURCE_CHANGED` → the draft stays, and the rebase screen shows what moved over and what did not, then a new review and submit. A never-saved draft is rebased locally and saved with the new hash.
   - `QUOTE_OPEN_CORRECTION` → who started it and its status; an approver can open it, a worker is told to ask a manager.
 - **New** `?view=new`: customer search, products by scan/search, quantities, same review and submit.
-- **Mine** `?view=mine`: quotes_mine with reject reason and new number; badge for rejected, failed, needs_attention; `תקן ושלח שוב` (reopen, or rebase when the source changed).
+- **Mine** `?view=mine`: quotes_mine with reject reason and new number; badge for rejected, failed, needs_attention (it follows what this screen shows, also after a cancel here); `לתקן ולשלוח שוב` (reopen, or rebase when the source changed).
 - **Approvals** `?view=approvals`: waiting, sending, problems, alerts. Opening an item calls `details` for its source first. Before/after; approve / reject with a reason; withdraw an approval; retry; resolve. `source_changed` → `ההצעה השתנתה ברווחית` and no approve button.
   `two_open` items are red: `שתי הצעות פתוחות`, with both numbers. After `SOURCE_*` errors with a document, only resolve is offered.
   A source that was cancelled, closed or replaced gives that reason and `ביטול התיקון`, not an update. `חסר מחיר` → a button to set it instead of approve. A `draft` can be opened or cancelled.
   The sending status is read again with every poll, on focus, on opening an item and before an approval that says "will be sent later": when sending was turned on meanwhile, that tap approves nothing.
+  The number on the tab follows at once what an opened item shows, without another question. While the new quote stands and the old one is about to be cancelled by us (`created`), nobody is told to take care of it.
   The red stop button is hidden only by a fresh answer that sending is off. An approved correction of a customer who is not allowed yet says so (here, in Mine and right after sending it).
   While `CANCEL_WAIT`: `מחכים 2 דקות ובודקים שוב, כדי לא לבטל פעמיים`; after every unclear Cancel, while the system still tries: `בינתיים לא לבטל אותה ביד`. Red "עצירת כל השליחות" button for `stop`.
 - Review and approval screens mark each added line `מחיר מחירון כללי`, highlight it when the same item has another price in the quote, show products hidden on the site as `לא מוצג באתר`, warn when the customer has a discount or a price list, and warn on `duplicate_of`.
 - **Settings** `?view=settings` (owner): sending on/off (turning on first shows how many approved corrections will go out, with the list), approval required, allowed customers (all / list), who has access (also a manager's leftover personal level). The team screen `/admin/team/` shows the quotes level of each person too, and can end it.
 - Admin home gets a "הצעות מחיר" card; SiteHeader menu shows the entry for anyone with `view` (managers without a request; other signed-in users are asked about once per browser tab).
-- The floating "עדכון תוכנה" button stands at the end of the page on these screens, because it covered buttons.
+- The "עדכון תוכנה" button never floats over these screens: it covered buttons there.
 - Sending stopped (settings or `env_off`) is always visible: "השליחה לרווחית כבויה — תיקונים נשמרים וממתינים".
 
 ## Tests

@@ -13,8 +13,10 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ProductImage from "../../components/ProductImage";
+import { useFromTheStart } from "../../components/usePages";
+import { inNameOrCode, searchPatterns } from "../../../lib/adminLists";
 import { supabase } from "../../../lib/supabaseClient";
-import { tokens } from "../../../lib/ui";
+import { num, tokens } from "../../../lib/ui";
 import { sanitizeQuery } from "../../../lib/searchRank";
 
 export type BrowserProduct = {
@@ -35,17 +37,14 @@ const PROD_COLS = "id,name,sku,price,category,picture_link,rotation_override";
 export type BrowserFilter = { query: string; category: string; total: number; busy: boolean };
 
 // The ONE place the browser's filter is decided. The grid, the count and the
-// "add everything shown" fetch all apply these same two clauses, so what the
-// manager sees and what a bulk action touches can never be two different sets.
-function filterClauses(query: string, category: string): { category: string | null; or: string | null } {
-  // Same sanitisation every other search screen applies: a raw "," or "("
-  // breaks the or() filter and PostgREST answers 400; "%" would smuggle in
-  // an extra LIKE wildcard.
-  const s = sanitizeQuery(query);
-  return {
-    category: category !== "all" ? category : null,
-    or: s ? `name.ilike.%${s}%,sku.ilike.%${s}%,barcode.ilike.%${s}%` : null,
-  };
+// "add everything shown" fetch all ask through it, so what the manager sees and
+// what a bulk action touches can never be two different sets.
+function matching(query: string, category: string, columns: string, count?: "exact") {
+  let q = supabase.from("products").select(columns, count && { count }).eq("is_active", true);
+  if (category !== "all") q = q.eq("category", category);
+  for (const word of searchPatterns(query)) q = q.or(inNameOrCode(word));
+  // Some names are there twice: without the id, one of the two can fall between two pages.
+  return q.order("name", { ascending: true }).order("id", { ascending: true });
 }
 
 /** Every product id the current filter matches, in the grid's own order.
@@ -55,15 +54,9 @@ export async function fetchAllMatchingIds(query: string, category: string): Prom
   const STEP = 1000;
   const ids: string[] = [];
   for (let from = 0; ; from += STEP) {
-    const f = filterClauses(query, category);
-    let q = supabase.from("products").select("id").eq("is_active", true);
-    if (f.category) q = q.eq("category", f.category);
-    if (f.or) q = q.or(f.or);
-    const { data, error } = await q
-      .order("name", { ascending: true })
-      .range(from, from + STEP - 1);
+    const { data, error } = await matching(query, category, "id").range(from, from + STEP - 1);
     if (error) throw error;
-    const rows = (data ?? []) as { id: string }[];
+    const rows = (data ?? []) as unknown as { id: string }[];
     for (const r of rows) ids.push(r.id);
     if (rows.length < STEP) break;
   }
@@ -84,20 +77,22 @@ export default function AdminProductBrowser({
   /** Draw the card with an accent border (e.g. already in the collection). */
   highlight?: (p: BrowserProduct) => boolean;
   stickyTop?: number | string;
-  onTotal?: (n: number) => void;
-  /** An action over EVERYTHING the current filter matches, rendered in the
-   *  sticky bar under the category chips. It receives the live filter so it
-   *  can say "all 856" or "all 45 in סביבונים" — and pass exactly that
-   *  filter to fetchAllMatchingIds. */
+  /** How many there are; null = not known yet, or the server did not say. */
+  onTotal?: (n: number | null) => void;
+  /** An action over EVERYTHING the current filter matches, rendered right
+   *  above the products. It receives the live filter so it can say "all 856"
+   *  or "all 45 in סביבונים" — and pass exactly that filter to
+   *  fetchAllMatchingIds. */
   renderBulk?: (f: BrowserFilter) => React.ReactNode;
 }) {
   const [input, setInput] = useState("");
-  const [query, setQuery] = useState("");
-  const [activeCat, setActiveCat] = useState("all");
+  /** What is on the screen, or on its way: the words, the category, and how far down. In one piece, so that
+   *  another question always begins at its first page, and nobody asks for page 4 of a list that has two. */
+  const [ask, setAsk] = useState({ query: "", cat: "all", page: 0 });
+  const { query, cat: activeCat } = ask;
   const [categories, setCategories] = useState<{ category: string; n: number }[]>([]);
-  const [page, setPage] = useState(0);
   const [products, setProducts] = useState<BrowserProduct[]>([]);
-  const [total, setTotal] = useState(0);
+  const [total, setTotal] = useState<number | null>(null);
   const [busy, setBusy] = useState(true);
   const [loadErr, setLoadErr] = useState(false);
   const [endReached, setEndReached] = useState(false);
@@ -108,60 +103,66 @@ export default function AdminProductBrowser({
     return () => { mountedRef.current = false; };
   }, []);
 
+  // Once. If they do not come they are asked for again with the next question, or with "נסו שוב".
+  const catsAsked = useRef(false);
   useEffect(() => {
+    if (catsAsked.current) return;
+    catsAsked.current = true;
     supabase.rpc("catalog_categories").then(({ data }) => {
-      if (mountedRef.current) setCategories((data as { category: string; n: number }[]) ?? []);
+      if (!data) catsAsked.current = false;
+      else if (mountedRef.current) setCategories(data as { category: string; n: number }[]);
     });
-  }, []);
+  }, [ask]);
 
   useEffect(() => {
-    const t = setTimeout(() => { setQuery(input); setPage(0); }, 350);
+    const words = sanitizeQuery(input);
+    const t = setTimeout(() => setAsk((a) => (a.query === words ? a : { ...a, query: words, page: 0 })), 350);
     return () => clearTimeout(t);
   }, [input]);
-  useEffect(() => { setPage(0); }, [activeCat]);
 
-  // Generation guard: a slow earlier page must never append onto rows that
-  // belong to a newer filter.
-  const genRef = useRef(0);
-  const gridGenRef = useRef(-1);
-  useEffect(() => { genRef.current++; }, [query, activeCat]);
-
+  // Only the answer to the last question counts: a slow one to the first letters
+  // must not cover the list of the whole word, nor its number on the button that
+  // adds everything.
+  const askedRef = useRef(0);
   const load = useCallback(async () => {
-    const gen = genRef.current;
+    const no = ++askedRef.current;
     setBusy(true);
-    const f = filterClauses(query, activeCat);
-    let q = supabase.from("products").select(PROD_COLS, { count: "exact" }).eq("is_active", true);
-    if (f.category) q = q.eq("category", f.category);
-    if (f.or) q = q.or(f.or);
-    const { data, count, error } = await q
-      .order("name", { ascending: true })
-      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
-    if (!mountedRef.current) return;
-    if (error) { setLoadErr(true); setBusy(false); return; }
-    if (page > 0 && gen !== gridGenRef.current) { setPage(0); return; }
-    setLoadErr(false);
-    const rows = (data as BrowserProduct[]) ?? [];
+    const { data, count, error } = await matching(ask.query, ask.cat, PROD_COLS, "exact")
+      .range(ask.page * PAGE_SIZE, ask.page * PAGE_SIZE + PAGE_SIZE - 1);
+    if (!mountedRef.current || no !== askedRef.current) return;
+    setLoadErr(!!error);
+    setBusy(false);
+    if (error) {
+      // The products of the question before are not the answer to this one.
+      if (ask.page === 0) { setProducts([]); setTotal(null); }
+      return;
+    }
+    const rows = (data as unknown as BrowserProduct[]) ?? [];
     setProducts((prev) => {
-      if (page === 0) return rows;
+      if (ask.page === 0) return rows;
       const seen = new Set(prev.map((p) => p.id));
       return [...prev, ...rows.filter((r) => !seen.has(r.id))];
     });
-    gridGenRef.current = gen;
     setEndReached(rows.length < PAGE_SIZE);
     setTotal(count ?? 0);
-    setBusy(false);
-  }, [query, activeCat, page]);
+  }, [ask]);
 
   useEffect(() => { load(); }, [load]);
+  const again = () => setAsk((a) => ({ ...a }));
   useEffect(() => { onTotal?.(total); }, [total, onTotal]);
 
-  const hasMore = !endReached && products.length < total;
+  // Asked from deep inside the list (the search and the categories stay in reach there), another question is answered from its first product.
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  useFromTheStart(`${activeCat}|${query}`, barRef, resultsRef);
+
+  const hasMore = !endReached && products.length < (total ?? 0);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const el = sentinelRef.current;
     if (!el || !hasMore || busy || loadErr) return;
     const obs = new IntersectionObserver(
-      (e) => { if (e[0].isIntersecting) setPage((p) => p + 1); },
+      (e) => { if (e.some((x) => x.isIntersecting)) { obs.disconnect(); setAsk((a) => ({ ...a, page: a.page + 1 })); } },
       { rootMargin: "700px" }
     );
     obs.observe(el);
@@ -183,7 +184,7 @@ export default function AdminProductBrowser({
           overflow unreachable: a blank white screen at 1024 and below, and the
           right-hand side simply cut off at 1440. The chips still scroll
           horizontally; they just no longer set the page width. */}
-      <div style={{ minWidth: 0, position: "sticky", top: stickyTop, zIndex: 40, background: "rgba(255,255,255,0.94)", backdropFilter: "blur(8px)", padding: "1rem 0" }}>
+      <div ref={barRef} style={{ minWidth: 0, position: "sticky", top: stickyTop, zIndex: 40, background: "rgba(255,255,255,0.94)", backdropFilter: "blur(8px)", padding: "1rem 0" }}>
         <input
           type="search"
           aria-label={searchLabel}
@@ -199,9 +200,9 @@ export default function AdminProductBrowser({
               return (
                 <button
                   key={c.category}
-                  onClick={() => setActiveCat(c.category)}
+                  onClick={() => setAsk((a) => (a.cat === c.category ? a : { ...a, cat: c.category, page: 0 }))}
                   aria-pressed={active}
-                  style={{ whiteSpace: "nowrap", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", padding: "0.45rem 1rem", borderRadius: 999, cursor: "pointer", border: `1px solid ${active ? "transparent" : tokens.border}`, background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body }}
+                  style={{ whiteSpace: "nowrap", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", padding: "0.45rem 1rem", minHeight: 44, borderRadius: 999, cursor: "pointer", border: `1px solid ${active ? "transparent" : tokens.border}`, background: active ? tokens.accent : "#fff", color: active ? "#fff" : tokens.body }}
                 >
                   {c.category === "all" ? "הכל" : `${c.category} (${c.n})`}
                 </button>
@@ -209,27 +210,30 @@ export default function AdminProductBrowser({
             })}
           </div>
         )}
-        {renderBulk && total > 0 && (
-          <div style={{ marginTop: "0.6rem" }}>
-            {renderBulk({ query, category: activeCat, total, busy })}
-          </div>
-        )}
       </div>
 
+      <div ref={resultsRef}>
+      {/* Not in the bar above: on a small phone the two of them left no room for a single photo. */}
+      {renderBulk && !!total && (
+        <div style={{ marginBottom: "0.6rem" }}>
+          {renderBulk({ query, category: activeCat, total, busy })}
+        </div>
+      )}
       {busy && products.length === 0 ? (
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>טוען מוצרים…</p>
       ) : loadErr && products.length === 0 ? (
         <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
           <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>הטעינה נכשלה.</p>
-          <button onClick={load} style={retryBtn}>נסו שוב</button>
+          <button onClick={again} style={retryBtn}>נסו שוב</button>
         </div>
       ) : products.length === 0 ? (
         <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>
-          לא נמצאו מוצרים{query ? ` עבור “${query}”` : ""}.
+          לא נמצאו מוצרים{query ? ` עבור ״${query}״` : ""}.
         </p>
       ) : (
         <>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(clamp(132px, 46%, 150px), 1fr))", gap: "1rem", marginTop: "1rem" }}>
+          {/* Pale while the answer to another question is on its way: these are still the products of the last one. */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(clamp(132px, 46%, 150px), 1fr))", gap: "1rem", marginTop: "1rem", opacity: busy && ask.page === 0 ? 0.5 : 1 }}>
             {products.map((p) => (
               <div
                 key={p.id}
@@ -244,7 +248,7 @@ export default function AdminProductBrowser({
                     neighbours — which stretches the whole grid row. title keeps the
                     full name one hover away; the product page always shows it. */}
                 <h3 style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.text, lineHeight: 1.25, minHeight: "2.3em", display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 3, overflow: "hidden", margin: 0 }} title={p.name}>{p.name}</h3>
-                <div style={{ fontFamily: tokens.assistant, fontSize: "0.72rem", color: tokens.dim }} dir="ltr">{p.sku || "—"}</div>
+                <div style={{ fontFamily: tokens.assistant, fontSize: "0.72rem", color: tokens.dim, textAlign: "right" }} dir="ltr">{p.sku || "—"}</div>
                 {renderAction(p)}
               </div>
             ))}
@@ -254,17 +258,18 @@ export default function AdminProductBrowser({
           {loadErr ? (
             <div style={{ textAlign: "center", marginTop: "1.5rem" }}>
               <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>טעינת המוצרים נכשלה.</p>
-              <button onClick={load} style={retryBtn}>נסו שוב</button>
+              <button onClick={again} style={retryBtn}>נסו שוב</button>
             </div>
           ) : hasMore || busy ? (
             <p style={{ textAlign: "center", fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>טוען עוד מוצרים…</p>
           ) : products.length > PAGE_SIZE ? (
             <p style={{ textAlign: "center", fontFamily: tokens.assistant, color: tokens.dim, marginTop: "1.5rem" }}>
-              זהו — כל {total.toLocaleString("he-IL")} המוצרים ✔
+              זהו — כל {num(total ?? 0)} המוצרים ✔
             </p>
           ) : null}
         </>
       )}
+      </div>
     </>
   );
 }
@@ -272,5 +277,5 @@ export default function AdminProductBrowser({
 const retryBtn: React.CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.text,
   background: "#fff", border: `1px solid ${tokens.border}`, padding: "0.6rem 1.3rem",
-  borderRadius: 999, cursor: "pointer",
+  minHeight: 44, borderRadius: 999, cursor: "pointer",
 };

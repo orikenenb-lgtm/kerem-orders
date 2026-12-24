@@ -20,7 +20,7 @@
   line-height: 1.3;
 }
 .stripInner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 0.2rem clamp(1rem, 4vw, 2.5rem);
   display: flex;
@@ -30,23 +30,34 @@
   min-height: 34px;
   box-sizing: border-box;
 }
+/* A dot stands in the space before every part. The first part of a line has its dot past the edge, where it is cut off
+ * (right is the start): so no line begins or ends with one, wherever the text breaks. */
 .stripMsg {
+  --dot: 1.3rem;
   margin: 0;
+  margin-inline-start: calc(-1 * var(--dot));
+  clip-path: inset(0 var(--dot) 0 0);
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 0.55rem;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   color: rgba(255, 255, 255, 0.94);
 }
 .stripPart {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
+  padding-inline-start: var(--dot);
 }
-.stripSep {
+.stripPart::before {
+  content: "·";
+  content: "·" / ""; /* nothing to read aloud */
+  position: absolute;
+  inset-inline-start: 0;
+  width: var(--dot);
+  text-align: center;
   color: var(--kp-yellow, rgba(255, 255, 255, 0.7));
   font-weight: 700;
 }
@@ -76,6 +87,51 @@
 .stripLink:hover {
   opacity: 0.85;
 }
+/* A finger may miss it upwards, where there is only text: 44 px to press, and the strip stays as low as it is. */
+@media (pointer: coarse) {
+  .stripLink {
+    position: relative;
+  }
+  .stripLink::after {
+    content: "";
+    position: absolute;
+    inset: -13px -8px -5px;
+  }
+}
+/* "עדכון תוכנה", on the admin pages. The button is higher than its face, for the same reason. */
+.update {
+  margin: -13px -6px -5px;
+  padding: 13px 6px 5px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+.updateFace {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 0 0.7rem;
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: var(--kp-radius-pill, 999px);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.update:hover .updateFace {
+  background: rgba(255, 255, 255, 0.14);
+}
+.update:disabled {
+  opacity: 0.6;
+}
+.update:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.update:focus-visible .updateFace {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
 .stripLink:focus-visible {
   outline: 2px solid #fff;
   outline-offset: 2px;
@@ -97,7 +153,7 @@
   box-shadow: 0 10px 24px -18px rgba(39, 22, 63, 0.35);
 }
 .barInner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 0.6rem clamp(1rem, 4vw, 2.5rem);
   min-height: 64px;
@@ -126,6 +182,7 @@
   line-height: 1.1;
 }
 .wordmark {
+  align-self: flex-start; /* or its colours are stretched over the longer line under it, and end before the last letter */
   font-weight: 900;
   font-size: 1.4rem;
   letter-spacing: -0.01em;
@@ -275,6 +332,7 @@
   .barInner {
     padding-block: 0.5rem;
     min-height: 60px;
+    flex-wrap: wrap; /* with very big letters: a second line, and not a page that is wider than the screen */
   }
   .nav {
     position: static;
@@ -371,13 +429,48 @@
     font-size: 0.78rem;
   }
   .stripMsg {
+    --dot: 1rem;
     flex-wrap: wrap;
     row-gap: 0.1rem;
-    column-gap: 0.4rem;
     white-space: normal;
   }
   .stripPart {
     white-space: nowrap;
+  }
+}
+
+/* The narrowest screens: everything inside the margins of the page. */
+@media (max-width: 345px) {
+  .cta {
+    padding: 0 0.6rem;
+  }
+  .menuToggle {
+    padding: 0 0.5rem;
+  }
+}
+@media (max-width: 312px) {
+  .cta {
+    font-size: 0.8rem;
+  }
+}
+
+/* In a low window (a phone on its side, a computer at 200%) the bars that stay at the top leave no room for the
+ * products, and on paper they lay over them. "relative": the menu of the phone and the order of the layers hang on
+ * it. A phone that is held upright is left out by its width: with the keyboard open its window can be low too, and
+ * the field he types in must stay where it is. */
+@media (max-height: 520px) and (min-width: 560px), (max-height: 520px) and (pointer: fine), print {
+  .header {
+    position: relative;
+  }
+}
+/* Backgrounds are not printed, and the colours of the name are one. */
+@media print {
+  .wordmark {
+    background: none !important;
+    -webkit-text-fill-color: #27163F;
+  }
+  .update {
+    display: none;
   }
 }
 

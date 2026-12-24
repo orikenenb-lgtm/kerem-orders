@@ -18,3 +18,15 @@ export function readUrlCategory(): string | null {
     return null;
   }
 }
+
+/** He chose another category on the page: the address says it too, for a reload, the
+ *  back button and a link that is copied. Next need not know (the state of the entry
+ *  is its own, unchanged): nothing is drawn or loaded for it. */
+export function writeUrlCategory(category: string): void {
+  try {
+    const u = new URL(window.location.href);
+    if (category === "all") u.searchParams.delete("cat");
+    else u.searchParams.set("cat", category);
+    window.history.replaceState(window.history.state, "", u);
+  } catch { /* too many in a short time (Safari): the address stays as it was */ }
+}

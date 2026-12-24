@@ -151,7 +151,7 @@ export default function QuotesPage() {
   useEffect(() => { if (refused) router.replace(isManager ? "/admin" : "/catalog"); }, [refused, isManager, router]);
 
   if (!ff) return null;
-  const waiting = <>{ffFast && <Title />}<p role="status" style={note}>טוען…</p></>;
+  const waiting = <div style={column}>{ffFast && <><div style={path}>הצעות מחיר</div><Title /></>}<p role="status" style={note}>טוען…</p></div>;
   if (loading || !uid || refused) return ffFast ? <Frame>{waiting}</Frame> : null;
   return (
     <Frame>
@@ -301,9 +301,9 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
   const inQuote = view === "quote" || view === "edit";
 
   return (
-    <div style={stack("0.75rem")}>
+    <div style={column}>
       <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.dim, display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
-        {isManager && <><Link href="/admin" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
+        {isManager && <><Link href="/admin/?tab=products" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
         {view === "list" ? <span>הצעות מחיר</span> : (
           <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={crumb}>הצעות מחיר</a>
         )}
@@ -313,7 +313,7 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
       {!inQuote && tabs.length > 1 && (
         <nav aria-label="מסכי הצעות המחיר" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(98px, 1fr))", gap: "0.35rem" }}>
           {tabs.map((t) => (
-            <button key={t.label} type="button" aria-current={t.on ? "page" : undefined} onClick={() => navigate({ view: t.v })} style={{ ...choiceBtn(t.on), fontSize: "0.9rem" }}>
+            <button key={t.label} type="button" aria-current={t.on ? "page" : undefined} onClick={() => navigate({ view: t.v })} style={{ ...choiceBtn(t.on), position: "relative", fontSize: "0.9rem" }}>
               {t.label}
               {t.v === "mine" && todo > 0 && <span data-testid="q-mine-badge" aria-label={`${todo} לטיפול`} style={badge}>{todo}</span>}
               {t.v === "approvals" && waiting.all > 0 && (
@@ -337,7 +337,7 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
       {view === "quote" && r.q && <QuoteView key={`${r.q}:${r.old}`} {...common} number={r.q} from={r.from} old={r.old} />}
       {view === "edit" && r.q && <EditView key={`${r.q}:${r.c ?? ""}`} {...common} number={r.q} correctionId={r.c} />}
       {view === "new" && <NewView key={r.c ?? "new"} {...common} correctionId={r.c} />}
-      {view === "mine" && <MineView {...common} />}
+      {view === "mine" && <MineView {...common} onRows={setMineRows} />}
       <Suspense fallback={<p role="status" style={note}>טוען…</p>}>
         {view === "approvals" && <ApprovalsView {...common} correctionId={r.c} onPending={setPending} />}
         {view === "settings" && <SettingsView {...common} />}
@@ -346,5 +346,11 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
   );
 }
 
-const crumb = { color: tokens.accent, textDecoration: "none", minHeight: 44, minWidth: 44, display: "inline-flex", alignItems: "center" } as const;
-const badge = { display: "inline-block", minWidth: 20, marginInlineStart: 5, padding: "1px 5px", borderRadius: 999, background: "#C0143C", color: "#fff", fontSize: "0.78rem", textAlign: "center" } as const;
+/** The first row is the path, as high without a link in it as with one: what stands under it stays where it is, when the page opens and when he
+ *  goes from one button to the other. */
+const column = { ...stack("0.75rem"), gridTemplateRows: "minmax(44px, auto)" } as const;
+const path = { fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.dim, display: "flex", alignItems: "center" } as const;
+/** Wider to the finger than to the eye: the dot beside it keeps the same distance on both sides. */
+const crumb = { color: tokens.accent, textDecoration: "none", minHeight: 44, padding: "0 10px", margin: "0 -10px", display: "inline-flex", alignItems: "center" } as const;
+/** On the corner of the button: beside the words it fell to a second line on a phone. */
+const badge = { position: "absolute", top: -7, insetInlineEnd: 4, minWidth: 20, padding: "1px 5px", borderRadius: 999, background: "#C0143C", color: "#fff", fontSize: "0.78rem", textAlign: "center" } as const;

@@ -81,6 +81,13 @@ export function isBrokenScan(text: string): boolean {
   return code.length >= WEDGE_MIN_LEN && code.replace(/\D/g, "").length >= 4;
 }
 
+/** A whole barcode (EAN-8, UPC-A, EAN-13, GTIN-14): its last digit fits the others. Of our 659 codes 621 are like that,
+ *  and one in a hundred of the pieces that a pause cuts off. */
+export function isWholeBarcode(text: string): boolean {
+  if (!/^(\d{8}|\d{12,14})$/.test(text)) return false;
+  return [...text].reverse().reduce((sum, d, i) => sum + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0;
+}
+
 // ------------------------------------------------------------- quantity ----
 
 export const MAX_COUNT = 10_000_000;
@@ -118,6 +125,11 @@ export function resolveTotal(mode: "replace" | "add", saved: number | null | und
   if (total > MAX_COUNT) return { ok: false, error: `הסכום (${total.toLocaleString("he-IL")}) גדול מהמותר (${MAX_COUNT.toLocaleString("he-IL")}).` };
   return { ok: true, value: total };
 }
+
+/** "פריט אחד" / "1,234 פריטים": every count begins with one. */
+export const itemsHe = (n: number): string => (n === 1 ? "פריט אחד" : `${n.toLocaleString("he-IL")} פריטים`);
+/** "נספר פריט אחד" / "נספרו 12 פריטים" */
+export const countedHe = (n: number): string => `${n === 1 ? "נספר" : "נספרו"} ${itemsHe(n)}`;
 
 // ----------------------------------------------------------------- diff ----
 
@@ -253,13 +265,16 @@ export function canSkipLine(syncStatus: string | null | undefined, countStatus: 
 export function canCloseEdit(status: string | null | undefined): boolean {
   return ["pending", "unknown", "failed"].includes(String(status));
 }
-export const CLOSE_EDIT_WARNING = "סגירת הבקשה לא משנה דבר באתר או ברווחית. אם הסטטוס היה 'דורש בדיקה' — ייתכן שהשינוי כבר קיים ברווחית; בדקו שם ידנית.";
+export const CLOSE_EDIT_WARNING = "סגירת הבקשה לא משנה דבר באתר או ברווחית. אם נכתב ״לא ידוע אם רווחית קלטה את השינוי״ — ייתכן שהשינוי כבר קיים ברווחית; בדקו שם ידנית.";
 
 /** Shown instead of a difference for a line never verified against Rivhit. */
-export const UNVERIFIED_REVIEW_TEXT = "לא אומת מול רווחית — יסומן 'ספור מחדש' ולא יעודכן";
+export const UNVERIFIED_REVIEW_TEXT = "לא אומת מול רווחית — יסומן ״ספור מחדש״ ולא יעודכן";
+/** The same in a draft: there the button of the approval checks it first. */
+export const UNVERIFIED_DRAFT_TEXT = "לא אומת מול רווחית — ייבדק בלחיצה על ״אישור הספירה״";
 
-/** The binding warning shown before skipping a line (CONTRACT Addendum 1, R2). */
-export const SKIP_WARNING = "הפריט לא יעודכן בספירה הזו. אם הסטטוס היה 'דורש בדיקה' — ייתכן שתעודה כבר נוצרה ברווחית; בדקו ברווחית ידנית";
+/** The binding warning shown before skipping a line (CONTRACT Addendum 1, R2). It names the case by the words
+ *  that stand beside such an item (lineAttention below). */
+export const SKIP_WARNING = "הפריט לא יעודכן בספירה הזו. אם ליד הפריט כתוב ״לא ידוע אם רווחית קלטה את העדכון״ — ייתכן שתעודה כבר נוצרה ברווחית; בדקו שם ידנית.";
 
 /** The skip note: required, 3–500 characters after trimming. */
 export function validateSkipNote(note: string): { ok: true; note: string } | { ok: false; error: string } {
@@ -278,10 +293,31 @@ export function isImplausibleCount(qty: number, recorded: number | null | undefi
   return qty > Math.max(1000, 10 * r);
 }
 export const IMPLAUSIBLE_CONFIRM = "הכמות גבוהה מאוד — לאשר?";
+/** Asked in the page, beside the number, with a button of its own. A question of the browser is answered by the Enter of
+ *  the next scan: that would save the number, and the scan would be gone. */
+export const implausibleText = (qty: number, recorded: number): string =>
+  `${IMPLAUSIBLE_CONFIRM} ${qty.toLocaleString("he-IL")} יח׳, וברווחית רשומות ${recorded.toLocaleString("he-IL")}.`;
+export const IMPLAUSIBLE_YES = "כן, לשמור";
 
 /** R3 indicator after a save. */
 export const VERIFIED_TEXT = "✓ אומת מול רווחית";
 export const NOT_VERIFIED_TEXT = "לא אומת — ייבדק באישור";
+
+/** product_edit_requests.last_error in the words of the form: the sync names the fields, and a code that is taken, in its own. */
+export function editErrorHe(lastError: string | null | undefined): string {
+  const e = (lastError ?? "").trim().replace(/\.+$/, "");
+  const taken = e.match(/^INV_DUPLICATE_CODE:\s*([\s\S]*)$/);
+  if (taken) return `הקוד כבר שייך למוצר אחר: ${taken[1]}`;
+  const field: Record<string, string> = {
+    item_name: "שם הפריט", barcode: "ברקוד נוסף", sku: "מק״ט", item_part_num: "מק״ט", price: "מחיר", sale_nis: "מחיר",
+    description: "תיאור מורחב", item_extended_description: "תיאור מורחב",
+  };
+  // Every other word of the program in brackets tells him nothing.
+  return e.replace(/\s*\(([A-Za-z][\w ,.:-]*)\)/g, (_all, list: string) => {
+    const known = [...new Set(list.split(",").map((k) => field[k.trim()]).filter(Boolean))];
+    return known.length ? ` (${known.join(", ")})` : "";
+  });
+}
 
 /** product_edit_requests.status → label. */
 export function editStatusLabel(status: string | null | undefined): UserLabel | "בוטלה" {
@@ -299,15 +335,20 @@ export type Attention =
   | { action: "recheck"; reason: string; actionLabel: "בדיקה חוזרת" }
   | { action: "none"; reason: string };
 
+/** With one full stop at its end. */
+const sentence = (s: string) => `${s.trim().replace(/\.+$/, "")}.`;
+/** "(1700 → 1712)" of the sync: in a Hebrew line the arrow points from the new number to the old one. */
+const wasIsNow = (s: string) => s.replace(/\((-?\d+) → (-?\d+)\)/, "(היה \u200E$1, עכשיו \u200E$2)");
+
 /** Why a line says "דורש טיפול", and what the manager can do about it. */
 export function lineAttention(syncStatus: string | null | undefined, lastError?: string | null): Attention | null {
   switch (syncStatus) {
     case "changed":
-      return { action: "recount", actionLabel: "ספור מחדש", reason: lastError ? `${lastError}.` : "המלאי ברווחית השתנה מאז הספירה (מכירה או קליטה בינתיים). כדי לא לטעות — סופרים את הפריט שוב." };
+      return { action: "recount", actionLabel: "ספור מחדש", reason: lastError ? sentence(wasIsNow(lastError)) : "המלאי ברווחית השתנה מאז הספירה (מכירה או קליטה בינתיים). כדי לא לטעות — סופרים את הפריט שוב." };
     case "unknown":
       return { action: "recheck", actionLabel: "בדיקה חוזרת", reason: "לא ידוע אם רווחית קלטה את העדכון (החיבור נקטע או שהבדיקה לא התאימה)." };
     case "failed":
-      return { action: "none", reason: `רווחית דחתה את העדכון${lastError ? `: ${lastError}` : "."} שום מסמך לא נוצר.` };
+      return { action: "none", reason: `רווחית דחתה את העדכון${lastError ? `: ${sentence(lastError)}` : "."} שום מסמך לא נוצר.` };
     default:
       return null;
   }
@@ -420,9 +461,9 @@ export function rpcErrorText(e: RpcError): string {
     case "missing_backend": return `${BACKEND_MISSING_TEXT}.`;
     case "conflict":
       return e.qty !== null
-        ? `מנהל אחר שמר בינתיים כמות ${e.qty.toLocaleString("he-IL")} לפריט הזה.`
+        ? `מישהו אחר שמר בינתיים כמות ${e.qty.toLocaleString("he-IL")} לפריט הזה.`
         : e.status
-          ? `הספירה כבר במצב "${countStatusLabel(e.status)}" — מישהו עדכן אותה בינתיים.`
+          ? `הספירה כבר במצב ״${countStatusLabel(e.status)}״ — מישהו עדכן אותה בינתיים.`
           : "מישהו עדכן את הנתון הזה בינתיים.";
     case "active_exists": return "כבר יש ספירה פתוחה למחסן הזה.";
     case "duplicate_code": return `הקוד כבר שייך למוצר אחר: ${e.productName}.`;
@@ -430,24 +471,25 @@ export function rpcErrorText(e: RpcError): string {
     case "bad_code": return "קוד לא חוקי. מותר: ספרות, אותיות באנגלית ומקף.";
     case "bad_qty": return `כמות לא חוקית (מספר שלם בין 0 ל-${MAX_COUNT.toLocaleString("he-IL")}).`;
     case "bad_input": {
-      const f: Record<string, string> = { note: "ההערה ארוכה מדי (עד 500 תווים).", storage_name: "שם המחסן ארוך מדי.", name: "שם הפריט חייב להיות באורך 1 עד 100 תווים.", sku: "אי אפשר למחוק את המק\"ט.", price: "מחיר: מספר גדול מ-0, עד 2 ספרות אחרי הנקודה.", description: "תיאור: 1 עד 500 תווים." };
+      const f: Record<string, string> = { note: "ההערה ארוכה מדי (עד 500 תווים).", storage_name: "שם המחסן ארוך מדי.", name: "שם הפריט חייב להיות באורך 1 עד 100 תווים.", sku: "אי אפשר למחוק את המק״ט.", price: "מחיר: מספר גדול מ-0, עד 2 ספרות אחרי הנקודה.", description: "תיאור: 1 עד 500 תווים." };
       return f[e.field] ?? "ערך לא חוקי.";
     }
     case "not_found": return "לא נמצא (אולי נמחק בינתיים). רעננו את המסך.";
     case "product_unavailable": return "הפריט לא פעיל או לא מקושר לרווחית — אי אפשר לספור או לערוך אותו כאן.";
-    case "not_draft": return `הספירה כבר במצב "${countStatusLabel(e.status)}" — אי אפשר לשנות בה כמויות.`;
+    case "not_draft": return `הספירה כבר במצב ״${countStatusLabel(e.status)}״ — אי אפשר לשנות בה כמויות.`;
     case "not_resolvable":
       return e.lineStatus === null
-        ? `אי אפשר לסגור את הבקשה: היא כבר במצב "${editStatusLabel(e.countStatus)}".`
-        : `אי אפשר לדלג על הפריט: הוא כבר במצב "${lineStatusLabel(e.lineStatus, e.countStatus)}" והספירה במצב "${countStatusLabel(e.countStatus)}". המסך רוענן.`;
+        ? `אי אפשר לסגור את הבקשה: היא כבר במצב ״${editStatusLabel(e.countStatus)}״.`
+        : `אי אפשר לדלג על הפריט: הוא כבר במצב ״${lineStatusLabel(e.lineStatus, e.countStatus)}״ והספירה במצב ״${countStatusLabel(e.countStatus)}״. המסך רוענן.`;
     case "empty": return "אין בספירה אף פריט — אין מה לאשר.";
     case "no_change": return "לא שיניתם כלום.";
     case "edit_pending": return "כבר יש בקשת עריכה פתוחה לפריט הזה.";
     case "line_sent": return "הפריט הזה כבר נשלח לרווחית בספירה הזאת ולא ניתן לשנות או למחוק אותו. כדי לספור אותו שוב, פותחים ספירה חדשה.";
     case "has_sent": return "אי אפשר לבטל את הספירה: חלק מהפריטים בה כבר נשלחו לרווחית.";
-    case "not_reopenable": return `אי אפשר להמשיך את הספירה עדיין: ${e.busy.toLocaleString("he-IL")} פריטים עוד ממתינים לעדכון או לבדיקה. חכו שהעדכון לרווחית יסתיים.`;
+    case "not_reopenable": return `אי אפשר להמשיך את הספירה עדיין: ${itemsHe(e.busy)} עוד ${e.busy === 1 ? "ממתין" : "ממתינים"} לעדכון או לבדיקה. חכו שהעדכון לרווחית יסתיים.`;
     case "unique": return "כבר יש בקשה פתוחה לנתון הזה.";
-    default: return e.message ? `השרת דחה את הפעולה: ${e.message}` : "הפעולה נכשלה.";
+    // A line of the database in English tells him nothing.
+    default: return /[א-ת]/.test(e.message) ? `השרת דחה את הפעולה: ${e.message}` : "הפעולה נכשלה. נסו שוב.";
   }
 }
 
@@ -460,6 +502,8 @@ export type PendingEntry = {
   name: string;
   /** The TOTAL to save (already resolved from replace/add). */
   qty: number;
+  /** How much of it he added to the number of before. Left out = he counted the total. */
+  added?: number;
   /** The line version the save expects (null = new line). */
   expectedVersion: number | null;
   code: string | null;
@@ -580,6 +624,7 @@ export function eventLabel(kind: string): string {
     line_deleted: "שורה נמחקה",
     count_approved: "הספירה אושרה",
     count_cancelled: "הספירה בוטלה",
+    count_reopened: "הספירה נפתחה מחדש להמשך",
     item_edit_requested: "בקשת עריכת פריט",
     item_edit_applied: "עריכת פריט עודכנה",
     item_edit_done: "עריכת הפריט עודכנה ברווחית ובאתר",
@@ -607,8 +652,28 @@ export function eventLabel(kind: string): string {
     line_skipped: "פריט דולג (החלטת מנהל)",
     item_edit_cancelled: "בקשת עריכה נסגרה (החלטת מנהל)",
     baseline_captured: "כמות רווחית נקלטה בזמן הספירה",
+    resend_skipped_already_applied: "העדכון כבר נקלט ברווחית — לא נשלח שוב",
   };
   return map[kind] ?? kind;
+}
+
+/** inventory_events.detail.reason → Hebrew. The words of the sync (engine.ts); a Hebrew one is Rivhit's own. */
+export function eventReason(reason: unknown): string {
+  if (typeof reason !== "string") return "";
+  const map: Record<string, string> = {
+    timeout: "רווחית לא ענתה בזמן",
+    network: "אין תקשורת עם רווחית",
+    rate_limited: "עומס ברווחית",
+    read_error: "לא הצלחנו לקרוא את הפריט מרווחית",
+    no_rivhit_baseline: "לא נקלטה כמות מרווחית בזמן הספירה",
+    moved_since_attempt: "המלאי ברווחית זז בינתיים",
+    rivhit_error_on_resend: "רווחית דחתה את השליחה החוזרת",
+    bad_rivhit_id: "הפריט לא מקושר לרווחית",
+    non_integer_quantity: "הכמות ברווחית אינה מספר שלם",
+    payload_invalid: "המסמך לא תקין ולא נשלח",
+    sent_without_delta: "לא ידוע מה נשלח",
+  };
+  return map[reason] ?? (/[א-ת]/.test(reason) ? reason : "");
 }
 
 /** eventLabel + " (סימולציה)" when the event says it was simulated. */
@@ -651,8 +716,8 @@ export function buildItemEdit(
   const sku = next.sku.trim();
   const re = /^[0-9A-Za-z-]{1,15}$/;
   if (bc !== "" && !re.test(bc)) return { ok: false, error: "ברקוד: עד 15 תווים — ספרות, אותיות באנגלית ומקף." };
-  if (sku === "") return { ok: false, error: "אי אפשר למחוק את המק\"ט." };
-  if (!re.test(sku)) return { ok: false, error: "מק\"ט: עד 15 תווים — ספרות, אותיות באנגלית ומקף." };
+  if (sku === "") return { ok: false, error: "אי אפשר למחוק את המק״ט." };
+  if (!re.test(sku)) return { ok: false, error: "מק״ט: עד 15 תווים — ספרות, אותיות באנגלית ומקף." };
 
   let price: number | null = null;
   let priceChanged = false;

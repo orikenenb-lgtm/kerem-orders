@@ -13,7 +13,7 @@ import type { CatalogRow } from "./bootstrap";
 import { CART_KEY, readCart } from "./cart";
 import { featureFlags } from "./featureFlags";
 import { currentUid, subscribe as onIdentity } from "./identity";
-import { resolveQuantity } from "./quantity";
+import { MAX_UNITS, resolveQuantity } from "./quantity";
 
 export type CartLine = {
   qty: number; name: string; price: number; sku: string | null; picture_link: string;
@@ -23,6 +23,14 @@ export type CartLine = {
   display_name?: string | null;
 };
 export type Cart = Record<string, CartLine>;
+
+/** What the lines cost together, counted in whole agorot. Added up as they are, 2 × 4.80 + 96 × 2 + 589 × 5.60 is
+ *  3499.9999999999995: a cart of exactly the minimum was refused with "₪0.00 are missing". */
+export const cartSum = (lines: Iterable<{ price: number; qty: number }>): number => {
+  let agorot = 0;
+  for (const l of lines) agorot += Math.round(l.price * l.qty * 100) || 0;
+  return agorot / 100;
+};
 
 const ffQty = featureFlags.ff_display_quantities;
 /** With the flag off nobody here knows who is signed in: one cart per phone, as before. */
@@ -99,6 +107,31 @@ export function updateCart(next: (c: Cart) => Cart): void {
   ring();
 }
 
+/** The order of this person is in: what was `sent` leaves his cart, and what he added while it was on its way stays.
+ *  Also when somebody else is signed in here by now, and his lines wait for him. */
+export function takeOutOfCart(uid: string, sent: Cart): void {
+  const rest = (c: Cart): Cart => {
+    const next: Cart = {};
+    for (const [id, l] of Object.entries(c)) {
+      const qty = l.qty - (Number(sent[id]?.qty) || 0);
+      if (qty > 0) next[id] = qty === l.qty ? l : { ...l, qty };
+    }
+    return next;
+  };
+  if (currentUid() === uid) return updateCart(rest);
+  try {
+    const s = window.localStorage, key = s.getItem(OWNER_KEY) === uid ? CART_KEY : waiting(uid);
+    const left = rest(clean(readCart<CartLine>(s.getItem(key))));
+    if (Object.keys(left).length) s.setItem(key, JSON.stringify(left)); else s.removeItem(key);
+  } catch { /* blocked: nothing of him is kept */ }
+}
+
+/** "To the cart" on a product or on an old order: the catalogue that comes now opens with the cart (CartDrawer.tsx). */
+let wanted = false;
+export const wantCart = (): void => { wanted = true; };
+export const cartWanted = (): boolean => wanted;
+export const cartIsOpen = (): void => { wanted = false; };
+
 /** Sets how many units of a product are in the cart (0 = out), at the price he
  *  pays now. EVERY way into the cart comes through here, so a quantity is always
  *  whole packs. Returns what it became. */
@@ -106,7 +139,7 @@ export function putInCart(p: CatalogRow, price: number | null, units: (have: num
   let got = { units: 0, wasAdjusted: false };
   updateCart((c) => {
     // The cap comes first, so that it cannot break a pack.
-    const asked = Math.min(units(Number(c[p.id]?.qty) || 0), 9999);
+    const asked = Math.min(units(Number(c[p.id]?.qty) || 0), MAX_UNITS);
     got = ffQty ? resolveQuantity({ ...p, price: price ?? 0 }, asked) : { units: asked, wasAdjusted: false };
     const next = { ...c };
     if (got.units <= 0) delete next[p.id];

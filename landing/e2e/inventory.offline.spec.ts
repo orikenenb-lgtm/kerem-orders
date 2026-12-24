@@ -105,7 +105,7 @@ test.describe("manager on an iPhone 13", () => {
     await page.keyboard.type("42", { delay: 120 });
     await page.getByRole("button", { name: "שמור והמשך" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText(`נשמר: ${robot.name} — 42`);
-    await expect(page.getByTestId("inv-counter")).toHaveText("נספרו 1 פריטים");
+    await expect(page.getByTestId("inv-counter")).toHaveText("נספר פריט אחד");
     await expect(scanInput(page)).toBeFocused();
     expect(s.lines).toHaveLength(1);
     expect(s.lines[0].counted_qty).toBe(42);
@@ -216,7 +216,7 @@ test.describe("manager on an iPhone 13", () => {
     await banner.getByRole("button", { name: "נסו שוב" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("7");
     await expect(page.getByTestId("inv-verify")).toHaveText("לא אומת — ייבדק באישור");
-    await expect(page.getByTestId("inv-counter")).toHaveText("נספרו 1 פריטים");
+    await expect(page.getByTestId("inv-counter")).toHaveText("נספר פריט אחד");
     expect(s.lines[0].counted_qty).toBe(7);
     expect(await page.evaluate(() => localStorage.getItem("kt_inv_pending_v1"))).toBeNull();
     await context.close();
@@ -227,7 +227,7 @@ test.describe("manager on an iPhone 13", () => {
     const id = seedDraftCount(s, [["6928810168960", 42]]);
     const { context, page } = await open(browser, baseURL, s);
     await page.goto(`admin/inventory/?count=${id}&view=count`, { waitUntil: "domcontentloaded" });
-    await expect(page.getByTestId("inv-counter")).toHaveText("נספרו 1 פריטים");
+    await expect(page.getByTestId("inv-counter")).toHaveText("נספר פריט אחד");
 
     await wedge(page, "6928810168960");
     await expect(page.getByTestId("inv-saved-qty")).toHaveText("42");
@@ -236,7 +236,7 @@ test.describe("manager on an iPhone 13", () => {
     await page.getByRole("button", { name: "החלפת הכמות" }).click();
     await qtyInput(page).fill("10");
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    const box = page.getByRole("alert").filter({ hasText: "מנהל אחר עדכן" });
+    const box = page.getByRole("alert").filter({ hasText: "מישהו אחר עדכן" });
     await expect(page.getByTestId("inv-conflict-theirs")).toHaveText("99");
     await expect(box).toContainText("רציתם לשמור 10");
     expect(s.lines[0].counted_qty).toBe(99);
@@ -288,7 +288,8 @@ test.describe("manager on an iPhone 13", () => {
     await page.getByRole("button", { name: "שמור והמשך" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("41");
     await page.getByRole("button", { name: /סיכום/ }).click();
-    await page.getByRole("button", { name: "המשך עדכון" }).click();
+    // The update in the background (syncRunner.ts) may be faster than his finger: then there is nothing left to press.
+    await page.getByRole("button", { name: "המשך עדכון" }).click({ timeout: 3_000 }).catch(() => undefined);
     await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
     expect(callsOf(s, "sync:sync_count")).toHaveLength(2);
 
@@ -315,8 +316,8 @@ test.describe("manager on an iPhone 13", () => {
     await expect(robotRow).toContainText("באתר: 40");
     await expect(page.getByTestId("inv-review-summary")).toContainText("1 חוסר");
     await expect(page.getByTestId("inv-review-summary")).toContainText("0 בלי הפרש");
-    await expect(page.getByTestId("inv-review-summary")).toContainText("1 לא אומתו מול רווחית");
-    await expect(page.getByTestId("inv-unverified-head")).toHaveText("לא אומת מול רווחית — יסומן 'ספור מחדש' ולא יעודכן");
+    await expect(page.getByTestId("inv-review-summary")).toContainText("פריט אחד לא אומת מול רווחית");
+    await expect(page.getByTestId("inv-unverified-head")).toHaveText("לא אומת מול רווחית — ייבדק בלחיצה על ״אישור הספירה״");
     const heliRow = table.locator("tr[data-unverified]");
     await expect(heliRow).toContainText(heli.name);
     await expect(heliRow).toContainText("—");
@@ -349,7 +350,7 @@ test.describe("manager on an iPhone 13", () => {
     await expect(panel.getByRole("status").filter({ hasText: "מצב הבקשה" })).toContainText("דורש טיפול");
     await panel.getByRole("button", { name: "סגירת הבקשה" }).click();
     const box = panel.getByRole("group", { name: "סגירת בקשת העריכה" });
-    await expect(box).toContainText("אם הסטטוס היה 'דורש בדיקה' — ייתכן שהשינוי כבר קיים ברווחית; בדקו שם ידנית");
+    await expect(box).toContainText("אם נכתב ״לא ידוע אם רווחית קלטה את השינוי״ — ייתכן שהשינוי כבר קיים ברווחית; בדקו שם ידנית");
     const ok = box.getByRole("button", { name: "אישור סגירת הבקשה" });
     await expect(ok).toBeDisabled();
     await box.getByLabel(/סיבה/).fill("נבדק ברווחית — השם כבר עודכן ידנית");
@@ -468,7 +469,7 @@ test.describe("manager on an iPhone 13", () => {
 
     await table.getByRole("button", { name: "דלג על הפריט" }).click();
     const box = page.getByRole("group", { name: `דילוג על ${heli.name}` });
-    await expect(box).toContainText("הפריט לא יעודכן בספירה הזו. אם הסטטוס היה 'דורש בדיקה' — ייתכן שתעודה כבר נוצרה ברווחית; בדקו ברווחית ידנית");
+    await expect(box).toContainText("הפריט לא יעודכן בספירה הזו. אם ליד הפריט כתוב ״לא ידוע אם רווחית קלטה את העדכון״ — ייתכן שתעודה כבר נוצרה ברווחית; בדקו שם ידנית");
     const confirm = box.getByRole("button", { name: "אישור הדילוג" });
     await expect(confirm).toBeDisabled();
     await box.getByLabel(/סיבה/).fill("אין");
@@ -516,21 +517,22 @@ test.describe("manager on an iPhone 13", () => {
     await startCount(page);
     await wedge(page, "6928810168960"); // record 40 → limit max(1000, 400)
     await expect(qtyInput(page)).toBeFocused();
-    // The reviewer's case: "5", then a 5-digit code burst + Enter.
-    await page.keyboard.type("5", { delay: 150 });
+    // The reviewer's case: "5", then a 5-digit code burst + Enter. (Faster than a hand goes from the keys to the
+    // trigger it would be one code with a pause in it: stockWalk.offline.spec.ts.)
+    await page.keyboard.type("5");
+    await page.waitForTimeout(600);
     await page.keyboard.type("00777", { delay: 5 });
     await page.keyboard.press("Enter");
     await expect(qtyInput(page)).toHaveValue("5");
     expect(callsOf(s, "inv_save_line")).toHaveLength(0);
 
     await qtyInput(page).fill("5000");
-    dialogs.answer = false;
     await page.getByRole("button", { name: "שמור והמשך" }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "לא נשמר" })).toBeVisible();
-    expect(dialogs.seen.at(-1)).toContain("הכמות גבוהה מאוד — לאשר?");
+    const ask = page.getByRole("alert").filter({ hasText: "הכמות גבוהה מאוד — לאשר? 5,000 יח׳, וברווחית רשומות 40." });
+    await expect(ask).toBeVisible();
+    expect(dialogs.seen).toEqual([]); // not a question of the browser: the Enter of the next scan would answer it
     expect(callsOf(s, "inv_save_line")).toHaveLength(0);
-    dialogs.answer = true;
-    await page.getByRole("button", { name: "שמור והמשך" }).click();
+    await ask.getByRole("button", { name: "כן, לשמור" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("5,000");
     expect(s.lines[0].counted_qty).toBe(5000);
     await context.close();
@@ -892,7 +894,7 @@ test.describe("categories, hidden products and Excel export", () => {
     expect(head).not.toContain("מחיר עלות"); // the mock answers with_cost = false
     const firsts: unknown[] = [];
     ws.eachRow((r) => firsts.push((r.values as unknown[])[1]));
-    expect(firsts).toContain("קטגוריה: בובות (1 פריטים)");
+    expect(firsts).toContain("קטגוריה: בובות (פריט אחד)");
     expect(firsts).toContain("סה״כ ניגמרים");
     expect(wb.getWorksheet("סיכום")).toBeTruthy();
     await expect(page.getByRole("status").filter({ hasText: "ירד" })).toContainText("3 פריטים");

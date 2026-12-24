@@ -5,6 +5,9 @@
 
 .tail {
   margin-top: 1rem;
+  /* The browser must not hold on to what stands below the list while products are added above it: after a
+     reload deep in the list the page then ran on to the last product. The footer says the same. */
+  overflow-anchor: none;
 }
 .grid {
   display: grid;

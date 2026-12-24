@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
+import { typedQuantity } from "../../lib/quantity";
 import css from "./catalog.module.css";
 
 /** − quantity + on a card and on a cart line. */
@@ -22,15 +23,17 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
   // Round 40px buttons on a lavender track (catalog.module.css); the accent
   // only colours the glyphs.
   const btn: CSSProperties = { color: accent };
+  // From what the field shows, also when the press comes before he has left the field.
+  const press = (by: number) => { setDraft(null); onChange((Number(draft) || qty) + by); };
   return (
     <div className={css.stepper}>
-      <button aria-label={`פחות${suffix}`} className={css.stepBtn} style={btn} onClick={() => onChange(qty - step)}>−</button>
+      <button aria-label={`פחות${suffix}`} className={css.stepBtn} style={btn} onClick={() => press(-step)}>−</button>
       <input
         value={draft ?? qty}
         // The cart is stored, so a new build of the site may load at any time (AutoUpdate).
         data-autoupdate="ignore"
         onChange={(e) => {
-          const digits = e.target.value.replace(/\D/g, "");
+          const digits = typedQuantity(e.target.value);
           if (onCommitTyped) { setDraft(digits); return; }
           const n = parseInt(digits, 10);
           onChange(Number.isFinite(n) ? n : 0);
@@ -48,8 +51,10 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
         } : undefined}
         onKeyDown={onCommitTyped ? (e) => { if (e.key === "Enter") (e.target as HTMLInputElement).blur(); } : undefined}
         aria-label={`כמות${suffix}`}
+        // Five digits do not fit beside − and + in the size of four.
+        style={String(draft ?? qty).length > 4 ? { fontSize: "0.8rem" } : undefined}
         className={`${css.stepInput}${compact ? ` ${css.stepInputCompact}` : ""}`} inputMode="numeric" />
-      <button aria-label={`עוד${suffix}`} className={css.stepBtn} style={btn} onClick={() => onChange(qty + step)}>+</button>
+      <button aria-label={`עוד${suffix}`} className={css.stepBtn} style={btn} onClick={() => press(step)}>+</button>
     </div>
   );
 }

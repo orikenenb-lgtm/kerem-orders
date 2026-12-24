@@ -10,10 +10,11 @@
   border-top: 1px solid var(--kt-border, rgba(26, 23, 48, 0.08));
   color: var(--kt-body, #4B4860);
   font-family: var(--font-assistant), system-ui, sans-serif;
+  overflow-anchor: none; /* see LoadMoreTail.module.css */
 }
 
 .inner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 3.25rem clamp(1rem, 4vw, 2.5rem) 2.25rem;
   display: grid;
@@ -99,6 +100,10 @@
   border-radius: 6px;
   transition: transform var(--kp-fast, 160ms) var(--kp-ease, ease), color var(--kp-fast, 160ms) ease;
 }
+/* A customer never sees the links of a guest: until the code runs, by the mark of lib/headGuard.ts. */
+:global(html[data-signed-in]) .forGuest {
+  display: none;
+}
 .link:hover {
   color: var(--kt-text, #1A1730);
   text-decoration: underline;
@@ -115,6 +120,16 @@
   min-height: 32px;
   font-size: 0.92rem;
   color: var(--kt-body, #4B4860);
+}
+/* High enough for a finger. */
+@media (pointer: coarse) {
+  .list {
+    gap: 0;
+  }
+  .link,
+  .fact {
+    min-height: 44px;
+  }
 }
 .num {
   unicode-bidi: isolate;
@@ -176,12 +191,20 @@
   border-top: 1px solid var(--kt-border, rgba(26, 23, 48, 0.08));
 }
 .bottomInner {
-  max-width: 1200px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 1.1rem clamp(1rem, 4vw, 2.5rem);
   font-size: 0.82rem;
   color: var(--kt-body, #4B4860);
   text-align: center;
+}
+
+/* Backgrounds are not printed, and the colours of the name are one. */
+@media print {
+  .wordmark {
+    background: none !important;
+    -webkit-text-fill-color: #27163F;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

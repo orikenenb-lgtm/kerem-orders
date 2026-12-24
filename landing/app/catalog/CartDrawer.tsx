@@ -5,21 +5,21 @@
 // The lines live in lib/cartStore.ts. A line keeps the price it was filled with;
 // placeOrder reads everything fresh from the database before it sends anything.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
-import { updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
+import { cartIsOpen, cartSum, cartWanted, getCart, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog } from "../../lib/catalogStore";
-import { VAT_RATE } from "../../lib/config";
+import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
 import { isPhoneLoginEmail } from "../../lib/phoneLogin";
 import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
-import { describeQuantity, resolveQuantity, stepOf } from "../../lib/quantity";
+import { describeQuantity, MAX_UNITS, resolveQuantity, roundedNote, stepOf } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
 import { supabase } from "../../lib/supabaseClient";
-import { disabledBtn, discountPct, ils, tokens } from "../../lib/ui";
+import { disabledBtn, discountPct, ils, num, tokens } from "../../lib/ui";
 import { cx } from "./ProductCard";
 import Stepper from "./Stepper";
 import css from "./catalog.module.css";
@@ -46,21 +46,50 @@ function lineQtyProduct(l: CartLine) {
   };
 }
 
+/** After a line went out, the next one stands under his finger: so long a second tap on it means the first one. */
+const DOUBLE_TAP_MS = 500;
+
+const OFFLINE = "אין חיבור לאינטרנט, וההזמנה לא נשלחה. העגלה שמורה: נסו שוב כשהחיבור יחזור.";
+
+/** The open cart is a step of its own in the history, so the phone's back button closes it and does not leave the
+ *  catalogue. The step says whose cart it is: whoever signs in next in this page does not find it open. */
+const cartStep = () => (window.history.state as { ktCart?: string } | null)?.ktCart;
+
+/** What he typed into a quantity counts when he leaves the field, and a field that disappears is never left. */
+const leaveField = () => { (document.activeElement as HTMLElement | null)?.blur(); };
+
+/** What the check before sending changed in the cart. All of it, by name: whoever orders 60 products cannot look for it. */
+function whatChanged(gone: string[], repriced: string[], rounded: string[], left: number, tooSmall: boolean): string {
+  if (!left) return `${gone.length === 1 ? "המוצר שהיה בעגלה כבר לא זמין" : "כל המוצרים שהיו בעגלה כבר לא זמינים"}, והעגלה ריקה עכשיו. בחרו מוצרים אחרים בקטלוג.`;
+  const some = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` ועוד ${num(names.length - 5)}` : "");
+  return [
+    gone.length > 0 && `${gone.length === 1 ? "מוצר אחד כבר לא זמין והוסר" : `${num(gone.length)} מוצרים כבר לא זמינים והוסרו`} מהעגלה: ${gone.join(", ")}.`,
+    repriced.length > 0 && `המחיר התעדכן מאז שהוספתם לעגלה: ${some(repriced)}.`,
+    rounded.length > 0 && `הכמות עודכנה למארזים שלמים: ${some(rounded)}.`,
+    // Not how much is missing: the line above says it, and it goes along while he adds something.
+    tooSmall ? "הסכום ירד מתחת למינימום. השלימו את העגלה ולחצו שוב על ״שליחת הזמנה למנהל״." : "בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.",
+  ].filter(Boolean).join(" ");
+}
+
 /** `away`: a product is open, and a product has no cart button beside it. */
 export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (orderId: string) => void }) {
   const { session, profile, loading, refreshProfile } = useAuth();
+  const uid = session?.user.id;
   const { minOrder, vatIncluded: vatLabel } = useShopSettings();
   // The discount and the special prices are those of the prices on the screen.
   const { byId: products, discount, priceMap } = useCatalog("member");
   const cart = useCart();
   // Only his own: an order may still be on its way when somebody else signs in on this phone.
-  const updateCart: typeof changeCart = (next) => { if (currentUid() === session?.user.id) changeCart(next); };
+  const updateCart: typeof changeCart = (next) => { if (currentUid() === uid) changeCart(next); };
   // The last line deleted from the drawer, held so it can be put back exactly.
   // Deleting is the one cart action with no inverse — the stepper can always be
   // stepped the other way, but a removed line takes its quantity with it, and a
   // wholesale line is often 120 units typed by hand. Nothing here is persisted:
-  // it lives for as long as the drawer is open.
-  const [undoLine, setUndoLine] = useState<{ id: string; line: CartLine } | null>(null);
+  // it lives for as long as the drawer is open. `at`: its place among the lines.
+  const [undoLine, setUndoLine] = useState<{ id: string; line: CartLine; at: number } | null>(null);
+  const tookOutAt = useRef(-DOUBLE_TAP_MS);
+  /** The line whose number was rounded up to whole packs just now. */
+  const [rounded, setRounded] = useState("");
   const [note, setNote] = useState("");
   // What he typed; until then what his profile says.
   const [typedName, setContactName] = useState<string | null>(null);
@@ -68,14 +97,24 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const contactName = typedName ?? profile?.full_name ?? "";
   const contactPhone = typedPhone ?? profile?.phone ?? "";
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState("");
-  const [cartOpen, setCartOpen] = useState(false);
+  const [error, setError] = useState<ReactNode>("");
+  // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
+  // (Not a drawing over the HTML of the build: there nobody is signed in yet, and with his name it starts anew, see its key.)
+  const [cartOpen, setCartOpen] = useState(() => cartWanted() || (uid !== undefined && cartStep() === uid));
+  const openCart = () => { setUndoLine(null); setRounded(""); setCartOpen(true); };
+  /** Why the order did not go out. He may have closed the cart while it was on its way ("back" does): then it opens again. */
+  const say = (why: ReactNode) => { setError(why); setCartOpen(true); };
+  // "To the cart" on the product that was open in this page.
+  const [was, setWas] = useState(away);
+  if (was !== away) { setWas(away); if (!away && cartWanted()) openCart(); }
+  /** The order of the last try, when no server said whether its lines arrived. Before the same goes out once more, we ask again. */
+  const doubt = useRef<{ id: string; what: string } | null>(null);
 
   const lines = useMemo(
     () => Object.entries(cart).map(([id, v]) => ({ id, ...v })),
     [cart]
   );
-  const cartTotal = useMemo(() => lines.reduce((s, l) => s + l.price * l.qty, 0), [lines]);
+  const cartTotal = useMemo(() => cartSum(lines), [lines]);
   const itemCount = useMemo(() => lines.reduce((s, l) => s + l.qty, 0), [lines]);
 
   // A11y for the cart drawer — the same dialog pattern the public catalogs'
@@ -85,15 +124,19 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const cartCloseRef = useRef<HTMLButtonElement | null>(null);
   const cartOpenerRef = useRef<HTMLButtonElement | null>(null);
-  // He presses "send" at the bottom of the cart, and the message stands at its top.
+  // Above the button that he pressed; in a cart that is empty now, at its top.
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
   useEffect(() => {
     if (!cartOpen) return;
+    cartIsOpen();
+    const close = () => { leaveField(); setCartOpen(false); };
+    if (cartStep() !== uid) window.history.pushState({ ...window.history.state, ktCart: uid }, "");
+    window.addEventListener("popstate", close);
     cartCloseRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        setCartOpen(false);
+        close();
         return;
       }
       if (e.key === "Tab" && drawerRef.current) {
@@ -117,11 +160,17 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       }
     };
     document.addEventListener("keydown", onKey);
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    // The page behind does not scroll. On a computer it loses its scrollbar by that, and would jump sideways: the place of
+    // the bar is kept. (Not with scrollbar-gutter: the dark layer does not cover it, and a light strip stays beside it.)
+    const { body, documentElement: page } = document, { overflow, paddingLeft, paddingRight } = body.style, bar = window.innerWidth - page.clientWidth;
+    if (bar > 0) body.style[page.getBoundingClientRect().left > 0 ? "paddingLeft" : "paddingRight"] = `${bar}px`;
+    body.style.overflow = "hidden";
     return () => {
+      window.removeEventListener("popstate", close);
+      // Closed in another way: that step goes too. Not when his sign-in ended: then the sign-in page takes its place.
+      if (cartStep() === uid && currentUid() === uid) window.history.back();
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
+      Object.assign(body.style, { overflow, paddingLeft, paddingRight });
       // The floating cart button unmounts while the drawer is open and only
       // remounts after this cleanup — hand focus back on the next tick, once
       // the fresh button is in the DOM. No-op when it isn't (e.g. order sent).
@@ -130,83 +179,101 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // eslint-disable-next-line react-hooks/exhaustive-deps
       setTimeout(() => cartOpenerRef.current?.focus(), 0);
     };
-  }, [cartOpen]);
+  }, [cartOpen, uid]);
+
+  /** The order is in, with all its lines. */
+  const done = (uid: string, id: string, sent: Cart) => {
+    doubt.current = null;
+    // Auto-push the order into Rivhit as an "הזמנה" document (only if this
+    // account is linked to a Rivhit customer). Fire-and-forget: the order is
+    // safely stored either way, and the manager can push it manually later.
+    supabase.functions
+      .invoke("rivhit-push", { body: { action: "push_order", order_id: id } })
+      .catch(() => {});
+    // Somebody else may have signed in here meanwhile: it is not his order.
+    if (currentUid() === uid) setPlaced(id);
+    takeOutOfCart(uid, sent);
+    setNote("");
+    setCartOpen(false);
+  };
 
   const placeOrder = async () => {
-    if (!session || lines.length === 0 || submitting) return;
+    // As they are stored now, and not as they were drawn: a quantity he was still typing has just come in (send, below).
+    const lines = Object.entries(getCart()).map(([id, v]) => ({ id, ...v }));
+    if (!session || currentUid() !== uid || lines.length === 0 || submitting) return;
+    // Without a network the questions below take 7 seconds to give up. A browser that is wrong about it gets its way with the second press.
+    if (navigator.onLine === false && error !== OFFLINE) { setError(OFFLINE); return; }
+    // Identity is guaranteed: email always comes from the session, and
+    // name/business fall back to the signup metadata if the profile is empty.
+    const meta = (session.user.user_metadata ?? {}) as Record<string, string>;
+    const name = [contactName, profile?.full_name, meta.full_name].map((x) => x?.trim()).find(Boolean);
+    const phone = [contactPhone, profile?.phone, meta.phone].map((x) => x?.trim()).find(Boolean) ?? "";
+    // The manager calls about every order.
+    if (!name) { setError("חסר שם איש קשר. מלאו אותו ושלחו שוב."); return; }
+    if (phone.replace(/\D/g, "").length < 9) { setError("מספר הטלפון חסר או לא מלא. כתבו מספר מלא, למשל 050-1234567, ושלחו שוב."); return; }
     setSubmitting(true);
     setError("");
     try {
-      // Use the freshest discount straight from the DB for THIS order — a
-      // discount granted or changed mid-session must not be missed. On any
-      // failure we keep the session value (fail-safe: worst case is the
-      // discount the customer already sees).
-      let d = discount;
-      try {
-        const { data: prow } = await supabase
-          .from("profiles")
-          .select("*")
-          .eq("id", session.user.id)
-          .maybeSingle();
-        if (prow) d = discountPct((prow as { discount_percent?: number | null }).discount_percent);
-      } catch { /* keep session value */ }
-      if (d !== discount) refreshProfile().catch(() => {});
-      // Re-read the manager-set prices too, for the same reason the discount is
-      // re-read: one that changed mid-session must be caught HERE, where the
-      // customer is asked to confirm, rather than by the DB trigger rejecting
-      // the order with a raw "price mismatch".
-      let freshMap = priceMap;
-      try {
-        const { data: pov } = await supabase
-          .from("price_overrides")
-          .select("product_id,user_id,price");
-        freshMap = buildPriceMap((pov as PriceOverrideRow[]) ?? [], session.user.id);
-        void refreshCatalog("member", true);
-      } catch { /* keep the map already loaded */ }
-      // Reconcile the cart against the DB (the single source of truth) before
-      // ordering: drop sold-out items and refresh changed prices IN THE CART.
-      // If anything changed, update the cart and ask the customer to review and
-      // confirm again — so an order is never placed on a stale/tampered price or
-      // on an unavailable item, and the total shown always matches what is sent.
-      const ids = lines.map((l) => l.id);
-      // Fetch in chunks of 100 so even a huge cart never builds a query string
-      // longer than the gateway allows.
       type FreshRow = {
         id: string; name: string; price: number; is_active: boolean;
         unit_name?: string | null; display_qty?: number | null; display_name?: string | null;
         carton_qty?: number | null; min_order_qty?: number | null; order_step?: number | null; sell_by?: string | null;
       };
-      const byId = new Map<string, FreshRow>();
-      for (let i = 0; i < ids.length; i += 100) {
-        const { data: fresh, error: pErr } = await supabase
+      // All that the order depends on, read from the database now and side by side.
+      // Products in chunks of 100, so even a huge cart never builds a query string
+      // longer than the gateway allows.
+      const ids = lines.map((l) => l.id);
+      const [me, special, ...fresh] = await Promise.all([
+        supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle(),
+        supabase.from("price_overrides").select("product_id,user_id,price"),
+        ...Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => supabase
           .from("products")
           .select("id,name,price,is_active,unit_name,display_qty,display_name,carton_qty,min_order_qty,order_step,sell_by")
-          .in("id", ids.slice(i, i + 100));
+          .in("id", ids.slice(i * 100, (i + 1) * 100))),
+      ]);
+      // Use the freshest discount straight from the DB for THIS order — a
+      // discount granted or changed mid-session must not be missed. On any
+      // failure we keep the session value (fail-safe: worst case is the
+      // discount the customer already sees).
+      const d = me.data ? discountPct((me.data as { discount_percent?: number | null }).discount_percent) : discount;
+      if (d !== discount) refreshProfile().catch(() => {});
+      // Re-read the manager-set prices too, for the same reason the discount is
+      // re-read: one that changed mid-session must be caught HERE, where the
+      // customer is asked to confirm, rather than by the DB trigger rejecting
+      // the order with a raw "price mismatch". No answer is not "no special
+      // prices": then the ones already loaded count.
+      const freshMap = special.error ? priceMap : buildPriceMap((special.data as PriceOverrideRow[] | null) ?? [], session.user.id);
+      void refreshCatalog("member", true);
+      // Reconcile the cart against the DB (the single source of truth) before
+      // ordering: drop sold-out items and refresh changed prices IN THE CART.
+      // If anything changed, update the cart and ask the customer to review and
+      // confirm again — so an order is never placed on a stale/tampered price or
+      // on an unavailable item, and the total shown always matches what is sent.
+      const byId = new Map<string, FreshRow>();
+      for (const { data, error: pErr } of fresh) {
         if (pErr) throw pErr;
-        for (const p of (fresh ?? []) as FreshRow[]) {
-          byId.set(p.id, p);
-        }
+        for (const p of (data ?? []) as FreshRow[]) byId.set(p.id, p);
       }
-      const removed: string[] = [];
-      let priceChanged = false;
+      const gone: string[] = [];
+      const repriced: string[] = [];
       // Wave 3: quantities are re-normalized against the FRESH row (pack sizes
       // may have changed since the line was added) — a changed quantity blocks
       // the order the same way a changed price does.
-      let qtyChanged = false;
+      const packs: string[] = [];
       const reconciled: Cart = {};
       for (const l of lines) {
         const p = byId.get(l.id);
-        if (!p || p.is_active === false) { removed.push(l.name); continue; }
+        if (!p || p.is_active === false) { gone.push(l.name); continue; }
         // CRITICAL: resolve the price the SAME way as at add-to-cart time
         // (resolvePrice is shared), otherwise every discounted customer — and
         // now every customer with a manager-set price — would hit a false
         // "price changed" and have the cart rewritten to full price.
         const freshPrice = resolvePrice(p.id, Number(p.price) || 0, freshMap, d);
-        if (Math.abs(freshPrice - (Number(l.price) || 0)) > 0.001) priceChanged = true;
+        if (Math.abs(freshPrice - (Number(l.price) || 0)) > 0.001) repriced.push(p.name ?? l.name);
         let qty = l.qty;
         if (ffQty) {
           const r = resolveQuantity(p, l.qty);
-          if (r.units !== l.qty) qtyChanged = true;
+          if (r.units !== l.qty) packs.push(p.name ?? l.name);
           qty = r.units;
         }
         reconciled[l.id] = {
@@ -214,42 +281,45 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           ...(ffQty ? { display_qty: p.display_qty ?? null, display_name: p.display_name ?? null } : {}),
         };
       }
-      if (removed.length > 0 || priceChanged || qtyChanged) {
-        updateCart(() => reconciled);
-        setError(
-          removed.length > 0
-            ? `חלק מהמוצרים אזלו והוסרו מהעגלה: ${removed.join(", ")}. בדקו את העגלה ואשרו שוב.`
-            : priceChanged
-            ? "המחירים התעדכנו מאז שהוספתם לעגלה. בדקו את הסכום ואשרו שוב."
-            : "כמויות בעגלה עודכנו לפי גדלי המארזים העדכניים — חלק מהמוצרים נמכרים במארזים שלמים. בדקו את העגלה ואשרו שוב."
-        );
-        setSubmitting(false);
-        return;
-      }
       const validLines = Object.entries(reconciled).map(([id, v]) => ({ id, ...v }));
-      if (validLines.length === 0) {
-        setError("העגלה ריקה.");
-        setSubmitting(false);
+      const freshTotal = cartSum(validLines);
+      if (gone.length || repriced.length || packs.length) {
+        // Only what was checked. What he changed or added meanwhile, in the list behind or in another tab, stays.
+        updateCart((c) => {
+          const next = { ...c };
+          for (const { id, qty } of lines) {
+            const now = c[id], checked = reconciled[id];
+            if (!checked) delete next[id];
+            else if (now) next[id] = now.qty === qty ? checked : { ...checked, qty: now.qty };
+          }
+          return next;
+        });
+        say(whatChanged(gone, repriced, packs, validLines.length, freshTotal < minOrder));
         return;
       }
-      const freshTotal = validLines.reduce((s, l) => s + l.price * l.qty, 0);
       if (minOrder > 0 && freshTotal < minOrder) {
-        setError(`מינימום הזמנה: ${ils(minOrder)}. עדכנו את העגלה ונסו שוב.`);
-        setSubmitting(false);
+        say(`מינימום הזמנה: ₪${num(minOrder)}. עדכנו את העגלה ונסו שוב.`);
         return;
       }
 
-      // Identity is guaranteed: email always comes from the session, and
-      // name/business fall back to the signup metadata if the profile is empty.
-      const meta = (session.user.user_metadata ?? {}) as Record<string, string>;
+      const linesOf = (id: string) => supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", id);
+      // Another word in the note makes it another order: what he typed is never dropped.
+      const what = JSON.stringify([validLines, note, contactName, contactPhone]);
+      if (doubt.current?.what === what) {
+        const { count, error: none } = await linesOf(doubt.current.id);
+        if (none) throw none;
+        if (count === validLines.length) { done(session.user.id, doubt.current.id, reconciled); return; }
+      }
+      doubt.current = null;
+
       const { data: order, error: oErr } = await supabase
         .from("orders")
         .insert({
           user_id: session.user.id,
           total: freshTotal,
           note,
-          contact_name: contactName || profile?.full_name || meta.full_name || "",
-          contact_phone: contactPhone || profile?.phone || meta.phone || "",
+          contact_name: name,
+          contact_phone: phone,
           // A phone account's internal sign-in address is not a mailbox.
           contact_email: isPhoneLoginEmail(session.user.email) ? "" : (session.user.email ?? ""),
           business_name: profile?.business_name || meta.business_name || "",
@@ -270,8 +340,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       if (iErr) {
         // No answer at all (a refusal has a code): the lines may be there all the same, and
         // then a second try would be a second order.
-        const { count } = iErr.code ? { count: 0 } : await supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", order.id);
+        const { count } = iErr.code ? { count: 0 } : await linesOf(order.id);
         if (count !== items.length) {
+          if (!iErr.code) doubt.current = { id: order.id, what };
           // The order row was created but its lines failed — roll it back so no
           // empty "orphan" order is left behind. Best-effort: if RLS forbids the
           // delete it simply stays, exactly as it would have before this guard.
@@ -279,18 +350,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           throw iErr;
         }
       }
-      // Auto-push the order into Rivhit as an "הזמנה" document (only if this
-      // account is linked to a Rivhit customer). Fire-and-forget: the order is
-      // safely stored either way, and the manager can push it manually later.
-      supabase.functions
-        .invoke("rivhit-push", { body: { action: "push_order", order_id: order.id } })
-        .catch(() => {});
-      setPlaced(order.id);
-      updateCart(() => ({}));
-      setNote("");
-      setCartOpen(false);
+      done(session.user.id, order.id, reconciled);
     } catch {
-      setError("שליחת ההזמנה נכשלה. נסו שוב בעוד רגע.");
+      say(<>שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב. אם זה חוזר, התקשרו אלינו: <a href={`tel:${PHONE_TEL}`} dir="ltr">{PHONE_DISPLAY}</a></>);
     } finally {
       setSubmitting(false);
     }
@@ -298,6 +360,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   /** /account opens with the list of the last visit, and that one is out of date from here on: also when only
    *  the answer gets lost, and also when he looked at it in between. So it asks the server first. */
   const send = () => {
+    // A screen reader presses the button without taking the cursor out of the field.
+    if (document.activeElement instanceof HTMLInputElement) leaveField();
     const forgetList = () => saveLast("orders", undefined);
     forgetList();
     void placeOrder().then(forgetList);
@@ -305,9 +369,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
 
   return (
     <>
+      {/* For whoever does not see it: "הוספה" on a card says nothing by itself. An open product says it in its own words. */}
+      <p role="status" className={css.srOnly}>{itemCount > 0 && !away ? `בעגלה ${itemCount === 1 ? "יחידה אחת" : `${num(itemCount)} יחידות`}, ${ils(cartTotal)}` : ""}</p>
       {itemCount > 0 && !cartOpen && !away && (
-        <button ref={cartOpenerRef} onClick={() => { setUndoLine(null); setCartOpen(true); }} aria-haspopup="dialog" className={css.fab} style={{ insetInlineStart: 20, bottom: ffMobile ? "calc(20px + env(safe-area-inset-bottom))" : 20 }}>
-          🛒 העגלה ({itemCount}) · {ils(cartTotal)}
+        <button ref={cartOpenerRef} onClick={openCart} aria-haspopup="dialog" className={css.fab} style={{ insetInlineStart: 20, bottom: ffMobile ? "calc(20px + env(safe-area-inset-bottom))" : 20 }}>
+          🛒 העגלה ({num(itemCount)}{"\u00a0"}יח׳) · {ils(cartTotal)}
         </button>
       )}
 
@@ -315,21 +381,27 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         <div onClick={() => setCartOpen(false)} className={css.overlay}>
           <div ref={drawerRef} role="dialog" aria-modal="true" aria-label="עגלת הקניות" onClick={(e) => e.stopPropagation()} className={css.drawer}>
             <div className={css.drawerHead}>
-              <h2 className={css.drawerTitle}><span aria-hidden="true" className={css.drawerTitleIcon}>🛒</span>העגלה ({itemCount})</h2>
+              <h2 className={css.drawerTitle}><span aria-hidden="true" className={css.drawerTitleIcon}>🛒</span>העגלה ({num(itemCount)}{"\u00a0"}יח׳)</h2>
               <button ref={cartCloseRef} onClick={() => setCartOpen(false)} aria-label="סגירת העגלה" className={css.closeBtn}>×</button>
             </div>
             <div className={css.drawerBody}>
-            {/* The error banner lives OUTSIDE the empty/non-empty branch, so the
-                "items sold out and were removed" explanation is still visible
-                even when the reconcile emptied the whole cart. */}
-            {error && <div ref={alertRef} role="alert" className={css.alert}>{error}</div>}
+            {/* The "items sold out and were removed" explanation is also visible
+                when the reconcile emptied the whole cart. */}
+            {error && lines.length === 0 && <div ref={alertRef} role="alert" className={css.alert}>{error}</div>}
             {ffCartDelete && undoLine && (
               <div role="status" className={css.undo}>
                 <span className={css.undoText}>
-                  “{undoLine.line.name}” נמחק מהעגלה.
+                  ״{undoLine.line.name}״ נמחק מהעגלה.
                 </span>
                 <button
-                  onClick={() => { updateCart((c) => ({ ...c, [undoLine.id]: undoLine.line })); setUndoLine(null); }}
+                  onClick={() => {
+                    updateCart((c) => {
+                      const next = Object.entries(c).filter(([id]) => id !== undoLine.id);
+                      next.splice(undoLine.at, 0, [undoLine.id, undoLine.line]);
+                      return Object.fromEntries(next);
+                    });
+                    setUndoLine(null);
+                  }}
                   className={cx(css.btnPrimary, css.undoBtn)}
                 >
                   ביטול המחיקה
@@ -344,8 +416,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
               </div>
             ) : (
               <>
+                {/* What is on its way does not change any more. */}
+                <fieldset disabled={submitting} className={css.contents}>
                 <div className={css.lines}>
-                  {lines.map((l) => {
+                  {lines.map((l, at) => {
                     // Wave 3: the drawer is a path into the cart too — when the
                     // flag is on its stepper moves by the pack size and every
                     // change is normalized. Lines without pack fields (old
@@ -355,14 +429,19 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     // A line does not know how its photo must be turned; the catalogue does.
                     const row = products.get(l.id);
                     const changeLineQty = (n: number) => {
-                      const q = ffQty ? resolveQuantity(lp, Math.min(n, 9999)).units : n;
+                      const asked = Math.min(n, MAX_UNITS);
+                      const { units: q, wasAdjusted } = ffQty ? resolveQuantity(lp, asked) : { units: asked, wasAdjusted: false };
+                      setRounded(wasAdjusted ? l.id : "");
+                      // Whichever way it goes out, it can come back.
+                      if (q <= 0) { tookOutAt.current = performance.now(); setUndoLine({ id: l.id, line: cart[l.id], at }); }
                       updateCart((c) => {
                         const next = { ...c };
                         // Another tab may have taken the line out meanwhile.
-                        if (q <= 0 || !c[l.id]) delete next[l.id]; else next[l.id] = { ...c[l.id], qty: ffQty ? q : Math.min(q, 9999) };
+                        if (q <= 0 || !c[l.id]) delete next[l.id]; else next[l.id] = { ...c[l.id], qty: q };
                         return next;
                       });
                     };
+                    const press = (n: number) => { if (performance.now() - tookOutAt.current >= DOUBLE_TAP_MS) changeLineQty(n); };
                     return (
                       <div key={l.id} className={css.line} style={{ flexWrap: ffCartDelete ? "wrap" : undefined }}>
                         <div className={css.thumb}>
@@ -381,10 +460,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                         <div className={css.lineCtrls} style={{ marginInlineStart: ffCartDelete ? "auto" : undefined }}>
                         <Stepper qty={l.qty} accent={tokens.accent} compact step={lineStep} label={l.name}
                           onCommitTyped={ffQty ? changeLineQty : undefined}
-                          onChange={changeLineQty} />
+                          onChange={press} />
                         {ffCartDelete ? (
                           <button
-                            onClick={() => { setUndoLine({ id: l.id, line: cart[l.id] }); changeLineQty(0); }}
+                            onClick={() => press(0)}
                             aria-label={`מחיקת ${l.name} מהעגלה`}
                             title={`מחיקת ${l.name} מהעגלה`}
                             className={css.delBtn}
@@ -392,10 +471,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                             🗑
                           </button>
                         ) : ffCartV2 ? (
-                          <button onClick={() => changeLineQty(0)} aria-label={`הסרת ${l.name} מהעגלה`}
+                          <button onClick={() => press(0)} aria-label={`הסרת ${l.name} מהעגלה`}
                             className={css.removeBtn}>×</button>
                         ) : null}
                         </div>
+                        {rounded === l.id && <div role="status" className={cx(css.qtyNote, css.lineNote)}>{roundedNote(lp, l.qty)}</div>}
                       </div>
                     );
                   })}
@@ -433,16 +513,17 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                   {/* An order that was refused may need the new build of the site: then only what
                       he typed himself holds it up, not what his profile filled in (AutoUpdate). */}
                   <input aria-label="שם איש קשר" data-autoupdate={error && typedName === null ? "ignore" : undefined} autoComplete="name" placeholder="שם איש קשר" value={contactName} onChange={(e) => setContactName(e.target.value)} className={css.field} />
-                  <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" />
+                  <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" dir="ltr" style={{ textAlign: "right" }} />
                   <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={css.field} style={{ resize: "vertical" }} />
                 </div>
+                </fieldset>
                 {/* Wave 5 (ff_min_order_vat_ui): minimum-order progress. The
                     track is a flex row, so the fill grows from the inline-start
                     (right, in RTL); capped at 100% once the minimum is met. */}
                 {ffMinVat && minOrder > 0 && (
                   <div className={css.progress}>
                     <div className={css.progressLabel} style={{ color: cartTotal < minOrder ? tokens.body : "#1A7A4D" }}>
-                      {cartTotal < minOrder ? `עוד ${ils(minOrder - cartTotal)} למינימום ההזמנה` : "הגעת למינימום ההזמנה 🎉"}
+                      {cartTotal < minOrder ? `עוד ${ils(minOrder - cartTotal)} למינימום ההזמנה` : "הגעתם למינימום ההזמנה 🎉"}
                     </div>
                     <div role="progressbar" aria-label="התקדמות למינימום ההזמנה" aria-valuemin={0} aria-valuemax={minOrder} aria-valuenow={Math.round(Math.min(cartTotal, minOrder))}
                       className={css.progressTrack}>
@@ -450,17 +531,18 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     </div>
                   </div>
                 )}
+                {error && <div ref={alertRef} role="alert" className={css.alert}>{error}</div>}
                 {minOrder > 0 && cartTotal < minOrder ? (
                   <>
                     {ffMinVat ? (
                       // Wave 5: the progress bar above carries the message —
                       // the explanation shrinks to a quiet caption beside it.
                       <div className={css.minCaption}>
-                        מינימום הזמנה: {ils(minOrder)} · חסרים עוד {ils(minOrder - cartTotal)}
+                        מינימום הזמנה: ₪{num(minOrder)} · חסרים עוד {ils(minOrder - cartTotal)}
                       </div>
                     ) : (
                       <div className={css.minWarn}>
-                        מינימום הזמנה: {ils(minOrder)} · חסרים עוד {ils(minOrder - cartTotal)}
+                        מינימום הזמנה: ₪{num(minOrder)} · חסרים עוד {ils(minOrder - cartTotal)}
                       </div>
                     )}
                     <button disabled className={css.sendBtn} style={{ ...disabledBtn, width: "100%", padding: "0.95rem", fontSize: "0.88rem", marginTop: 0 }}>

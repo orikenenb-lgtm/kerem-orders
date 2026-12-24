@@ -17,7 +17,8 @@
 
 | פרויקט | מצב | אזור | מה זה |
 |---|---|---|---|
-| `mcdchalyzeqjkkgfeznd` | **ACTIVE** | ap-southeast-2 | **כרם טויס — הפרודקשן** |
+| `vpfyrbkczmdkbzezwwpb` | **ACTIVE** | eu-central-1 (פרנקפורט) | **כרם טויס — הפרודקשן, מאז 24.12.2026** |
+| `mcdchalyzeqjkkgfeznd` | קפוא | ap-southeast-2 (סידני) | השרת הישן, נשמר לדרך חזרה עד בערך 7.1.2027 |
 | `gfdzwidsbqcgtegdhcwl` — `shahar-zohar-barbershop` | **ACTIVE** | eu-central-1 | לא שלנו — **אל תיגע** |
 | `tfxerrgzdlzjberixbxh` | מושהה | ap-southeast-1 | לא בשימוש |
 | `bejazhjiekjpmbkdwguw` — `bank-tracker` | מושהה | ap-southeast-2 | לא בשימוש |
@@ -98,7 +99,7 @@
 2. **צא מתיקיית הפרויקט לפני הצעד הבא** — ראה את האזהרה מתחת.
    ```
    cd ~/kerem-backups          # תיקייה מחוץ ל-repo. צור אותה אם אין
-   supabase link --project-ref mcdchalyzeqjkkgfeznd
+   supabase link --project-ref vpfyrbkczmdkbzezwwpb
    supabase db dump -f kerem-20260903.sql
    supabase db dump -f kerem-20260903-schema.sql --schema-only
    ```

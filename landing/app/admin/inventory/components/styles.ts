@@ -23,7 +23,7 @@ export const bigBtn = (disabled = false): CSSProperties => ({
   fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", minHeight: 56, padding: "0.7rem 1.4rem",
   borderRadius: 14, border: "none", cursor: disabled ? "not-allowed" : "pointer",
   background: disabled ? tokens.surface : tokens.accent, color: disabled ? tokens.dim : "#fff",
-  width: "100%", boxShadow: disabled ? "none" : "0 4px 14px rgba(138,63,252,0.25)",
+  width: "100%", boxShadow: disabled ? "none" : "0 4px 14px rgba(198,75,0,0.25)",
 });
 
 export const secondaryBtn: CSSProperties = {
@@ -56,6 +56,9 @@ export const msgStyle = (ok: boolean): CSSProperties => ({
 export const h2: CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.15rem", color: tokens.text, margin: 0,
 };
+
+/** The line that opens a <details>: a finger high, with the browser's own triangle (display: flex takes it away). */
+export const summaryRow: CSSProperties = { cursor: "pointer", padding: "0.65rem 0", lineHeight: 1.5 };
 
 /** Colours per user label (טיוטה / ממתין לעדכון / מתעדכן / הושלם / דורש טיפול). */
 export const labelColor: Record<string, { fg: string; bg: string }> = {

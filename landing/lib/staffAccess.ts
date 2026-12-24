@@ -107,7 +107,7 @@ export function confirmText(name: string, from: string | null | undefined, to: S
 /** Hebrew text for an error from team_list / set_staff_level. */
 export function staffErrorText(message: string | null | undefined): string {
   const m = String(message ?? "");
-  if (m.includes("STAFF_LAST_OWNER")) return "אי אפשר להסיר את הבעלים האחרון";
+  if (m.includes("STAFF_LAST_OWNER")) return "אי אפשר להסיר את הבעלים האחרון.";
   if (m.includes("לבעלים בלבד") || m.includes("QUOTE_FORBIDDEN")) return "רק בעלים יכולים לשנות הרשאות.";
   if (m.includes("INV_BAD_INPUT")) return "רמת ההרשאה לא תקינה.";
   if (m.includes("INV_NOT_FOUND")) return "המשתמש לא נמצא.";

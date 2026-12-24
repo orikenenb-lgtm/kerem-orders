@@ -1,4 +1,4 @@
-import { expect, devices, type Browser, type Locator, type Page } from "@playwright/test";
+import { expect, devices, type Browser, type CDPSession, type Locator, type Page } from "@playwright/test";
 import { mockQuotes, newNet, QuotesState, ROCKET, type Net, type Who } from "./mockQuotes";
 
 // What the price-quote specs share: a signed-in phone or desktop, taps, scans, and a prepared correction.
@@ -46,10 +46,22 @@ export async function layout(x: Session, where: string) {
   expect.soft(r, where).toEqual({ over: 0, outside: [], small: [] });
 }
 
-/** A wedge scanner: fast keys, then Enter. Where the focus is, there it lands. */
-export async function keys(page: Page, code: string) {
-  await page.keyboard.type(code, { delay: 3 });
-  await page.keyboard.press("Enter");
+const scanners = new WeakMap<Page, { wire: CDPSession; at: number }>();
+/**
+ * A wedge scanner: fast keys, then Enter. Where the focus is, there it lands. The keys carry their own times, 5 ms apart:
+ * a busy machine must not turn the scanner into a person. "|" in the code = a hole of 300 ms, "¦" = one of 90. `ahead` = it is pressed
+ * so many ms from now, and the next call goes on right behind it.
+ */
+export async function keys(page: Page, code: string, { ahead = 0, enter = true } = {}) {
+  const w = scanners.get(page) ?? { wire: await page.context().newCDPSession(page), at: 0 };
+  scanners.set(page, w);
+  w.at = Math.max(w.at, Date.now() + ahead);
+  const press = (key: string, text: string, windowsVirtualKeyCode: number) => {
+    const e = { key, windowsVirtualKeyCode, timestamp: (w.at += 5) / 1000 };
+    return [w.wire.send("Input.dispatchKeyEvent", { ...e, type: "keyDown", text, unmodifiedText: text }), w.wire.send("Input.dispatchKeyEvent", { ...e, type: "keyUp" })];
+  };
+  const sent = [...code].flatMap((c) => { if (c !== "|" && c !== "¦") return press(c, c, c.toUpperCase().charCodeAt(0)); w.at += c === "|" ? 300 : 90; return []; });
+  await Promise.all([...sent, ...(enter ? press("Enter", "\r", 13) : [])]);
 }
 export async function scan(page: Page, code: string) {
   await t(page, "inv-scan-input").focus();
@@ -60,6 +72,15 @@ export const still = (page: Page) => page.waitForTimeout(480);
 export const LIST = "admin/quotes/";
 export const QUOTE = "admin/quotes/?q=7741";
 export const EDIT = "admin/quotes/?q=7741&view=edit";
+export const line = (page: Page, n: number) => t(page, `q-line-${n}`);
+export const marksOf = (s: QuotesState) => s.marks.map((m) => [m.line, m.state, m.picked_qty]).sort();
+/** On the screen, and nothing lies on top of it. */
+export const reachable = (where: Locator) => expect.poll(() => where.evaluate((e) => {
+  const r = e.getBoundingClientRect();
+  return e.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+})).toBe(true);
+/** The five-minute job. */
+export async function syncList(s: QuotesState) { s.advance(61_000); await s.cron("sync_list"); }
 export const lookAgain = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
 export const drafts = (page: Page) => page.evaluate(() => Object.keys(localStorage).filter((k) => k.startsWith("kt_quote_draft")));
 
@@ -85,12 +106,12 @@ export async function submit(page: Page) {
   await expect(t(page, "q-done")).toBeVisible();
 }
 /** A submitted correction by the worker, made without a browser. */
-export async function prepared(s: QuotesState, quantity = 20, number = 7741): Promise<string> {
+export async function prepared(s: QuotesState, quantity = 20, number = 7741, comments: string | null = null): Promise<string> {
   await s.callEdge("worker", { action: "details", number });
   const q = s.quotes.get(number)!;
   const id = `20000000-0000-4000-8000-${String(s.nextId()).padStart(12, "0")}`;
   s.rpc("worker", "quote_save_correction", {
-    p_id: id, p_kind: "correction", p_source_number: number, p_customer_id: null, p_comments: null, p_reason: "חסר במדף", p_base_hash: q.details_hash, p_expected_version: 0,
+    p_id: id, p_kind: "correction", p_source_number: number, p_customer_id: null, p_comments: comments, p_reason: "חסר במדף", p_base_hash: q.details_hash, p_expected_version: 0,
     p_lines: q.details!.items.map((i) => ({ src_line: i.line, item_id: i.item_id, quantity: i.line === 1 ? quantity : i.quantity, price_nis: null })),
   });
   s.rpc("worker", "quote_submit", { p_id: id, p_expected_version: 1 });

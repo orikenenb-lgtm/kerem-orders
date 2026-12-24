@@ -319,6 +319,30 @@ t("double run (sequential): the second run sends nothing", async () => {
   assert.equal(rv.st.docs.length, 2);
 });
 
+t("a count that was opened again and got no new item is closed by the next run: nothing is read, nothing is sent", async () => {
+  // What the screen does with "סגירת הספירה": inv_reopen_count (done → draft), inv_approve (→ approved), sync_count.
+  const { db, rv, deps } = fixture([{ current: 1, counted: 5 }, { current: 3, counted: 3 }], { storage_id: 4 });
+  await syncCount(deps, COUNT, { mode: "live" });
+  const [calls, lines] = [rv.st.calls.length, JSON.stringify([line(db, 1), line(db, 2)])];
+  Object.assign(db.st.count, { status: "approved", finished_at: null });
+  const r = await syncCount(deps, COUNT, { mode: "live" });
+  assert.equal(r.ok, true); assert.equal(r.count_status, "done"); assert.equal(r.stopped, null); assert.equal(r.processed, 0);
+  assert.equal(db.st.count.status, "done"); assert.ok(db.st.count.finished_at);
+  assert.equal(rv.st.calls.length, calls, "not one question to Rivhit");
+  assert.equal(JSON.stringify([line(db, 1), line(db, 2)]), lines, "the lines stay as they were");
+});
+
+t("a count that was opened again with an item to count again goes back to 'needs attention'", async () => {
+  const { db, rv, deps } = fixture([{ current: 1, counted: 5 }, { baseline: 10, current: 12, counted: 4 }], { storage_id: 4 });
+  await syncCount(deps, COUNT, { mode: "live" });
+  assert.equal(db.st.count.status, "needs_attention");
+  const calls = rv.st.calls.length;
+  Object.assign(db.st.count, { status: "approved" });
+  const r = await syncCount(deps, COUNT, { mode: "live" });
+  assert.equal(r.count_status, "needs_attention"); assert.equal(line(db, 2).sync_status, "changed");
+  assert.equal(rv.st.calls.length, calls);
+});
+
 t("double approve → two concurrent sync calls: the claim allows exactly one document per line", async () => {
   const spec = Array.from({ length: 6 }, (_, i) => ({ current: 10, counted: i % 2 ? 4 : 13 }));
   const { db, rv, deps } = fixture(spec);

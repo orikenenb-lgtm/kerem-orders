@@ -261,6 +261,8 @@ export function openPairText(q: Pick<QuoteRow, "number" | "is_cancelled" | "made
 
 /** "שורה אחת" but "3 שורות". */
 export const countHe = (n: number, one: string, many: string): string => (n === 1 ? one : `${n} ${many}`);
+/** "2 שורות חסרות ושורה אחת חלקית": the hyphen after the ו stands only before a digit ("ו-3 שורות"). */
+export const andHe = (parts: readonly (string | false)[]): string => parts.filter(Boolean).join(" ו-").replace(/ ו-(?=[א-ת])/g, " ו");
 
 export const SENDING_OFF_TEXT = "השליחה לרווחית כבויה — תיקונים נשמרים וממתינים";
 
@@ -308,10 +310,10 @@ export function parseQuotePrice(raw: string, added: boolean): ParsedNumber {
 }
 export const formatQty = (n: number): string => Number(n).toLocaleString("he-IL", { maximumFractionDigits: 2 });
 
-/** `YYYY-MM-DD` → `DD/MM/YYYY`, without time zones. */
+/** `YYYY-MM-DD` → `DD.MM.YYYY` as formatWhen writes it, without time zones. */
 export function formatQuoteDate(d: string | null | undefined): string {
   const m = String(d ?? "").match(/^(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[3]}/${m[2]}/${m[1]}` : "";
+  return m ? `${m[3]}.${m[2]}.${m[1]}` : "";
 }
 
 /** The contract's text rule: CRLF = LF, trimmed, null = ''. */
@@ -336,6 +338,13 @@ export function newUuid(): string {
 // ------------------------------------------------------------------ scan ---
 
 export const isItemLine = (l: { item_id: number }): boolean => l.item_id > 0;
+
+/** A whole barcode (EAN-8, UPC-A, EAN-13, GTIN-14): its last digit fits the others. Nearly all of our codes are like that, and one in
+ *  ten of the pieces that a pause cuts off. A 0 before 13 digits is no part of a code: somebody typed "20", and scanned. */
+export function isWholeBarcode(text: string): boolean {
+  if (!/^(\d{8}|\d{12,13}|[1-9]\d{13})$/.test(text)) return false;
+  return [...text].reverse().reduce((sum, d, i) => sum + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0;
+}
 
 /** Every item line the code belongs to, in document order. */
 export function matchScan(code: string, lines: readonly QuoteLine[], products: Products): QuoteLine[] {
@@ -403,6 +412,7 @@ export type LineChange = {
   /** An added product with no usable price: the correction cannot be sent. */
   missing_price: boolean;
 };
+/** `same_count`: items only. A line of text is not counted here either, like in the list and in the bar. */
 export type LinesDiff = { changes: LineChange[]; old_total: number; new_total: number; same_count: number };
 
 /** Only what changed, in document order, added lines last. */
@@ -422,7 +432,7 @@ export function diffLines(base: readonly QuoteLine[], lines: readonly (EditLine 
     const common = { src_line: b.line, item_id: b.item_id, description: b.description, catalog_number: b.catalog_number, old_quantity: b.quantity, old_price: b.price_nis, old_total: b.total_line };
     if (!l) { changes.push({ ...common, kind: "removed", new_quantity: null, new_price: null, new_total: 0, manual_price: false, missing_price: false }); continue; }
     const { price, manual } = priceOf(l);
-    if (toCents(l.quantity) === toCents(b.quantity) && toCents(price) === toCents(b.price_nis)) { same++; totals.push(b.total_line); continue; }
+    if (toCents(l.quantity) === toCents(b.quantity) && toCents(price) === toCents(b.price_nis)) { if (isItemLine(b)) same++; totals.push(b.total_line); continue; }
     const total = lineTotal(l.quantity, price);
     totals.push(total);
     changes.push({ ...common, kind: "changed", new_quantity: l.quantity, new_price: price, new_total: total, manual_price: manual, missing_price: false });

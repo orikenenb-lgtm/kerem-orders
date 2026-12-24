@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
 import { StatusBadge } from "../components/StatusBadge";
 import { askSoon, lastSoon, openedAt } from "../admin/components/headStart";
+import { opensHere } from "../product/address";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuth } from "../../lib/auth";
-import { day, ils, discountPct } from "../../lib/ui";
-import { updateCart, type Cart } from "../../lib/cartStore";
+import { day, ils, discountPct, num } from "../../lib/ui";
+import { updateCart, wantCart, type Cart } from "../../lib/cartStore";
+import { currentUid } from "../../lib/identity";
 import { readLast, saveLast } from "../../lib/lastAnswer";
 import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
 import { resolveQuantity } from "../../lib/quantity";
@@ -30,19 +32,29 @@ type Order = {
   order_items: OrderItem[];
 };
 
-const askOrders = async () => await supabase.from("orders").select("*, order_items(*)").order("created_at", { ascending: false });
+// Only his own: a manager and an agent may read the orders of others, and those have their place in ניהול. And only with
+// lines ("!inner"): when the lines of an order do not arrive he is told that it failed, but its empty row stays.
+const askOrders = async (uid = currentUid()) => {
+  const all = supabase.from("orders").select("*, order_items!inner(*)").order("created_at", { ascending: false });
+  return await (uid ? all.eq("user_id", uid) : all);
+};
 /** What this phone keeps of the last answer (lib/lastAnswer.ts). */
 const LAST = "orders";
 // Both begin while the code of this page is still starting.
 const last = lastSoon<Order[]>(LAST);
-const first = askSoon(() => openedAt("/account"), askOrders);
+const first = askSoon(() => openedAt("/account"), () => askOrders());
+/** What was just said comes into sight, once. */
+const intoView = (el: HTMLElement | null) => { el?.scrollIntoView({ block: "nearest" }); };
 
 export default function AccountPage() {
   const router = useRouter();
   const { session, profile, loading } = useAuth();
 
+  // "ended": as in catalog/Catalog.tsx.
+  const wasIn = useRef(false);
   useEffect(() => {
-    if (!loading && !session) router.replace("/login");
+    if (session) wasIn.current = true;
+    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
   }, [loading, session, router]);
 
   return (
@@ -110,7 +122,7 @@ function Orders({ userId }: { userId: string }) {
     return () => { asked.current = 0; document.removeEventListener("visibilitychange", back); };
   }, [load]);
 
-  // "הזמן שוב" (ff_reorder): refill the cart from a past order.
+  // "הזמינו שוב" (ff_reorder): refill the cart from a past order.
   //
   // The stored order line's unit_price is deliberately IGNORED — a price from
   // weeks ago is not this customer's price today. Every line is re-resolved
@@ -120,23 +132,23 @@ function Orders({ userId }: { userId: string }) {
   // named rather than silently dropped. Checkout still re-fetches and validates
   // every line, so even a stale write here cannot become a mispriced order.
   const [reorderingId, setReorderingId] = useState<string | null>(null);
-  const [reorderMsg, setReorderMsg] = useState("");
-  // true when the reorder finished but something was unavailable, so we stayed
-  // on the page and offer an explicit way to the cart instead of redirecting.
-  const [reorderCta, setReorderCta] = useState(false);
+  // Stands in the order whose button he pressed: at the top of the list nobody saw it.
+  // cart: something was unavailable, so we stayed on the page and offer an
+  // explicit way to the cart instead of redirecting.
+  const [answer, setAnswer] = useState<{ id: string; text: string; cart?: boolean } | null>(null);
 
   const reorder = async (o: Order) => {
     setReorderingId(o.id);
-    setReorderMsg("");
-    setReorderCta(false);
+    setAnswer(null);
+    const say = (text: string, cart?: boolean) => setAnswer({ id: o.id, text, cart });
     try {
       const items = o.order_items ?? [];
       const ids = Array.from(new Set(items.map((it) => it.product_id).filter((x): x is string => !!x)));
       if (ids.length === 0) {
-        setReorderMsg("אין בהזמנה הזאת מוצרים שאפשר להזמין שוב.");
+        say("אין בהזמנה הזאת מוצרים שאפשר להזמין שוב.");
         return;
       }
-      const [{ data: prods, error: pErr }, { data: ovr }] = await Promise.all([
+      const [{ data: prods, error: pErr }, { data: ovr, error: oErr }] = await Promise.all([
         supabase
           .from("products")
           .select("id,name,price,sku,picture_link,display_qty,display_name,min_order_qty,order_step,sell_by")
@@ -144,7 +156,8 @@ function Orders({ userId }: { userId: string }) {
           .eq("is_active", true),
         supabase.from("price_overrides").select("product_id,user_id,price").in("product_id", ids),
       ]);
-      if (pErr) throw pErr;
+      // Without his special prices the cart would show the list price as his.
+      if (pErr || oErr) throw pErr ?? oErr;
 
       const priceMap = buildPriceMap((ovr ?? []) as PriceOverrideRow[], userId);
       const d = discountPct(profile?.discount_percent);
@@ -176,23 +189,28 @@ function Orders({ userId }: { userId: string }) {
         added++;
       }
       if (added === 0) {
-        setReorderMsg("כל המוצרים בהזמנה הזאת כבר לא זמינים.");
+        say("כל המוצרים בהזמנה הזאת כבר לא זמינים.");
         return;
       }
-      updateCart((cart) => ({ ...cart, ...next }));
+      // "Again" never makes the cart smaller: what he has already put in stays, at today's price.
+      updateCart((cart) => {
+        const all = { ...cart };
+        for (const [id, l] of Object.entries(next)) all[id] = { ...l, qty: Math.max(l.qty, Number(cart[id]?.qty) || 0) };
+        return all;
+      });
       if (gone.length > 0) {
         // Something is missing, so DO NOT navigate. An auto-redirect gave the
         // customer about a second and a half to read a Hebrew sentence naming
         // products — not enough, and the catalogue cannot explain an absence
         // once they are there. Show it and let them move on when they have read
         // it.
-        setReorderMsg(`נוספו ${added} מוצרים לעגלה. לא זמינים יותר: ${gone.join(", ")}`);
-        setReorderCta(true);
+        say(`${added === 1 ? "מוצר אחד נוסף" : `${num(added)} מוצרים נוספו`} לעגלה. ${gone.length === 1 ? "מוצר אחד כבר לא זמין" : "לא זמינים יותר"}: ${gone.join(", ")}.`, true);
         return;
       }
+      wantCart();
       router.push("/catalog");
     } catch {
-      setReorderMsg("ההזמנה החוזרת נכשלה. נסו שוב בעוד רגע.");
+      say("ההזמנה החוזרת נכשלה. נסו שוב בעוד רגע.");
     } finally {
       setReorderingId(null);
     }
@@ -231,26 +249,28 @@ function Orders({ userId }: { userId: string }) {
           </div>
         </div>
       )}
-      {ffReorder && reorderMsg && (
-        <div role="status" className={s.notice}>
-          {reorderMsg}
-          {reorderCta && (
-            <div className={s.noticeCta}>
-              <Link href="/catalog" className={s.primary}>
-                מעבר לעגלה
-              </Link>
-            </div>
-          )}
-        </div>
-      )}
-      <History orders={orders} waiting={loading} reorderingId={reorderingId} onReorder={reorder} />
+      <History orders={orders} waiting={loading} reorderingId={reorderingId} onReorder={reorder} answer={answer && {
+        id: answer.id,
+        text: (
+          <div ref={intoView} role="status" className={s.notice}>
+            {answer.text}
+            {answer.cart && (
+              <div className={s.noticeCta}>
+                <Link href="/catalog" onClick={(e) => { if (opensHere(e)) wantCart(); }} className={s.primary}>
+                  מעבר לעגלה
+                </Link>
+              </div>
+            )}
+          </div>
+        ),
+      }} />
     </div>
   );
 }
 
 /** A long history is hundreds of lines: the orders of the first screen are drawn first.
  *  waiting: his discount is not known yet, and "order again" fills the cart with his prices. */
-function History({ orders, waiting, reorderingId, onReorder }: { orders: Order[]; waiting: boolean; reorderingId: string | null; onReorder: (o: Order) => void }) {
+function History({ orders, waiting, reorderingId, onReorder, answer }: { orders: Order[]; waiting: boolean; reorderingId: string | null; onReorder: (o: Order) => void; answer: { id: string; text: ReactNode } | null }) {
   const shown = useDeferredValue(orders, orders.slice(0, 4));
   return shown.map((o) => (
     <div key={o.id} className={s.card}>
@@ -263,7 +283,11 @@ function History({ orders, waiting, reorderingId, onReorder }: { orders: Order[]
       <div className={s.items}>
         {o.order_items?.map((it) => (
           <div key={it.id} className={s.item}>
-            <span className={s.itemName}>{it.product_name} × {it.quantity}</span>
+            {/* The name ends in a number itself ("… 72 יח"): on one line with it the quantity read "72 × 144". */}
+            <span className={s.itemName}>
+              <bdi>{it.product_name}</bdi>
+              <bdi className={s.itemQty}>{num(it.quantity)} יח׳ × {ils(it.unit_price)}</bdi>
+            </span>
             <span className={s.price}>{ils(it.unit_price * it.quantity)}</span>
           </div>
         ))}
@@ -278,12 +302,14 @@ function History({ orders, waiting, reorderingId, onReorder }: { orders: Order[]
           <button
             onClick={() => onReorder(o)}
             disabled={waiting || reorderingId === o.id}
+            aria-label={reorderingId === o.id ? undefined : `הזמינו שוב — הזמנה ${o.id.slice(0, 8)}`}
             className={s.secondary}
           >
-            {reorderingId === o.id ? "מוסיף לעגלה…" : "🔁 הזמן שוב"}
+            {reorderingId === o.id ? "מוסיף לעגלה…" : "🔁 הזמינו שוב"}
           </button>
         </div>
       )}
+      {answer?.id === o.id && answer.text}
     </div>
   ));
 }
