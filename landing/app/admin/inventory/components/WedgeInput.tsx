@@ -18,7 +18,7 @@
 //     burst there must not become a quantity of 7,290,000,000,017.
 
 import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from "react";
-import { isBrokenScan, isWedgeBurst, WEDGE_IDLE_MS, WEDGE_MAX_AVG_MS, WEDGE_MAX_GAP_MS } from "../../../../lib/inventory";
+import { isBrokenScan, isWedgeBurst, isWholeBarcode, WEDGE_IDLE_MS, WEDGE_MAX_AVG_MS, WEDGE_MAX_GAP_MS } from "../../../../lib/inventory";
 import { tokens } from "../../../../lib/ui";
 import { field, labelStyle, secondaryBtn } from "./styles";
 
@@ -31,10 +31,16 @@ const keyTime = (e: { timeStamp: number }) => (e.timeStamp > 0 ? e.timeStamp : p
 let lastKey = -Infinity;
 /** The same without what ends a code: some scanners send two of them. */
 let lastTyped = -Infinity;
-if (typeof document !== "undefined") document.addEventListener("keydown", (e) => {
-  lastKey = keyTime(e);
-  if (!e.ctrlKey && e.key !== "Enter" && e.key !== "Tab") lastTyped = lastKey;
-}, true);
+/** When a scan was taken: its first end. The second one is not his, and saves, presses and moves nothing. */
+let taken = -Infinity;
+if (typeof document !== "undefined") {
+  document.addEventListener("keydown", (e) => {
+    lastKey = keyTime(e);
+    if (e.key !== "Enter" && e.key !== "Tab") { if (!e.ctrlKey) lastTyped = lastKey; }
+    else if (lastTyped <= taken && lastKey - taken <= WEDGE_MAX_GAP_MS) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
+  document.addEventListener("input", () => { taken = -Infinity; }, true); // something was entered since: the Enter is his
+}
 /** Waits (1.5 s at most) until no scanner is in the middle of a code. Closing the quantity field then would cut the
  *  code in two, and its end could be the code of another product. `gap` = so long without a key. */
 export async function scannerQuiet(gap = WEDGE_MAX_GAP_MS): Promise<void> {
@@ -78,6 +84,7 @@ export function useWedge(onScan: (code: string) => void, onMissed: () => void, o
         forget();
         if (!ok && !isBrokenScan(text)) return;
         e.preventDefault();
+        taken = now;
         if (ok) ref.current.onScan(text); else ref.current.onMissed();
         return;
       }
@@ -138,8 +145,9 @@ const WedgeInput = forwardRef<WedgeHandle, {
           value={value}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { e.preventDefault(); submit(); }
-            else if (e.key === "Tab" && !e.shiftKey && value.trim()) { e.preventDefault(); submit(); }
+            if (e.key !== "Enter" && (e.key !== "Tab" || e.shiftKey || !value.trim())) return;
+            e.preventDefault();
+            if (submit()) taken = keyTime(e);
           }}
           disabled={disabled}
           dir="ltr"
@@ -168,7 +176,7 @@ const WedgeInput = forwardRef<WedgeHandle, {
 
 export default WedgeInput;
 
-/** From the keys to the trigger of the scanner nobody is faster. */
+/** With the same hand nobody gets from the keys to the trigger of the scanner in less. */
 const HAND_MS = 400;
 const NO_RUN = { before: "", text: "", fast: false, torn: false };
 /** Four digits at least, and nothing but what a code is made of. */
@@ -223,16 +231,20 @@ export function useQtyBurstGuard(opts: {
         burst = CODE_TYPED.test(text) && now - p.from <= WEDGE_MAX_AVG_MS * text.length;
       }
       const r = run.current;
-      const torn = r.torn && (burst || (r.fast && isBrokenScan(r.text)));
+      // A whole code right after a number that he typed: he has pulled the trigger with his other hand. The number is his.
+      const own = burst && !r.fast && isWholeBarcode(text) && !isWholeBarcode(r.text);
+      const torn = r.torn && !own && (burst || (r.fast && isBrokenScan(r.text)));
       forget(); put.current = null;
       if (torn && optsRef.current.onMissed) {
         e.preventDefault();
+        taken = now;
         optsRef.current.setValue(r.before);
         optsRef.current.onMissed();
         return;
       }
       if (burst) {
         e.preventDefault();
+        taken = now;
         // Also when the field took only the end of the code (it takes nothing while a save is running), or when the
         // code took the place of a number that was marked: it gets back what it held.
         optsRef.current.setValue(rest);

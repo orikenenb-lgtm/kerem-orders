@@ -38,13 +38,21 @@ async function open(browser: Browser, baseURL: string | undefined, s: InvState, 
   return { page, context, dialogs, go, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 
-/** The trigger of the scanner: it types into whatever has the focus. */
-async function gun(page: Page, code: string) {
-  await burst(page, code);
-  await page.keyboard.press("Enter");
+/** Keys that carry their own times: on a slow machine too a scanner is as fast as it is, and a pause as long as it says. */
+async function burst(page: Page, keys: string[], pause = { before: -1, ms: 0 }) {
+  const cdp = await page.context().newCDPSession(page);
+  let at = Date.now();
+  await Promise.all(keys.flatMap((k, i) => {
+    at += i === pause.before ? pause.ms : 3;
+    const text = k === "Enter" ? "\r" : k.length === 1 ? k : undefined;
+    const key = { key: k, code: k.length === 1 ? `Digit${k}` : k, windowsVirtualKeyCode: k === "Enter" ? 13 : k === "Tab" ? 9 : k.charCodeAt(0), timestamp: at / 1000 };
+    return [cdp.send("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", text, ...key }), cdp.send("Input.dispatchKeyEvent", { type: "keyUp", ...key })];
+  }));
+  await cdp.detach();
+  await page.waitForTimeout(Math.max(0, at - Date.now())); // the next key comes after these
 }
-/** All keys are on their way at once: also a slow machine types them as fast as a scanner. */
-const burst = (page: Page, keys: string) => Promise.all([...keys].flatMap((k) => [page.keyboard.down(k), page.keyboard.up(k)]));
+/** The trigger of the scanner: it types into whatever has the focus. */
+const gun = (page: Page, code: string) => burst(page, [...code, "Enter"]);
 /** A terminal that hands the code over as a text: the key has no name, and the field changes at once. */
 async function gunAsText(page: Page, code: string) {
   await page.evaluate(() => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", keyCode: 229, bubbles: true })));
@@ -160,7 +168,7 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       const x = await open(browser, baseURL, s, { as: "count_only" });
       const id = seedDraftCount(s, [[HELI.sku, 10]]);
       await x.go(id);
-      const torn = async (cut: number, pause: number) => { await burst(x.page, ROBOT.sku.slice(0, cut)); await x.page.waitForTimeout(pause); await gun(x.page, ROBOT.sku.slice(cut)); };
+      const torn = (before: number, ms: number) => burst(x.page, [...ROBOT.sku, "Enter"], { before, ms });
       const missed = alert(x.page, "הסריקה לא נקלטה. סרקו שוב.");
       // Two digits and a short pause; six at the speed of a scanner and a long one; nearly all of it, and an end too short for a burst.
       for (const [cut, pause] of [[2, 160], [6, 500], [10, 500]]) {
@@ -187,6 +195,14 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       expect(callsOf(s, "inv_lookup").map((c) => c.args.p_code)).toEqual([FROZEN.sku, FROZEN.sku, FROZEN.sku]);
       expect(callsOf(s, "inv_search")).toHaveLength(0);
 
+      // A whole code right after a number: he typed with one hand and pulled the trigger with the other. The number is his.
+      await gun(x.page, FROZEN.sku);
+      await expect(item(x.page)).toHaveText(FROZEN.name);
+      await expect(qty(x.page)).toBeFocused();
+      await burst(x.page, ["1", "5", ...ROBOT.sku, "Enter"], { before: 2, ms: 200 });
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${FROZEN.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("15");
+
       await x.go(id, "items");
       await btn(x.page, `שינוי הכמות של ${HELI.name}`).click();
       const f = x.page.getByLabel(/כמות חדשה/);
@@ -204,6 +220,50 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       await expect(f).toHaveValue("125000");
       await x.done();
     } finally { INV_PRODUCTS.splice(INV_PRODUCTS.indexOf(other), 1); }
+  });
+
+  test("a scanner that ends its code with two keys: the second one saves nothing and presses nothing", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const x = await open(browser, baseURL, s, { as: "count_only" });
+    const twice = (code: string, second = "Enter") => burst(x.page, [...code, "Enter", second]);
+    await x.page.goto("admin/inventory/", { waitUntil: "domcontentloaded" });
+    await expect(btn(x.page, "ספירה חדשה")).toBeEnabled();
+    await btn(x.page, "ספירה חדשה").focus(); // with the keyboard: a finger gives the focus back
+    await twice(ROBOT.sku);
+    await expect(alert(x.page, "כדי לסרוק פתחו קודם ספירה")).toBeVisible();
+    await x.page.waitForTimeout(300);
+    expect(s.counts).toHaveLength(0);
+
+    const id = seedDraftCount(s, [[HELI.sku, 10]]);
+    await x.go(id);
+    for (const second of ["Enter", "Tab"]) {
+      await gun(x.page, ROBOT.sku);
+      await expect(item(x.page)).toHaveText(ROBOT.name);
+      await qty(x.page).fill("12");
+      await twice(FROZEN.sku, second);
+      await expect(alert(x.page, `יש כמות שלא נשמרה ל״${ROBOT.name}״`)).toBeVisible();
+      await expect(qty(x.page)).toHaveValue("12");
+      await expect(qty(x.page)).toBeFocused();
+      await qty(x.page).fill("");
+      await twice(FROZEN.sku, second);
+      await expect(item(x.page)).toHaveText(FROZEN.name);
+      await expect(qty(x.page)).toBeFocused();
+      await expect(alerts(x.page)).toHaveCount(0); // nobody asks for the quantity of an item that he has just scanned
+    }
+
+    await x.go(id, "items");
+    await btn(x.page, `שינוי הכמות של ${HELI.name}`).click();
+    const f = x.page.getByLabel(/כמות חדשה/);
+    await f.fill("7");
+    await twice(ROBOT.sku);
+    await expect(alert(x.page, `יש כמות שלא נשמרה ל״${HELI.name}״`)).toBeVisible();
+    await x.page.waitForTimeout(300);
+    await expect(f).toHaveValue("7");
+    expect(callsOf(s, "inv_save_line")).toHaveLength(0);
+    // His own Enter, after that, is his.
+    await x.page.keyboard.press("Enter");
+    await expect(status(x.page, `נשמר: ${HELI.name} — 7 יח׳.`)).toBeVisible();
+    await x.done();
   });
 
   test("on the summary: the button that was tapped last is not pressed again, and the item opens", async ({ browser, baseURL }) => {
@@ -342,7 +402,8 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     await expect(alert(x.page, `יש כמות שלא נשמרה ל״${ROBOT.name}״`)).toBeVisible();
     await expect(qty(x.page)).toHaveValue("5000");
     expect(callsOf(s, "inv_save_line")).toHaveLength(0);
-    // Enter twice is not a yes either; the button is.
+    // Enter twice is not a yes either; the button is. (Not in the same moment as the scanner: that one would be its own.)
+    await x.page.waitForTimeout(200);
     await qty(x.page).press("Enter");
     await qty(x.page).press("Enter");
     await expect(ask).toBeVisible();
@@ -358,6 +419,7 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
     await gun(x.page, FROZEN.sku);
     await expect(alert(x.page, `יש כמות שלא נשמרה ל״${HELI.name}״`)).toBeVisible();
     expect(s.lines.find((l) => l.product_id === HELI.id)!.counted_qty).toBe(10);
+    await x.page.waitForTimeout(200);
     await x.page.getByLabel(/כמות חדשה/).press("Enter");
     await btn(x.page, "כן, לשמור").click();
     await expect(status(x.page, `נשמר: ${HELI.name} — 7,000 יח׳.`)).toBeVisible();
