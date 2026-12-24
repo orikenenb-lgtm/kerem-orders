@@ -322,6 +322,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
   const runSearch = async (override?: string) => {
     const term = (override ?? q).trim();
     if (term.length < 2) { setMsg({ ok: false, text: "הקלידו לפחות 2 תווים לחיפוש." }); return; }
+    lookingFor.current = ""; // a scan during the search is not a second read of the one before
     setBusy(true); setMsg(null);
     const r = await search(term);
     if (!mountedRef.current) return;
