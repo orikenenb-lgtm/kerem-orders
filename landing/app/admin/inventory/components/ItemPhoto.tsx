@@ -15,10 +15,12 @@ import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
 import { rpcErrorText } from "../../../../lib/inventory";
 import { fetchItemPhoto, removeProductPhoto, setProductPhoto, uploadProductPhoto, type ItemPhotoState } from "./api";
-import { labelStyle, msgStyle, note, secondaryBtn, ERR } from "./styles";
+import Said from "./Said";
+import { labelStyle, note, secondaryBtn, ERR } from "./styles";
 
 const MAX_SIDE = 1200;
 const MAX_BYTES = 2 * 1024 * 1024;
+const radio = { width: 22, height: 22, flex: "0 0 auto", margin: 0 };
 
 /** Upright, resized JPEG of the chosen file. null = not a readable image. */
 async function toJpeg(file: File): Promise<Blob | null> {
@@ -47,7 +49,7 @@ async function toJpeg(file: File): Promise<Blob | null> {
   return null;
 }
 
-export default function ItemPhoto({ productId, productName, rotation }: { productId: string; productName: string; /** Of the photo from Rivhit; an uploaded one ignores it. */ rotation: number | null }) {
+export default function ItemPhoto({ productId, productName, rotation, onSaved }: { productId: string; productName: string; /** Of the photo from Rivhit; an uploaded one ignores it. */ rotation: number | null; onSaved?: () => void }) {
   const [state, setState] = useState<ItemPhotoState | null>(null);
   const [available, setAvailable] = useState(true);
   const [replace, setReplace] = useState(true);
@@ -115,6 +117,7 @@ export default function ItemPhoto({ productId, productName, rotation }: { produc
     setBlob(null);
     setPreview(null);
     if (fileRef.current) fileRef.current.value = "";
+    onSaved?.();
     const shownIsUpload = s?.shown_picture_link === s?.url;
     setMsg({ ok: true, text: shownIsUpload
       ? "התמונה נשמרה ומופיעה עכשיו באתר."
@@ -131,6 +134,7 @@ export default function ItemPhoto({ productId, productName, rotation }: { produc
     setBusy(false);
     if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err) }); return; }
     if (s) setState(s);
+    onSaved?.();
     setMsg({ ok: true, text: s?.rivhit_picture_link ? "התמונה שהועלתה הוסרה. מוצגת שוב התמונה מרווחית." : "התמונה שהועלתה הוסרה. למוצר אין תמונה ברווחית." });
   };
 
@@ -138,7 +142,7 @@ export default function ItemPhoto({ productId, productName, rotation }: { produc
   const source = !shown ? "אין תמונה" : state?.url && shown === state.url ? "תמונה שהועלתה באתר" : "תמונה מרווחית";
 
   return (
-    <section aria-label="תמונת המוצר" style={{ display: "grid", gap: "0.6rem", borderTop: "1px solid rgba(0,0,0,0.08)", paddingTop: "0.8rem" }}>
+    <section aria-label="תמונת המוצר" data-unsent={blob || busy ? "" : undefined} style={{ display: "grid", gap: "0.6rem", borderTop: "1px solid rgba(0,0,0,0.08)", paddingTop: "0.8rem" }}>
       <strong style={{ fontFamily: tokens.assistant }}>תמונת המוצר</strong>
       <p style={note}>התמונה נשמרת באתר בלבד — רווחית לא מאפשרת להעלות תמונות דרך החיבור.</p>
       <div style={{ display: "flex", gap: "0.8rem", alignItems: "center", flexWrap: "wrap" }}>
@@ -153,22 +157,22 @@ export default function ItemPhoto({ productId, productName, rotation }: { produc
       </div>
 
       <label style={labelStyle}>בחירת תמונה (מצלמה או גלריה)
-        <input ref={fileRef} type="file" accept="image/*" disabled={busy} onChange={(e) => void onPick(e.target.files?.[0])} />
+        <input ref={fileRef} type="file" accept="image/*" disabled={busy} onChange={(e) => void onPick(e.target.files?.[0])} style={{ minHeight: 44, maxWidth: "100%", boxSizing: "border-box", paddingBlock: 8 }} />
       </label>
 
       <fieldset style={{ border: 0, padding: 0, margin: 0, display: "grid", gap: "0.3rem" }} disabled={busy}>
         <legend style={{ ...labelStyle, marginBottom: "0.2rem" }}>מתי להציג את התמונה שהועלתה</legend>
-        <label style={{ fontFamily: tokens.assistant, display: "flex", gap: "0.4rem", alignItems: "center" }}>
-          <input type="radio" name={`photo-mode-${productId}`} checked={replace} onChange={() => setReplace(true)} />
+        <label style={{ fontFamily: tokens.assistant, display: "flex", gap: "0.5rem", alignItems: "center", minHeight: 44 }}>
+          <input type="radio" name={`photo-mode-${productId}`} checked={replace} onChange={() => setReplace(true)} style={radio} />
           תמיד — להחליף את התמונה מרווחית
         </label>
-        <label style={{ fontFamily: tokens.assistant, display: "flex", gap: "0.4rem", alignItems: "center" }}>
-          <input type="radio" name={`photo-mode-${productId}`} checked={!replace} onChange={() => setReplace(false)} />
+        <label style={{ fontFamily: tokens.assistant, display: "flex", gap: "0.5rem", alignItems: "center", minHeight: 44 }}>
+          <input type="radio" name={`photo-mode-${productId}`} checked={!replace} onChange={() => setReplace(false)} style={radio} />
           רק אם אין תמונה ברווחית
         </label>
       </fieldset>
 
-      {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
+      {msg && <Said m={msg} />}
 
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
         <button type="button" onClick={() => void save()} disabled={!canSave || busy}

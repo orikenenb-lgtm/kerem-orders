@@ -7,19 +7,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
-import { buildItemEdit, canCloseEdit, CLOSE_EDIT_WARNING, editStatusLabel, rpcErrorText, validateSkipNote } from "../../../../lib/inventory";
+import { buildItemEdit, canCloseEdit, CLOSE_EDIT_WARNING, editErrorHe, editStatusLabel, rpcErrorText, validateSkipNote } from "../../../../lib/inventory";
 import { closeItemEdit, fetchEditRequest, fetchItemDetails, fetchOpenEditRequest, invokeSync, requestItemEdit, type EditRequest, type ItemDetails, type Product } from "./api";
 import ItemPhoto from "./ItemPhoto";
-import { card, ERR, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, bigBtn, WARN } from "./styles";
+import Said from "./Said";
+import { card, ERR, field, h2, labelStyle, note, pill, secondaryBtn, bigBtn, WARN } from "./styles";
 
 // Rivhit's own screens call the item name "תיאור פריט" and show the part number (item_part_num) as the "ברקוד".
 const FIELD_HE = { name: "תיאור פריט", barcode: "ברקוד נוסף", sku: "ברקוד / מק״ט", price: "מחיר", description: "תיאור מורחב" } as const;
 const fmtPrice = (n: number | null | undefined) => (n == null ? "" : Number(n).toFixed(2).replace(/\.00$/, ""));
 
-export default function ItemEdit({ product, simulation, onClose, initialBarcode, initialSku }: {
+export default function ItemEdit({ product, simulation, onClose, onSaved, initialBarcode, initialSku }: {
   product: Product;
   simulation: boolean;
   onClose: () => void;
+  /** The item is different now: its fields in Rivhit, or its photo. */
+  onSaved?: () => void;
   /** Quick fix from a scan: the scanned code, pre-filled (still shown before/after and only sent on the button). */
   initialBarcode?: string;
   initialSku?: string;
@@ -37,6 +40,9 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
   const [closing, setClosing] = useState<string | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  // It opens under the item, often below the screen.
+  const box = useRef<HTMLElement | null>(null);
+  useEffect(() => { box.current?.scrollIntoView({ block: "start" }); }, []);
 
   useEffect(() => {
     let live = true;
@@ -91,7 +97,7 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
   const isLtr = (k: string) => k === "barcode" || k === "sku" || k === "price";
 
   const apply = async (requestId: string) => {
-    const r = await invokeSync<unknown>({ action: "apply_item_edit", request_id: requestId });
+    const r = await invokeSync<{ status?: string } | null>({ action: "apply_item_edit", request_id: requestId });
     const row = await fetchEditRequest(requestId);
     if (!mountedRef.current) return;
     setBusy(false);
@@ -102,10 +108,12 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
         : `הבקשה נשמרה, אבל העדכון ברווחית נכשל: ${rpcErrorText(r.err)}` });
       return;
     }
-    const st = row?.status;
-    if (st === "done") setMsg({ ok: true, text: simulation ? "הושלם (סימולציה — שום דבר לא השתנה ברווחית או באתר)." : "הושלם: הפריט עודכן ברווחית ואחר כך באתר." });
+    const st = row?.status ?? r.data?.status;
+    if (st === "done") { onSaved?.(); setMsg({ ok: true, text: simulation ? "הושלם (סימולציה — שום דבר לא השתנה ברווחית או באתר)." : "הושלם: הפריט עודכן ברווחית ואחר כך באתר." }); }
     else if (st === "unknown") setMsg({ ok: false, text: "לא ידוע אם רווחית קלטה את השינוי. לחצו ״בדיקה חוזרת״ — זה בטוח, השינוי לא ייכתב פעמיים." });
-    else if (st === "failed") setMsg({ ok: false, text: `רווחית דחתה את השינוי${row?.last_error ? `: ${row.last_error}` : ""}. שום דבר לא השתנה.` });
+    else if (st === "failed") setMsg({ ok: false, text: `רווחית דחתה את השינוי${row?.last_error ? `: ${editErrorHe(row.last_error)}` : ""}. שום דבר לא השתנה.` });
+    // Rivhit did not answer the first question: the request waits, and nobody sends it by himself.
+    else if (st === "pending") setMsg({ ok: false, text: "הבקשה נשמרה, אבל רווחית לא ענתה ושום דבר עוד לא השתנה. לחצו ״נסו שוב״." });
     else setMsg({ ok: true, text: "הבקשה נשלחה ומתעדכנת." });
   };
 
@@ -142,9 +150,12 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
 
   const label = req ? editStatusLabel(req.status) : null;
   const open = req && (req.status === "pending" || req.status === "unknown");
+  // Read by the count screen: a scan does not throw this away.
+  const unsent = busy || !!open || (!req && (name !== product.name || barcode !== (product.barcode ?? "") || sku !== (product.sku ?? "")
+    || (!!details && (price !== fmtPrice(details.price) || description !== details.description))));
 
   return (
-    <section aria-label="עריכת פריט" style={{ ...card, display: "grid", gap: "0.8rem" }}>
+    <section ref={box} aria-label="עריכת פריט" data-unsent={unsent ? "" : undefined} style={{ ...card, display: "grid", gap: "0.8rem" }}>
       <h2 style={h2}>עריכת פריט</h2>
       <p style={note}>
         השינוי נעשה קודם ברווחית — ורק אחרי שרווחית מאשרת, הוא מופיע באתר. עד אז שום דבר לא משתנה.
@@ -192,7 +203,7 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
           מצב הבקשה: <span style={pill(label)}>{label}</span>
         </div>
       )}
-      {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
+      {msg && <Said m={msg} />}
 
       {!req ? (
         <button type="button" onClick={() => void submit()} disabled={!built.ok || busy} style={bigBtn(!built.ok || busy)}>
@@ -202,10 +213,11 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
         <button type="button" onClick={() => void retry()} disabled={busy} style={bigBtn(busy)}>
           {busy ? "בודק…" : req.status === "unknown" ? "בדיקה חוזרת" : "נסו שוב"}
         </button>
-      ) : req.status === "cancelled" ? (
+      ) : req.status === "cancelled" || req.status === "failed" ? (
         <button type="button" onClick={() => { setReq(null); setMsg(null); }} disabled={busy} style={secondaryBtn}>בקשה חדשה</button>
       ) : null}
-      {req && canCloseEdit(req.status) && closing === null && (
+      {/* A refused one is over already. */}
+      {req && req.status !== "failed" && canCloseEdit(req.status) && closing === null && (
         <button type="button" onClick={() => { setClosing(""); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, color: ERR }}>סגירת הבקשה</button>
       )}
       {req && closing !== null && (
@@ -221,7 +233,7 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
           </div>
         </div>
       )}
-      <ItemPhoto productId={product.product_id} productName={product.name} rotation={product.rotation_override} />
+      <ItemPhoto productId={product.product_id} productName={product.name} rotation={product.rotation_override} onSaved={onSaved} />
       <button type="button" onClick={onClose} disabled={busy} style={secondaryBtn}>סגירה</button>
     </section>
   );

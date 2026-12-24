@@ -6,23 +6,27 @@
 import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
-import { formatWhen, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText, withSavedLine, type PendingEntry } from "../../../../lib/inventory";
+import { formatWhen, groupByCategory, IMPLAUSIBLE_YES, implausibleText, isImplausibleCount, lineCategory, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText, withSavedLine, type PendingEntry } from "../../../../lib/inventory";
 import { deleteLine, saveLine, type Count, type Line } from "./api";
-import { card, field, msgStyle, note, pill, secondaryBtn, ERR } from "./styles";
+import { card, field, note, pill, secondaryBtn, ERR } from "./styles";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
+import Said from "./Said";
+import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "./WedgeInput";
 
 const ffFast = featureFlags.ff_staff_fast;
 const store = (): Storage | null => {
   try { return window.localStorage; } catch { return null; }
 };
 
-export default function ItemsView({ count, lines, onReload, onConfirmed, canWrite = true, canExport = true }: {
+export default function ItemsView({ count, lines, onReload, onConfirmed, onScan, canWrite = true, canExport = true }: {
   count: Count;
   lines: Line[];
   onReload: () => Promise<unknown>;
   /** The server confirmed this change of the lines (it is shown before the list is read again). */
   onConfirmed: (change: (all: Line[]) => Line[]) => void;
+  /** Goes to the count screen with a scanned item, or answers why not. */
+  onScan: (code: string) => string | null;
   /** staff.count — change / delete lines. Without it the list is read-only. */
   canWrite?: boolean;
   /** staff.report — Excel export of this count. */
@@ -38,17 +42,22 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, canWrit
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  /** `lineId` = said in the card of that item. `sure` = asks whether this high number is right. */
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; lineId?: string; sure?: number } | null>(null);
+  const fieldRef = useRef<HTMLInputElement | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
-  const saveEdit = async (l: Line) => {
+  const saveEdit = async (l: Line, sure?: number) => {
     // Enter pressed twice: one save only. `busy` is of the last drawing: after the answer the field is on the screen for one more moment.
     if (busy || busyRef.current) return;
+    const say = (ok: boolean, text: string) => setMsg({ ok, text, lineId: l.id });
     const p = parseCount(val);
-    if (!p.ok) { setMsg({ ok: false, text: p.error }); return; }
-    if (isImplausibleCount(p.value, l.baseline_qty)
-      && !window.confirm(`${IMPLAUSIBLE_CONFIRM}\n${p.value.toLocaleString("he-IL")} יח׳ — ברווחית רשומות ${l.baseline_qty.toLocaleString("he-IL")}.`)) return;
+    if (!p.ok) { say(false, p.error); return; }
+    if (isImplausibleCount(p.value, l.baseline_qty) && sure !== p.value) {
+      setMsg({ ok: false, text: implausibleText(p.value, l.baseline_qty), lineId: l.id, sure: p.value });
+      return;
+    }
     busyRef.current = true; setBusy(true); setMsg(null);
     const entry: PendingEntry = { countId: count.id, productId: l.product_id, name: l.product_name, qty: p.value, expectedVersion: l.version, code: null, at: nowMs() };
     putPending(store(), entry);
@@ -64,16 +73,31 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, canWrit
     const ours = !r.ok && r.err.kind === "conflict" && r.err.qty === p.value && r.err.version === l.version + 1;
     if (r.ok || ours) {
       setEditing(null);
-      setMsg({ ok: true, text: `נשמר: ${l.product_name} — ${p.value.toLocaleString("he-IL")} יח׳.` });
+      say(true, `נשמר: ${l.product_name} — ${p.value.toLocaleString("he-IL")} יח׳.`);
     } else if (r.err.kind === "network") {
-      setMsg({ ok: false, text: "השמירה נכשלה — הערך נשמר במכשיר. אפשר לנסות שוב כאן או במסך הספירה." });
+      say(false, "השמירה נכשלה — הערך נשמר במכשיר. אפשר לנסות שוב כאן או במסך הספירה.");
     } else if (r.err.kind === "conflict") {
       setEditing(null);
-      setMsg({ ok: false, text: `${rpcErrorText(r.err)} הרשימה רועננה — בדקו ונסו שוב.` });
+      say(false, `${rpcErrorText(r.err)} הרשימה רועננה — בדקו ונסו שוב.`);
     } else {
-      setMsg({ ok: false, text: rpcErrorText(r.err) });
+      say(false, rpcErrorText(r.err));
     }
   };
+
+  /** A scan is for the next item: it opens in the count screen. A number that he typed here first is not thrown away. */
+  const scan = (code: string, typed: string = val) => {
+    if (busy || busyRef.current) { setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id }); return; }
+    if (editing && typed.trim() !== String(editing.counted_qty)) {
+      setMsg({ ok: false, text: `יש כמות שלא נשמרה ל״${editing.product_name}״. שמרו אותה או לחצו ״ביטול״, ואז סרקו שוב.`, lineId: editing.id });
+      return;
+    }
+    const no = onScan(code);
+    if (no) setMsg({ ok: false, text: no, lineId: editing?.id });
+  };
+  useWedge(scan, () => setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id }));
+  const onFieldKey = useQtyBurstGuard({
+    getValue: () => fieldRef.current?.value ?? val, setValue: setVal, onBurst: scan, onEnter: () => { if (editing) void saveEdit(editing); },
+  });
 
   const remove = async (l: Line) => {
     if (!window.confirm(`למחוק את ״${l.product_name}״ מהספירה? הפריט לא יעודכן ברווחית.`)) return;
@@ -83,12 +107,12 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, canWrit
     else await onReload();
     if (!mountedRef.current) return;
     setBusy(false);
-    setMsg(r.ok ? { ok: true, text: `״${l.product_name}״ נמחק מהספירה.` } : { ok: false, text: rpcErrorText(r.err) });
+    setMsg(r.ok ? { ok: true, text: `״${l.product_name}״ נמחק מהספירה.` } : { ok: false, text: rpcErrorText(r.err), lineId: l.id });
   };
 
   return (
     <div style={{ display: "grid", gap: "0.7rem" }}>
-      {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
+      {msg && !lines.some((l) => l.id === msg.lineId) && <Said m={msg} />}
       {lines.length === 0 && <p style={note}>עוד לא נספר אף פריט.</p>}
       {lines.length > 0 && canExport && <ExportButton kind="count" countId={count.id} />}
       {groupByCategory(lines, (l) => lineCategory(l), (l) => l.product_name).map((g) => (
@@ -119,12 +143,12 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, canWrit
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
                   כמות חדשה (מחליפה את {editing.counted_qty.toLocaleString("he-IL")})
-                  <input value={val} onChange={(e) => setVal(e.target.value)} inputMode="numeric" pattern="[0-9]*" dir="ltr" autoComplete="off" autoFocus
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveEdit(editing); } }}
+                  <input ref={fieldRef} value={val} onChange={(e) => { setVal(e.target.value); if (msg?.sure !== undefined) setMsg(null); }} inputMode="numeric" pattern="[0-9]*" dir="ltr" autoComplete="off" autoFocus
+                    onFocus={(e) => e.currentTarget.select()} onKeyDown={onFieldKey}
                     style={{ ...field, textAlign: "center", fontWeight: 700 }} />
                 </label>
                 <button type="button" onClick={() => void saveEdit(editing)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
-                <button type="button" onClick={() => setEditing(null)} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
+                <button type="button" onClick={() => { setEditing(null); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
               </div>
             ) : editable && lineEditable(l) ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -132,6 +156,11 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, canWrit
                 {lineDeletable(l) && <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>}
               </div>
             ) : null}
+            {msg?.lineId === l.id && (
+              <Said m={msg}>
+                {msg.sure !== undefined && editing?.id === l.id && <button type="button" onClick={() => void saveEdit(editing, msg.sure)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>{IMPLAUSIBLE_YES}</button>}
+              </Said>
+            )}
           </div>
         );
       })}

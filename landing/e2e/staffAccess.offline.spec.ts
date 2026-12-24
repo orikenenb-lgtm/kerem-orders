@@ -63,7 +63,7 @@ test("count_only: scans and saves; no approve, no item edit, no prices, no expor
   await expect(page.getByText(/נשמר: .* — 7 יח׳/)).toBeVisible();
   expect(callsOf(s, "inv_save_line")).toHaveLength(1);
 
-  await page.getByRole("button", { name: "סיכום ואישור" }).click();
+  await page.getByRole("button", { name: "סיכום", exact: true }).click();
   await expect(page.getByTestId("inv-review-table")).toBeVisible();
   await expect(page.getByTestId("inv-approve")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "ביטול הספירה" })).toHaveCount(0);
@@ -98,7 +98,7 @@ test("viewer: sees lines and history read-only, cannot open a count", async ({ b
   await expect(page.getByRole("button", { name: /^שינוי הכמות/ })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^מחיקת / })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "סיכום ואישור" }).click();
+  await page.getByRole("button", { name: "סיכום", exact: true }).click();
   await expect(page.getByTestId("inv-review-table")).toBeVisible();
   await expect(page.getByTestId("inv-approve")).toHaveCount(0);
 

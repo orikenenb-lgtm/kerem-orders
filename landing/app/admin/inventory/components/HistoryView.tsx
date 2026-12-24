@@ -4,8 +4,10 @@
 
 import { useEffect, useState } from "react";
 import { tokens } from "../../../../lib/ui";
-import { BACKEND_MISSING_TEXT, eventLabelFor, formatWhen, rpcErrorText } from "../../../../lib/inventory";
-import { fetchEvents, fetchPeople, type EventRow, type Line } from "./api";
+import { BACKEND_MISSING_TEXT, eventLabelFor, eventReason, formatSigned, formatWhen, rpcErrorText } from "../../../../lib/inventory";
+import { EVENTS_MAX, fetchEvents, fetchPeople, type EventRow, type Line } from "./api";
+import Said from "./Said";
+import { SCAN_MISSED, useWedge } from "./WedgeInput";
 import { card, msgStyle, note } from "./styles";
 
 function describe(e: EventRow): string {
@@ -19,20 +21,24 @@ function describe(e: EventRow): string {
       : `${after.counted_qty.toLocaleString("he-IL")} יח׳`);
   }
   if (d.recount === true) parts.push("ספירה חוזרת");
-  if (typeof d.delta === "number") parts.push(`הפרש ${d.delta > 0 ? "+" : ""}${d.delta}`);
-  if (typeof d.current === "number") parts.push(`ברווחית ${d.current}`);
+  // The mark keeps the sign before the number inside a Hebrew line.
+  if (typeof d.delta === "number") parts.push(`הפרש \u200E${formatSigned(d.delta)}`);
+  if (typeof d.current === "number") parts.push(`ברווחית \u200E${d.current}`);
   if (typeof d.doc_number === "string" || typeof d.doc_number === "number") parts.push(`מסמך ${d.doc_number}`);
   if (typeof d.note === "string" && d.note) parts.push(`הערה: ${d.note}`);
   if (typeof d.storage_name === "string" && d.storage_name) parts.push(d.storage_name);
-  if (typeof d.reason === "string") parts.push(d.reason);
+  const why = eventReason(d.reason);
+  if (why) parts.push(why);
   return parts.join(" · ");
 }
 
-export default function HistoryView({ countId, lines }: { countId: string; lines: Line[]; /** staff.report (Excel export). */ canExport?: boolean }) {
+export default function HistoryView({ countId, lines, onScan }: { countId: string; lines: Line[]; /** Goes to the count screen with a scanned item, or answers why not. */ onScan: (code: string) => string | null }) {
   const [rows, setRows] = useState<EventRow[] | null>(null);
   const [people, setPeople] = useState<Map<string, string>>(new Map());
   const [err, setErr] = useState("");
   const [reload, setReload] = useState(0);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  useWedge((code) => { const no = onScan(code); if (no) setMsg({ ok: false, text: no }); }, () => setMsg({ ok: false, text: SCAN_MISSED }));
 
   useEffect(() => {
     let live = true;
@@ -51,6 +57,7 @@ export default function HistoryView({ countId, lines }: { countId: string; lines
 
   return (
     <div style={{ display: "grid", gap: "0.5rem" }}>
+      {msg && <Said m={msg} />}
       {err && (
         <div role="alert" style={{ ...msgStyle(false), display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ flex: 1 }}>טעינת ההיסטוריה נכשלה. {err}</span>
@@ -77,6 +84,7 @@ export default function HistoryView({ countId, lines }: { countId: string; lines
           })}
         </ol>
       )}
+      {rows?.length === EVENTS_MAX && <p style={note}>מוצגים {EVENTS_MAX} האירועים האחרונים.</p>}
     </div>
   );
 }

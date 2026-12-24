@@ -6,7 +6,7 @@
 // on click. Any failure is a Hebrew message; nothing crashes.
 
 import { useEffect, useRef, useState } from "react";
-import { BACKEND_MISSING_TEXT, rpcErrorText } from "../../../../lib/inventory";
+import { BACKEND_MISSING_TEXT, itemsHe, rpcErrorText } from "../../../../lib/inventory";
 import { exportCount, exportStock } from "./api";
 import { msgStyle, secondaryBtn } from "./styles";
 
@@ -38,9 +38,9 @@ export default function ExportButton({ kind, countId, label }: {
           return;
         }
         const x = await import("../../../../lib/inventoryExcel");
-        const name = x.countFileName();
+        const name = x.countFileName(new Date(r.data.count.created_at ?? Date.now()));
         await x.downloadWorkbook(x.buildCountWorkbook(r.data), name);
-        if (mountedRef.current) setMsg({ ok: true, text: `הקובץ ${name} ירד (${r.data.lines.length.toLocaleString("he-IL")} פריטים).` });
+        if (mountedRef.current) setMsg({ ok: true, text: `הקובץ ${name} ירד (${itemsHe(r.data.lines.length)}).` });
       } else {
         const r = await exportStock();
         if (!mountedRef.current) return;
