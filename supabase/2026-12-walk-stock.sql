@@ -11,43 +11,50 @@
 --
 -- WHAT CHANGES (the same signatures, rights, search_path and columns)
 --   inv_search          every word that was typed has to be there, in any order.
---                       One word alone: as before (name, sku or barcode).
+--                       One word alone: as before (name, sku or barcode). Where the
+--                       text stands as it was typed comes first, in the old order.
 --   quotes_search       the same for the customer's name and for the comments.
 --                       Number, phone, filters and order: as before.
 --   catalog_collection  the same for the name. Prices: not touched.
---                       In all three a quote mark does not count in a name:
---                       Rivhit has ' and ", an iPhone types ׳ and ״.
+--   quotes_products     searched word by word already. New: like inv_search, the
+--                       text as it was typed comes first ("יו יו" brought 20 other
+--                       products, whose names have "יו" in them, and no yo-yo).
+--                       In all of them, and in quotes_customers, a quote mark does
+--                       not count in a name: Rivhit has ' and ", an iPhone types ׳
+--                       and ״.
 --   inv_export_count    an item that was not checked against Rivhit yet has no
 --                       "quantity before" and no difference, as on the screen.
 --                       Until now the number of the site stood there as if it
 --                       were Rivhit's, and its difference went into the totals.
--- quotes_products and quotes_customers search word by word already, and the shop
--- (search_products, catalog_public*) compares by trigrams, which do not see
--- spaces: they stay as they are.
+-- The shop (search_products, catalog_public*) compares by trigrams, which do not
+-- see spaces: it stays as it is.
 --
 -- TESTED: supabase/tests/walk-stock.test.sql (Postgres 16, local).
--- Safe to run twice.
+-- Safe to run twice. (It was run for the first time on 24.12.2026. After that came
+-- the order in inv_search, quotes_products and quotes_customers: run it again.)
 -- ROLLBACK: run the same functions again from the files they came from:
 --   inv_search, inv_export_count   2026-11-staff-access.sql
---   quotes_search                  2026-12-quotes.sql
+--   quotes_*                       2026-12-quotes.sql
 --   catalog_collection             collections.sql
 
 -- Only over the versions this file was made from. If somebody changed one of
 -- them on the server only, that change would be lost here without a word.
+-- (The second value: the live server, read on 24.12.2026. inv_search and
+-- catalog_collection have other comments there, and not one other word.)
 do $$
 declare
   f record;
   v_body text;
 begin
   for f in select * from (values
-    ('public.inv_search(text)', 'cc759ac7fd0c66430c15687e2abc7095'),
-    ('public.inv_export_count(uuid)', '62990325608761f94a339a9428fc5dd0'),
-    ('public.quotes_search(text,date,date,text,integer,integer)', 'fd81d7bfb9aaf8ee2caa0f9aed114731'),
-    ('public.catalog_collection(text,text,integer,integer)', '8eddd25274709482d3dff577336ecb27')) v(sig, was)
+    ('public.inv_search(text)', array['cc759ac7fd0c66430c15687e2abc7095', '3a07f5080b1f22d7c5bb430071c427a8']),
+    ('public.inv_export_count(uuid)', array['62990325608761f94a339a9428fc5dd0']),
+    ('public.quotes_search(text,date,date,text,integer,integer)', array['fd81d7bfb9aaf8ee2caa0f9aed114731']),
+    ('public.catalog_collection(text,text,integer,integer)', array['8eddd25274709482d3dff577336ecb27', 'c51b5968971b62bc1877e78905adad61'])) v(sig, was)
   loop
     select regexp_replace(btrim(p.prosrc), '\s+', ' ', 'g') into v_body from pg_proc p where p.oid = to_regprocedure(f.sig);
     if v_body is null then raise exception '% is not here: run the files before this one first', f.sig; end if;
-    if md5(v_body) <> f.was and v_body not like '%walk-stock:%' then
+    if md5(v_body) <> all (f.was) and v_body not like '%walk-stock:%' then
       raise exception '% on the server is not the version of the repository: compare the two before you go on', f.sig;
     end if;
   end loop;
@@ -91,7 +98,10 @@ begin
         where not (translate(coalesce(p.name, ''), c_marks, '') ilike '%' || w || '%'
                    or ((cardinality(v_words) = 1 or length(w) >= 4)
                        and concat_ws(' ', p.sku, p.barcode) ilike '%' || w || '%')))
-    order by p.is_active desc, p.name, p.id
+    -- What he typed as it stands, first: these are what was found until now, in the same order. "יו" is a part of more
+    -- than 30 other names, and without this "יו יו" would not bring a single yo-yo.
+    order by (regexp_replace(translate(concat_ws(' ', p.name, p.sku, p.barcode), c_marks, ''), '[,()%_\\\s]+', ' ', 'g') ilike '%' || v_q || '%') desc,
+             p.is_active desc, p.name, p.id
     limit 30;
 end;
 $$;
@@ -193,6 +203,86 @@ end;
 $$;
 revoke all on function public.quotes_search(text, date, date, text, integer, integer) from public, anon, service_role;
 grant execute on function public.quotes_search(text, date, date, text, integer, integer) to authenticated;
+
+-- The same check as at the top, for the two that came into this file later.
+do $$
+declare
+  f record;
+  v_body text;
+begin
+  for f in select * from (values
+    ('public.quotes_customers(text)', 'ce5d8b6cfcf46ac15bc4f0e0bae067d1'),
+    ('public.quotes_products(text)', '6f91e9082548a05ef07a65efbbda10e0')) v(sig, was)
+  loop
+    select regexp_replace(btrim(p.prosrc), '\s+', ' ', 'g') into v_body from pg_proc p where p.oid = to_regprocedure(f.sig);
+    if v_body is null or (md5(v_body) <> f.was and v_body not like '%walk-stock:%') then
+      raise exception '% on the server is not the version of the repository: compare the two before you go on', f.sig;
+    end if;
+  end loop;
+end $$;
+
+create or replace function public.quotes_customers(p_q text)
+returns table (rivhit_id integer, name text, city text, phone text, discount_percent numeric, price_list_id integer)
+language plpgsql stable security definer set search_path to 'public'
+as $$
+declare
+  -- walk-stock: these do not count: the customer is called בע"מ in Rivhit, and an iPhone types בע״מ.
+  c_marks  constant text := U&'\0027\0022\0060\00B4\05F3\05F4\2018\2019\201C\201D\201E';
+  v_q      text := left(btrim(regexp_replace(regexp_replace(translate(coalesce(p_q, ''), c_marks, ''), '[,()%_\\]', ' ', 'g'), '\s+', ' ', 'g')), 64);
+  v_digits text := regexp_replace(v_q, '\D', '', 'g');
+begin
+  if public.quotes_can('correct') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
+  if v_q = '' then return; end if;
+  return query
+    select k.rivhit_id::int, k.name::text, k.city::text, k.phone::text, k.discount_percent::numeric, k.price_list_id::int
+    from public.customers k
+    where k.is_active and k.rivhit_id > 0
+      and (k.rivhit_id::text = v_q
+           or not exists (select 1 from unnest(string_to_array(v_q, ' ')) w
+                          where translate(coalesce(k.name, '') || ' ' || coalesce(k.city, ''), c_marks, '') not ilike '%' || w || '%')
+           or (v_q ~ '^[\d\s+-]+$' and length(v_digits) >= 5
+               and regexp_replace(coalesce(k.phone, ''), '\D', '', 'g') like '%' || v_digits || '%'))
+    order by (k.rivhit_id::text = v_q) desc, k.name, k.rivhit_id
+    limit 20;
+end;
+$$;
+revoke all on function public.quotes_customers(text) from public, anon, service_role;
+grant execute on function public.quotes_customers(text) to authenticated;
+
+-- Hidden and discontinued products are included, like inv_search.
+create or replace function public.quotes_products(p_q text)
+returns setof jsonb language plpgsql stable security definer set search_path to 'public'
+as $$
+declare
+  -- walk-stock: these do not count: Rivhit has ' and ", an iPhone types ׳ and ״.
+  c_marks constant text := U&'\0027\0022\0060\00B4\05F3\05F4\2018\2019\201C\201D\201E';
+  v_q     text := left(btrim(regexp_replace(regexp_replace(translate(coalesce(p_q, ''), c_marks, ''), '[,()%_\\]', ' ', 'g'), '\s+', ' ', 'g')), 64);
+  v_codes text[];
+begin
+  if public.quotes_can('correct') is not true then raise exception 'QUOTE_FORBIDDEN'; end if;
+  if v_q = '' then return; end if;
+  v_codes := array[v_q];
+  if v_q ~ '^[0-9]{12}$' then
+    v_codes := v_codes || ('0' || v_q);          -- UPC-A scanned, EAN-13 stored
+  elsif v_q ~ '^0[0-9]{12}$' then
+    v_codes := v_codes || substr(v_q, 2);        -- EAN-13 scanned, UPC-A stored
+  end if;
+  return query
+    select public._quote_product_json(p) from public.products p
+    where p.rivhit_id > 0
+      and (p.sku = any (v_codes) or p.barcode = any (v_codes)
+           or p.sku ilike '%' || v_q || '%' or p.barcode ilike '%' || v_q || '%'
+           or not exists (select 1 from unnest(string_to_array(v_q, ' ')) w
+                          where translate(coalesce(p.name, ''), c_marks, '') not ilike '%' || w || '%'))
+    order by coalesce(p.sku = any (v_codes) or p.barcode = any (v_codes), false) desc,
+             -- What he typed as it stands comes first, like in inv_search.
+             (regexp_replace(translate(concat_ws(' ', p.name, p.sku, p.barcode), c_marks, ''), '[,()%_\\\s]+', ' ', 'g') ilike '%' || v_q || '%') desc,
+             p.is_active desc nulls last, p.name, p.id
+    limit 20;
+end;
+$$;
+revoke all on function public.quotes_products(text) from public, anon, service_role;
+grant execute on function public.quotes_products(text) to authenticated;
 
 -- --------------------------------------------- the link sent to a customer --
 

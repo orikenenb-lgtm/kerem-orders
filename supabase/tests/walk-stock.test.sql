@@ -46,7 +46,7 @@ returns bigint language sql as $$ select 1::bigint $$;
 
 create schema t;
 create table t.rights as select p.oid::regprocedure::text as sig, p.proacl::text as acl, p.prosecdef as definer, p.provolatile as vol, p.proconfig::text as cfg, pg_get_function_result(p.oid) as res
-  from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('inv_search', 'inv_export_count', 'quotes_search', 'catalog_collection');
+  from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('inv_search', 'inv_export_count', 'quotes_search', 'quotes_customers', 'quotes_products', 'catalog_collection');
 \if :{?old}
 \else
 -- Twice: the second run must change nothing.
@@ -128,6 +128,12 @@ select t.eq('64 characters are read, in the middle of a word too', t.inv('לגו
 select t.eq('30 at the most', t.run('counter', 'select count(*)::text from public.inv_search(''דגם'')'), '0');
 insert into public.products (name, sku, rivhit_id) select 'דגם  ' || i || ' מיוחד', 'D' || i, 1000 + i from generate_series(1, 45) i;
 select t.eq('30 at the most', t.run('counter', 'select count(*)::text from public.inv_search(''דגם מיוחד'')'), '30');
+-- "יו" is a part of many names: with every word looked for by itself, 30 others would stand in front of the two yo-yos.
+insert into public.products (name, sku, rivhit_id, is_active) select 'אוזניות  ' || i, 'Y' || i, 2000 + i, true from generate_series(1, 35) i;
+insert into public.products (name, sku, rivhit_id, is_active) values ('יו  יו מקצועי (1/12)', 'Z1', 2101, false), ('יו יו זוהר', 'Z2', 2102, true);
+select t.eq('what he typed as it stands comes first, a hidden product too', t.run('counter', 'select string_agg(name, ''|'') from (select name from public.inv_search(''יו יו'') limit 2) x'), 'יו יו זוהר|יו  יו מקצועי (1/12)');
+select t.eq('then the names that have the words apart', t.run('counter', 'select count(*)::text from public.inv_search(''יו יו'')'), '30');
+select t.eq('also over a bracket', t.run('counter', 'select name from public.inv_search(''מקצועי 1/12'') limit 1'), 'יו  יו מקצועי (1/12)');
 select t.eq('a customer', t.inv('לגו', 'customer'), 'להנהלה בלבד');
 select t.eq('a viewer', t.inv('לגו', 'viewer'), 'להנהלה בלבד');
 select t.eq('nobody signed in', t.inv('לגו', 'anon'), 'permission denied for function inv_search');
@@ -144,6 +150,25 @@ select t.eq('only signs: nothing is found', coalesce(t.quo('"'), '-'), '-');
 select t.eq('no way in through the text', t.quo(''' or 1=1 --'), null);
 select t.eq('a customer', t.run('customer', 'select 1 from public.quotes_search(''x'')'), 'QUOTE_FORBIDDEN');
 select t.eq('nobody signed in', t.run('anon', 'select 1 from public.quotes_search(''x'')'), 'permission denied for function quotes_search');
+
+-- ============================== quotes_customers, quotes_products ==
+insert into public.customers (rivhit_id, name, city, phone, is_active) values
+  (301, 'צעצועי  הצפון  בע"מ', 'חיפה', '054-1112233', true), (302, 'פינת המתנות', 'עכו', '04-8222222', true), (303, 'צפון ישן בע"מ', 'חיפה', null, false);
+create function t.cus(p_q text) returns text language sql as
+  $$ select t.run('owner', format('select string_agg(rivhit_id::text, '','') from public.quotes_customers(%L)', p_q)) $$;
+create function t.pro(p_q text, p_max int default 20) returns text language sql as
+  $$ select t.run('owner', format('select string_agg(x->>''name'', ''|'') from (select x from public.quotes_products(%L) x limit %s) y', p_q, p_max)) $$;
+grant execute on all functions in schema t to public;
+select t.eq('a customer with the sign of an iPhone, with ours, without', t.cus('צפון בע״מ') || '/' || t.cus('צפון בע"מ') || '/' || t.cus('בעמ חיפה'), '301/301/301');
+select t.eq('a customer by number, by phone, by city; one that is not active is not found', t.cus('302') || '/' || t.cus('0541112233') || '/' || t.cus('עכו') || '/' || coalesce(t.cus('ישן'), '-'), '302/301/302/-');
+select t.eq('a customer: only signs, nothing', coalesce(t.cus('"״'), '-') || coalesce(t.cus(null), '-'), '--');
+select t.eq('a product with the sign of an iPhone', t.pro('נינג׳ה') || '/' || t.pro('45 ס״מ'), 'לגו נינג''ה  ענק 1/4  קרטון 72/כדור 45 ס"מ');
+select t.eq('a product: what he typed as it stands comes first, a hidden one too', t.pro('יו יו', 2), 'יו יו זוהר|יו  יו מקצועי (1/12)');
+select t.eq('a product: 20 at the most', t.run('owner', 'select count(*)::text from public.quotes_products(''יו יו'')'), '20');
+select t.eq('a product by its whole code, by a part of it, words in any order', t.pro('00777') || '/' || t.pro('2072') || '/' || t.pro('ענק לגו'), 'לגו פרחים 1/12/לגו פרחים 1/12/לגו נינג''ה  ענק 1/4  קרטון 72');
+select t.eq('who may not correct a quote', t.run('counter', 'select 1 from public.quotes_products(''לגו'')') || '/' || t.run('counter', 'select 1 from public.quotes_customers(''לגו'')'), 'QUOTE_FORBIDDEN/QUOTE_FORBIDDEN');
+select t.eq('nobody signed in: products, customers', t.run('anon', 'select 1 from public.quotes_products(''לגו'')') || '/' || t.run('anon', 'select 1 from public.quotes_customers(''לגו'')'),
+  'permission denied for function quotes_products/permission denied for function quotes_customers');
 
 -- ====================================================== catalog_collection ==
 select t.eq('the whole list of the link', t.col(null), 'בוב ספוג  ענק  בבליסטר 180 יח|לגו נינג''ה  ענק 1/4  קרטון 72|לגו פרחים 1/12|כדור 45 ס"מ of 4');

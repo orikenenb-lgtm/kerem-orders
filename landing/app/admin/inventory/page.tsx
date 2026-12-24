@@ -34,6 +34,7 @@ import CountView from "./components/CountView";
 import ItemsView from "./components/ItemsView";
 import ReviewView from "./components/ReviewView";
 import HistoryView from "./components/HistoryView";
+import { SCAN_MISSED, useWedge } from "./components/WedgeInput";
 import { msgStyle, note, pill, secondaryBtn, WARN } from "./components/styles";
 
 const ff = featureFlags.ff_inventory_count;
@@ -123,7 +124,7 @@ export default function InventoryPage() {
   }, [allowed]);
 
   /** What the count that was just opened by a scan in another one says first. */
-  const [hello, setHello] = useState<{ count: string; text: string } | null>(null);
+  const [hello, setHello] = useState<Hello>(null);
 
   if (!allowed && !(ffFast && ff)) return null;
   const access: Access | null = allowed && staff ? { count: staff.count, approve: staff.approve, manage: staff.manage, cost: staff.cost, report: staff.report } : null;
@@ -135,7 +136,7 @@ export default function InventoryPage() {
         {/* On the first screen of a worker it would only say the title twice. */}
         {(isManager || countId) && (
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, display: "flex", alignItems: "center", gap: "0.3rem", marginTop: "-0.8rem" }}>
-            {isManager && <><Link href="/admin" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
+            {isManager && <><Link href="/admin/?tab=products" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
             {countId ? (
               <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={crumb}>ספירת מלאי</a>
             ) : "ספירת מלאי"}
@@ -164,7 +165,7 @@ export default function InventoryPage() {
 
         {!access ? <p role="status" style={note}>טוען…</p> : countId ? (
           <Workspace key={countId} countId={countId} view={view} productParam={productParam} scanParam={scanParam} access={access}
-            hello={hello?.count === countId ? hello.text : null} onHello={setHello}
+            hello={hello?.count === countId ? hello : null} onHello={setHello}
             simulationHint={syncState === "ok" ? sync?.mode === "simulation" : null} syncUnknown={syncState === "unknown" || syncState === "missing"} />
         ) : (
           <StartView sync={sync} syncState={syncState} onOpen={(id, at) => navigate({ count: id, view: at ?? "count" })}
@@ -179,13 +180,14 @@ export default function InventoryPage() {
 const crumb: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-flex", alignItems: "center", minHeight: 44, paddingInline: "0.25rem", marginInline: "-0.25rem" };
 const LIVE_TEXT = "מצב אמת: אישור ספירה מעדכן את המלאי ברווחית — רק לפריטים שנספרו.";
 
+type Hello = { count: string; ok: boolean; text: string } | null;
 /** What the signed-in staff member may do here (from my_staff_access). */
 type Access = { count: boolean; approve: boolean; manage: boolean; cost: boolean; report: boolean };
 
 function Workspace({ countId, view, productParam, scanParam, simulationHint, syncUnknown, access, hello, onHello }: {
   access: Access;
-  hello: string | null;
-  onHello: (h: { count: string; text: string } | null) => void;
+  hello: Hello;
+  onHello: (h: Hello) => void;
   countId: string;
   view: View;
   productParam: string | null;
@@ -247,6 +249,17 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
   const reloadToApprove = useCallback(() => reload(undefined, true), [reload]);
   /** The server confirmed this change of the lines: show it now, the whole list is read again behind. */
   const confirm = useCallback((change: (all: Line[]) => Line[]) => { list.confirm(change); setRows(change); }, [list]);
+
+  // He has pressed "המשך ספירה" and pulls the trigger at once: the code waits in the address until the count is here.
+  const again = () => { if (!hello?.text.includes(SCAN_MISSED)) onHello({ count: countId, ok: false, text: `${hello?.text ?? ""} ${SCAN_MISSED}`.trim() }); };
+  useWedge((raw) => {
+    const code = normalizeCode(raw);
+    if (code.ok && code.code === scanParam) return;
+    // No code, or another item is on its way already: this box he scans again.
+    if (!code.ok || productParam || scanParam) { again(); return; }
+    window.history.replaceState(null, "", `?count=${countId}&view=count&scan=${code.code}`);
+    window.dispatchEvent(new Event(NAV_EVT));
+  }, again, state === "loading" && view === "count");
 
   if (state === "loading") return <p role="status" style={note}>טוען את הספירה…</p>;
   if (state === "nobackend") return <BackendMissing />;
@@ -317,7 +330,7 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
       {view === "count" && (
         <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} onConfirmed={confirm} initialProductId={productParam}
           initialScan={scanParam} hello={hello} onArrived={() => { forgetArrival(countId); onHello(null); }} canReopen={access.approve && !otherMode}
-          onNewCount={(id, next, text) => { onHello({ count: id, text }); navigate({ count: id, view: "count", ...next }); }}
+          onNewCount={(id, next, said) => { onHello({ count: id, ...said }); navigate({ count: id, view: "count", ...next }); }}
           canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
       {/* Both are in the order of the categories. */}

@@ -12,7 +12,7 @@ import { card, field, note, pill, secondaryBtn, ERR } from "./styles";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
 import Said from "./Said";
-import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "./WedgeInput";
+import { QTY_MISSED, SCAN_MISSED, useQtyBurstGuard, useWedge } from "./WedgeInput";
 
 const ffFast = featureFlags.ff_staff_fast;
 const store = (): Storage | null => {
@@ -48,10 +48,17 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, onScan,
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
+  /** A box that he scanned while a number was being saved. The answer to the save takes the place of what was said about it, so it says it once more. */
+  const lost = useRef(false);
+  const answer = (ok: boolean, text: string, lineId?: string) => {
+    setMsg(lost.current ? { ok: false, text: `${text} ${SCAN_MISSED}`, lineId } : { ok, text, lineId });
+    lost.current = false;
+  };
+
   const saveEdit = async (l: Line, sure?: number) => {
     // Enter pressed twice: one save only. `busy` is of the last drawing: after the answer the field is on the screen for one more moment.
     if (busy || busyRef.current) return;
-    const say = (ok: boolean, text: string) => setMsg({ ok, text, lineId: l.id });
+    const say = (ok: boolean, text: string) => answer(ok, text, l.id);
     const p = parseCount(val);
     if (!p.ok) { say(false, p.error); return; }
     if (isImplausibleCount(p.value, l.baseline_qty) && sure !== p.value) {
@@ -84,20 +91,20 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, onScan,
     }
   };
 
+  const missed = (text: string) => { lost.current = busy || busyRef.current; setMsg({ ok: false, text, lineId: editing?.id }); };
   /** A scan is for the next item: it opens in the count screen. A number that he typed here first is not thrown away. */
   const scan = (code: string, typed: string = val) => {
-    if (busy || busyRef.current) { setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id }); return; }
+    if (busy || busyRef.current) { missed(SCAN_MISSED); return; }
     if (editing && typed.trim() !== String(editing.counted_qty)) {
       setMsg({ ok: false, text: `יש כמות שלא נשמרה ל״${editing.product_name}״. שמרו אותה או לחצו ״ביטול״, ואז סרקו שוב.`, lineId: editing.id });
       return;
     }
     const no = onScan(code);
-    if (no) setMsg({ ok: false, text: no, lineId: editing?.id });
+    if (no) missed(no);
   };
-  const onMissed = () => setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id });
-  useWedge(scan, onMissed);
+  useWedge(scan, () => missed(SCAN_MISSED));
   const onFieldKey = useQtyBurstGuard({
-    getValue: () => fieldRef.current?.value ?? val, setValue: setVal, onBurst: scan, onMissed, onEnter: () => { if (editing) void saveEdit(editing); },
+    getValue: () => fieldRef.current?.value ?? val, setValue: setVal, onBurst: scan, onMissed: () => missed(QTY_MISSED), onEnter: () => { if (editing) void saveEdit(editing); },
   });
 
   const remove = async (l: Line) => {
@@ -108,7 +115,7 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, onScan,
     else await onReload();
     if (!mountedRef.current) return;
     setBusy(false);
-    setMsg(r.ok ? { ok: true, text: `״${l.product_name}״ נמחק מהספירה.` } : { ok: false, text: rpcErrorText(r.err), lineId: l.id });
+    if (r.ok) answer(true, `״${l.product_name}״ נמחק מהספירה.`); else answer(false, rpcErrorText(r.err), l.id);
   };
 
   return (

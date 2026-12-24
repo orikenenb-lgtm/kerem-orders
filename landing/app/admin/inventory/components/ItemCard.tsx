@@ -45,7 +45,7 @@ export function ProductCategory({ p }: { p: Product }) {
 
 export default function ItemCard({
   product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst, onMissed,
-  error = null, fresh = 0, canEdit = true, showCost = false,
+  said = null, fresh = 0, canEdit = true, showCost = false,
 }: {
   product: Product;
   existing: Line | null;
@@ -62,8 +62,8 @@ export default function ItemCard({
   onBurst: (code: string, rest: string) => void;
   /** A scan with a pause in it landed in the quantity. */
   onMissed: () => void;
-  /** What went wrong, said where he presses. */
-  error?: { ok: boolean; text: string; retry?: () => void; retryLabel?: string } | null;
+  /** What went wrong, or where the item was opened: said where he presses. */
+  said?: { ok: boolean; text: string; retry?: () => void; retryLabel?: string } | null;
   /** Goes up when the item itself was changed: price and description are read again. */
   fresh?: number;
   /** "עריכת פריט" (staff.manage). */
@@ -189,7 +189,7 @@ export default function ItemCard({
         />
       </label>
       <div id="inv-qty-help" aria-live="polite" style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", minHeight: "1.3em" }}>
-        {wrong ? (wrong === error?.text ? null : <span style={{ color: ERR }}>{wrong}</span>)
+        {wrong ? (wrong === said?.text ? null : <span style={{ color: ERR }}>{wrong}</span>)
           : mode === "add" && parsed?.ok && total?.ok ? (
             <span data-testid="inv-add-total" style={{ color: tokens.text }}>
               סה״כ אחרי השמירה: <span dir="ltr">{existing?.counted_qty.toLocaleString("he-IL")} + {parsed.value.toLocaleString("he-IL")}</span> = <strong>{total.value.toLocaleString("he-IL")}</strong>
@@ -199,9 +199,9 @@ export default function ItemCard({
           ) : null}
       </div>
 
-      {error && (
-        <Said m={error}>
-          {error.retry && <button type="button" onClick={error.retry} disabled={saving} style={{ ...secondaryBtn, minHeight: 44 }}>{error.retryLabel ?? "נסו שוב"}</button>}
+      {said && (
+        <Said m={said}>
+          {said.retry && <button type="button" onClick={said.retry} disabled={saving} style={{ ...secondaryBtn, minHeight: 44 }}>{said.retryLabel ?? "נסו שוב"}</button>}
         </Said>
       )}
       <button ref={saveRef} type="button" onClick={onSave} disabled={saving || needChoice} style={{ ...bigBtn(saving || needChoice), scrollMarginBottom: room }}>

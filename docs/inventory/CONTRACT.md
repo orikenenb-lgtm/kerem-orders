@@ -123,7 +123,8 @@ A row is inserted with defaults.
   (`sanitizeQuery`-like: strip `%_,()`). Active with rivhit_id. Limit 30.
   Since `2026-12-walk-stock.sql`: every word that was typed, in any order (74 names
   have two spaces in a row); quote marks do not count; one of several words is looked
-  for in the codes only from four characters on.
+  for in the codes only from four characters on. What has the text as it was typed
+  comes first.
 - **`inv_open_count(p_storage_id int, p_storage_name text, p_note text)`** → `uuid`.
   - If an active count exists for that warehouse, raises `INV_ACTIVE_EXISTS:<id>`.
   - Logs event `count_opened`.
@@ -295,6 +296,9 @@ effective value. When `item_part_num` is empty, a sku edit sets `item_part_num`.
   "הכמות גבוהה מאוד — לאשר?". Asked in the page with a button of its own, never with
   `window.confirm`: the Enter of the next scan would answer that one.
 - When a burst ends inside the quantity field, it is not saved silently.
+- Keys that come after a scan and before its item is open are a number typed too early.
+  The item opens only when they are over (half a second without a key, 1.5 s at most),
+  whatever it waits for: opened in the middle, it would take 2345 for 12345.
 
 ### Other
 - `mode` is set on a count only when it is null; otherwise it must match.
