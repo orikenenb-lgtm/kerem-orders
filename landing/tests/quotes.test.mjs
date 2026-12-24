@@ -96,6 +96,13 @@ await t("quantity and price fields: nothing is guessed", () => {
   assert.equal(Q.parseQuotePrice("0", false).ok, true);
   assert.equal(Q.parseQuotePrice("0", true).ok, false, "an added line needs a price");
 });
+await t("words: the hyphen after ו stands only before a digit; a date looks as formatWhen writes it", () => {
+  assert.equal(Q.andHe(["2 שורות חסרות", "שורה אחת חלקית"]), "2 שורות חסרות ושורה אחת חלקית");
+  assert.equal(Q.andHe(["שורה אחת חסרה", "3 שורות חלקיות"]), "שורה אחת חסרה ו-3 שורות חלקיות");
+  assert.equal(Q.andHe([false, "שורה אחת חלקית"]), "שורה אחת חלקית");
+  assert.equal(Q.formatQuoteDate("2026-12-01"), "01.12.2026");
+  assert.equal(Q.formatQuoteDate(null), "");
+});
 
 // ------------------------------------------------------------------ scan ---
 await t("matchScan: sku, barcode, UPC/EAN zero, several lines, free text never", () => {
@@ -126,7 +133,7 @@ await t("diffLines: only changes, old and new totals", () => {
   assert.deepEqual(d.changes.map((c) => c.kind), ["changed", "removed", "added"]);
   assert.equal(d.old_total, 71);
   assert.equal(d.new_total, 20 + 6 + 3.03);
-  assert.equal(d.same_count, 2);
+  assert.equal(d.same_count, 1, "the line of text is not counted, as in the list and in the bar");
   assert.equal(d.changes[2].new_price, 1.01, "the catalogue price rounded to 2 decimals");
   assert.deepEqual(Q.diffLines(base, Q.baseToEdit(base)).changes, []);
   const manual = Q.diffLines(base, Q.baseToEdit(base).map((l) => (l.src_line === 4 ? { ...l, price_nis: 0.9 } : l)));
@@ -693,7 +700,7 @@ await t("device: whose marks and drafts wait here, and the question before a log
   storage.setItem(key("u1", 7741), JSON.stringify({ v: 1, id: "a", kind: "correction", number: 7741, customer: null, version: 0, lines: [], dirty: true }));
   storage.setItem(key("u1", 7740), JSON.stringify({ v: 1, id: "b", kind: "correction", number: 7740, customer: null, version: 2, lines: [], dirty: false }));
   storage.setItem(key("u1", "x"), "{broken");
-  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו ו-תיקון אחד שלא שלחתם/);
+  assert.match(D.logoutQuestion(storage, "u1"), /2 סימונים שעוד לא נשלחו ותיקון אחד שלא שלחתם/);
   assert.deepEqual(D.draftsOnDevice(storage).map((d) => [d.id, d.dirty]), [["a", true], ["b", false]]);
 
   // Sent from another device meanwhile: b is no longer waiting here. c was saved and never sent.

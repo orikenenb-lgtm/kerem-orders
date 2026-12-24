@@ -62,6 +62,6 @@ export function logoutQuestion(storage: Reader | null, userId: string): string |
   const what = [
     marks > 0 && (marks === 1 ? "סימון אחד שעוד לא נשלח" : `${marks} סימונים שעוד לא נשלחו`),
     drafts > 0 && (drafts === 1 ? "תיקון אחד שלא שלחתם" : `${drafts} תיקונים שלא שלחתם`),
-  ].filter(Boolean).join(" ו-");
+  ].filter(Boolean).join(" ו-").replace(/ ו-(?=[א-ת])/g, " ו"); // "ו-2 תיקונים" but "ותיקון אחד"
   return `במכשיר הזה יש ${what}. אם תתנתקו עכשיו, זה יחכה עד שתתחברו שוב במכשיר הזה. להתנתק בכל זאת?`;
 }

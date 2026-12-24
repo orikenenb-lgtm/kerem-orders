@@ -3,6 +3,7 @@
 // access to the tables: reads and writes go only through the RPCs and the
 // `quotes` edge function.
 
+import type { Dispatch, SetStateAction } from "react";
 import { supabase } from "../../../../lib/supabaseClient";
 import { SUPABASE_REGION } from "../../../../lib/supabaseUrl";
 import {
@@ -46,7 +47,7 @@ export type EditViewProps = ViewProps & { number: number; correctionId: string |
 /** `?view=new` and optionally `&c=<correction id>`. */
 export type NewViewProps = ViewProps & { correctionId: string | null };
 /** `?view=approvals` and optionally `&c=<correction id>`. */
-export type ApprovalsViewProps = ViewProps & { correctionId: string | null; onPending: (p: PendingList) => void };
+export type ApprovalsViewProps = ViewProps & { correctionId: string | null; /** What waits, for the number on the tab. */ onPending: Dispatch<SetStateAction<PendingList | null>> };
 export type SettingsViewProps = ViewProps;
 export type QuoteViewProps = ViewProps & { number: number; from: number | null; old: boolean };
 
@@ -112,10 +113,12 @@ export async function fetchAccess(): Promise<QuoteResult<QuoteAccess>> {
   const r = await rpc<unknown>("my_quote_access", {});
   return r.ok ? { ok: true, data: parseQuoteAccess(r.data) } : r;
 }
-export type SearchParams = { q: string; from: string | null; to: string | null; filter: QuoteFilter; offset: number };
+/** `limit`: more than one page in one answer; the server gives 100 at most. */
+export type SearchParams = { q: string; from: string | null; to: string | null; filter: QuoteFilter; offset: number; limit?: number };
 export const PAGE_SIZE = 50;
+export const MAX_ROWS = 100;
 export const searchQuotes = (p: SearchParams) => rpc<QuoteRow[]>("quotes_search", {
-  p_q: p.q.trim() || null, p_from: p.from || null, p_to: p.to || null, p_filter: p.filter, p_limit: PAGE_SIZE, p_offset: p.offset,
+  p_q: p.q.trim() || null, p_from: p.from || null, p_to: p.to || null, p_filter: p.filter, p_limit: p.limit ?? PAGE_SIZE, p_offset: p.offset,
 }, isList);
 export const fetchQuote = (number: number) => rpc<QuoteGet>("quote_get", { p_number: number }, (d) => !!(d as QuoteGet | null)?.quote);
 export const fetchCorrection = (id: string) => rpc<CorrectionGet>("quote_correction_get", { p_id: id }, (d) => !!(d as CorrectionGet | null)?.correction);
@@ -161,6 +164,9 @@ export type SaveParams = {
   /** 0 = create. */
   expected_version: number;
 };
+/** What was just sent or cancelled here, and the version it had. Rows that were read before still call it a draft, and the
+ *  next screen would say "you have not sent it yet" until the server answers. One that is opened again has a later version. */
+export const overHere = new Map<string, number>();
 export const saveCorrection = (p: SaveParams) => rpc<CorrectionAck>("quote_save_correction", {
   p_id: p.id, p_kind: p.kind, p_source_number: p.source_number, p_customer_id: p.customer_id, p_lines: p.lines,
   p_comments: p.comments, p_reason: p.reason, p_base_hash: p.base_hash, p_expected_version: p.expected_version,

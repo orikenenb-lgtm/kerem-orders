@@ -400,13 +400,13 @@ test.describe("quotes", () => {
     d.open();
     await expect(box).toContainText("חסר פריט");
     await expect(box).toHaveCSS("opacity", "1");
-    await expect(btn(box, "תקן ושלח שוב")).toBeEnabled();
+    await expect(btn(box, "לתקן ולשלוח שוב")).toBeEnabled();
     // And without an answer: to look at only.
     x.net.late = {};
     x.net.fail.quotes_mine = { status: 503 };
     await x.page.goto(mine);
     await expect(x.page.getByRole("alert").filter({ hasText: "השרת לא ענה" })).toBeVisible();
-    await expect(btn(box, "תקן ושלח שוב")).toBeDisabled();
+    await expect(btn(box, "לתקן ולשלוח שוב")).toBeDisabled();
     await x.done();
   });
 
@@ -436,7 +436,7 @@ test.describe("quotes", () => {
     const x = await open(browser, baseURL, s, "approver");
     const h = await hold(x.page, /\/functions\/v1\/quotes.*/);
     await x.page.goto(itemUrl(id));
-    await expect(x.page.getByText("הכין: דנה לוי")).toBeVisible();
+    await expect(x.page.getByText("הוכן על ידי: דנה לוי")).toBeVisible();
     await expect(x.page.getByText("טוען ובודק מול רווחית…")).toBeVisible();
     for (const b of ["q-approve", "q-reject-open", "q-cancel"]) await expect(t(x.page, b)).toHaveCount(0);
     h.open();
