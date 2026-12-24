@@ -976,12 +976,14 @@ test.describe("the list", () => {
     const s = new QuotesState();
     const x = await open(browser, baseURL, s, "worker");
     const { page } = x;
-    // The page as it comes, before a line of it has run.
-    await page.route(/\/_next\/static\/chunks\/.*\.js/, (r) => r.abort());
-    await page.goto(LIST);
+    // The page as it comes, before a line of it has run. The files are held back: if they failed, it would load itself again.
+    const js = /\/_next\/static\/chunks\/.*\.js/;
+    await page.route(js, () => undefined);
+    await page.goto(LIST, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]")].every((l) => l.sheet));
     const title = page.getByRole("heading", { name: "הצעות מחיר", level: 1 });
     const first = await topOf(title);
-    await page.unroute(/\/_next\/static\/chunks\/.*\.js/);
+    await page.unroute(js);
     await page.goto(LIST);
     await expect(t(page, "q-card-7741")).toBeVisible();
     expect(await topOf(title)).toBe(first);
