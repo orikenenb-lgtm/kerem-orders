@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
-import { cartIsOpen, cartSum, cartWanted, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
+import { cartIsOpen, cartSum, cartWanted, getCart, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog } from "../../lib/catalogStore";
 import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
@@ -51,30 +51,36 @@ const DOUBLE_TAP_MS = 500;
 
 const OFFLINE = "אין חיבור לאינטרנט, וההזמנה לא נשלחה. העגלה שמורה: נסו שוב כשהחיבור יחזור.";
 
+/** The open cart is a step of its own in the history, so the phone's back button closes it and does not leave the
+ *  catalogue. The step says whose cart it is: whoever signs in next in this page does not find it open. */
+const cartStep = () => (window.history.state as { ktCart?: string } | null)?.ktCart;
+
 /** What he typed into a quantity counts when he leaves the field, and a field that disappears is never left. */
 const leaveField = () => { (document.activeElement as HTMLElement | null)?.blur(); };
 
 /** What the check before sending changed in the cart. All of it, by name: whoever orders 60 products cannot look for it. */
-function whatChanged(gone: string[], repriced: string[], rounded: string[], left: number, missing: number): string {
+function whatChanged(gone: string[], repriced: string[], rounded: string[], left: number, tooSmall: boolean): string {
   if (!left) return `${gone.length === 1 ? "המוצר שהיה בעגלה כבר לא זמין" : "כל המוצרים שהיו בעגלה כבר לא זמינים"}, והעגלה ריקה עכשיו. בחרו מוצרים אחרים בקטלוג.`;
   const some = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` ועוד ${num(names.length - 5)}` : "");
   return [
     gone.length > 0 && `${gone.length === 1 ? "מוצר אחד כבר לא זמין והוסר" : `${num(gone.length)} מוצרים כבר לא זמינים והוסרו`} מהעגלה: ${gone.join(", ")}.`,
     repriced.length > 0 && `המחיר התעדכן מאז שהוספתם לעגלה: ${some(repriced)}.`,
     rounded.length > 0 && `הכמות עודכנה למארזים שלמים: ${some(rounded)}.`,
-    missing > 0 ? `עכשיו חסרים ${ils(missing)} למינימום ההזמנה.` : "בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.",
+    // Not how much is missing: the line above says it, and it goes along while he adds something.
+    tooSmall ? "הסכום ירד מתחת למינימום. השלימו את העגלה ולחצו שוב על ״שליחת הזמנה למנהל״." : "בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.",
   ].filter(Boolean).join(" ");
 }
 
 /** `away`: a product is open, and a product has no cart button beside it. */
 export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (orderId: string) => void }) {
   const { session, profile, loading, refreshProfile } = useAuth();
+  const uid = session?.user.id;
   const { minOrder, vatIncluded: vatLabel } = useShopSettings();
   // The discount and the special prices are those of the prices on the screen.
   const { byId: products, discount, priceMap } = useCatalog("member");
   const cart = useCart();
   // Only his own: an order may still be on its way when somebody else signs in on this phone.
-  const updateCart: typeof changeCart = (next) => { if (currentUid() === session?.user.id) changeCart(next); };
+  const updateCart: typeof changeCart = (next) => { if (currentUid() === uid) changeCart(next); };
   // The last line deleted from the drawer, held so it can be put back exactly.
   // Deleting is the one cart action with no inverse — the stepper can always be
   // stepped the other way, but a removed line takes its quantity with it, and a
@@ -92,7 +98,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const contactPhone = typedPhone ?? profile?.phone ?? "";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ReactNode>("");
-  const [cartOpen, setCartOpen] = useState(cartWanted);
+  // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
+  // (Not a drawing over the HTML of the build: there nobody is signed in yet, and with his name it starts anew, see its key.)
+  const [cartOpen, setCartOpen] = useState(() => cartWanted() || (uid !== undefined && cartStep() === uid));
   const openCart = () => { setUndoLine(null); setRounded(""); setCartOpen(true); };
   /** Why the order did not go out. He may have closed the cart while it was on its way ("back" does): then it opens again. */
   const say = (why: ReactNode) => { setError(why); setCartOpen(true); };
@@ -119,13 +127,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   // Above the button that he pressed; in a cart that is empty now, at its top.
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
-  const uid = session?.user.id;
   useEffect(() => {
     if (!cartOpen) return;
     cartIsOpen();
     const close = () => { leaveField(); setCartOpen(false); };
-    // The phone's back button closes the cart and does not leave the catalogue: the open cart is a step of its own.
-    window.history.pushState({ ...window.history.state, ktCart: true }, "");
+    if (cartStep() !== uid) window.history.pushState({ ...window.history.state, ktCart: uid }, "");
     window.addEventListener("popstate", close);
     cartCloseRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
@@ -154,17 +160,17 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       }
     };
     document.addEventListener("keydown", onKey);
-    // The page behind does not scroll. On a computer the place of its scrollbar stays empty, or the whole page jumps sideways.
-    const page = document.documentElement, { overflow } = document.body.style, { scrollbarGutter } = page.style;
-    if (window.innerWidth > page.clientWidth) page.style.scrollbarGutter = "stable";
-    document.body.style.overflow = "hidden";
+    // The page behind does not scroll. On a computer it loses its scrollbar by that, and would jump sideways: the place of
+    // the bar is kept. (Not with scrollbar-gutter: the dark layer does not cover it, and a light strip stays beside it.)
+    const { body, documentElement: page } = document, { overflow, paddingLeft, paddingRight } = body.style, bar = window.innerWidth - page.clientWidth;
+    if (bar > 0) body.style[page.getBoundingClientRect().left > 0 ? "paddingLeft" : "paddingRight"] = `${bar}px`;
+    body.style.overflow = "hidden";
     return () => {
       window.removeEventListener("popstate", close);
       // Closed in another way: that step goes too. Not when his sign-in ended: then the sign-in page takes its place.
-      if ((window.history.state as { ktCart?: boolean } | null)?.ktCart && currentUid() === uid) window.history.back();
+      if (cartStep() === uid && currentUid() === uid) window.history.back();
       document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = overflow;
-      page.style.scrollbarGutter = scrollbarGutter;
+      Object.assign(body.style, { overflow, paddingLeft, paddingRight });
       // The floating cart button unmounts while the drawer is open and only
       // remounts after this cleanup — hand focus back on the next tick, once
       // the fresh button is in the DOM. No-op when it isn't (e.g. order sent).
@@ -192,7 +198,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   };
 
   const placeOrder = async () => {
-    if (!session || lines.length === 0 || submitting) return;
+    // As they are stored now, and not as they were drawn: a quantity he was still typing has just come in (send, below).
+    const lines = Object.entries(getCart()).map(([id, v]) => ({ id, ...v }));
+    if (!session || currentUid() !== uid || lines.length === 0 || submitting) return;
     // Without a network the questions below take 7 seconds to give up. A browser that is wrong about it gets its way with the second press.
     if (navigator.onLine === false && error !== OFFLINE) { setError(OFFLINE); return; }
     // Identity is guaranteed: email always comes from the session, and
@@ -286,7 +294,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           }
           return next;
         });
-        say(whatChanged(gone, repriced, packs, validLines.length, minOrder - freshTotal));
+        say(whatChanged(gone, repriced, packs, validLines.length, freshTotal < minOrder));
         return;
       }
       if (minOrder > 0 && freshTotal < minOrder) {
@@ -352,6 +360,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   /** /account opens with the list of the last visit, and that one is out of date from here on: also when only
    *  the answer gets lost, and also when he looked at it in between. So it asks the server first. */
   const send = () => {
+    // A screen reader presses the button without taking the cursor out of the field.
+    if (document.activeElement instanceof HTMLInputElement) leaveField();
     const forgetList = () => saveLast("orders", undefined);
     forgetList();
     void placeOrder().then(forgetList);
@@ -360,7 +370,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   return (
     <>
       {/* For whoever does not see it: "הוספה" on a card says nothing by itself. An open product says it in its own words. */}
-      <p role="status" className={css.srOnly}>{itemCount > 0 && !away ? `בעגלה ${num(itemCount)} יחידות, ${ils(cartTotal)}` : ""}</p>
+      <p role="status" className={css.srOnly}>{itemCount > 0 && !away ? `בעגלה ${itemCount === 1 ? "יחידה אחת" : `${num(itemCount)} יחידות`}, ${ils(cartTotal)}` : ""}</p>
       {itemCount > 0 && !cartOpen && !away && (
         <button ref={cartOpenerRef} onClick={openCart} aria-haspopup="dialog" className={css.fab} style={{ insetInlineStart: 20, bottom: ffMobile ? "calc(20px + env(safe-area-inset-bottom))" : 20 }}>
           🛒 העגלה ({num(itemCount)}{"\u00a0"}יח׳) · {ils(cartTotal)}

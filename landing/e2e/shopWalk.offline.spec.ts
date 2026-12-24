@@ -208,10 +208,12 @@ test("everything that changed is said by name before an order goes out", async (
   await expect(alert(page), "where he pressed").toBeInViewport({ ratio: 1 });
   await expect(send(page)).toBeInViewport();
   expect(await cartOf(page)).toEqual({ ball: 100, car: 100, book: 36 });
-  // Now the cart is too small for an order: that is said instead of "press again".
+  // Now the cart is too small for an order. How much is missing is said by the line above, which goes along when he adds
+  // something: in the message the number would be the old one.
   db.shop.products = db.shop.products.filter((p) => p.id !== "car");
   await send(page).tap();
-  await expect(alert(page)).toHaveText(`מוצר אחד כבר לא זמין והוסר מהעגלה: ${CAR.name}. עכשיו חסרים ₪128.00 למינימום ההזמנה.`);
+  await expect(alert(page)).toHaveText(`מוצר אחד כבר לא זמין והוסר מהעגלה: ${CAR.name}. הסכום ירד מתחת למינימום. השלימו את העגלה ולחצו שוב על ״שליחת הזמנה למנהל״.`);
+  await expect(drawer(page).getByText("עוד ₪128.00 למינימום ההזמנה")).toBeVisible();
   await drawer(page).getByLabel(`כמות — ${BALL.name}`).fill("120");
   await drawer(page).getByLabel(`כמות — ${BALL.name}`).press("Enter");
   db.shop.products = [CAR];
@@ -280,8 +282,36 @@ test("the phone's back button closes the cart: he stays where he was, and what h
     await close();
     await expect(drawer(page)).toHaveCount(0);
     await expect(cartButton(page)).toBeFocused();
-    await expect.poll(() => page.evaluate(() => (history.state as { ktCart?: boolean }).ktCart)).toBeUndefined();
+    await expect.poll(() => page.evaluate(() => (history.state as { ktCart?: string }).ktCart)).toBeUndefined();
   }
+  await page.goBack();
+  await expect(page.getByRole("heading", { name: "ההזמנות שלי" })).toBeVisible();
+  await x.done();
+});
+
+test("loaded again while the cart is open (a phone does it to a page in the background): it is open again, and back closes it", async ({ browser, baseURL }) => {
+  const x = await phone(browser, baseURL, new Db(), { ball: line(BALL, 2) }), { page } = x;
+  await page.goto("account/");
+  await expect(page.getByText("עוד לא ביצעתם הזמנות.")).toBeVisible();
+  await menu(page, "קטלוג");
+  await cartButton(page).tap();
+  await expect(drawer(page)).toBeVisible();
+  for (const again of [1, 2]) {
+    await page.reload();
+    await expect(drawer(page).getByText(BALL.name), `loaded again, ${again}`).toBeVisible();
+  }
+  await page.goBack();
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(card(page, BALL)).toBeVisible();
+  // No step is left behind, and a closed cart stays closed.
+  await page.reload();
+  await expect(cartButton(page)).toBeVisible();
+  await expect(drawer(page)).toHaveCount(0);
+  await cartButton(page).tap();
+  await page.reload();
+  await drawer(page).getByRole("button", { name: "סגירת העגלה" }).tap();
+  await expect(cartButton(page)).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (history.state as { ktCart?: string }).ktCart)).toBeUndefined();
   await page.goBack();
   await expect(page.getByRole("heading", { name: "ההזמנות שלי" })).toBeVisible();
   await x.done();
@@ -293,10 +323,14 @@ test("a line that goes out of the cart can come back, to its place, however it w
   await page.goto("catalog/");
   await cartButton(page).tap();
   const undo = drawer(page).getByRole("button", { name: "ביטול המחיקה" }), before = await cartOf(page), ids = Object.keys(before);
-  // The next line comes under the finger, so the second tap would take that one.
-  const bin = drawer(page).getByRole("button", { name: `מחיקת ${many[7].name} מהעגלה` });
-  await bin.scrollIntoViewIfNeeded();
-  await bin.dblclick();
+  // The next line comes under the finger, so the second tap of a double tap is on that one.
+  await drawer(page).getByRole("button", { name: `מחיקת ${many[7].name} מהעגלה` }).scrollIntoViewIfNeeded();
+  await page.evaluate(async (names) => {
+    for (const name of names) {
+      document.querySelector<HTMLElement>(`[aria-label="מחיקת ${name} מהעגלה"]`)!.click();
+      await new Promise((ok) => requestAnimationFrame(ok));
+    }
+  }, [many[7].name, many[8].name]);
   expect(Object.keys(await cartOf(page))).toEqual(ids.filter((id) => id !== "m7"));
   await expect(undo, "also deep inside a long cart").toBeInViewport({ ratio: 1 });
   await undo.tap();
@@ -312,6 +346,20 @@ test("a line that goes out of the cart can come back, to its place, however it w
   expect(Object.keys(await cartOf(page))).not.toContain("m3");
   await undo.tap();
   expect(Object.entries(await cartOf(page))).toEqual(Object.entries(before));
+  await x.done();
+});
+
+test("a quantity that is still being typed is in the order, also when the press does not take the cursor out of the field", async ({ browser, baseURL }) => {
+  const db = new Db(), x = await phone(browser, baseURL, db, { ball: line(BALL, 200), book: line(BOOK, 12) }), { page } = x;
+  await page.goto("catalog/");
+  await cartButton(page).tap();
+  await expect(send(page)).toBeEnabled();
+  await drawer(page).getByLabel(`כמות — ${BOOK.name}`).fill("30");
+  await send(page).dispatchEvent("click"); // as a screen reader presses it
+  await expect(sent(page)).toBeVisible();
+  expect(db.items).toMatchObject([{ product_id: "ball", quantity: 200 }, { product_id: "book", quantity: 36 }]);
+  expect(db.orders).toMatchObject([{ total: 6072 }]);
+  expect(await cartOf(page)).toEqual({});
   await x.done();
 });
 
@@ -407,23 +455,27 @@ test("after an order \"קטלוג\" in the menu shows the catalogue; and whoever
 });
 
 test("his sign-in ended: the sign-in page is told so. Whoever signs out by himself is not told that it ended", async ({ browser, baseURL }) => {
-  for (const byHimself of [false, true]) {
+  test.setTimeout(90_000);
+  for (const at of ["catalog/", "account/", `product/?id=${BALL.id}`]) for (const byHimself of [false, true]) {
     const x = await phone(browser, baseURL, new Db(), { ball: line(BALL, 2) }), { page } = x;
-    await page.goto("catalog/");
-    await cartButton(page).tap();
-    await expect(drawer(page)).toBeVisible();
+    await page.goto(at);
+    await expect(page.getByRole("button", { name: "תפריט" })).toBeVisible();
+    if (at === "catalog/") {
+      await cartButton(page).tap();
+      await expect(drawer(page)).toBeVisible();
+    } else await expect(at === "account/" ? page.getByText("עוד לא ביצעתם הזמנות.") : addButton(page)).toBeVisible();
     if (byHimself) {
-      await page.keyboard.press("Escape");
+      if (at === "catalog/") await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "תפריט" }).tap();
       await page.getByRole("button", { name: "התנתקות" }).tap();
       await expect(page.getByRole("link", { name: "כניסה לחשבון" })).toBeVisible();
       await page.waitForTimeout(500);
-      expect(page.url()).not.toContain("ended");
+      expect(page.url(), at).not.toContain("ended");
     } else {
       const other = await x.context.newPage();
       await other.goto("accessibility/");
       await other.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("sb-")) localStorage.removeItem(k); });
-      await expect(page).toHaveURL(/\/login\/\?ended=1$/);
+      await expect(page, at).toHaveURL(/\/login\/\?ended=1$/);
       await page.waitForTimeout(500);
       await expect(page, "and the step of the open cart does not lead away from it").toHaveURL(/\/login\/\?ended=1$/);
       expect(Object.keys(await cartOf(page))).toEqual(["ball"]);
@@ -458,6 +510,8 @@ test("an old order again: the answer stands where he pressed, the cart never get
   await page.goto("account/");
   const again = (id: string) => page.getByRole("button", { name: `הזמינו שוב — הזמנה ${id}` }), answer = page.getByRole("status");
   await expect(again("33333333")).toBeEnabled();
+  // At the lower edge of the screen, where the answer under the button would be out of sight.
+  await again("33333333").evaluate((b) => b.scrollIntoView({ block: "end" }));
   await again("33333333").tap();
   await expect(answer).toContainText("מוצר אחד נוסף לעגלה. מוצר אחד כבר לא זמין: מוצר שנעלם.");
   await expect(answer).toBeInViewport({ ratio: 1 });
@@ -496,19 +550,30 @@ test("nothing leaves its card and no number is cut, on every width, before and a
     }
     return bad;
   });
+  const inCart = (units: number) => page.evaluate(([n, ids]) => {
+    localStorage.setItem("kt_cart_v2", JSON.stringify(Object.fromEntries((n ? ids as string[] : []).map((id) => [id, { qty: n, name: id, price: 1, sku: "", picture_link: "" }]))));
+    window.dispatchEvent(new StorageEvent("storage", { key: "kt_cart_v2" }));
+  }, [units, ALL.map((p) => p.id)] as const);
+  const inRow = (d: string) => page.evaluate((v) => { localStorage.setItem("kt_grid_cols", v); window.dispatchEvent(new Event("kt-grid-cols-change")); }, d);
   for (const units of [0, 2880, 99_999]) {
-    await page.evaluate(([n, ids]) => {
-      localStorage.setItem("kt_cart_v2", JSON.stringify(Object.fromEntries((n ? ids as string[] : []).map((id) => [id, { qty: n, name: id, price: 1, sku: "", picture_link: "" }]))));
-      window.dispatchEvent(new StorageEvent("storage", { key: "kt_cart_v2" }));
-    }, [units, ALL.map((p) => p.id)] as const);
-    for (const inRow of ["auto", "3", "4"]) {
-      await page.evaluate((d) => { localStorage.setItem("kt_grid_cols", d); window.dispatchEvent(new Event("kt-grid-cols-change")); }, inRow);
+    await inCart(units);
+    for (const d of ["auto", "3", "4"]) {
+      await inRow(d);
       for (const width of [320, 360, 393, 640, 768, 1280, 1440]) {
         await page.setViewportSize({ width, height: 800 });
         await page.waitForTimeout(80);
-        expect(await wrong(), `${units} in the cart, ${inRow} in a row, ${width} wide`).toEqual([]);
+        expect(await wrong(), `${units} in the cart, ${d} in a row, ${width} wide`).toEqual([]);
       }
     }
+  }
+  // The letters can be made bigger (the accessibility button), and the number then needs more room.
+  await inCart(2880);
+  await inRow("auto");
+  for (const letters of ["110%", "125%"]) for (const width of [360, 393, 1440]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.evaluate((v) => { document.documentElement.style.fontSize = v; }, letters);
+    await page.waitForTimeout(80);
+    expect(await wrong(), `letters ${letters}, ${width} wide`).toEqual([]);
   }
   await x.done();
 });
@@ -541,12 +606,22 @@ test("the chosen category stands in sight, a search finds categories by name, an
 });
 
 test("the keyboard reaches the cart right after the menu, and not behind all the cards", async ({ browser, baseURL }) => {
-  const x = await phone(browser, baseURL, new Db(), { ball: line(BALL, 2) }, { device: COMPUTER }), { page } = x;
+  const x = await phone(browser, baseURL, new Db(), { ball: line(BALL, 1) }, { device: COMPUTER }), { page } = x;
   await page.goto("catalog/");
   await expect(cartButton(page)).toBeVisible();
+  await expect(page.getByText("בעגלה יחידה אחת, ₪30.00"), "read aloud").toHaveAttribute("role", "status");
   await page.locator("header").getByRole("button", { name: "התנתקות" }).focus();
   await page.keyboard.press("Tab");
   await expect(cartButton(page)).toBeFocused();
+  // The page behind the open cart loses its scrollbar. The place of the bar is kept, or everything jumps sideways. (The bars
+  // of this browser have no width, so the page is told that there is one of 15.)
+  await page.evaluate(() => { const width = document.documentElement.clientWidth + 15; Object.defineProperty(window, "innerWidth", { configurable: true, get: () => width }); });
+  await page.keyboard.press("Enter");
+  await expect(drawer(page)).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("padding-right", "15px");
+  await page.keyboard.press("Escape");
+  await expect(drawer(page)).toHaveCount(0);
+  await expect(page.locator("body")).toHaveCSS("padding-right", "0px");
   await x.done();
 });
 

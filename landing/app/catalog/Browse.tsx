@@ -215,7 +215,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             // it instead of doing nothing — the results already follow every letter.
             enterKeyHint={ffMobile ? "search" : undefined}
             onKeyDown={ffMobile ? (e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } } : undefined}
-            className={css.search}
+            className={cx(css.search, css.searchOwn)}
           />
           {input && (
             <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setInput(""); field.current?.focus(); }} className={css.searchClear}>×</button>
