@@ -2247,12 +2247,12 @@ begin
   end if;
   for v_body in select x from jsonb_array_elements(v_bodies) e(x) loop
     perform net.http_post(
-      url := 'https://mcdchalyzeqjkkgfeznd.supabase.co/functions/v1/quotes',
+      url := 'https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/quotes',
       body := v_body,
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
         -- public anon key: only to pass the gateway's JWT check; the secret is what authorizes
-        'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1jZGNoYWx5emVxamtrZ2Zlem5kIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAxMTg4NDMsImV4cCI6MjA5NTY5NDg0M30.nvmCWN5UrD0Uq0jAtsfLIScZQm95RY5z5IZwAn0Oars',
+        'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZwZnlyYmtjem1ka2J6ZXp3d3BiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwNDE0ODMsImV4cCI6MjExMzYxNzQ4M30.PEcPl6yoVv0MSjWOkSAVkQAJvzQLzXCebqUn03_lrR8',
         'x-inventory-cron', public._get_inventory_cron_secret()),
       timeout_milliseconds := 150000);
     n := n + 1;

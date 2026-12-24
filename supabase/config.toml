@@ -7,7 +7,7 @@
 #
 # project_id is the local project identifier the CLI links against; it matches
 # the already-public project ref committed elsewhere in this repo.
-project_id = "mcdchalyzeqjkkgfeznd"
+project_id = "vpfyrbkczmdkbzezwwpb"
 
 # rivhit-img is served to plain <img> tags, which cannot send an Authorization
 # header, so it MUST remain publicly callable. verify_jwt = false makes that

@@ -254,14 +254,14 @@ t("reduceError terminates in exactly 3 decisions — the chain is finite", () =>
 });
 
 // ---- manager-uploaded photos (Supabase Storage, bucket product-photos) ----
-const SITE = "https://mcdchalyzeqjkkgfeznd.supabase.co/storage/v1/object/public/product-photos/11111111-2222-4333-8444-555555555555/1795700000000.jpg";
+const SITE = "https://vpfyrbkczmdkbzezwwpb.supabase.co/storage/v1/object/public/product-photos/11111111-2222-4333-8444-555555555555/1795700000000.jpg";
 
 t("site photo: recognised only on this project's host and the exact uuid/timestamp.jpg path", () => {
   assert.equal(isSitePhoto(SITE), true);
   for (const bad of [
     SITE.replace("https:", "http:"),
-    SITE.replace("mcdchalyzeqjkkgfeznd", "evil"),
-    SITE.replace("mcdchalyzeqjkkgfeznd.supabase.co", "mcdchalyzeqjkkgfeznd.supabase.co@evil.com"),
+    SITE.replace("vpfyrbkczmdkbzezwwpb", "evil"),
+    SITE.replace("vpfyrbkczmdkbzezwwpb.supabase.co", "vpfyrbkczmdkbzezwwpb.supabase.co@evil.com"),
     SITE.replace(".supabase.co", ".supabase.co:8443"),
     SITE + "?x=1",
     SITE.replace("product-photos", "other-bucket"),
