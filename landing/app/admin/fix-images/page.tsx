@@ -186,7 +186,7 @@ export default function FixImagesPage() {
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
     setSavingId((now) => (now === id ? null : now));
     // His turn stays on the card, with the button to save it: only what is saved is written into the list.
-    if (error || !data || data.length === 0) { setAnswer({ text: "השמירה נכשלה, נסו שוב.", bad: true }); return; }
+    if (error || !data || data.length === 0) { setAnswer({ text: `״${rows.find((r) => r.id === id)?.name ?? ""}״: השמירה נכשלה, נסו שוב.`, bad: true }); return; }
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: norm === 0 ? null : norm, orient_human_ok: true } : r)));
     loadProgress();
   };
@@ -219,13 +219,14 @@ export default function FixImagesPage() {
   return (
     <>
       <SiteHeader />
-      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1200, margin: "0 auto", padding: "clamp(1rem,3vw,2rem) clamp(0.8rem,3vw,2rem) 4rem" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: "1rem", flexWrap: "wrap" }}>
-          <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
-            תיקון תמונות
-          </h1>
-          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
+      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1200, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
+        {/* The head of AdminFrame.tsx, which stands here first: the title does not jump when the page is ready. */}
+        <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · תיקון תמונות
         </div>
+        <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
+          תיקון תמונות
+        </h1>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7 }}>
           גוררים את הסרגל עד שהתמונה ישרה — <b>כל זווית שרוצים</b>. אפשר גם כפתורי
@@ -264,7 +265,7 @@ export default function FixImagesPage() {
             רק תמונות שלא נטענו{failedCount > 0 ? ` (${num(failedCount)})` : ""}
           </label>
           <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>
-            {busy && rows.length === 0 ? "" : shownRows.length === 1 ? "מוצגת תמונה אחת" : `מוצגות ${num(shownRows.length)} תמונות`}
+            {(busy || loadErr) && rows.length === 0 ? "" : shownRows.length === 1 ? "מוצגת תמונה אחת" : `מוצגות ${num(shownRows.length)} תמונות`}
           </span>
         </div>
 
@@ -474,6 +475,8 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
   );
 });
 
+/** As big as a finger, and nothing around it moves. */
+const crumbLink: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-block", padding: "0.8rem 0.6rem", margin: "-0.8rem -0.6rem" };
 const miniBtn: React.CSSProperties = {
   flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem",
   padding: "0.45rem 0.2rem", borderRadius: 9, border: `1px solid ${tokens.border}`,

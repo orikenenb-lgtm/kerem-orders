@@ -265,6 +265,10 @@ test.describe("price lists for customers", () => {
     await p.keyboard.press("Enter");
     await expect.poll(() => dialogs.seen.length).toBe(1);
     expect(dialogs.seen[0]).toContain("₪2.00, הוא עשירית מהמחיר הרגיל (₪20.00) או פחות");
+    await p.keyboard.press("ControlOrMeta+a");
+    await p.keyboard.type("0.004"); // less than an agora is nothing, and nothing is refused
+    await p.keyboard.press("Enter");
+    await expect(card(p, DOLL.name).getByRole("alert")).toContainText("מחיר מותאם חייב להיות גדול מאפס.");
     await p.keyboard.press("Escape");
     await toPrices(p);
     for (let i = 3; i < 33; i++) await fields(p).nth(i).fill("1"); // of 10
@@ -288,6 +292,7 @@ test.describe("price lists for customers", () => {
     await p.waitForTimeout(300);
     await expect(said).toBeVisible();
     await expect(said).toBeInViewport();
+    await expect(p.locator("[data-autoupdate=wait]")).toHaveCount(1); // nor does a new version of the site load itself over it
     const undo = btn(p, "↩ ביטול — הסרת 100 המוצרים שנוספו עכשיו");
     await middle(btn(p, "הוספת כל המוצרים המוצגים לקטלוג"));
     await expect(undo).toBeInViewport();
@@ -295,6 +300,20 @@ test.describe("price lists for customers", () => {
     await expect(bar(p)).toContainText("הוסרו 100 מוצרים");
     expect(Object.keys(db.list("A"))).toEqual([GUN.id, SCOOTER.id, DOLL.id]);
     expect(dialogs.seen).toHaveLength(2);
+    await done();
+  });
+
+  test("everything at once goes on to the end, also when he goes on to another page", async ({ browser, baseURL }) => {
+    const { p, db, done } = await open(browser, baseURL, "admin/collections/");
+    await openList(p, "A");
+    const d = door();
+    db.late = (c) => (c.method === "POST" && c.path === "collection_products" ? d.shut : undefined);
+    await btn(p, "הוספת כל המוצרים המוצגים לקטלוג").click();
+    await expect.poll(() => Object.keys(db.list("A")).length).toBe(103); // the first hundred
+    await p.locator("#main-content").getByRole("link", { name: "ניהול", exact: true }).click();
+    await expect(p).toHaveURL(/\/admin\/\?tab=products$/);
+    d.open();
+    await expect.poll(() => Object.keys(db.list("A")).length).toBe(ALL);
     await done();
   });
 
@@ -334,7 +353,9 @@ test.describe("price lists for customers", () => {
     const db = new Db();
     db.members[0].product_id = LONG.id;
     const { p, done } = await open(browser, baseURL, "admin/collections/", db);
+    await p.setViewportSize({ width: 360, height: 740 }); // what most phones have
     await openList(p, "A");
+    expect((await bar(p).boundingBox())!.height).toBeLessThan(140); // two lines of buttons: a third one takes 57 px from the products
     const it = card(p, LONG.name);
     await tap(btn(it, "₪ שינוי מחיר"));
     const out = (l: Locator) => l.evaluate((box) => { const k = box.getBoundingClientRect(); return [...box.querySelectorAll("input, button, span")].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.left < k.left - 1 || b.right > k.right + 1); }).map((e) => e.outerHTML.slice(0, 80)); });
@@ -350,12 +371,20 @@ test.describe("price lists for customers", () => {
   });
 
   test("from deep in the shop the prices open at their beginning, and the shop again at its own", async ({ browser, baseURL }) => {
-    const { p, done } = await open(browser, baseURL, "admin/collections/");
+    const { p, dialogs, done } = await open(browser, baseURL, "admin/collections/");
     await openList(p, "A");
     for (let i = 1; i < 5; i++) { await expect.poll(() => p.locator(".kt-card").count()).toBeGreaterThanOrEqual(i * 24); await p.locator(".kt-card").last().scrollIntoViewIfNeeded(); }
     await toPrices(p);
     await expect(p.getByLabel("על אילו מוצרים")).toBeInViewport();
     await expect.poll(() => top(p.locator("#col-editor-A"))).toBeGreaterThan(60);
+    // Back, and "no, I stay": the browser goes to where the page stood before the prices, to the bottom of the site. He does not.
+    await middle(fields(p).nth(1));
+    await fields(p).nth(1).fill("28");
+    dialogs.answer = false;
+    await p.goBack().catch(() => undefined);
+    await expect.poll(() => dialogs.seen.length).toBe(1);
+    await expect(fields(p).nth(1)).toBeInViewport();
+    await fields(p).nth(1).fill("");
     await tap(btn(bar(p), "→ חזרה לבחירת מוצרים"));
     await expect(p.getByText("בקטלוג (3)")).toBeInViewport();
     await done();
@@ -376,6 +405,89 @@ test.describe("price lists for customers", () => {
     await expect(fields(p).nth(2)).toHaveValue("17");
     await tap(save);
     await expect.poll(() => db.list("A")[DOLL.id]).toBe(17);
+    await done();
+  });
+
+  test("an answer that comes when he is somewhere else says what it is about", async ({ browser, baseURL }) => {
+    const { p, db, done } = await open(browser, baseURL, "admin/collections/");
+    const isSave = (c: Call) => c.method === "PATCH" && c.path === "collection_products";
+    const price = (name: string) => p.getByLabel(`שינוי מחיר ל${name} בקטלוג`);
+    await openList(p, "A");
+    await btn(p, "הצגת הרשימה").click();
+    let d = door();
+    db.late = (c) => (isSave(c) ? d.shut : undefined);
+    db.fails = isSave;
+    await price(SCOOTER.name).click();
+    await p.keyboard.type("28");
+    await p.keyboard.press("Enter");
+    await price(DOLL.name).click();
+    d.open(); // the price of the scooter is refused, and he is in the field of the doll
+    await expect(bar(p).getByRole("alert")).toContainText(`״${SCOOTER.name}״: שמירת המחיר נכשלה`);
+    await expect(p.getByLabel(`מחיר מותאם ל${DOLL.name}`)).toHaveAttribute("aria-invalid", "false");
+    db.fails = () => false;
+    d = door();
+    await p.keyboard.type("19");
+    await p.keyboard.press("Enter");
+    await openList(p, "B");
+    d.open(); // the price of the doll is saved in A, and he is in B
+    await expect(bar(p).getByRole("status")).toContainText(`נקבע מחיר ₪19.00 ל״${DOLL.name}״ בקטלוג ״רשימה לצעצועי הצפון״ בלבד.`);
+    expect([db.list("A")[DOLL.id], db.list("B")[DOLL.id]]).toEqual([19, null]);
+    await done();
+  });
+
+  test("the last reading of the list decides whether it is whole: before that there is no Excel and no rule", async ({ browser, baseURL }) => {
+    const { p, db, done } = await open(browser, baseURL, "admin/collections/");
+    db.overrides.push({ id: "all", product_id: LONG.id, user_id: null, price: 25 }); // everybody pays 25 and not 30
+    await openList(p, "A");
+    let reads = 0, d = door();
+    const isRead = (c: Call) => c.method === "GET" && c.path === "collection_products";
+    const excel = btn(bar(p), /ייצוא לאקסל/), alarm = p.getByText("הרשימה לא התעדכנה, ואולי חסרים בה מחירים.");
+    const add = async (name: string) => { await btn(card(p, name), "+ הוספה לקטלוג").click(); await expect(btn(card(p, name), /^הסרת /)).toBeVisible(); };
+    db.fails = (c) => isRead(c) && ++reads === 1;
+    db.late = (c) => (isRead(c) && reads === 1 ? d.shut : undefined);
+    await add(BALL.name);
+    await add("צעצוע 001");
+    await expect(excel).toBeEnabled();
+    d.open(); // an older reading fails when the newer one is there: no alarm
+    await p.waitForTimeout(400);
+    await expect.soft(alarm).toHaveCount(0);
+    await expect.soft(excel).toBeEnabled();
+    // The other way round: the older one comes when the newer one has failed. It does not know the price of what was added last.
+    reads = 0;
+    d = door();
+    db.fails = (c) => isRead(c) && ++reads === 2;
+    await add("צעצוע 002");
+    await add(LONG.name);
+    await expect(alarm).toBeVisible();
+    d.open();
+    await p.waitForTimeout(400);
+    await expect.soft(alarm).toBeVisible();
+    await expect.soft(excel).toBeDisabled();
+    await toPrices(p);
+    await expect.soft(alarm).toBeVisible(); // here he looks at the prices
+    const value = p.getByLabel("ערך הכלל"), fill = btn(p, "מילוי כל השדות לפי הכלל");
+    await value.fill("10");
+    await value.press("Enter");
+    await expect.soft(fields(p).first()).toHaveValue(""); // not 27, a tenth less than 30
+    db.fails = () => false;
+    await btn(p, "נסו שוב").click();
+    await expect(alarm).toHaveCount(0);
+    await fill.click();
+    await expect(fields(p).first()).toHaveValue("22.5");
+    await done();
+  });
+
+  test("on a small phone the field that stopped the saving is not behind the bar", async ({ browser, baseURL }) => {
+    const db = new Db();
+    db.members[0].product_id = LONG.id; // its name makes four lines of the answer
+    const { p, done } = await open(browser, baseURL, "admin/collections/", db);
+    await p.setViewportSize({ width: 320, height: 640 });
+    await openList(p, "A");
+    await toPrices(p);
+    await fields(p).nth(0).fill("x");
+    await tap(btn(bar(p), "שמירת מחיר אחד"));
+    await expect(bar(p).getByRole("alert")).toContainText("לא נשמר אף מחיר");
+    await expect.poll(() => fields(p).nth(0).evaluate((e) => { const b = e.getBoundingClientRect(); return document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) === e; })).toBe(true);
     await done();
   });
 
@@ -497,6 +609,24 @@ test.describe("prices", () => {
     });
   }
 
+  test("on a small phone, and below the prices that are set, there are customers to choose from", async ({ browser, baseURL }) => {
+    const db = new Db();
+    set(db, null, 29);
+    set(db, "north", 24);
+    set(db, "world", 20);
+    const { p, done } = await open(browser, baseURL, "admin/prices/", db);
+    await p.setViewportSize({ width: 320, height: 640 });
+    await edit(p, LONG.name);
+    await dialog(p).getByText("על לקוחות מסוימים").click();
+    const three = dialog(p).getByRole("checkbox").first().locator("xpath=ancestor::div[1]");
+    expect((await three.boundingBox())!.height).toBeGreaterThan(3 * 44); // the dialog scrolls, not a slit in it
+    await dialog(p).getByLabel(/חנות חדשה/).check();
+    await price(p).fill("22");
+    await btn(dialog(p), "שמירת המחיר").click();
+    await expect.poll(() => db.prices(LONG.id)).toEqual({ "": 29, north: 24, world: 20, new: 22 });
+    await done();
+  });
+
   test("the price of everybody is deleted after a question, and a refusal is said in the dialog", async ({ browser, baseURL }) => {
     const db = new Db();
     set(db, null, 25);
@@ -580,6 +710,19 @@ test.describe("prices", () => {
     await btn(dialog(p), "סגירה").click();
     await btn(p, "נסו שוב").click();
     await expect(card(p, LONG.name)).toContainText("מחיר מיוחד ללקוח אחד");
+    await done();
+  });
+
+  test("products and categories that did not come are both asked for again by \"try again\"", async ({ browser, baseURL }) => {
+    const db = new Db();
+    db.fails = (c) => c.path === "products" || c.path === "rpc/catalog_categories";
+    const { p, done } = await open(browser, baseURL, "admin/prices/", db);
+    await expect(p.getByText("הטעינה נכשלה.")).toBeVisible();
+    db.fails = () => false;
+    await btn(p, "נסו שוב").click();
+    await expect(card(p, LONG.name)).toBeVisible();
+    await expect(btn(p, /^כדורים \(/)).toBeVisible();
+    expect(db.calls.filter((c) => c.path === "rpc/catalog_categories")).toHaveLength(2);
     await done();
   });
 });

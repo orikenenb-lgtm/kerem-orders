@@ -98,8 +98,7 @@ export default function ImagesReviewPage() {
 
   // The same category source every catalogue screen uses, sorted A-to-ת so
   // the list reads as organized rather than by whatever count happens to be.
-  useEffect(() => {
-    if (!isManager) return;
+  const loadCats = useCallback(() => {
     supabase.rpc("catalog_categories").then(({ data }) => {
       if (!mountedRef.current) return;
       const list = ((data ?? []) as { category: string; n: number }[])
@@ -108,7 +107,8 @@ export default function ImagesReviewPage() {
         // and the product browser show, so the row reads identically everywhere.
       setCats(list);
     });
-  }, [isManager]);
+  }, []);
+  useEffect(() => { if (isManager) loadCats(); }, [isManager, loadCats]);
 
   useEffect(() => {
     const t = setTimeout(() => { setQuery(input); setPage(0); }, 350);
@@ -165,7 +165,7 @@ export default function ImagesReviewPage() {
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
     setSavingId((now) => (now === id ? null : now));
     // His turn stays on the card, with the button to save it: only what is saved is written into the list.
-    if (error || !data || data.length === 0) { setAnswer({ text: "שמירת הסיבוב נכשלה, נסו שוב.", bad: true }); return; }
+    if (error || !data || data.length === 0) { setAnswer({ text: `״${rows.find((r) => r.id === id)?.name ?? ""}״: שמירת הסיבוב נכשלה, נסו שוב.`, bad: true }); return; }
     setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: value } : r)));
     setSavedId(id);
     clearTimeout(savedTimer.current);
@@ -230,13 +230,14 @@ export default function ImagesReviewPage() {
   return (
     <>
       <SiteHeader />
-      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.5rem,4vw,3rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: "1rem", flexWrap: "wrap" }}>
-          <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.6rem,4vw,2.4rem)", color: tokens.text }}>
-            יישור תמונות
-          </h1>
-          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
+      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
+        {/* The head of AdminFrame.tsx, which stands here first: the title does not jump when the page is ready. */}
+        <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · יישור תמונות
         </div>
+        <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
+          יישור תמונות
+        </h1>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7, maxWidth: 720 }}>
           רוב התמונות מיושרות אוטומטית. כאן מסדרים תמונה שצולמה עקום — פשוט מסתכלים,
@@ -311,7 +312,7 @@ export default function ImagesReviewPage() {
         ) : loadErr ? (
           <div style={{ textAlign: "center", marginTop: "2rem" }}>
             <p style={{ fontFamily: tokens.assistant, color: "#C0143C", marginBottom: "0.8rem" }}>טעינת התמונות נכשלה.</p>
-            <button onClick={load} style={ghostBtn}>נסו שוב</button>
+            <button onClick={() => { load(); if (!cats.length) loadCats(); }} style={ghostBtn}>נסו שוב</button>
           </div>
         ) : rows.length === 0 ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim, marginTop: "2rem" }}>לא נמצאו תמונות{query.trim() ? ` עבור ״${query.trim()}״` : ""}.</p>
@@ -445,6 +446,8 @@ const ghostBtn = {
   borderRadius: 999, cursor: "pointer",
 } as const;
 
+/** As big as a finger, and nothing around it moves. */
+const crumbLink: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-block", padding: "0.8rem 0.6rem", margin: "-0.8rem -0.6rem" };
 const smallBtn: React.CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem",
   minHeight: 44, padding: "0.35rem 0.6rem", borderRadius: 9, border: `1px solid ${tokens.border}`,
