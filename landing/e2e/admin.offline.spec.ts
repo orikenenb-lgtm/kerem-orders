@@ -71,6 +71,9 @@ class Db {
         // trg_pull_discount_on_link (supabase/discount-setup.sql): the discount of the card, in the same moment.
         const card = this.cards.find((c) => c.rivhit_id === body.rivhit_customer_id);
         if (card) p.discount_percent = card.discount_percent;
+        // trg_zz_assign_agent_on_link (supabase/2026-10-agent-customers.sql): and the agent of the card.
+        const agent = card?.agent_id && p.agent_source !== "manager" && this.people.find((a) => a.role === "agent" && a.rivhit_agent_id === card.agent_id);
+        if (agent) Object.assign(p, { agent_user_id: agent.id, agent_source: "rivhit" });
       }
       return [200, rows];
     }
@@ -332,16 +335,21 @@ test("before the server has answered nothing is claimed; the number at the top i
   let open!: () => void;
   const door = new Promise<void>((ok) => { open = ok; });
   const x = await visit(browser, baseURL, db);
-  await x.page.route(/\/rest\/v1\/(rivhit_sync_runs|products)/, async (r) => { await door; await r.fallback(); });
+  let asked = 0;
+  await x.page.route(/\/rest\/v1\/(rivhit_sync_runs|products)/, async (r) => { if (r.request().method() === "GET" && r.request().url().includes("/products")) asked++; await door; await r.fallback(); });
   await toTab(x.page, "קטלוג");
   await expect(x.page.getByText("בודקים מתי היה העדכון האחרון…")).toBeVisible();
   await expect(x.page.getByText("… מוצרים פעילים")).toBeVisible();
   await expect(x.page.getByText("עוד לא בוצע עדכון")).toHaveCount(0);
   await expect(x.page.getByText("0 מוצרים פעילים")).toHaveCount(0);
+  // He types before the first list is here. Its products are not shown any more, how many there are at all is.
+  const field = x.page.getByLabel("חיפוש מוצר לפי שם או קוד");
+  await field.fill("רובוט");
+  await expect.poll(() => asked).toBe(2);
   open();
   await expect(x.page.getByText(/^✓ הסנכרון תקין — עודכן לפני [45] דקות/)).toBeVisible();
   await expect(x.page.getByText("12 מוצרים פעילים")).toBeVisible();
-  const field = x.page.getByLabel("חיפוש מוצר לפי שם או קוד");
+  await expect(x.page.getByRole("checkbox")).toHaveCount(1);
   await field.fill("קקטוס");
   await expect(x.page.getByText("לא נמצא מוצר עבור ״קקטוס״.")).toBeVisible();
   await expect(x.page.getByText("12 מוצרים פעילים")).toBeVisible();
@@ -450,11 +458,11 @@ test("the tab stands in the address: back, a refresh and the crumb lead to it, a
 
 test("customers: found by the phone however it is saved and typed; the card is found by its name, never by a digit of it", async ({ browser, baseURL }) => {
   const db = new Db();
-  db.people.push(person(1, "שלמה אברמוביץ", "עולם הילד", { email: null, phone: "052-1234567" }), person(2, "דנה לוי", "צעצועי הצפון"));
+  db.people.push(person(1, "שלמה אברמוביץ", "עולם הילד", { email: null, phone: "052-1234567", vat_number: "51-234567-8" }), person(2, "דנה לוי", "צעצועי הצפון"));
   const x = await visit(browser, baseURL, db);
   await toTab(x.page, "לקוחות");
   const search = x.page.getByLabel("חיפוש לקוח לפי שם, טלפון או אימייל");
-  for (const typed of ["0521234567", "052-1234567", "+972 52-123-4567", "שלמה 1234567"]) {
+  for (const typed of ["0521234567", "052-1234567", "+972 52-123-4567", "שלמה 1234567", "512345678"]) {
     await search.fill(typed);
     await expect(x.page.getByText("נמצא אחד מתוך 3"), typed).toBeVisible();
     await expect(x.page.getByText("עולם הילד", { exact: true })).toBeVisible();
@@ -462,8 +470,10 @@ test("customers: found by the phone however it is saved and typed; the card is f
   await search.fill("0529999999");
   await expect(x.page.getByText(/לא נמצא לקוח שמתאים/)).toBeVisible();
   await x.page.goto("admin/customers/");
-  await x.page.getByRole("searchbox").fill("0521234567");
-  await expect(x.page.getByText("1 מתוך 3")).toBeVisible();
+  for (const typed of ["0521234567", "512345678"]) {
+    await x.page.getByRole("searchbox").fill(typed);
+    await expect(x.page.getByText("1 מתוך 3"), typed).toBeVisible();
+  }
   await expect(x.page.getByText("עולם הילד", { exact: true })).toBeVisible();
 
   // The card: only what fits the name, and a word when there is none.
@@ -496,9 +506,17 @@ test("linking shows the discount that the database took from the card, and takin
   await expect(box.getByLabel(FIELD)).toHaveValue("15");
   await expect(box.getByText("הלקוח רואה את כל המחירים אחרי 15% הנחה")).toBeVisible();
   expect(db.of("PATCH profiles")).toEqual([{ rivhit_customer_id: 303 }]);
+  // The field says it. A word more only when a discount that he had was replaced.
+  await expect(x.page.getByRole("status")).toHaveCount(0);
+  const said = x.page.getByRole("status").filter({ hasText: "נותק מהכרטיס" });
   await btn(box, "ניתוק").click();
-  await expect(x.page.getByRole("status").filter({ hasText: "נותק מהכרטיס" })).toContainText("״חנות חדשה״ נותק מהכרטיס. ההנחה הקבועה שלו, 15%, נשארה. אפשר לשנות אותה כאן.");
+  await expect(said).toContainText("״חנות חדשה״ נותק מהכרטיס. ההנחה הקבועה שלו היא עכשיו 15%, ולפני הקישור הייתה 0%. אפשר לשנות אותה כאן.");
   await expect(box.getByLabel(FIELD)).toHaveValue("15");
+  // Linked on another day: what he had before is not known here.
+  Object.assign(db.people[1], { rivhit_customer_id: 303 });
+  await x.page.reload();
+  await btn(box, "ניתוק").click();
+  await expect(said).toContainText("״חנות חדשה״ נותק מהכרטיס. ההנחה הקבועה שלו, 15%, נשארה. אפשר לשנות אותה כאן.");
   // Refused, and refused without a word (no row was changed): nothing is shown as done.
   for (const answer of [[403, { message: "new row violates row-level security policy" }], [200, []]] as [number, unknown][]) {
     db.odd.profiles = (m) => (m === "PATCH" ? answer : undefined);
@@ -508,6 +526,36 @@ test("linking shows the discount that the database took from the card, and takin
     await expect(box.getByText(/מקושר:/)).toHaveCount(0);
     await btn(x.page, "סגירת ההודעה").click();
   }
+  await x.done();
+});
+
+test("the wrong card: the discount that it took away and the agent that it brought are said, with the old number", async ({ browser, baseURL }) => {
+  const db = new Db();
+  const shop = person(1, "משה כהן", "חנות חדשה", { discount_percent: 12, phone: "050-111-2222" });
+  db.people.push(shop, person(2, "יוסי סוכן", "", { role: "agent", rivhit_agent_id: 12 }));
+  const x = await visit(browser, baseURL, db);
+  await toTab(x.page, "לקוחות");
+  const box = account(x.page, "חנות חדשה");
+  const said = x.page.getByRole("status").filter({ hasText: "״חנות חדשה״" });
+  // A stranger's card, without a discount: his 12% are gone in the same moment.
+  await box.getByLabel("חיפוש לקוח רווחית לפי שם או טלפון").fill("סניף 2");
+  await btn(box, /עולם הילד סניף 2/).click();
+  await expect(box.getByLabel(FIELD)).toHaveValue("0");
+  await expect(said).toContainText("״חנות חדשה״ קושר לכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%. אפשר לשנות אותה כאן.");
+  await seen(said);
+  // The old number stands nowhere else: no new version of the site loads itself over it.
+  await expect(said).toHaveAttribute("data-autoupdate", "wait");
+  await btn(box, "ניתוק").click();
+  await expect(said).toContainText("״חנות חדשה״ נותק מהכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%. אפשר לשנות אותה כאן. הסוכן שבא עם הכרטיס, יוסי סוכן, נשאר. אפשר לשנות אותו ברשימת הלקוחות.");
+  await box.getByLabel(FIELD).fill("12");
+  await btn(box, "שמירה").click();
+  await expect.poll(() => shop.discount_percent).toBe(12);
+  // In the list of the customers: who he is, and that his card is gone.
+  await x.page.goto("admin/customers/");
+  const card = await open(x.page, "חנות חדשה");
+  await expect(card.getByLabel("הסוכן האחראי על הלקוח").locator("option:checked")).toHaveText("יוסי סוכן · 12");
+  await expect(card.getByText("הסוכן נשאר מכרטיס שכבר לא מקושר. הלקוח לא מקושר לכרטיס ברווחית.")).toBeVisible();
+  await expect(card.getByText("לפי כרטיס הלקוח ברווחית")).toHaveCount(0);
   await x.done();
 });
 
@@ -524,7 +572,7 @@ test("the fixed discount: a slip is never saved as something else, and every way
   const sent = () => db.of("POST set_customer_discount");
   await expect(field).toHaveValue("12");
 
-  for (const slip of ["150", "100", "99.9", "-15", "7..5", "abc"]) {
+  for (const slip of ["150", "100", "99.9", "-15", "7..5", "1 5", "abc"]) {
     await field.fill(slip);
     await expect(rule, slip).toBeVisible();
     await expect(save, slip).toHaveCount(0);
@@ -591,10 +639,30 @@ test("a new password is read out as it was typed, and saved as it is read out", 
   await btn(x.page, "שמירה").click();
   const said = x.page.getByRole("status").filter({ hasText: "נשמר. מסרו לשלמה אברמוביץ" });
   await expect(said).toHaveText("נשמר. מסרו לשלמה אברמוביץ: טלפון 052-1234567 והסיסמה Kerem2026!");
+  await expect(said).toHaveAttribute("data-autoupdate", "wait"); // he reads it out: the page does not load itself again meanwhile
   // On the screen too the ! stands to the right of the 6.
   const at = await said.locator("bdi").last().evaluate((e) => { const n = e.firstChild!; const x1 = (i: number) => { const r = document.createRange(); r.setStart(n, i); r.setEnd(n, i + 1); return r.getBoundingClientRect().left; }; return { six: x1(8), mark: x1(9) }; });
   expect(at.mark).toBeGreaterThan(at.six);
   expect(db.of("POST rivhit-express").at(-1)).toEqual({ action: "admin_set_password", user_id: "e1", password: "Kerem2026!" });
+  await x.done();
+});
+
+test("who came in by himself: a refused ניתוק is said in his own row, and a list that did not come can be asked for again", async ({ browser, baseURL }) => {
+  const db = new Db();
+  db.express = Array.from({ length: 12 }, (_, i) => ({ id: `e${i}`, full_name: `לקוח ${i}`, business_name: "", phone: "052-1234567", linked_to: 301, card: 301, card_name: `חנות ${i}`, at: ago(60), revoked: false }));
+  db.odd["rivhit-express"] = (_, b) => (b.action === "admin_list" ? "dead" : [500, { error: "boom" }]);
+  const x = await visit(browser, baseURL, db);
+  await toTab(x.page, "לקוחות");
+  const alert = alertOf(x.page);
+  await expect(alert).toContainText("טעינת הרשימה נכשלה.");
+  db.odd["rivhit-express"] = (_, b) => (b.action === "admin_list" ? undefined : [500, { error: "boom" }]);
+  await btn(alert, "נסו שוב").click();
+  await expect(alert).toHaveCount(0);
+  const row = x.page.getByRole("listitem").filter({ hasText: "חנות 10" });
+  await btn(row, "ניתוק מהכרטיס").click();
+  await expect(row.getByRole("alert")).toHaveText("הניתוק נכשל. נסו שוב.");
+  await seen(row.getByRole("alert"));
+  await expect(btn(row, "ניתוק מהכרטיס")).toBeEnabled();
   await x.done();
 });
 
@@ -764,6 +832,32 @@ test("agents: without a ceiling no agent is made; whoever may not be here goes s
   await expect(y.page).toHaveURL(/\/catalog\/?$/);
   expect(been.some((p) => /\/admin\/?$/.test(p))).toBe(false);
   await y.done();
+});
+
+test("agents: the answer comes into the window when the button stands at its edge", async ({ browser, baseURL }) => {
+  const db = new Db();
+  db.people.push(person(1, "", "", { role: "agent", rivhit_agent_id: 77, email: "t521234567@phone.kerem-toys.invalid" }));
+  const x = await visit(browser, baseURL, db);
+  await x.page.goto("admin/agents/");
+  const form = x.page.getByRole("region", { name: "יצירת סוכן" });
+  const press = async (number: string) => {
+    await x.page.getByLabel("שם מלא").fill("דני לוי");
+    await x.page.getByLabel(/^אימייל/).fill("dani@example.com");
+    await x.page.getByLabel(/^סיסמה/).fill("abc123");
+    await x.page.getByLabel(/^מספר סוכן/).fill(number);
+    const make = btn(form, "יצירת סוכן");
+    await make.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().bottom + window.scrollY - window.innerHeight + 10));
+    await make.click();
+  };
+  await press("77");
+  await expect(form.getByRole("alert")).toHaveText("מספר סוכן 77 כבר משויך למשתמש אחר. לא נוצר כלום.");
+  await seen(form.getByRole("alert"));
+  expect(db.of("POST create-agent")).toEqual([]);
+  db.odd["create-agent"] = () => [200, { ok: true, id: "new" }];
+  await press("78");
+  await expect(form.getByRole("status")).toContainText("הסוכן דני לוי נוצר.");
+  await seen(form.getByRole("status"));
+  await x.done();
 });
 
 test("team: whoever signs in with his phone is not shown by the inner address of the system", async ({ browser, baseURL }) => {

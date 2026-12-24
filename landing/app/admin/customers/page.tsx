@@ -993,7 +993,9 @@ function AgentPanel({
     );
   }
 
-  const source = person.agent_source ? SOURCE_HE[person.agent_source] : null;
+  // "ניתוק" of a card leaves its agent here: then "by the card" and "he has no card" stood side by side.
+  const source = person.agent_source === "rivhit" && person.rivhit_customer_id == null ? "הסוכן נשאר מכרטיס שכבר לא מקושר"
+    : person.agent_source ? SOURCE_HE[person.agent_source] : null;
   // Without an agent of ours on the card there is nothing to go back to: the server leaves the same one there.
   const cardAgent = cardAgentNumber ? agents.find((a) => a.rivhit_agent_id === cardAgentNumber) : undefined;
   return (

@@ -111,6 +111,14 @@ with changed as (update public.profiles set rivhit_customer_id = null where id =
 reset role;
 select pg_temp.ok('linking returns the discount of the card', (select percent from got where what = 'linked') = 15);
 select pg_temp.ok('taking the card away leaves it', (select percent from got where what = 'taken away') = 15);
+-- The wrong card: it takes the discount that he had, and leaves its agent there. The page says both.
+set local role authenticated;
+select public.set_customer_discount(pg_temp.who(6), 12);
+with changed as (update public.profiles set rivhit_customer_id = 302 where id = pg_temp.who(6) returning discount_percent) insert into got select 'wrong card', discount_percent from changed;
+update public.profiles set rivhit_customer_id = null where id = pg_temp.who(6);
+reset role;
+select pg_temp.ok('a card without a discount takes away the 12% that he had, and they do not come back with it', (select percent from got where what = 'wrong card') = 0 and (select discount_percent = 0 from public.profiles where id = pg_temp.who(6)));
+select pg_temp.ok('its agent stays, as "rivhit"', (select agent_user_id = pg_temp.who(2) and agent_source = 'rivhit' and rivhit_customer_id is null from public.profiles where id = pg_temp.who(6)));
 
 -- The discount: one way in, held to its limits, and written down with a name.
 set local role authenticated;
