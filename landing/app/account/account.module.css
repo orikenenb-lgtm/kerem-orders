@@ -136,9 +136,10 @@
 .noticeCta {
   margin-top: 0.75rem;
 }
-/* The answer to "order again", under its button. */
+/* The answer to "order again", under its button. It is brought into sight, and not to the last pixel of the screen. */
 .card > .notice {
   margin-top: 0.75rem;
+  scroll-margin-block: 0.5rem;
 }
 
 .card {

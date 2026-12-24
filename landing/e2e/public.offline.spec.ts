@@ -539,7 +539,9 @@ test("a phone with big letters: nothing is wider than the screen, and a finger h
     return n;
   });
   await page.goto("");
-  for (const l of [page.locator('header a[href^="tel:"]'), ...await page.locator("footer a").all(), page.getByRole("link", { name: /כבר קונים אצלנו/ }), page.getByRole("link", { name: /בלי צורך בחשבון/ })])
+  // Above the number is the edge of the screen, and below it the buttons of the bar.
+  expect(await reach(page.locator('header a[href^="tel:"]')), "the phone number at the top").toBeGreaterThanOrEqual(39);
+  for (const l of [...await page.locator("footer a").all(), page.getByRole("link", { name: /כבר קונים אצלנו/ }), page.getByRole("link", { name: /בלי צורך בחשבון/ })])
     expect(await reach(l), await l.innerText()).toBeGreaterThanOrEqual(43);
   await page.goto("view/");
   expect(await reach(chip(page, "קטגוריה מספר 2"))).toBeGreaterThanOrEqual(43);

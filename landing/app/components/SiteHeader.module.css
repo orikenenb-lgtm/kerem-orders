@@ -447,6 +447,15 @@
   .stripPart:nth-child(3) {
     display: none;
   }
+  /* Above the number is the edge of the screen now, so a finger may miss it downwards: over the bar, to the middle of the
+   * free space above its buttons. */
+  .strip {
+    position: relative;
+    z-index: 1;
+  }
+  .stripLink::after {
+    inset-block-end: -9px;
+  }
 }
 
 /* The narrowest screens: everything inside the margins of the page. */
