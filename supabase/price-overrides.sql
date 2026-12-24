@@ -1,5 +1,8 @@
 -- public.set_price_override — the only way a manager price reaches the database.
 --
+-- !! supabase/2026-12-walk-lists.sql is the newer version of this function: with a list of customers it
+-- !! replaces the prices of these customers only. Once that file is applied, this one is only the way back.
+--
 -- This file exists because the function did not: it was applied straight to the
 -- live project and had no copy anywhere in the repository, so nothing here
 -- described the rule that decides what a customer pays. Reading the app told

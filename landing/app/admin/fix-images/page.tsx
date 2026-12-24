@@ -15,14 +15,15 @@ import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame from "../components/AdminFrame";
+import Answer, { type Said } from "../components/Answer";
 import ProductImage, { type ProductImageStatus } from "../../components/ProductImage";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isDirectFallbackAllowed } from "../../../lib/imageFallback";
 import { normRot } from "../../../lib/images";
-import { tokens } from "../../../lib/ui";
-import { sanitizeQuery } from "../../../lib/searchRank";
+import { searchPatterns } from "../../../lib/adminLists";
+import { num, tokens } from "../../../lib/ui";
 
 type Row = {
   id: string;
@@ -53,9 +54,9 @@ export default function FixImagesPage() {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [saveErr, setSaveErr] = useState("");
-  const [done, setDone] = useState(0);
-  const [totalAll, setTotalAll] = useState(0);
+  const [answer, setAnswer] = useState<Said | null>(null);
+  /** null = not known (yet): "0 of 0" was a party before the first photo was there. */
+  const [progress, setProgress] = useState<{ done: number; all: number } | null>(null);
 
   // Guards so overlapping scroll-triggered loads can't duplicate or interleave.
   const cursorRef = useRef<string | null>(null);
@@ -87,13 +88,12 @@ export default function FixImagesPage() {
     const base = () =>
       supabase.from("products").select("id", { count: "exact", head: true })
         .eq("is_active", true).neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // an uploaded photo is upright and never turned (lib/images.ts)
-    const [{ count: all }, { count: reviewed }] = await Promise.all([
+    const [all, reviewed] = await Promise.all([
       base(),
       base().eq("orient_human_ok", true),
     ]);
-    if (!mountedRef.current) return;
-    setTotalAll(all ?? 0);
-    setDone(reviewed ?? 0);
+    if (!mountedRef.current || all.error || reviewed.error) return;
+    setProgress({ done: reviewed.count ?? 0, all: all.count ?? 0 });
   }, []);
 
   // reset=true starts a fresh list (filter/search changed); otherwise append.
@@ -119,8 +119,7 @@ export default function FixImagesPage() {
       .eq("is_active", true)
       .neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // as in loadProgress
     if (onlyTodo) q = q.eq("orient_human_ok", false);
-    const s = sanitizeQuery(query);
-    if (s) q = q.ilike("name", `%${s}%`);
+    for (const word of searchPatterns(query)) q = q.ilike("name", word);
     if (cursorRef.current) q = q.gt("id", cursorRef.current);
 
     const { data, error } = await q.order("id", { ascending: true }).limit(BATCH);
@@ -177,22 +176,18 @@ export default function FixImagesPage() {
   // one card's status change doesn't re-render the whole grid.
   const save = async (id: string, angle: number) => {
     const norm = ((Math.round(angle) % 360) + 360) % 360;
-    const prev = rows.find((r) => r.id === id);
-    setSaveErr("");
+    setAnswer(null);
     setSavingId(id);
-    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: norm === 0 ? null : norm, orient_human_ok: true } : r)));
     const { data, error } = await supabase
       .from("products")
       .update({ rotation_override: norm === 0 ? null : norm, orient_human_ok: true })
       .eq("id", id)
       .select("id");
     if (!mountedRef.current) return; // navigated away mid-save — don't touch state
-    setSavingId(null);
-    if (error || !data || data.length === 0) {
-      setRows((rs) => rs.map((r) => (r.id === id && prev ? prev : r)));
-      setSaveErr("השמירה נכשלה, נסו שוב.");
-      return;
-    }
+    setSavingId((now) => (now === id ? null : now));
+    // His turn stays on the card, with the button to save it: only what is saved is written into the list.
+    if (error || !data || data.length === 0) { setAnswer({ text: "השמירה נכשלה, נסו שוב.", bad: true }); return; }
+    setRows((rs) => rs.map((r) => (r.id === id ? { ...r, rotation_override: norm === 0 ? null : norm, orient_human_ok: true } : r)));
     loadProgress();
   };
   const saveRef = useRef(save);
@@ -212,8 +207,8 @@ export default function FixImagesPage() {
     );
   }
 
-  const pct = totalAll > 0 ? Math.round((done / totalAll) * 100) : 0;
-  const remaining = Math.max(0, totalAll - done);
+  const pct = progress?.all ? Math.round((progress.done / progress.all) * 100) : 0;
+  const remaining = progress?.all ? Math.max(0, progress.all - progress.done) : null;
   const failedCount = rows.filter((r) => imgStatus[r.id]?.phase === "failed").length;
   // "Unloaded only" hides rows once their photo has ACTUALLY loaded, but keeps
   // unknown/loading rows mounted — a card must render for its image to be
@@ -229,21 +224,21 @@ export default function FixImagesPage() {
           <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
             תיקון תמונות
           </h1>
-          <Link href="/admin" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600 }}>← חזרה לניהול</Link>
+          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
         </div>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7 }}>
           גוררים את הסרגל עד שהתמונה ישרה — <b>כל זווית שרוצים</b>. אפשר גם כפתורי
-          קפיצה מהירים, ו־<b>±1°</b> לכיוונון עדין. הכול בדף אחד — פשוט <b>ממשיכים לגלול</b>
+          קפיצה מהירים, ו־<b>±1°</b> לכיוונון עדין. הכול בדף אחד — פשוט <b>ממשיכים לגלול</b>{" "}
           והתמונות הבאות נטענות לבד.
         </p>
 
         {/* progress — sticky so it stays visible while scrolling */}
-        <div style={{ position: "sticky", top: 0, zIndex: 20, background: "rgba(255,255,255,0.95)", backdropFilter: "blur(8px)", padding: "0.8rem 0 0.6rem", margin: "0.6rem 0" }}>
+        <div style={{ position: "sticky", top: "var(--kt-header-h, 96px)", zIndex: 20, background: "rgba(255,255,255,0.95)", backdropFilter: "blur(8px)", padding: "0.8rem 0 0.6rem", margin: "0.6rem 0" }}>
           <div style={{ display: "flex", justifyContent: "space-between", fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.body, marginBottom: "0.4rem" }}>
-            <span>בדקת {done.toLocaleString("he-IL")} מתוך {totalAll.toLocaleString("he-IL")}</span>
+            <span>{progress?.all ? `נבדקו ${num(progress.done)} מתוך ${num(progress.all)}` : "\u00a0"}</span>
             <span style={{ color: remaining === 0 ? "#1A7A4D" : tokens.accent }}>
-              {remaining === 0 ? "הכול נבדק! 🎉" : `נשארו ${remaining.toLocaleString("he-IL")}`}
+              {remaining === null ? "" : remaining === 0 ? "הכול נבדק! 🎉" : remaining === 1 ? "נשארה אחת" : `נשארו ${num(remaining)}`}
             </span>
           </div>
           <div style={{ height: 10, borderRadius: 999, background: tokens.surface, border: `1px solid ${tokens.border}`, overflow: "hidden" }}>
@@ -260,20 +255,18 @@ export default function FixImagesPage() {
             onChange={(e) => setSearch(e.target.value)}
             style={{ flex: "1 1 220px", fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.7rem 0.9rem", borderRadius: 12, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text }}
           />
-          <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontFamily: tokens.assistant, fontSize: "0.95rem", color: tokens.body, cursor: "pointer" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.95rem", color: tokens.body, cursor: "pointer" }}>
             <input type="checkbox" checked={onlyTodo} onChange={(e) => setOnlyTodo(e.target.checked)} style={{ width: 18, height: 18 }} />
             רק מה שלא בדקתי
           </label>
-          <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", fontFamily: tokens.assistant, fontSize: "0.95rem", color: tokens.body, cursor: "pointer" }}>
+          <label style={{ display: "flex", alignItems: "center", gap: "0.45rem", minHeight: 44, fontFamily: tokens.assistant, fontSize: "0.95rem", color: tokens.body, cursor: "pointer" }}>
             <input type="checkbox" checked={onlyUnloaded} onChange={(e) => setOnlyUnloaded(e.target.checked)} style={{ width: 18, height: 18 }} />
-            רק תמונות שלא נטענו{failedCount > 0 ? ` (${failedCount.toLocaleString("he-IL")})` : ""}
+            רק תמונות שלא נטענו{failedCount > 0 ? ` (${num(failedCount)})` : ""}
           </label>
           <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>
-            {shownRows.length.toLocaleString("he-IL")} מוצגים
+            {busy && rows.length === 0 ? "" : shownRows.length === 1 ? "מוצגת תמונה אחת" : `מוצגות ${num(shownRows.length)} תמונות`}
           </span>
         </div>
-
-        {saveErr && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{saveErr}</p>}
 
         {busy && rows.length === 0 ? (
           <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען תמונות…</p>
@@ -284,9 +277,11 @@ export default function FixImagesPage() {
           </div>
         ) : rows.length === 0 ? (
           <div style={{ textAlign: "center", padding: "3rem 1rem", border: `1px dashed ${tokens.border}`, borderRadius: 18 }}>
-            <div style={{ fontSize: "3rem", marginBottom: "0.6rem" }}>🎉</div>
-            <p style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.2rem", color: "#1A7A4D" }}>
-              {query ? "לא נמצאו תמונות לחיפוש הזה." : "סיימת! עברת על כל התמונות."}
+            <div style={{ fontSize: "3rem", marginBottom: "0.6rem" }}>{query ? "🔎" : "🎉"}</div>
+            <p style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.2rem", color: query ? tokens.body : "#1A7A4D" }}>
+              {!query ? "סיימתם! עברתם על כל התמונות."
+                : onlyTodo ? "לא נמצאו תמונות שעוד לא נבדקו. כדי לחפש בכולן מורידים את הסימון ״רק מה שלא בדקתי״."
+                : "לא נמצאו תמונות לחיפוש הזה."}
             </p>
           </div>
         ) : shownRows.length === 0 ? (
@@ -314,13 +309,14 @@ export default function FixImagesPage() {
             ) : busy ? (
               <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען עוד תמונות…</p>
             ) : hasMore ? (
-              <button onClick={() => fetchPage(false)} style={ghostBtn}>טען עוד</button>
+              <button onClick={() => fetchPage(false)} style={ghostBtn}>לטעון עוד</button>
             ) : (
               <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>זהו — אלה כל התמונות ✔</p>
             )}
           </div>
         )}
       </main>
+      <Answer said={answer} say={setAnswer} />
     </>
   );
 }
@@ -338,7 +334,7 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
   // The preview turns clockwise (CSS), the proxy turns the saved number counter-clockwise (lib/images.ts): the sign changes on the way in and out.
   const saved = normRot(-(row.rotation_override ?? 0));
   const [angle, setAngle] = useState(saved);
-  // Bumping restarts the fallback chain from the proxy ("נסה שוב").
+  // Bumping restarts the fallback chain from the proxy ("נסו שוב").
   const [retryKey, setRetryKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -423,15 +419,15 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
           <b>לא ניתן לבדוק את התמונה כי היא לא נטענה.</b>
           {stageText && <div style={{ color: tokens.body, marginTop: "0.2rem" }}>{stageText}</div>}
           <div style={{ display: "flex", gap: "0.3rem", marginTop: "0.45rem", flexWrap: "wrap" }}>
-            <button onClick={() => setRetryKey((k) => k + 1)} style={miniBtn}>↻ נסה שוב</button>
+            <button onClick={() => setRetryKey((k) => k + 1)} style={miniBtn}>↻ נסו שוב</button>
             {isDirectFallbackAllowed(row.picture_link) && (
               <a href={row.picture_link} target="_blank" rel="noopener noreferrer"
                 style={{ ...miniBtn, textDecoration: "none", display: "inline-flex", alignItems: "center", justifyContent: "center" }}>
-                פתח מקור מרווחית ↗
+                פתיחת המקור מרווחית ↗
               </a>
             )}
             {row.picture_link && (
-              <button onClick={copyLink} style={miniBtn}>{copied ? "✓ הועתק" : "העתק קישור"}</button>
+              <button onClick={copyLink} style={miniBtn}>{copied ? "✓ הועתק" : "העתקת קישור"}</button>
             )}
           </div>
         </div>
@@ -443,34 +439,35 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
         onChange={(e) => setAngle(Number(e.target.value))}
         disabled={controlsDisabled}
         aria-label={`זווית סיבוב עבור ${row.name}`}
-        style={{ width: "100%", accentColor: "#8A3FFC", opacity: controlsDisabled ? 0.4 : 1 }}
+        style={{ width: "100%", height: 44, accentColor: "#8A3FFC", opacity: controlsDisabled ? 0.4 : 1 }}
       />
 
       {/* fine tuning */}
       <div style={{ display: "flex", gap: "0.3rem" }}>
-        <button onClick={() => nudge(-5)} disabled={controlsDisabled} style={miniBtn}>−5°</button>
-        <button onClick={() => nudge(-1)} disabled={controlsDisabled} style={miniBtn}>−1°</button>
-        <button onClick={() => nudge(1)} disabled={controlsDisabled} style={miniBtn}>+1°</button>
-        <button onClick={() => nudge(5)} disabled={controlsDisabled} style={miniBtn}>+5°</button>
+        <button onClick={() => nudge(-5)} disabled={controlsDisabled} dir="ltr" style={miniBtn}>−5°</button>
+        <button onClick={() => nudge(-1)} disabled={controlsDisabled} dir="ltr" style={miniBtn}>−1°</button>
+        <button onClick={() => nudge(1)} disabled={controlsDisabled} dir="ltr" style={miniBtn}>+1°</button>
+        <button onClick={() => nudge(5)} disabled={controlsDisabled} dir="ltr" style={miniBtn}>+5°</button>
       </div>
 
-      {/* quick jumps */}
+      {/* quick jumps: they turn what is on the screen. As fixed angles they turned a photo that was put right
+          before — two hundred phone photos — upside down, and "↻" to the left. */}
       <div style={{ display: "flex", gap: "0.3rem" }}>
-        <button onClick={() => setAngle(90)} disabled={controlsDisabled} style={miniBtn}>↻90</button>
-        <button onClick={() => setAngle(180)} disabled={controlsDisabled} style={miniBtn}>180</button>
-        <button onClick={() => setAngle(270)} disabled={controlsDisabled} style={miniBtn}>↺90</button>
-        <button onClick={() => setAngle(0)} disabled={controlsDisabled} style={miniBtn}>איפוס</button>
+        <button onClick={() => nudge(90)} disabled={controlsDisabled} style={miniBtn}>↻90</button>
+        <button onClick={() => nudge(180)} disabled={controlsDisabled} style={miniBtn}>180</button>
+        <button onClick={() => nudge(-90)} disabled={controlsDisabled} style={miniBtn}>↺90</button>
+        <button onClick={() => setAngle(saved)} disabled={controlsDisabled} style={miniBtn}>איפוס</button>
       </div>
 
       {dirty ? (
         <button onClick={() => onSave(row.id, normRot(-angle))} disabled={controlsDisabled}
-          style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: "#fff", background: tokens.rainbow, border: "none", padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}>
+          style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: "#fff", background: tokens.accent, border: "none", minHeight: 44, padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}>
           {saving ? "שומר…" : `שמירה (${angle}°)`}
         </button>
       ) : (
         <button onClick={() => onSave(row.id, normRot(-angle))} disabled={controlsDisabled || reviewed}
-          style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: reviewed ? "#1A7A4D" : "#fff", background: reviewed ? "rgba(37,199,126,0.14)" : "#1A7A4D", border: "none", padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled || reviewed ? "default" : "pointer", opacity: saving || (!loaded && !reviewed) ? 0.6 : 1 }}>
-          {reviewed ? "✓ נבדק" : "✓ תקין — סמן כנבדק"}
+          style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: reviewed ? "#1A7A4D" : "#fff", background: reviewed ? "rgba(37,199,126,0.14)" : "#1A7A4D", border: "none", minHeight: 44, padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled || reviewed ? "default" : "pointer", opacity: saving || (!loaded && !reviewed) ? 0.6 : 1 }}>
+          {reviewed ? "✓ נבדק" : "✓ תקין — לסמן כנבדק"}
         </button>
       )}
     </div>
@@ -480,11 +477,11 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
 const miniBtn: React.CSSProperties = {
   flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem",
   padding: "0.45rem 0.2rem", borderRadius: 9, border: `1px solid ${tokens.border}`,
-  background: "#fff", color: tokens.body, cursor: "pointer", minHeight: 34,
+  background: "#fff", color: tokens.body, cursor: "pointer", minHeight: 44,
 };
 
 const ghostBtn: React.CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.9rem", color: tokens.text,
   background: "#fff", border: `1px solid ${tokens.border}`, padding: "0.7rem 1.4rem",
-  borderRadius: 999, cursor: "pointer",
+  minHeight: 44, borderRadius: 999, cursor: "pointer",
 };
