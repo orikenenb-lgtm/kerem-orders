@@ -20,11 +20,21 @@ export default function PasswordInput({
       <input
         {...props}
         type={show ? "text" : "password"}
+        // Its own letters say in which direction it reads, not the page: the page
+        // showed "Toys-2026!" as "!Toys-2026", and he believed that he mistyped it.
+        dir="auto"
+        // While it is shown it is an ordinary text field: the phone must not make the
+        // first letter a capital, correct it, or send it away to be spell-checked.
+        autoCapitalize="none"
+        autoCorrect="off"
+        spellCheck={false}
         style={{
           ...style,
           width: "100%",
           boxSizing: "border-box",
-          paddingInlineEnd: "3.2rem",
+          // Left and right, whatever the direction of the letters: the button is on the left.
+          textAlign: "right",
+          paddingLeft: "3.8rem",
         }}
       />
       <button

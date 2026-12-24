@@ -18,7 +18,7 @@ const tmp = mkdtempSync(join(tmpdir(), "turnstile-"));
 writeFileSync(join(tmp, "m.mjs"), js);
 const {
   isTurnstileConfigured, initialTurnstileState, reduceTurnstile,
-  canSubmitSignup, turnstileStatusMessage,
+  canSubmitSignup, retryDelay, turnstileStatusMessage,
 } = await import(pathToFileURL(join(tmp, "m.mjs")).href);
 
 let n = 0;
@@ -79,6 +79,12 @@ t("status messages are Hebrew, non-empty, and never leak a token/internal", () =
     assert.ok(typeof m === "string" && m.length > 0, st);
     assert.ok(!/token|http|secret|key|Error:/i.test(m), st);
   }
+});
+
+t("a file that did not come is asked for again soon, and never in a storm", () => {
+  assert.deepEqual([0, 1, 2, 3, 50, 5000].map(retryDelay), [4000, 8000, 15000, 15000, 15000, 15000]);
+  // It happens by itself, so the line must not tell him to press something.
+  assert.match(turnstileStatusMessage("error"), /מנסים שוב/);
 });
 
 console.log(`\n${n} turnstile tests passed`);

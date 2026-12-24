@@ -21,10 +21,17 @@ export function loginEmailForPhone(raw: unknown): string {
   return c ? `t${c}@${LOGIN_EMAIL_DOMAIN}` : "";
 }
 
+/** What he means, without what a copied text or a keyboard adds to it: invisible
+ *  direction marks, spaces at the ends, and the digits of an Arabic keyboard. */
+export const cleanInput = (raw: string): string => raw
+  .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+  .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 15))
+  .trim();
+
 /** What the login form sends to Supabase: an email as typed (lowercased), or
  *  the phone account's address when the field holds a phone and no "@". */
 export function loginIdentifier(raw: string): string {
-  const s = raw.trim();
+  const s = cleanInput(raw);
   if (s.includes("@")) return s.toLowerCase();
   return loginEmailForPhone(s) || s.toLowerCase();
 }
@@ -32,4 +39,9 @@ export function loginIdentifier(raw: string): string {
 /** True for a phone account's internal address — never shown to anyone. */
 export function isPhoneLoginEmail(email: string | null | undefined): boolean {
   return !!email && email.toLowerCase().endsWith(`@${LOGIN_EMAIL_DOMAIN}`);
+}
+
+/** The other way round: what he types to sign in. His email, or the phone of a phone account. */
+export function signInName(email: string | null | undefined): string {
+  return email && isPhoneLoginEmail(email) ? `0${email.slice(1, email.indexOf("@"))}` : (email ?? "");
 }

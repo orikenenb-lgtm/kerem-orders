@@ -58,6 +58,18 @@ await t("login address: fixed, undeliverable, identical in the function and on t
   }
 });
 
+await t("signing in: marks of a copied text and Arabic digits do not make it another phone or email", () => {
+  for (const s of ["050-1234567", " +972 50-123-4567 ", "\u202a+972 50-123-4567\u202c", "\u200f0501234567", "٠٥٠١٢٣٤٥٦٧"]) assert.equal(P.loginIdentifier(s), "t501234567@phone.kerem-toys.invalid", s);
+  for (const s of ["dana@example.com", " Dana@Example.com ", "\u200fdana@example.com\u200e", "\ufeffdana@example.com"]) assert.equal(P.loginIdentifier(s), "dana@example.com", s);
+  assert.equal(P.loginIdentifier("dana"), "dana");
+  // And back: the name the password manager keeps, never the inner address.
+  for (const [email, name] of [["t501234567@phone.kerem-toys.invalid", "0501234567"], ["t46321234@phone.kerem-toys.invalid", "046321234"], ["dana@example.com", "dana@example.com"]]) {
+    assert.equal(P.signInName(email), name);
+    assert.equal(P.loginIdentifier(name), email);
+  }
+  for (const nobody of [null, undefined, ""]) assert.equal(P.signInName(nobody), "");
+});
+
 await t("login form: email stays an email, a phone becomes the phone address", () => {
   assert.equal(P.loginIdentifier("  Dani@Shop.co.il "), "dani@shop.co.il");
   assert.equal(P.loginIdentifier("050-1234567"), "t501234567@phone.kerem-toys.invalid");
