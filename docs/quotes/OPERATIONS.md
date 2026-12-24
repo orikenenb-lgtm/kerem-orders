@@ -97,7 +97,7 @@ Two of them for one quote mean that it was cancelled twice, e.g. by a person and
 | הסריקה לא נקלטה | The scanner sent the code too slowly or with a gap. Scan again. If it happens often: bring the scanner closer, or charge it. |
 | בשורה … יש כמות שלא נשמרה | A picked quantity was typed and not saved, and the next item was scanned. The scan was not counted. **שמירה** (or delete the number), then scan again. |
 | ההצעה בוטלה ברווחית. לא ללקט אותה | Somebody cancelled the quote in Rivhit during the picking. Marks from then on do not count. Ask the office before the goods go back to the shelf. |
-| כמה מוצרים עם אותו קוד | One barcode stands on several products (colours of one toy). Choose the one in your hand; every piece that was scanned meanwhile is counted. |
+| כמה מוצרים עם אותו קוד; המוצר שסרקתם עוד לא נוסף | One barcode stands on several products (colours of one toy). Choose the one in your hand; every piece that was scanned meanwhile is counted. Until then the correction cannot go on to the review. |
 | A worker does not see the menu entry | Close the site and open it again, or use the link from settings. |
 
 Known limits. An edit of the old quote in Rivhit between our last check and its cancellation (seconds; minutes when Rivhit is slow) is not in the new quote: an alert says so.

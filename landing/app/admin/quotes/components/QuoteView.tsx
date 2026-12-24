@@ -420,7 +420,8 @@ function QuoteNote({ store, text, pending, theirs, canEdit, onScan }: { store: P
         <>
           <textarea data-testid="q-note" aria-label="הערה להצעה" value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={noteScan} rows={3} maxLength={10000} style={{ ...field, resize: "vertical" }} />
           <div style={row}>
-            <button type="button" onClick={() => { if (normText(draft) !== normText(text)) store.setNote(draft); setDraft(null); }} style={smallBtn}>שמירה</button>
+            {/* While nothing may be marked (the bar says why) a note cannot be saved either. It stays in its field. */}
+            <button type="button" disabled={!canEdit} onClick={() => { if (normText(draft) === normText(text) || store.setNote(draft)) setDraft(null); }} style={{ ...smallBtn, opacity: canEdit ? 1 : 0.5 }}>שמירה</button>
             <button type="button" onClick={() => setDraft(null)} style={smallBtn}>ביטול</button>
           </div>
         </>

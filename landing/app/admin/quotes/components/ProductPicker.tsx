@@ -44,21 +44,27 @@ export function useProductScan({ known, onPick, say, onSeveral, onLook }: {
   const asked = useRef(new Map<string, { answer: ReturnType<typeof searchProducts>; until: number }>());
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const ask = (code: string) => {
+    const before = asked.current.get(code);
+    if (before) return before;
+    const a = { answer: searchProducts(code), until: performance.now() + ASK_MS };
+    asked.current.set(code, a);
+    void a.answer.then((r) => { if (!r.ok || !r.data.some((p) => codeMatchesProduct(code, p.sku, p.barcode))) asked.current.delete(code); });
+    return a;
+  };
   const [scan] = useState<ScanFn>(() => (raw: string) => {
     const bad = (text: string) => { feedback("bad"); ref.current.say({ tone: "bad", text }); };
+    const n = normalizeCode(raw);
+    // Asked now, and not when its turn comes: on a slow line the scans wait together, and not one after the other.
+    const a = n.ok ? ask(n.code) : null;
     const one = async () => {
       if (!alive.current) return;
-      const n = normalizeCode(raw);
       if (!n.ok) { bad(n.error); return; }
       const is = (p: ProductInfo) => codeMatchesProduct(n.code, p.sku, p.barcode);
-      let a = asked.current.get(n.code);
-      if (!a) {
-        asked.current.set(n.code, a = { answer: searchProducts(n.code), until: performance.now() + ASK_MS });
-        void a.answer.then((r) => { if (!r.ok || !r.data.some(is)) asked.current.delete(n.code); });
-      }
       const mine = Object.values(ref.current.known).filter(is);
-      const late = a.until - performance.now();
-      const r = await (mine.length === 1 ? Promise.race([a.answer, new Promise<null>((ok) => setTimeout(() => ok(null), late))]) : a.answer);
+      const { answer, until } = a!;
+      const late = until - performance.now();
+      const r = await (mine.length === 1 ? Promise.race([answer, new Promise<null>((ok) => setTimeout(() => ok(null), late))]) : answer);
       // The next code is just being scanned into a field of a line: until it is out again, that line holds half a number.
       if (document.activeElement?.closest(".kt-q-eline")) await scannerQuiet();
       if (!alive.current) return;
@@ -113,7 +119,7 @@ export default function ProductPicker({ scan, missed, several, onClearSeveral, o
       {camErr && <p role="alert" style={{ ...toneBox("warn") }}>{camErr}</p>}
 
       {several && (
-        <div style={stack("0.4rem")} data-testid="q-several">
+        <div style={stack("0.4rem")} data-testid="q-several" data-bad="">
           <strong style={{ fontFamily: tokens.rubik, color: tokens.text }}>לקוד {several.code} יש כמה מוצרים{several.n > 1 ? ` (נסרק ${several.n} פעמים)` : ""}:</strong>
           <Results rows={several.rows} onPick={(p) => { onClearSeveral(); onPick(p, "scan", several.n); }} />
           <button type="button" onClick={onClearSeveral} style={{ ...smallBtn, justifySelf: "start" }}>ביטול</button>

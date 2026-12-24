@@ -21,7 +21,7 @@ export function useNoteScan({ getValue, setValue, onScan }: { getValue: () => st
   });
   return (e: KeyboardEvent<Field>) => {
     taken.current = false;
-    guard({ key: e.key, timeStamp: e.timeStamp, preventDefault: () => undefined } as KeyboardEvent<HTMLInputElement>);
+    guard({ key: e.key, repeat: e.repeat, timeStamp: e.timeStamp, preventDefault: () => undefined } as KeyboardEvent<HTMLInputElement>);
     if (taken.current) e.preventDefault();
   };
 }

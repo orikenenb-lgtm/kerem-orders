@@ -494,7 +494,7 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   - A scanner types with 60 ms per key or less, measured by the time of the key press. Its Enter never reaches a button: a barcode that came too slowly or with a hole is not used and says loudly
     `הסריקה לא נקלטה. סרקו שוב.`, and a tapped button gives the focus back. A code with a space in it is refused as a whole: its tail could be another product.
   - A barcode that lands in a text (note of a line or of the quote, and in the editor the comments and the reason) is taken out of it and used as a scan (`noteScan.ts`). Only what looks like a code is taken; a person's words and his Enter stay. The same in the product search. While the camera is open a scan counts too, and the camera closes.
-  - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A typed note is saved by it.
+  - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A typed note is saved by it. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
   - Cancelled in Rivhit while it is picked: `ההצעה בוטלה ברווחית. לא ללקט אותה.` in the bar. As long as nothing may be marked, every scan is answered loudly that it does not count.
   - On a phone the site header goes away with the page here, and the bar takes its place; typing or scanning into the bar does not move the list.
   - After lines moved or the page jumped by itself, a tap does nothing for 0.4 seconds (`tapGuard.ts`), here and in the editor: the second half of a double tap must not press another button. In "רק מה שנשאר" the
@@ -504,8 +504,10 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
     under `סימונים שלא נשמרו`; for a replaced quote the user is moved to the new one with a notice. Queued marks are never re-applied to another document automatically.
 - **Correct** `?q=<number>&view=edit`: takes the lock; a live `details` must succeed before the first edit; offline, editing is allowed with a warning and the hash decides at save. `correctable.ok = false` → the reason and no editing.
   The answer to a scan, the way back from a removed product and the question "another line?" are in the bar at the bottom, on the screen wherever the page is scrolled; a scanned item that is in the quote brings its line into view.
-  The server is asked once about every scanned code: one code can stand on several products (four colours), and the quote knows only its own. When a product of the quote has it, all scans of the code together wait 2.5 seconds at most.
+  The server is asked once about every scanned code, at the moment of the scan: one code can stand on several products (four colours), and the quote knows only its own. When a product of the quote has it, all scans of the code together wait 2.5 seconds at most.
+  Several products: he is asked which one it was, and every piece that is scanned until then counts. Two such codes wait one behind the other, and there is no review before they are answered.
   A number field shows what its line holds: a button, a scan or "undo" that changes the line takes away what was typed. An illegal number stays on the screen, red, also when its line would be filtered out, and nothing can be sent. A barcode scanned into it leaves no trace; one with a hole in it is not used and says so, and what stood in the field comes back.
+  A whole barcode (its last digit fits) right behind a number that was typed is no hole: he has the scanner in his other hand, the number stays and the scan counts. In "רק מה ששיניתי" the line that was changed last stays until the next one.
   What is changed while the review is prepared is saved once more before the review opens, and a scan that is still being looked for is waited for.
   Quantity per line, remove/restore, add an item; "לעדכן כמויות לפי מה שלוקט" sets partial lines to the picked quantity and removes missing ones (unmarked lines stay as they are); price fields only with `prices`.
   The localStorage draft holds `{id, base_hash, base_lines, lines, comments, reason, version}`; the id is made before the first save; the draft is cleared only after the server confirmed that exact content.
@@ -513,7 +515,7 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   - `QUOTE_SOURCE_CHANGED` → the draft stays, and the rebase screen shows what moved over and what did not, then a new review and submit. A never-saved draft is rebased locally and saved with the new hash.
   - `QUOTE_OPEN_CORRECTION` → who started it and its status; an approver can open it, a worker is told to ask a manager.
 - **New** `?view=new`: customer search, products by scan/search, quantities, same review and submit.
-- **Mine** `?view=mine`: quotes_mine with reject reason and new number; badge for rejected, failed, needs_attention; `לתקן ולשלוח שוב` (reopen, or rebase when the source changed).
+- **Mine** `?view=mine`: quotes_mine with reject reason and new number; badge for rejected, failed, needs_attention (it follows what this screen shows, also after a cancel here); `לתקן ולשלוח שוב` (reopen, or rebase when the source changed).
 - **Approvals** `?view=approvals`: waiting, sending, problems, alerts. Opening an item calls `details` for its source first. Before/after; approve / reject with a reason; withdraw an approval; retry; resolve. `source_changed` → `ההצעה השתנתה ברווחית` and no approve button.
   `two_open` items are red: `שתי הצעות פתוחות`, with both numbers. After `SOURCE_*` errors with a document, only resolve is offered.
   A source that was cancelled, closed or replaced gives that reason and `ביטול התיקון`, not an update. `חסר מחיר` → a button to set it instead of approve. A `draft` can be opened or cancelled.

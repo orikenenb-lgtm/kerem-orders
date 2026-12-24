@@ -280,7 +280,7 @@ function Item({ id, navigate, sending, refreshSending, onPending }: ViewProps & 
     setErr(null);
     setG(fresh);
     // The number on the tab follows at once what is known here, without another question to the server.
-    onPending((old) => (old?.corrections.some((x) => x.id === id && x.version !== fresh.correction.version)
+    onPending((old) => (old?.corrections.some((x) => x.id === id && x.version < fresh.correction.version)
       ? { ...old, corrections: old.corrections.map((x) => (x.id === id ? fresh.correction : x)) } : old));
     if (["COMPARE_DIFF", "NEW_CHANGED"].includes(fresh.correction.last_error ?? "") && fresh.correction.new_number) {
       const q = await fetchQuote(fresh.correction.new_number);
