@@ -102,6 +102,15 @@ export type InvState = {
   /** An answer that is on its way this long, by the name of the call ("inv_save_line", "inventory_counts", "sync:status").
    *  The server has answered already: what happens there meanwhile is not in it. */
   late?: Record<string, Promise<void> | undefined>;
+  /** The database refuses these calls, by the name of the rpc: an INV_* code, or a line in its own words. */
+  refuse?: Record<string, string | undefined>;
+  /** How apply_item_edit ends ("pending" = Rivhit did not answer). Unset = done. */
+  editOutcome?: { status: string; error?: string | null };
+  /** What a done edit changed, by product id: only a server in live mode writes it (see applyEdits). */
+  edited?: Record<string, Partial<InvProduct>>;
+  applyEdits?: boolean;
+  /** The server is in live mode. Its documents are made up here all the same. */
+  live?: boolean;
 };
 
 export function newInvState(over: Partial<InvState> = {}): InvState {
@@ -163,7 +172,7 @@ function filterRows<T extends Record<string, unknown>>(rows: T[], params: URLSea
 }
 
 /** What inv_lookup / inv_search / inv_similar return: everything but the category. */
-const productRow = (p: InvProduct) => {
+const productRow = (p: InvProduct): Record<string, unknown> => {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   const { id, category: _asked_with_inv_products_info, ...rest } = p;
   return { product_id: id, ...rest };
@@ -183,6 +192,7 @@ function rollup(s: InvState, c: Count) {
 
 function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>) {
   const codeRe = /^[0-9A-Za-z-]{1,32}$/;
+  const rowNow = (p: InvProduct) => productRow({ ...p, ...s.edited?.[p.id] });
   switch (name) {
     case "inv_products_info": {
       const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
@@ -191,7 +201,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
     }
     case "inv_product": {
       const p = INV_PRODUCTS.find((x) => x.id === a.p_product_id);
-      return json(route, p ? [{ ...productRow(p), category: p.category ?? null }] : []);
+      return json(route, p ? [{ ...rowNow(p), category: p.category ?? null }] : []);
     }
     case "inv_actor_names": {
       const ids = Array.isArray(a.p_ids) ? (a.p_ids as string[]) : [];
@@ -206,7 +216,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       // 2026-11-staff-access: hidden (is_active=false) products are found too, active first.
       const rows = INV_PRODUCTS.filter((p) => codes.includes(p.sku) || (p.barcode && codes.includes(p.barcode)))
         .sort((x, y) => Number(y.is_active) - Number(x.is_active) || x.name.localeCompare(y.name, "he"));
-      return json(route, rows.map(productRow));
+      return json(route, rows.map(rowNow));
     }
     case "inv_similar": {
       // Mirrors supabase/2026-12-inventory-similar-codes.sql (inv_code_distance).
@@ -232,9 +242,13 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       return json(route, rows.slice(0, 8).map((r) => ({ ...productRow(r.p), distance: r.d })));
     }
     case "inv_search": {
-      const q = String(a.p_q ?? "").replace(/[,()%_\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64);
-      if (!q) return json(route, []);
-      const rows = INV_PRODUCTS.filter((p) => p.name.includes(q) || p.sku.includes(q));
+      // Mirrors supabase/2026-12-walk-stock.sql: every word, in any order; quote marks do not count; one of
+      // several words is looked for in the codes only from four characters on.
+      const plain = (t: string) => t.replace(/['"`´׳״‘’“”„]/g, "").toLowerCase();
+      const words = plain(String(a.p_q ?? "")).replace(/[,()%_\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64).trim().split(" ").filter(Boolean);
+      if (!words.length) return json(route, []);
+      const rows = INV_PRODUCTS.filter((p) => words.every((w) => plain(p.name).includes(w)
+        || ((words.length === 1 || w.length >= 4) && `${p.sku} ${p.barcode}`.toLowerCase().includes(w))));
       return json(route, rows.slice(0, 30).map(productRow));
     }
     case "inv_open_count": {
@@ -427,10 +441,10 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       const cat = (pr: InvProduct | undefined) => (pr?.category || "ללא קטגוריה");
       const lines = s.lines.filter((l) => l.count_id === c.id).map((l) => {
         const pr = INV_PRODUCTS.find((x) => x.id === l.product_id);
-        const before = l.rivhit_baseline_qty ?? l.baseline_qty;
+        const before = l.rivhit_baseline_qty; // null = Rivhit was not asked yet (2026-12-walk-stock.sql)
         return {
           category: cat(pr), name: l.product_name, sku: pr?.sku ?? null, barcode: pr?.barcode || null, rivhit_id: l.rivhit_id,
-          shown_on_site: !!pr?.is_active, before_qty: before, counted_qty: l.counted_qty, diff: l.counted_qty - before,
+          shown_on_site: !!pr?.is_active, before_qty: before, counted_qty: l.counted_qty, diff: before === null ? null : l.counted_qty - before,
           sync_status: l.sync_status, doc_number: l.rivhit_doc_number, counted_at: l.counted_at,
           price: wp ? 19.9 : null, cost: wc ? 7.5 : null,
         };
@@ -476,7 +490,7 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
 
 function syncFn(s: InvState, route: Route, body: Record<string, unknown>) {
   if (body.action === "status") {
-    return json(route, { ok: true, mode: "simulation", writes_enabled: false, configured: false, storages: s.storages });
+    return json(route, { ok: true, mode: s.live ? "live" : "simulation", writes_enabled: !!s.live, configured: !!s.live, storages: s.storages });
   }
   if (body.action === "sync_count") {
     const c = s.counts.find((x) => x.id === body.count_id);
@@ -484,7 +498,11 @@ function syncFn(s: InvState, route: Route, body: Record<string, unknown>) {
     if (!["approved", "syncing", "needs_attention"].includes(c.status)) {
       return json(route, { ok: false, error: "INV_BAD_STATUS", message: "המצב הנוכחי אינו מאפשר את הפעולה" }, 409);
     }
-    c.mode = "simulation";
+    const mode = s.live ? "live" : "simulation";
+    if (c.mode && c.mode !== mode && s.live !== undefined) {
+      return json(route, { ok: false, error: "INV_MODE_MISMATCH", message: "הספירה הזאת עודכנה במצב סימולציה ואי אפשר להמשיך אותה במצב אמיתי (או להפך). יש לפתוח ספירה חדשה." }, 409);
+    }
+    c.mode = mode;
     let processed = 0;
     for (const l of s.lines.filter((x) => x.count_id === c.id)) {
       const claimable = l.sync_status === "pending" || l.sync_status === "sent"
@@ -543,9 +561,16 @@ function syncFn(s: InvState, route: Route, body: Record<string, unknown>) {
   if (body.action === "apply_item_edit") {
     const r = s.edits.find((e) => e.id === body.request_id);
     if (!r) return json(route, { ok: false, error: "INV_NOT_FOUND", message: "הרשומה לא נמצאה" }, 404);
-    r.status = "done";
-    r.finished_at = now();
-    return json(route, { ok: true, status: "done", mode: "simulation" });
+    const out = s.editOutcome ?? { status: "done" };
+    r.status = out.status;
+    r.last_error = out.error ?? null;
+    r.finished_at = ["done", "failed"].includes(out.status) ? now() : null;
+    if (out.status === "done" && s.applyEdits) {
+      (s.edited ??= {})[r.product_id] = { ...(r.new_name ? { name: r.new_name } : {}), ...(r.new_barcode !== null ? { barcode: r.new_barcode } : {}), ...(r.new_sku ? { sku: r.new_sku } : {}) };
+      const d = s.itemDetails?.[r.product_id];
+      if (d) s.itemDetails![r.product_id] = { price: r.new_price ?? d.price, description: r.new_description ?? d.description };
+    }
+    return json(route, { ok: true, status: out.status, message: out.error ?? undefined, mode: "simulation" });
   }
   return json(route, { ok: false, error: "INV_BAD_REQUEST", message: "בקשה לא תקינה" }, 400);
 }
@@ -595,6 +620,8 @@ export async function mockInventory(context: BrowserContext, s: InvState, role: 
       if (s.backendMissing) {
         return json(route, { code: "PGRST202", message: `Could not find the function public.${m[1]} in the schema cache`, details: null, hint: null }, 404);
       }
+      const no = s.refuse?.[m[1]];
+      if (no) return raise(route, no);
       if (m[1] === "inv_save_line" && s.failSaves > 0) {
         s.failSaves--;
         return route.abort("failed");

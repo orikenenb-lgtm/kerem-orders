@@ -103,7 +103,7 @@ test("save: the network drops AFTER the server committed (add mode) → retry mu
   expect(s.lines[0].counted_qty).toBe(47); // the server DID save it
   await page.getByRole("alert").filter({ hasText: "השמירה נכשלה" }).getByRole("button", { name: "נסו שוב" }).click();
   await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("47");
-  await expect(page.getByRole("alert").filter({ hasText: "מנהל אחר עדכן" })).toHaveCount(0);
+  await expect(page.getByRole("alert").filter({ hasText: "מישהו אחר עדכן" })).toHaveCount(0);
   expect(s.lines[0].counted_qty).toBe(47);
   await context.close();
 });
@@ -117,7 +117,7 @@ test("two devices on one count: stale new-line save conflicts; stale approve ref
   const B = await open(browser, baseURL, s);
   await A.page.goto(`admin/inventory/?count=${id}&view=count`, { waitUntil: "domcontentloaded" });
   await B.page.goto(`admin/inventory/?count=${id}&view=count`, { waitUntil: "domcontentloaded" });
-  await expect(B.page.getByTestId("inv-counter")).toHaveText("נספרו 1 פריטים");
+  await expect(B.page.getByTestId("inv-counter")).toHaveText("נספר פריט אחד");
 
   await wedge(A.page, heli.sku);
   await qty(A.page).fill("7");
@@ -130,7 +130,7 @@ test("two devices on one count: stale new-line save conflicts; stale approve ref
   await expect(B.page.getByTestId("inv-saved-qty")).toHaveCount(0);
   await qty(B.page).fill("3");
   await B.page.getByRole("button", { name: "שמור והמשך" }).click();
-  const box = B.page.getByRole("alert").filter({ hasText: "מנהל אחר עדכן" });
+  const box = B.page.getByRole("alert").filter({ hasText: "מישהו אחר עדכן" });
   await expect(B.page.getByTestId("inv-conflict-theirs")).toHaveText("7");
   const addOffered = await box.getByRole("button", { name: /להוסיף/ }).count();
   console.log(`two-devices: 'add' offered on a new-line conflict = ${addOffered > 0}`);

@@ -547,8 +547,8 @@ test.describe("stock count", () => {
     const read = door(); const rivhit = door();
     s.late = { inventory_counts: read.shut, inventory_count_lines: read.shut, "sync:capture_baseline": rivhit.shut };
     await save(x.page, "42");
-    await expect(said(x.page, `נשמר: ${ROBOT.name} — 42 יח׳. נספרו 1 פריטים.`)).toBeVisible();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 42 יח׳. נספר פריט אחד.`)).toBeVisible();
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     await expect(x.page.getByTestId("inv-recent")).toContainText(ROBOT.name);
     await expect(x.page.getByTestId("inv-scan-input")).toBeFocused();
     await scan(x.page, HELI.sku);
@@ -577,7 +577,7 @@ test.describe("stock count", () => {
     s.late = { inventory_count_lines: first.shut };
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     s.late = { inventory_count_lines: second.shut };
     await scan(x.page, HELI.sku);
     await save(x.page, "7");
@@ -603,7 +603,7 @@ test.describe("stock count", () => {
     s.late = { inventory_count_lines: new Promise(() => undefined), "sync:capture_baseline": new Promise(() => undefined) };
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     Object.assign(s.lines[0], { counted_qty: 50, version: 2 });
     await scan(x.page, ROBOT.sku);
     await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("42");
@@ -651,7 +651,7 @@ test.describe("stock count", () => {
     await expect(x.page.getByTestId("inv-qty")).toHaveValue("42");
     await expect(counter(x.page)).toHaveText("נספרו 0 פריטים");
     await btn(x.page, "נסו שוב").first().click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(s.lines).toHaveLength(1);
     await x.done();
   });
@@ -666,7 +666,7 @@ test.describe("stock count", () => {
     s.late = { "sync:capture_baseline": d.shut };
     const list = await hold(x.page, /\/rest\/v1\/inventory_count_lines/); // the read behind the save
     await save(x.page, "42");
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     await expect.poll(() => callsOf(s, "sync:capture_baseline").length).toBe(1);
     // The server's list does not have it yet either.
     s.lines[0].rivhit_baseline_qty = null;
@@ -763,7 +763,7 @@ test.describe("stock count", () => {
     await expect(alert(x.page, "42")).toBeVisible();
     pause.on = false;
     await btn(x.page, "נסו שוב").first().click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(s.lines.map((l) => [l.product_id, l.counted_qty])).toEqual([[ROBOT.id, 42]]);
     await scan(x.page, ROBOT.sku);
     await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("42");
@@ -775,7 +775,7 @@ test.describe("stock count", () => {
     const id = seedDraftCount(s, [[HELI.sku, 10]]);
     const x = await count(browser, baseURL, s);
     await x.page.goto(`admin/inventory/?count=${id}`);
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     const pause = await paused(x.page);
     await scan(x.page, ROBOT.sku);
     await save(x.page, "42");
@@ -1006,7 +1006,7 @@ test.describe("stock count", () => {
     const id = seedDraftCount(s, [[ROBOT.sku, 42]]);
     const x = await count(browser, baseURL, s);
     await x.page.goto(`admin/inventory/?count=${id}`);
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     const list = await hold(x.page, /\/rest\/v1\/inventory_count_lines/); // the read behind the next save
     await scan(x.page, HELI.sku);
     await save(x.page, "7");
@@ -1080,7 +1080,7 @@ test.describe("stock count", () => {
     s.late = {};
     await btn(x.page, "המשך ספירה").click();
     await expect(x.page).toHaveURL(new RegExp(open2));
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     expect(done).not.toBe(open2);
 
     // And without a server: to look at only.
@@ -1122,7 +1122,7 @@ test.describe("stock count", () => {
     await x.page.goto("admin/inventory/");
     await expect(x.page.getByTestId("inv-sim-banner")).toBeVisible();
     await btn(x.page, "המשך ספירה").click();
-    await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect(counter(x.page)).toHaveText("נספר פריט אחד");
     await x.page.goBack();
     await x.page.locator("#main-content").getByRole("link", { name: "ניהול" }).click();
     await btn(x.page, "קטלוג").click();

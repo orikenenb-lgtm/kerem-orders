@@ -14,7 +14,7 @@
 // Import this module dynamically (`await import(...)`): it pulls exceljs.
 
 import ExcelJS from "exceljs";
-import { categoryLabel, groupByCategory, lineStatusLabel, ymd } from "./inventory";
+import { categoryLabel, groupByCategory, itemsHe, lineStatusLabel, ymd } from "./inventory";
 
 export type CountExportLine = {
   category: string | null;
@@ -123,7 +123,7 @@ function writeGrouped<T>(
   };
 
   for (const g of groupByCategory(rows, category, name)) {
-    const head = ws.addRow([`קטגוריה: ${g.category} (${g.items.length.toLocaleString("he-IL")} פריטים)`]);
+    const head = ws.addRow([`קטגוריה: ${g.category} (${itemsHe(g.items.length)})`]);
     head.font = { bold: true, size: 12 };
     for (let i = 1; i <= cols.length; i++) head.getCell(i).fill = CAT_FILL;
 
@@ -152,7 +152,7 @@ function writeGrouped<T>(
 
   ws.addRow([]);
   const itemCount = out.reduce((n, g) => n + g.items, 0);
-  const total = ws.addRow(cols.map((c, i) => (i === 0 ? `סה״כ כולל של כל הקטגוריות (${itemCount.toLocaleString("he-IL")} פריטים)` : c.sum ? grand[i] : null)));
+  const total = ws.addRow(cols.map((c, i) => (i === 0 ? `סה״כ כולל של כל הקטגוריות (${itemsHe(itemCount)})` : c.sum ? grand[i] : null)));
   styleCells(total);
   total.getCell(1).numFmt = "General";
   total.font = { bold: true, size: 13 };
@@ -275,6 +275,7 @@ export function buildCountWorkbook(data: CountExport): ExcelJS.Workbook {
     `ספירה מ-${when(c.created_at)}${c.storage_name ? ` · ${c.storage_name}` : ""}${c.mode === "simulation" ? " · סימולציה" : ""}`,
     ...(c.approved_at ? [`אושרה ${when(c.approved_at)}`] : []),
     ...(c.note ? [`הערה: ${c.note}`] : []),
+    ...((data.lines ?? []).some((l) => l.before_qty === null || l.before_qty === undefined) ? ["פריטים בלי ״כמות לפני״ לא אומתו מול רווחית, וההפרש שלהם לא נכלל בסיכום."] : []),
   ]);
   return wb;
 }

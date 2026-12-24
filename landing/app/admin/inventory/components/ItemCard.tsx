@@ -11,10 +11,13 @@ import { featureFlags } from "../../../../lib/featureFlags";
 import { categoryLabel, formatWhen, HIDDEN_ON_SITE_TEXT, parseCount, resolveTotal } from "../../../../lib/inventory";
 import { fetchItemCost, fetchItemDetails, infoOf, type Line, type Product } from "./api";
 import { formatCost } from "../../../../lib/staffAccess";
+import Said from "./Said";
 import { useQtyBurstGuard } from "./WedgeInput";
 import { bigBtn, card, ERR, field, labelStyle, note, secondaryBtn, WARN } from "./styles";
 
 export type SaveMode = "replace" | "add";
+/** The height of the prices and the description, which come a moment after the item. */
+const PRICES_PX = 110;
 
 /** The product's category, and — for a product customers do not see
  *  (is_active = false, e.g. "ניגמרים") — a clear "hidden" badge. */
@@ -41,8 +44,8 @@ export function ProductCategory({ p }: { p: Product }) {
 }
 
 export default function ItemCard({
-  product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst,
-  canEdit = true, showCost = false,
+  product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst, onMissed,
+  error = null, fresh = 0, canEdit = true, showCost = false,
 }: {
   product: Product;
   existing: Line | null;
@@ -57,37 +60,60 @@ export default function ItemCard({
   onCancel: () => void;
   onEdit: () => void;
   onBurst: (code: string, rest: string) => void;
+  /** A scan with a pause in it landed in the quantity. */
+  onMissed: () => void;
+  /** What went wrong, said where he presses. */
+  error?: { ok: boolean; text: string; retry?: () => void; retryLabel?: string } | null;
+  /** Goes up when the item itself was changed: price and description are read again. */
+  fresh?: number;
   /** "עריכת פריט" (staff.manage). */
   canEdit?: boolean;
   /** Cost price line (staff.cost). When false nothing is requested. */
   showCost?: boolean;
 }) {
+  const cardRef = useRef<HTMLElement | null>(null);
   const qtyRef = useRef<HTMLInputElement | null>(null);
+  const saveRef = useRef<HTMLButtonElement | null>(null);
+  /** Kept free under the button: who sees no prices needs no room for them. */
+  const room = canEdit || showCost ? PRICES_PX : 12;
 
-  // Autofocus + select the quantity whenever a different product opens.
+  // Autofocus + select the quantity whenever a different product opens. He reads the name of what he scanned, types and
+  // presses the button. When that is not all on the screen, the card comes up to the header, and only as much further as
+  // the button needs.
   useEffect(() => {
+    const whole = cardRef.current;
     const el = qtyRef.current;
-    if (!el) return;
-    el.focus();
+    const button = saveRef.current;
+    if (!whole || !el || !button) return;
+    el.focus({ preventScroll: true });
     el.select();
+    const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kt-header-h")) || 96;
+    if (whole.getBoundingClientRect().top >= header && button.getBoundingClientRect().bottom + room <= window.innerHeight) return;
+    whole.scrollIntoView({ block: "start" });
+    button.scrollIntoView({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.product_id]);
 
   const onKeyDown = useQtyBurstGuard({
     getValue: () => qtyRef.current?.value ?? qty,
     setValue: setQty,
     onBurst,
+    onMissed,
     onEnter: onSave,
   });
 
   const parsed = qty.trim() ? parseCount(qty) : null;
   const total = parsed?.ok && mode ? resolveTotal(mode, existing?.counted_qty, parsed.value) : null;
+  /** Said under the field while he types. After he pressed the button the same words stand above it. */
+  const wrong = parsed && !parsed.ok ? parsed.error : total && !total.ok ? total.error : null;
   const needChoice = !!existing && !recount && mode === null;
   const pack = Number(product.display_qty) > 1 ? Number(product.display_qty) : 0;
-  const unit = product.unit_name || "יח'";
+  // Every product of the shop has the unit "יחידה": "30 יחידה" is not a thing to say.
+  const unit = !product.unit_name || ["יחידה", "יח'"].includes(product.unit_name) ? "יח׳" : product.unit_name;
   const codes = [product.sku, product.barcode].filter((c, i, a) => c && a.indexOf(c) === i) as string[];
 
   return (
-    <section aria-label={`פריט: ${product.name}`} data-testid="inv-item-card" style={{ ...card, borderColor: "rgba(138,63,252,0.35)", boxShadow: "0 6px 20px rgba(26,23,48,0.07)", display: "grid", gap: "0.85rem" }}>
+    <section ref={cardRef} aria-label={`פריט: ${product.name}`} data-testid="inv-item-card" style={{ ...card, borderColor: "rgba(198,75,0,0.35)", boxShadow: "0 6px 20px rgba(26,23,48,0.07)", display: "grid", gap: "0.85rem" }}>
       <div style={{ display: "flex", gap: "0.85rem", alignItems: "flex-start" }}>
         <div data-testid="inv-item-photo" style={{ width: 112, height: 112, flex: "0 0 112px", borderRadius: 12, overflow: "hidden", background: tokens.surface }}>
           <ProductImage pictureLink={product.picture_link} name={product.name} width={480} rotation={product.rotation_override}
@@ -108,7 +134,7 @@ export default function ItemCard({
             כמות רשומה ברווחית: <strong>{Number(product.stock_quantity ?? 0).toLocaleString("he-IL")}</strong>{" "}
             <span style={{ color: tokens.dim, fontSize: "0.8rem" }}>(נכון ל-{formatWhen(product.updated_at)})</span>
           </div>
-          <PriceLines key={product.product_id} productId={product.product_id} showPrice={canEdit} showCost={showCost} />
+          <PriceLines key={`${product.product_id}:${fresh}`} productId={product.product_id} showPrice={canEdit} showCost={showCost} />
           {pack > 0 && (
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: WARN, marginTop: "0.2rem" }}>
               {product.display_name || "מארז"} = {pack.toLocaleString("he-IL")} יח׳ — סופרים ביחידות
@@ -134,7 +160,7 @@ export default function ItemCard({
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "0.5rem" }}>
             {(["replace", "add"] as const).map((m) => (
               <button key={m} type="button" aria-pressed={mode === m} onClick={() => { setMode(m); qtyRef.current?.focus(); }}
-                style={{ ...secondaryBtn, borderRadius: 12, padding: "0.5rem", border: mode === m ? `2px solid ${tokens.accent}` : `1px solid ${tokens.border}`, background: mode === m ? "rgba(138,63,252,0.08)" : "#fff" }}>
+                style={{ ...secondaryBtn, borderRadius: 12, padding: "0.5rem", border: mode === m ? `2px solid ${tokens.accent}` : `1px solid ${tokens.border}`, background: mode === m ? "rgba(198,75,0,0.08)" : "#fff" }}>
                 {m === "replace" ? "החלפת הכמות" : "הוספה לכמות"}
               </button>
             ))}
@@ -163,18 +189,22 @@ export default function ItemCard({
         />
       </label>
       <div id="inv-qty-help" aria-live="polite" style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", minHeight: "1.3em" }}>
-        {parsed && !parsed.ok ? <span style={{ color: ERR }}>{parsed.error}</span>
-          : total && !total.ok ? <span style={{ color: ERR }}>{total.error}</span>
+        {wrong ? (wrong === error?.text ? null : <span style={{ color: ERR }}>{wrong}</span>)
           : mode === "add" && parsed?.ok && total?.ok ? (
             <span data-testid="inv-add-total" style={{ color: tokens.text }}>
               סה״כ אחרי השמירה: <span dir="ltr">{existing?.counted_qty.toLocaleString("he-IL")} + {parsed.value.toLocaleString("he-IL")}</span> = <strong>{total.value.toLocaleString("he-IL")}</strong>
             </span>
           ) : pack > 0 && parsed?.ok && parsed.value > 0 ? (
-            <span style={{ color: tokens.dim }}>≈ {(parsed.value / pack).toLocaleString("he-IL", { maximumFractionDigits: 1 })} {product.display_name || "מארזים"}</span>
+            <span style={{ color: tokens.dim }}>≈ {(parsed.value / pack).toLocaleString("he-IL", { maximumFractionDigits: 1 })} {product.display_name && product.display_name !== "מארז" ? product.display_name : parsed.value === pack ? "מארז" : "מארזים"}</span>
           ) : null}
       </div>
 
-      <button type="button" onClick={onSave} disabled={saving || needChoice} style={bigBtn(saving || needChoice)}>
+      {error && (
+        <Said m={error}>
+          {error.retry && <button type="button" onClick={error.retry} disabled={saving} style={{ ...secondaryBtn, minHeight: 44 }}>{error.retryLabel ?? "נסו שוב"}</button>}
+        </Said>
+      )}
+      <button ref={saveRef} type="button" onClick={onSave} disabled={saving || needChoice} style={{ ...bigBtn(saving || needChoice), scrollMarginBottom: room }}>
         {saving ? "שומר…" : "שמור והמשך"}
       </button>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
@@ -205,7 +235,7 @@ function PriceLines({ productId, showPrice, showCost }: { productId: string; sho
   return (
     <>
       {(price || cost) && (
-        <div style={{ ...line, display: "flex", gap: "0.9rem", flexWrap: "wrap" }}>
+        <div style={{ ...line, display: "flex", gap: "0 0.9rem", flexWrap: "wrap" }}>
           {price && <span data-testid="inv-price">מחיר מכירה: <strong dir="ltr">{price}</strong></span>}
           {cost && <span data-testid="inv-cost">מחיר עלות: <strong dir="ltr">{cost}</strong></span>}
         </div>

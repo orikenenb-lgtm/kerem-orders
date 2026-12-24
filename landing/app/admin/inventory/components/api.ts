@@ -102,6 +102,9 @@ export type Result<T> = { ok: true; data: T } | { ok: false; err: RpcError };
 
 const ffFast = featureFlags.ff_staff_fast;
 
+/** Where a list ends: inv_search gives 30 (its own limit), the other two are asked for so many. The screen says so. */
+export const SEARCH_MAX = 30, COUNTS_MAX = 40, EVENTS_MAX = 300;
+
 const COUNT_COLS = "id,storage_id,storage_name,status,note,created_by,created_at,approved_by,approved_at,finished_at,version,mode";
 // "*" so the screen keeps working across additive column changes (R3 added
 // rivhit_baseline_qty / rivhit_baseline_at). The table is manager-only anyway.
@@ -114,20 +117,24 @@ const fail = (error: PgErr, status?: number): { ok: false; err: RpcError } =>
 // ----------------------------------------------------------------- reads ---
 
 export async function fetchCounts(): Promise<Result<Count[]>> {
-  const { data, error, status } = await supabase.from("inventory_counts").select(COUNT_COLS).order("created_at", { ascending: false }).limit(40);
+  const { data, error, status } = await supabase.from("inventory_counts").select(COUNT_COLS).order("created_at", { ascending: false }).limit(COUNTS_MAX);
   if (error) return fail(error, status);
   return { ok: true, data: (data ?? []) as Count[] };
 }
 
 /** Ids of counts (approved / syncing / needs_attention) that still have lines
- *  waiting to be sent to Rivhit — what the background update has to finish. */
+ *  waiting to be sent to Rivhit — what the background update has to finish.
+ *  And of counts where nothing waits, but nobody wrote that they are done: one that was
+ *  closed again without a new item, or whose run ended before its last step. */
 export async function fetchCountsNeedingSync(): Promise<string[]> {
-  const { data: counts, error } = await supabase.from("inventory_counts").select("id").in("status", ["approved", "syncing", "needs_attention"]);
-  if (error || !Array.isArray(counts) || counts.length === 0) return [];
-  const ids = counts.map((c) => String((c as { id: string }).id));
+  const { data, error } = await supabase.from("inventory_counts").select("id,status").in("status", ["approved", "syncing", "needs_attention"]);
+  if (error || !Array.isArray(data) || data.length === 0) return [];
+  const counts = data as { id: string; status: string }[];
+  const ids = counts.map((c) => c.id);
   const { data: lines, error: e2 } = await supabase.from("inventory_count_lines").select("count_id").in("count_id", ids).in("sync_status", ["pending", "sent", "in_progress"]).limit(1000);
   if (e2 || !Array.isArray(lines)) return [];
-  return [...new Set(lines.map((l) => String((l as { count_id: string }).count_id)))];
+  const waiting = lines.map((l) => String((l as { count_id: string }).count_id));
+  return [...new Set([...waiting, ...counts.filter((c) => c.status !== "needs_attention").map((c) => c.id)])];
 }
 
 export async function fetchCount(id: string): Promise<Result<Count | null>> {
@@ -225,7 +232,7 @@ export async function fetchSettings(): Promise<Settings> {
 }
 
 export async function fetchEvents(countId: string): Promise<Result<EventRow[]>> {
-  const { data, error, status } = await supabase.from("inventory_events").select("id,at,actor,count_id,product_id,kind,detail").eq("count_id", countId).order("at", { ascending: false }).limit(300);
+  const { data, error, status } = await supabase.from("inventory_events").select("id,at,actor,count_id,product_id,kind,detail").eq("count_id", countId).order("at", { ascending: false }).limit(EVENTS_MAX);
   if (error) return fail(error, status);
   return { ok: true, data: (data ?? []) as EventRow[] };
 }
