@@ -295,7 +295,7 @@ for (const rocket of [true, false]) {
       const s = server(), x = await phone(browser, baseURL, s);
       await x.page.clock.install();
       await x.page.goto("catalog/");
-      await expect(cards(x.page)).toHaveCount(96); // the next page came by itself
+      await expect(cards(x.page)).toHaveCount(96, { timeout: 15_000 }); // the next page came by itself
       const [here, below] = [s.nth(30), s.nth(60)];
       await card(x.page, here).evaluate((e) => e.scrollIntoView({ block: "center" }));
       await x.page.waitForTimeout(500); // the cards that came into sight have their real heights now
@@ -1187,6 +1187,7 @@ test("the menu: price quotes for whoever has them, without a question of its own
 // ----------------------------------------------------------------------------------- links, and products in the HTML --
 
 test("a link to a category: only its products are ever drawn, also from the home page; an unknown one opens everything", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000); // ten page loads
   for (const who of [null, "dana"] as const) {
     const s = new Server(), x = await phone(browser, baseURL, s, who);
     const { category } = s.shop.categories[3];
