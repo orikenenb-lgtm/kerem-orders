@@ -23,8 +23,9 @@ import SiteFooter from "../components/SiteFooter";
 import LoadMoreTail from "../components/LoadMoreTail";
 import PaperNote from "../components/PaperNote";
 import ProductImage from "../components/ProductImage";
-import ProductPreview, { usePreview } from "../components/ProductPreview";
+import ProductPreview from "../components/ProductPreview";
 import { useFromTheStart } from "../components/usePages";
+import { usePreview } from "../components/usePreview";
 import { supabase } from "../../lib/supabaseClient";
 import { countLabel, tokens, ils, num } from "../../lib/ui";
 import { orderExactFirst, sanitizeQuery } from "../../lib/searchRank";
@@ -140,7 +141,6 @@ function CollectionCatalog() {
     if (head) {
       setKnown(true);
       setCollectionName(head.collection_name);
-      document.title = `${head.collection_name} — ${BUSINESS_NAME}`; // he may keep the link
       if (!s) setAll(Number(rows[0]?.total ?? 0));
       setShowPrices(head.show_prices);
       setDiscount(Number(head.discount_percent) || 0);
