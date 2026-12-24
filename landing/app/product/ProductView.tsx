@@ -6,11 +6,12 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent, type PointerEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
+import { useBigPhoto } from "../components/useBigPhoto";
 import { putInCart, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
@@ -88,6 +89,13 @@ export function ProductFrame() {
   );
 }
 
+/** The big photo follows the mouse. A finger moves it by itself. (From right to left the frame begins at the right: 0 is there.) */
+const follow = (e: PointerEvent<HTMLDivElement>) => {
+  if (e.pointerType !== "mouse") return;
+  const f = e.currentTarget, r = f.getBoundingClientRect();
+  f.scrollTo({ left: ((e.clientX - r.left) / r.width - 1) * (f.scrollWidth - f.clientWidth), top: ((e.clientY - r.top) / r.height) * (f.scrollHeight - f.clientHeight), behavior: "instant" });
+};
+
 function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"] }) {
   const { vatIncluded } = useShopSettings();
   const product = { ...p, price: p.price ?? 0 };
@@ -104,6 +112,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   /** The number he typed was rounded up to whole packs. */
   const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
+  const [frame, big, press] = useBigPhoto();
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
   const { pays, list, special } = priceOf(p, c);
   const { discount } = c;
@@ -122,6 +131,12 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   // Opened with a tap: they are below the screen, so the product comes first.
   const related = useDeferredValue(similar, onBack ? NONE : similar);
 
+  const photo = (
+    <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0}
+      imgStyle={big ? undefined : { maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
+      placeholderStyle={{ fontSize: "4rem", background: "none" }} />
+  );
+
   return (
     <main id="main-content" tabIndex={-1} className={ui.main}>
       <nav aria-label="נתיב" className={ui.crumbs}>
@@ -132,10 +147,13 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
       <div className={ui.layout}>
         {/* Fixed 1:1 box reserves the space before the image loads, so the
             details below don't jump when it arrives. */}
-        <div className={ui.imageFrame}>
-          <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0}
-            imgStyle={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
-            placeholderStyle={{ fontSize: "4rem", background: "none" }} />
+        <div ref={frame} className={big ? `${ui.imageFrame} ${ui.imageBig}` : ui.imageFrame} onPointerMove={big ? follow : undefined}>
+          {p.picture_link ? (
+            <button type="button" onClick={press} aria-pressed={big} aria-label={big ? "הקטנת התמונה" : "הגדלת התמונה"} className={ui.photoBtn}>
+              {photo}
+              {!big && <span aria-hidden="true" className={ui.photoHint}>🔍 להגדלה</span>}
+            </button>
+          ) : photo}
         </div>
 
         <div className={ui.details}>

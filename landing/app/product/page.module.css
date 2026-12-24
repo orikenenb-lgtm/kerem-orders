@@ -69,6 +69,51 @@
 .imageFrame img {
   mix-blend-mode: multiply;
 }
+.photoBtn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+/* Inside, or the frame cuts it off. */
+.photoBtn:focus-visible {
+  outline-offset: -4px;
+  box-shadow: none;
+  border-radius: var(--kp-radius-md, 18px);
+}
+/* In the corner of the frame, where no photo is: it is square, and nearly every photo is not. */
+.photoHint {
+  position: absolute;
+  inset-block-end: -0.4rem;
+  inset-inline-end: -0.4rem;
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--kt-body, #4B4860);
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: var(--kp-radius-pill, 999px);
+  padding: 0.2rem 0.6rem;
+}
+/* Twice as big after a press (useBigPhoto.ts). The frame stays as it is, so nothing beside it moves: a finger moves the
+ * photo inside, and on a computer it follows the mouse. */
+.imageBig {
+  display: block;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain; /* at the edge of the photo the finger is not the browser's "back" */
+  scrollbar-width: none;
+}
+.imageBig .photoBtn {
+  width: 200%;
+  height: 200%;
+  cursor: zoom-out;
+}
 @media (min-width: 900px) {
   .imageFrame {
     position: sticky;
