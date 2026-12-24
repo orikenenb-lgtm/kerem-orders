@@ -330,8 +330,9 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     setResults(r.data);
   };
 
+  const onMissed = () => { setCamera(false); setMsg({ ok: false, text: SCAN_MISSED }); };
   const onSearchKey = useQtyBurstGuard({
-    getValue: () => searchRef.current?.value ?? q, setValue: setQ, onBurst: onScan, onEnter: () => void runSearch(),
+    getValue: () => searchRef.current?.value ?? q, setValue: setQ, onBurst: onScan, onMissed, onEnter: () => void runSearch(),
   });
 
   useEffect(() => {
@@ -504,6 +505,9 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     void attemptSave(next, { entered, addMode: choice === "add" });
   };
 
+  /** What was said about the number before this one is over. Its "נסו שוב" would save the old number. */
+  const overtaken = () => setMsg((m) => (m && !m.ok ? null : m));
+
   const discardPending = (e: PendingEntry) => {
     removePending(store(), e.countId, e.productId);
     refreshPending();
@@ -594,14 +598,15 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
           existing={existing}
           recount={isRecount}
           qty={qty}
-          setQty={(v) => { setQty(v); setMsg((m) => (m?.retryLabel === IMPLAUSIBLE_YES ? null : m)); }}
+          setQty={(v) => { if (v !== qty) overtaken(); setQty(v); }}
           mode={isRecount ? "replace" : mode}
-          setMode={setMode}
+          setMode={(m) => { if (m !== mode) overtaken(); setMode(m); }}
           saving={saving}
           onSave={() => save()}
           onCancel={() => { closeItem(); setMsg(null); focusScan(); }}
           onEdit={() => void openEdit(null)}
           onBurst={(code, rest) => { void handleCode(code, rest); }}
+          onMissed={onMissed}
           error={msg && !msg.ok ? msg : null}
           fresh={fresh}
           canEdit={canManage}
@@ -639,7 +644,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
           <button type="button" onClick={() => { setMsg(null); setCamera(true); }} disabled={saving} style={bigBtn(saving)}>
             <span aria-hidden="true">📷 </span>סריקת ברקוד
           </button>
-          <WedgeInput ref={wedgeRef} onScan={onScan} onMissed={() => { setCamera(false); setMsg({ ok: false, text: SCAN_MISSED }); }} disabled={saving && !ffFast} />
+          <WedgeInput ref={wedgeRef} onScan={onScan} onMissed={onMissed} disabled={saving && !ffFast} />
           {busy && <p role="status" style={note}>מחפש…</p>}
 
           {notFound && (

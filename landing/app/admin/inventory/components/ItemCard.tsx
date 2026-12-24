@@ -44,7 +44,7 @@ export function ProductCategory({ p }: { p: Product }) {
 }
 
 export default function ItemCard({
-  product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst,
+  product, existing, recount, qty, setQty, mode, setMode, saving, onSave, onCancel, onEdit, onBurst, onMissed,
   error = null, fresh = 0, canEdit = true, showCost = false,
 }: {
   product: Product;
@@ -60,6 +60,8 @@ export default function ItemCard({
   onCancel: () => void;
   onEdit: () => void;
   onBurst: (code: string, rest: string) => void;
+  /** A scan with a pause in it landed in the quantity. */
+  onMissed: () => void;
   /** What went wrong, said where he presses. */
   error?: { ok: boolean; text: string; retry?: () => void; retryLabel?: string } | null;
   /** Goes up when the item itself was changed: price and description are read again. */
@@ -69,31 +71,41 @@ export default function ItemCard({
   /** Cost price line (staff.cost). When false nothing is requested. */
   showCost?: boolean;
 }) {
+  const cardRef = useRef<HTMLElement | null>(null);
   const qtyRef = useRef<HTMLInputElement | null>(null);
-  const formRef = useRef<HTMLDivElement | null>(null);
+  const saveRef = useRef<HTMLButtonElement | null>(null);
+  /** Kept free under the button: who sees no prices needs no room for them. */
+  const room = canEdit || showCost ? PRICES_PX : 12;
 
-  // Autofocus + select the quantity whenever a different product opens. Where he works, from "already counted" to the
-  // button, comes into the middle of the screen when it is not on it, or when the prices would push it out.
+  // Autofocus + select the quantity whenever a different product opens. He reads the name of what he scanned, types and
+  // presses the button. When that is not all on the screen, the card comes up to the header, and only as much further as
+  // the button needs.
   useEffect(() => {
+    const whole = cardRef.current;
     const el = qtyRef.current;
-    const form = formRef.current;
-    if (!el || !form) return;
-    el.focus();
+    const button = saveRef.current;
+    if (!whole || !el || !button) return;
+    el.focus({ preventScroll: true });
     el.select();
-    const b = form.getBoundingClientRect();
     const header = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kt-header-h")) || 96;
-    if (b.top < header || b.bottom + PRICES_PX > window.innerHeight) form.scrollIntoView({ block: "center" });
+    if (whole.getBoundingClientRect().top >= header && button.getBoundingClientRect().bottom + room <= window.innerHeight) return;
+    whole.scrollIntoView({ block: "start" });
+    button.scrollIntoView({ block: "nearest" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.product_id]);
 
   const onKeyDown = useQtyBurstGuard({
     getValue: () => qtyRef.current?.value ?? qty,
     setValue: setQty,
     onBurst,
+    onMissed,
     onEnter: onSave,
   });
 
   const parsed = qty.trim() ? parseCount(qty) : null;
   const total = parsed?.ok && mode ? resolveTotal(mode, existing?.counted_qty, parsed.value) : null;
+  /** Said under the field while he types. After he pressed the button the same words stand above it. */
+  const wrong = parsed && !parsed.ok ? parsed.error : total && !total.ok ? total.error : null;
   const needChoice = !!existing && !recount && mode === null;
   const pack = Number(product.display_qty) > 1 ? Number(product.display_qty) : 0;
   // Every product of the shop has the unit "יחידה": "30 יחידה" is not a thing to say.
@@ -101,7 +113,7 @@ export default function ItemCard({
   const codes = [product.sku, product.barcode].filter((c, i, a) => c && a.indexOf(c) === i) as string[];
 
   return (
-    <section aria-label={`פריט: ${product.name}`} data-testid="inv-item-card" style={{ ...card, borderColor: "rgba(198,75,0,0.35)", boxShadow: "0 6px 20px rgba(26,23,48,0.07)", display: "grid", gap: "0.85rem" }}>
+    <section ref={cardRef} aria-label={`פריט: ${product.name}`} data-testid="inv-item-card" style={{ ...card, borderColor: "rgba(198,75,0,0.35)", boxShadow: "0 6px 20px rgba(26,23,48,0.07)", display: "grid", gap: "0.85rem" }}>
       <div style={{ display: "flex", gap: "0.85rem", alignItems: "flex-start" }}>
         <div data-testid="inv-item-photo" style={{ width: 112, height: 112, flex: "0 0 112px", borderRadius: 12, overflow: "hidden", background: tokens.surface }}>
           <ProductImage pictureLink={product.picture_link} name={product.name} width={480} rotation={product.rotation_override}
@@ -131,7 +143,6 @@ export default function ItemCard({
         </div>
       </div>
 
-      <div ref={formRef} style={{ display: "grid", gap: "0.85rem" }}>
       {recount && (
         <p role="note" style={{ ...note, color: WARN }}>
           {existing && ["done", "no_change", "skipped"].includes(existing.sync_status)
@@ -178,8 +189,7 @@ export default function ItemCard({
         />
       </label>
       <div id="inv-qty-help" aria-live="polite" style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", minHeight: "1.3em" }}>
-        {parsed && !parsed.ok ? <span style={{ color: ERR }}>{parsed.error}</span>
-          : total && !total.ok ? <span style={{ color: ERR }}>{total.error}</span>
+        {wrong ? (wrong === error?.text ? null : <span style={{ color: ERR }}>{wrong}</span>)
           : mode === "add" && parsed?.ok && total?.ok ? (
             <span data-testid="inv-add-total" style={{ color: tokens.text }}>
               סה״כ אחרי השמירה: <span dir="ltr">{existing?.counted_qty.toLocaleString("he-IL")} + {parsed.value.toLocaleString("he-IL")}</span> = <strong>{total.value.toLocaleString("he-IL")}</strong>
@@ -194,10 +204,9 @@ export default function ItemCard({
           {error.retry && <button type="button" onClick={error.retry} disabled={saving} style={{ ...secondaryBtn, minHeight: 44 }}>{error.retryLabel ?? "נסו שוב"}</button>}
         </Said>
       )}
-      <button type="button" onClick={onSave} disabled={saving || needChoice} style={bigBtn(saving || needChoice)}>
+      <button ref={saveRef} type="button" onClick={onSave} disabled={saving || needChoice} style={{ ...bigBtn(saving || needChoice), scrollMarginBottom: room }}>
         {saving ? "שומר…" : "שמור והמשך"}
       </button>
-      </div>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
         <button type="button" onClick={onCancel} disabled={saving} style={{ ...secondaryBtn, flex: 1 }}>ביטול</button>
         {canEdit && <button type="button" onClick={onEdit} disabled={saving} style={{ ...secondaryBtn, flex: 1, color: tokens.body }}>עריכת פריט</button>}

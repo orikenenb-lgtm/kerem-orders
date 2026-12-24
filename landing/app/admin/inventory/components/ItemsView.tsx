@@ -94,9 +94,10 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, onScan,
     const no = onScan(code);
     if (no) setMsg({ ok: false, text: no, lineId: editing?.id });
   };
-  useWedge(scan, () => setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id }));
+  const onMissed = () => setMsg({ ok: false, text: SCAN_MISSED, lineId: editing?.id });
+  useWedge(scan, onMissed);
   const onFieldKey = useQtyBurstGuard({
-    getValue: () => fieldRef.current?.value ?? val, setValue: setVal, onBurst: scan, onEnter: () => { if (editing) void saveEdit(editing); },
+    getValue: () => fieldRef.current?.value ?? val, setValue: setVal, onBurst: scan, onMissed, onEnter: () => { if (editing) void saveEdit(editing); },
   });
 
   const remove = async (l: Line) => {
@@ -143,7 +144,7 @@ export default function ItemsView({ count, lines, onReload, onConfirmed, onScan,
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
                   כמות חדשה (מחליפה את {editing.counted_qty.toLocaleString("he-IL")})
-                  <input ref={fieldRef} value={val} onChange={(e) => { setVal(e.target.value); if (msg?.sure !== undefined) setMsg(null); }} inputMode="numeric" pattern="[0-9]*" dir="ltr" autoComplete="off" autoFocus
+                  <input ref={fieldRef} value={val} onChange={(e) => { setVal(e.target.value); if (msg && !msg.ok) setMsg(null); }} inputMode="numeric" pattern="[0-9]*" dir="ltr" autoComplete="off" autoFocus
                     onFocus={(e) => e.currentTarget.select()} onKeyDown={onFieldKey}
                     style={{ ...field, textAlign: "center", fontWeight: 700 }} />
                 </label>

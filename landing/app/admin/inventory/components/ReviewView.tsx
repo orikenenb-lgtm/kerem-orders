@@ -428,9 +428,9 @@ export default function ReviewView({ count, lines, settings, simulation, onReloa
 
       {canApprove && canSync && (goOn || hasUnknown || hasFailed) && (
         <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap" }}>
-          {goOn && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...bigBtn(busy), width: "auto", flex: 1 }}>{busy ? "מעדכן…" : "המשך עדכון"}</button>}
-          {hasUnknown && <button type="button" onClick={() => recheck()} disabled={busy} style={{ ...secondaryBtn, flex: 1 }}>בדיקה חוזרת</button>}
-          {hasFailed && <button type="button" onClick={retryFailed} disabled={busy} style={{ ...secondaryBtn, flex: 1 }}>שליחה חוזרת של מה שנדחה</button>}
+          {goOn && <button type="button" onClick={() => void runSync()} disabled={busy} style={{ ...bigBtn(busy), width: "auto", flex: "1 1 150px" }}>{busy ? "מעדכן…" : "המשך עדכון"}</button>}
+          {hasUnknown && <button type="button" onClick={() => recheck()} disabled={busy} style={{ ...secondaryBtn, flex: "1 1 150px" }}>בדיקה חוזרת</button>}
+          {hasFailed && <button type="button" onClick={retryFailed} disabled={busy} style={{ ...secondaryBtn, flex: "1 1 150px" }}>שליחה חוזרת של מה שנדחה</button>}
         </div>
       )}
     </div>

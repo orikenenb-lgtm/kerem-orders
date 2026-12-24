@@ -168,6 +168,9 @@ const WedgeInput = forwardRef<WedgeHandle, {
 
 export default WedgeInput;
 
+/** From the keys to the trigger of the scanner nobody is faster. */
+const HAND_MS = 400;
+const NO_RUN = { before: "", text: "", fast: false, torn: false };
 /** Four digits at least, and nothing but what a code is made of. */
 const CODE_TYPED = /^(?=(?:.*\d){4})[0-9A-Za-z-]{5,}$/;
 
@@ -187,16 +190,23 @@ export function useQtyBurstGuard(opts: {
   /** The scanned code, and what is left in the field without it. */
   onBurst: (code: string, rest: string) => void;
   onEnter: () => void;
+  /** A code with a pause in it (a weak Bluetooth line). Its beginning looks like a number that he typed, and its end like
+   *  the code of another product: the field gets back what it held, and nothing is looked for. Without this function the
+   *  part after the pause is taken for the code. */
+  onMissed?: () => void;
 }) {
   const keys = useRef<string[]>([]);
   const times = useRef<number[]>([]);
   /** The field as it was before the first of these keys. */
   const before = useRef("");
+  /** The same before the first piece of a code with pauses, and all its pieces. `fast` = one of them came as only a scanner types. */
+  const run = useRef(NO_RUN);
   /** Some terminals put the code into the field as a text, at once or in pieces: then a key has no name, and the
    *  field itself says what came. */
   const put = useRef<{ before: string; from: number; last: number } | null>(null);
   const optsRef = useRef(opts);
   useEffect(() => { optsRef.current = opts; });
+  const forget = () => { keys.current = []; times.current = []; run.current = NO_RUN; };
 
   return (e: React.KeyboardEvent<HTMLInputElement>) => {
     const now = keyTime(e);
@@ -212,7 +222,15 @@ export function useQtyBurstGuard(opts: {
         rest = p.before;
         burst = CODE_TYPED.test(text) && now - p.from <= WEDGE_MAX_AVG_MS * text.length;
       }
-      keys.current = []; times.current = []; put.current = null;
+      const r = run.current;
+      const torn = r.torn && (burst || (r.fast && isBrokenScan(r.text)));
+      forget(); put.current = null;
+      if (torn && optsRef.current.onMissed) {
+        e.preventDefault();
+        optsRef.current.setValue(r.before);
+        optsRef.current.onMissed();
+        return;
+      }
       if (burst) {
         e.preventDefault();
         // Also when the field took only the end of the code (it takes nothing while a save is running), or when the
@@ -225,8 +243,9 @@ export function useQtyBurstGuard(opts: {
       return;
     }
     if (e.key === "Shift") return; // a capital letter in the code
-    if (e.key.length !== 1) {
-      keys.current = []; times.current = [];
+    // Not a scanner: a key for correcting, or one that is held down.
+    if (e.key.length !== 1 || e.repeat) {
+      forget();
       if (e.key !== "Unidentified") put.current = null;
       else if (put.current && now - put.current.last <= WEDGE_MAX_GAP_MS) put.current.last = now;
       else put.current = { before: optsRef.current.getValue(), from: now, last: now };
@@ -234,8 +253,15 @@ export function useQtyBurstGuard(opts: {
     }
     put.current = null;
     const t = times.current;
-    if (t.length && now - t[t.length - 1] > WEDGE_MAX_GAP_MS) { keys.current = []; times.current = []; }
+    const gap = t.length ? now - t[t.length - 1] : Infinity;
+    if (gap > WEDGE_MAX_GAP_MS) {
+      const r = run.current;
+      const fast = r.fast || (t.length > 2 && (t[t.length - 1] - t[0]) / (t.length - 1) <= WEDGE_MAX_AVG_MS);
+      run.current = gap < (fast ? WEDGE_IDLE_MS : HAND_MS) ? { ...r, fast, torn: true } : { ...NO_RUN, before: optsRef.current.getValue() };
+      keys.current = []; times.current = [];
+    }
     if (!keys.current.length) before.current = optsRef.current.getValue();
+    run.current = { ...run.current, text: run.current.text + e.key };
     keys.current.push(e.key);
     times.current.push(now);
   };

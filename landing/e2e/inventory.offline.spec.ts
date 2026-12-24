@@ -517,8 +517,10 @@ test.describe("manager on an iPhone 13", () => {
     await startCount(page);
     await wedge(page, "6928810168960"); // record 40 → limit max(1000, 400)
     await expect(qtyInput(page)).toBeFocused();
-    // The reviewer's case: "5", then a 5-digit code burst + Enter.
-    await page.keyboard.type("5", { delay: 150 });
+    // The reviewer's case: "5", then a 5-digit code burst + Enter. (Faster than a hand goes from the keys to the
+    // trigger it would be one code with a pause in it: stockWalk.offline.spec.ts.)
+    await page.keyboard.type("5");
+    await page.waitForTimeout(600);
     await page.keyboard.type("00777", { delay: 5 });
     await page.keyboard.press("Enter");
     await expect(qtyInput(page)).toHaveValue("5");
