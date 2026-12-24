@@ -16,7 +16,7 @@ import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
 import { digits, isVatNumber, phoneToKeep, SIGNUP_FAILED, signupRefusal } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import type { AuthTab } from "./AuthShell";
-import { shown } from "./shown";
+import { showAnswer, shown } from "./shown";
 import { isTurnstileConfigured, canSubmitSignup } from "../../../lib/turnstile";
 
 // Wave 4: address fields in the registration form. With the flag OFF the page
@@ -153,7 +153,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
   // lose their place when the form (and the focused submit button) unmounts.
   const successRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (submittedEmail) successRef.current?.focus();
+    if (submittedEmail) showAnswer(successRef.current);
   }, [submittedEmail]);
   // Single source of truth for whether the form may submit (mirrors the pure
   // canSubmitSignup rule: configured + solved non-empty token + not busy).
@@ -414,8 +414,9 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
 
   // The name that belongs to the password, for the password manager. Chrome takes the
   // text field before the password: here the postal code or the street, and that is
-  // what it filled in at the next sign-in. This field is never drawn.
-  const usernameForBrowser = <input type="text" autoComplete="username" value={form.email} readOnly hidden />;
+  // what it filled in at the next sign-in. This field is never drawn, and is not a
+  // text that somebody types (AutoUpdate.tsx).
+  const usernameForBrowser = <input type="text" autoComplete="username" value={form.email} readOnly hidden data-autoupdate="ignore" />;
   // The red line goes as soon as they are the same, not at the next press.
   const passwordsMatch = form.password === password2;
 

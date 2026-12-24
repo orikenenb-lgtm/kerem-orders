@@ -4,7 +4,7 @@
 // the reset email; the link inside it opens /reset/, which stays a page of
 // its own because it is reached from the email, never handed out by hand.
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
 import { authErrorHe } from "../../../lib/authErrors";
 import s from "./auth.module.css";
@@ -12,13 +12,17 @@ import { featureFlags } from "../../../lib/featureFlags";
 import { PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
 import { canonPhone, cleanInput } from "../../../lib/phoneLogin";
 import type { AuthTab } from "./AuthShell";
-import { shown } from "./shown";
+import { showAnswer, shown } from "./shown";
 
 // A phone account (ff_rivhit_express) has no mailbox to send a reset link to.
 const PHONE_LOGIN = featureFlags.ff_rivhit_express;
 
-/** A message that ends like this gets our phone number after it, to press. */
-const CALL_US = "התקשרו אלינו ונאפס לכם את הסיסמה: ";
+/** These two get our phone number after them, to press. The owner can set a new password for a
+ *  phone account himself (ניהול ← לקוחות), not for one with an email: there no such promise. */
+const CALL_US = [
+  "לחשבון שנפתח עם מספר טלפון אין קישור באימייל. התקשרו אלינו ונאפס לכם את הסיסמה: ",
+  "לא הצלחנו לשלוח את המייל. התקשרו אלינו ונעזור לכם להיכנס: ",
+];
 
 export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => void }) {
   const [email, setEmail] = useState("");
@@ -32,6 +36,8 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
     const seen = shown(form.current);
     if (seen.email) setEmail(seen.email);
   }, []);
+  const answer = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (sent) showAnswer(answer.current); }, [sent]);
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -40,7 +46,7 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
     setEmail(seen);
     const address = cleanInput(seen).toLowerCase();
     if (PHONE_LOGIN && !address.includes("@") && canonPhone(address)) {
-      setError(`לחשבון שנפתח עם מספר טלפון אין קישור באימייל. ${CALL_US}`);
+      setError(CALL_US[0]);
       return;
     }
     // The rule of the signup function, so no real account is refused. Without it "dana@gmail"
@@ -57,7 +63,7 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
       const { error: err } = await supabase.auth.resetPasswordForEmail(address, { redirectTo });
       if (err) {
         // Nothing is wrong with his address: our mail service does not work, or is not set up.
-        setError(/not authorized|error sending/i.test(err.message) ? `לא הצלחנו לשלוח את המייל. ${CALL_US}` : authErrorHe(err.message));
+        setError(/not authorized|error sending/i.test(err.message) ? CALL_US[1] : authErrorHe(err.message));
         setBusy(false);
         return;
       }
@@ -72,15 +78,15 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
 
   if (sent) {
     return (
-      <>
-        <p role="status" aria-live="polite" className={s.intro}>
+      <div ref={answer} tabIndex={-1} role="status" className={s.statusPanel} style={{ gap: 0 }}>
+        <p className={s.intro}>
           ✉️ אם קיים חשבון עם הכתובת הזו — נשלח אליה מייל עם קישור לאיפוס הסיסמה.
           בדקו גם בתיקיית הספאם. הקישור תקף לזמן מוגבל.
         </p>
         <button type="button" onClick={() => onSwitch("login")} className={`${s.linkBtn} ${s.backLink}`}>
           → חזרה להתחברות
         </button>
-      </>
+      </div>
     );
   }
 
@@ -101,7 +107,7 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
         {error && (
           <div role="alert" className={s.alert}>
             {error}
-            {error.endsWith(CALL_US) && <a href={`tel:${PHONE_TEL}`} dir="ltr" className={s.inlineLink}>{PHONE_DISPLAY}</a>}
+            {CALL_US.includes(error) && <a href={`tel:${PHONE_TEL}`} dir="ltr" className={s.inlineLink}>{PHONE_DISPLAY}</a>}
           </div>
         )}
 

@@ -136,7 +136,7 @@ export default function ResetPage() {
               <form onSubmit={onSubmit} className={s.form}>
                 {/* Never drawn. Without it the password manager does not know whose password
                     this is, keeps the old one and fills it in at the next sign-in. */}
-                <input type="text" autoComplete="username" value={name} readOnly hidden />
+                <input type="text" autoComplete="username" value={name} readOnly hidden data-autoupdate="ignore" />
                 {/* Explicit htmlFor labels: PasswordInput also renders the
                     show/hide button, and an implicit label must not wrap it. */}
                 <div className={s.field}>

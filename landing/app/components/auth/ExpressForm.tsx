@@ -25,7 +25,7 @@ import { phoneToKeep } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import { CONTACT } from "../SiteHeader";
 import type { AuthTab } from "./AuthShell";
-import { shown } from "./shown";
+import { showAnswer, shown } from "./shown";
 
 type Option = { ticket: string; label: string; city: string };
 type Step =
@@ -77,14 +77,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   const resetTurnstile = () => { setToken(null); setTsKey((k) => k + 1); };
 
   const panelRef = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (step.kind === "search") return;
-    panelRef.current?.focus();
-    // Two or more businesses are higher than a small phone. Then the browser does not
-    // move, and he sees the middle of the answer: up to its title.
-    const title = document.querySelector("#auth-panel h1");
-    if (title && title.getBoundingClientRect().top < parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)) title.scrollIntoView();
-  }, [step.kind]);
+  useEffect(() => { if (step.kind !== "search") showAnswer(panelRef.current); }, [step.kind]);
 
   const onSearch = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();

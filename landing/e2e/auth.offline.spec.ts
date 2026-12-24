@@ -10,6 +10,9 @@ import { mockSupabase, SESSION, USER } from "./mockSupabase";
 // process.env, and the browser's process is ours), so React draws the form anew: tests about the HTML before the code
 // go without it.
 
+// Some tests open ten pages: seconds on an idle machine, a minute on a very busy one.
+test.describe.configure({ timeout: 120_000 });
+
 const PHONE = { viewport: { width: 393, height: 786 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: "he-IL" };
 const SMALL = { ...PHONE, viewport: { width: 320, height: 640 } };
 const COMPUTER = { viewport: { width: 1440, height: 900 }, locale: "he-IL" };
@@ -261,13 +264,18 @@ test.describe("what the fields show is what the site knows", () => {
   test("pressed before the code is there: the page does not load again, and the text stays", async ({ browser, baseURL }) => {
     for (const path of ["login/", "forgot/"]) {
       const w = await world(browser, baseURL), { page } = w;
+      w.answers.token = { status: 400, json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" } }; // he stays here
       const go = await beforeTheCode(w, path);
       await field(page, "email").fill("dana@example.com");
       if (path === "login/") await field(page, "password").fill("secret-1");
       await page.evaluate(() => { (window as unknown as { same: boolean }).same = true; });
       await send(page).click();
       go();
-      await expect(async () => { await send(page).click({ timeout: 1000 }); expect(w.sent.length).toBeGreaterThan(0); }).toPass();
+      // Now it answers: pressed again until something was sent, and not once more.
+      await expect(async () => {
+        if (!w.sent.length) await send(page).click({ timeout: 2000 });
+        await expect.poll(() => w.sent.length, { timeout: 2000 }).toBeGreaterThan(0);
+      }).toPass();
       expect(w.sent[0].body.email, path).toBe("dana@example.com");
       expect(await page.evaluate(() => (window as unknown as { same?: boolean }).same), `${path}: the same page`).toBe(true);
       await w.context.close();
@@ -339,6 +347,19 @@ test.describe("signing in", () => {
     await page.evaluate(() => (window as unknown as { next: { router: { replace(to: string): void } } }).next.router.replace("/login?ended=1"));
     await expect(notice).toBeVisible();
     await w.context.close();
+  });
+
+  test("a link at the end of a form opens the other one at its beginning, not in the footer", async ({ browser, baseURL }) => {
+    for (const screen of [PHONE, SMALL]) {
+      // Without the key: a press before the code is there is kept for its button (AutoUpdate.tsx), if the button stays.
+      const w = await world(browser, baseURL, { screen, captcha: false }), { page } = w;
+      for (const [from, link, title] of [["register/", "להתחברות", "התחברות"], ["login/", "פתיחת חשבון לקוח", "פתיחת חשבון לקוח"], ["login/?tab=express", "פתיחת חשבון לקוח", "פתיחת חשבון לקוח"], ["login/", "שכחתם סיסמה?", "איפוס סיסמה"], ["forgot/", "להתחברות", "התחברות"]]) {
+        await page.goto(from);
+        await page.locator("#auth-panel").getByRole("button", { name: link, exact: true }).click();
+        await expect.poll(() => seen(page.getByRole("heading", { name: title, exact: true })), { message: `${screen.viewport.width}: ${from} -> ${link}` }).toBe(true);
+      }
+      await w.context.close();
+    }
   });
 
   test("the tabs stay where they are, on every screen of a computer", async ({ browser, baseURL }) => {
@@ -449,11 +470,13 @@ test.describe("a forgotten password", () => {
     w.answers.recover = { status: 400, json: { code: 400, error_code: "email_address_not_authorized", msg: 'Email address "dana@example.com" cannot be used as it is not authorized' } };
     await field(page, "email").fill(" Dana@Example.com\u200f");
     await send(page).click();
-    await expect(refusal(page)).toHaveText("לא הצלחנו לשלוח את המייל. התקשרו אלינו ונאפס לכם את הסיסמה: 050-852-4448");
+    await expect(refusal(page)).toHaveText("לא הצלחנו לשלוח את המייל. התקשרו אלינו ונעזור לכם להיכנס: 050-852-4448");
     expect(bodies(w, "recover")[0]).toMatchObject({ email: "dana@example.com" });
     w.answers.recover = { json: {} };
     await send(page).click();
     await expect(page.getByRole("button", { name: "→ חזרה להתחברות" })).toBeVisible();
+    // The form was longer than this answer: on a small phone it stood behind the bar.
+    for (const l of [page.getByRole("heading", { name: "איפוס סיסמה" }), page.getByText("נשלח אליה מייל")]) await expect.poll(() => seen(l)).toBe(true);
     await w.context.close();
   });
 
