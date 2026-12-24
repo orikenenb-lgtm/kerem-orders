@@ -140,7 +140,7 @@ useShopSettings(): { minOrder: number; vatIncluded: boolean };  getMinOrderTotal
 5. The cart keeps the price it was filled with, as today. **`placeOrder` moves word for word**: it still reads profile, overrides and products fresh and asks again after a difference. Only these names may
    change: `discount`, `priceMap` and `minOrder` come from the new modules, `setPriceMap(freshMap)` becomes `void refreshCatalog("member", true)`, `setCart(x)` becomes `updateCart(() => x)`. Put the diff in your report.
    Behind it stands the trigger `validate_order_item`: while `enforce_order_rules` is on, it refuses a line that is off by more than 0.011, so an old price on a screen cannot become an order.
-6. Buckets and price sorting use the LIST price (`row.price`), as the query does today, not the customer's price. `lo` included, `hi` not.
+6. Buckets and price sorting go by what he pays (`priceOf`), as on the card, and not by the list price of the server's old query: with 12% off, "₪5–10" had cards of ₪4.40 in it. `lo` included, `hi` not.
 7. Unknown minimum order = `MIN_ORDER_FALLBACK` (fail closed).
 
 ## 6. Search and browse: the same answer as the server (`drafts/query.mjs`, checked against the live functions)
@@ -155,7 +155,7 @@ useShopSettings(): { minOrder: number; vatIncluded: boolean };  getMinOrderTotal
 | rank 1 | name, sku or barcode contains `s` | name contains `s` |
 
 - Otherwise rank = `word_similarity(s, name)`, float4 like Postgres. Order: rank down, then the place in the array.
-- Then `orderExactFirst` for each block of 48 separately, as the pages arrive today. `fuzzy` = two or more characters, the first 48 are not empty and none has rank ≥ 0.55. The total = all rows found.
+- Then `orderExactFirst` for each block of 48 separately, as the pages arrive today. (It also takes a name that has the query with another space in it: "כדורסל" finds "כדור סל".) `fuzzy` = two or more characters, the first 48 are not empty and none has rank ≥ 0.55. The total = all rows found.
 - `tests/parity/` = `prove-query.mjs` for the TypeScript code. It must show 0 differences before the merge; rows of equal rank and equal name may swap. A difference is a stop: tell the lead.
   Before publishing, the lead repeats it once with the real names (read-only: ids and ranks of 200 queries).
 - The trigrams of a name are kept per row object (`WeakMap`) and made in idle slices of 100 rows: all at once is 20 ms here and about 90 on a phone. A search before that makes the rest itself.
@@ -367,6 +367,7 @@ supabase-js, `/collection` from the phone.
 | Worker | what goes to another address does not wake it (`addRoutes`, Chrome 123 and later) | 10-20 ms, sometimes 60, for the first question after a pause, on a phone with a quarter of a core |
 | The list behind an open product | hidden the plain way (`display: none`), in every browser | With `content-visibility: hidden` Chrome 158 sometimes stopped updating the styles of the list: after the way back through the menu the catalogue had no height and stayed empty until the page was loaded again (8 to 22 of 100 times on a busy machine; never seen with the back button). Now 0 of 400 on the same machine, and it is as fast: open 100 ms, back 64-102 |
 | Stock count | "no answer" is 500 and above, and also 401, 408 and 429. The count cannot be approved while a number is only on this phone. A second number for the same item does not take the place of the first without a word | A paused server or an expired token must not lose a number |
+| Sending an order | after the walk over the site (24 December) `placeOrder` is no longer word for word (section 5, rule 5): the three questions leave together, everything that changed is said by name, a name and 9 digits of a phone number are asked for, and only what was sent leaves the cart. The rules for prices, packs and the minimum are the same; sums are counted in whole agorot (`cartSum`) | A cart of exactly ₪3,500 was refused, 21 seconds without a word on a dead line, orders nobody could call back about |
 | Photo mirror | when the list of products cannot be read, the photos of the last deploy are published again | A deploy in a bad minute would have taken all copies away |
 
 Tried and taken back: asking for the quotes on a first visit before the phone knows who he is. It would save about 0.3 s once per phone, but a customer who opens that address would then ask for quotes too, and today's

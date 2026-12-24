@@ -405,14 +405,14 @@ test("the open cart: the update waits, as long as nothing went wrong. After a re
     await untilBuild(w.page, "bbbb");
     await expect.poll(() => w.log.slice(from).some((r) => r.path.includes("/build-id.json") && r.status === 200)).toBe(true); // as in visit()
     w.site.dir = A;
-    await w.page.getByRole("button", { name: /העגלה \(/ }).click();
+    // The cart was open, so it is open again (app/catalog/CartDrawer.tsx).
     await expect(phoneField).toHaveValue("050-000-1001");
     await send.click();
     await expect(drawer.getByRole("alert")).toBeVisible();
     await halfAMinute(w.page);
     await w.page.clock.runFor(60_000);
     await untilBuild(w.page, "aaaa");
-    await expect(w.page.getByRole("button", { name: /העגלה \(/ }), "the cart is still full").toBeVisible();
+    await expect(send, "the cart is still open, and full").toBeEnabled();
   });
 });
 
