@@ -1202,7 +1202,9 @@ export default function CollectionsAdminPage() {
                   style={{
                     fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem",
                     color: "#fff", background: tokens.accent, border: "none",
-                    padding: "0.7rem 1.2rem", borderRadius: 999, cursor: "pointer",
+                    // Room for this one beside the Excel on a screen of 360 px, which most phones have. A third line of
+                    // buttons takes 57 px from the products.
+                    padding: "0.7rem 1rem", borderRadius: 999, cursor: "pointer",
                     minHeight: 44, whiteSpace: "nowrap",
                   }}
                 >
@@ -1575,9 +1577,10 @@ export default function CollectionsAdminPage() {
                               <>
                                 {priceLine(mem)}
                                 <div style={{ display: "flex", gap: "0.35rem" }}>
+                                  {/* It takes what the short word beside it leaves: in two equal halves it stood in three lines on a phone of 360 px. */}
                                   <button
                                     onClick={() => startPriceEdit(mem, "card")}
-                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", border: `1px solid ${tokens.border}`, padding: "0.5rem 0.4rem", borderRadius: 12, color: tokens.text, background: "#fff", minHeight: 44 }}
+                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: "pointer", border: `1px solid ${tokens.border}`, padding: "0.5rem 0.3rem", borderRadius: 12, color: tokens.text, background: "#fff", minHeight: 44 }}
                                   >
                                     ₪ שינוי מחיר
                                   </button>
@@ -1585,7 +1588,7 @@ export default function CollectionsAdminPage() {
                                     onClick={() => removeProduct(p)}
                                     disabled={onWay}
                                     aria-label={`הסרת ${p.name} מהקטלוג`}
-                                    style={{ flex: 1, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: onWay ? "default" : "pointer", border: "none", padding: "0.5rem 0.4rem", borderRadius: 12, color: "#fff", background: "#C0143C", minHeight: 44, opacity: onWay ? 0.6 : 1 }}
+                                    style={{ flexShrink: 0, minWidth: 44, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.8rem", cursor: onWay ? "default" : "pointer", border: "none", padding: "0.5rem 0.4rem", borderRadius: 12, color: "#fff", background: "#C0143C", minHeight: 44, opacity: onWay ? 0.6 : 1 }}
                                   >
                                     {onWay ? "מסיר…" : "הסרה"}
                                   </button>

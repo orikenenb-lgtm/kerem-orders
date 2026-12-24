@@ -353,7 +353,9 @@ test.describe("price lists for customers", () => {
     const db = new Db();
     db.members[0].product_id = LONG.id;
     const { p, done } = await open(browser, baseURL, "admin/collections/", db);
+    await p.setViewportSize({ width: 360, height: 740 }); // what most phones have
     await openList(p, "A");
+    expect((await bar(p).boundingBox())!.height).toBeLessThan(140); // two lines of buttons: a third one takes 57 px from the products
     const it = card(p, LONG.name);
     await tap(btn(it, "₪ שינוי מחיר"));
     const out = (l: Locator) => l.evaluate((box) => { const k = box.getBoundingClientRect(); return [...box.querySelectorAll("input, button, span")].filter((e) => { const b = e.getBoundingClientRect(); return b.width > 0 && (b.left < k.left - 1 || b.right > k.right + 1); }).map((e) => e.outerHTML.slice(0, 80)); });

@@ -230,13 +230,14 @@ export default function ImagesReviewPage() {
   return (
     <>
       <SiteHeader />
-      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.5rem,4vw,3rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
-        <div style={{ display: "flex", alignItems: "baseline", gap: "1rem", flexWrap: "wrap" }}>
-          <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.6rem,4vw,2.4rem)", color: tokens.text }}>
-            יישור תמונות
-          </h1>
-          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
+      <main id="main-content" tabIndex={-1} style={{ maxWidth: 1100, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
+        {/* The head of AdminFrame.tsx, which stands here first: the title does not jump when the page is ready. */}
+        <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · יישור תמונות
         </div>
+        <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
+          יישור תמונות
+        </h1>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7, maxWidth: 720 }}>
           רוב התמונות מיושרות אוטומטית. כאן מסדרים תמונה שצולמה עקום — פשוט מסתכלים,
@@ -445,6 +446,8 @@ const ghostBtn = {
   borderRadius: 999, cursor: "pointer",
 } as const;
 
+/** As big as a finger, and nothing around it moves. */
+const crumbLink: React.CSSProperties = { color: tokens.accent, textDecoration: "none", display: "inline-block", padding: "0.8rem 0.6rem", margin: "-0.8rem -0.6rem" };
 const smallBtn: React.CSSProperties = {
   fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.78rem",
   minHeight: 44, padding: "0.35rem 0.6rem", borderRadius: 9, border: `1px solid ${tokens.border}`,
