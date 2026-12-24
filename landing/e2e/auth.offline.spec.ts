@@ -114,6 +114,10 @@ test.describe("registration", () => {
     }
     expect(bodies(w, "token"), "nobody was signed in").toHaveLength(0);
     await expect.poll(() => storage(page, "kt_reg_draft"), "the draft waits").toContain(DANA.business_name);
+    // He comes back another time: all of it is in the fields again, only the passwords are not.
+    await page.reload();
+    for (const [k, v] of Object.entries(DANA)) await expect(field(page, k), `the draft: ${k}`).toHaveValue(k.startsWith("password") ? "" : v);
+    for (const k of ["password", "password2"]) await field(page, k).fill(DANA.password);
     // And then it works.
     w.answers.signup = { json: { ok: true, role: "customer" } };
     await expect(send(page)).toBeEnabled();
@@ -246,13 +250,16 @@ test.describe("what the fields show is what the site knows", () => {
   test("typed before the code of the page is there: it stays, and it is sent", async ({ browser, baseURL }) => {
     for (const [path, texts] of [["register/", { business_name: DANA.business_name, email: DANA.email, password: DANA.password }], ["login/", { email: "dana@example.com", password: "secret-1" }], ["forgot/", { email: "dana@example.com" }]] as [string, Record<string, string>][]) {
       const w = await world(browser, baseURL, { captcha: false }), { page } = w;
+      // A draft from another day: it fills what is empty, and nothing else.
+      await w.context.addInitScript(() => localStorage.setItem("kt_reg_draft", JSON.stringify({ business_name: "שם ישן", city: "עכו" })));
       const go = await beforeTheCode(w, path);
       for (const [k, v] of Object.entries(texts)) await field(page, k).fill(v);
       go();
       // The tabs work = the code is there.
       await expect(async () => { await page.getByRole("tab", { name: "לקוח קיים" }).focus(); await page.keyboard.press("Shift"); expect(await page.evaluate(() => Object.keys(document.querySelector("main form")!).some((k) => k.startsWith("__react")))).toBe(true); }).toPass();
       for (const [k, v] of Object.entries(texts)) await expect(field(page, k), `${path} ${k}`).toHaveValue(v);
-      if (path !== "register/") {
+      if (path === "register/") await expect(field(page, "city")).toHaveValue("עכו");
+      else {
         await send(page).click();
         await expect.poll(() => w.sent.at(-1)?.body.email, path).toBe("dana@example.com");
       }
@@ -282,25 +289,45 @@ test.describe("what the fields show is what the site knows", () => {
     }
   });
 
-  test("filled in without telling anybody, as some password managers do", async ({ browser, baseURL }) => {
-    const w = await world(browser, baseURL), { page } = w;
-    await page.goto("login/");
-    await quietly(field(page, "email"), " 050-123-4567 ");
-    await quietly(field(page, "password"), "secret-1");
-    w.answers.token = { status: 400, json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" } };
-    await send(page).click();
-    await expect(refusal(page)).toBeVisible();
-    expect(bodies(w, "token")[0]).toMatchObject({ email: "t501234567@phone.kerem-toys.invalid", password: "secret-1" });
-    await expect(field(page, "password"), "and it is still in the field").toHaveValue("secret-1");
-    // The quick entry: all three fields.
-    await page.goto("login/?tab=express");
-    await expect(send(page)).toBeEnabled();
-    w.answers["rivhit-express"] = { json: { status: "not_found" } };
-    for (const [k, v] of [["ident", "514123456"], ["first", "דנה"], ["last", "לוי"]]) await quietly(field(page, k), v);
-    await send(page).click();
-    await expect(page.getByText("לא מצאנו כרטיס לקוח")).toBeVisible();
-    expect(bodies(w, "rivhit-express")[0]).toMatchObject({ action: "lookup", ident: "514123456" });
-    await w.context.close();
+  test("filled in without telling anybody, as some password managers do: it stays when the page draws itself again, and it is sent", async ({ browser, baseURL }) => {
+    const { password2, ...dana } = DANA;
+    // The form, what is filled in, the field where he then types the last digit himself, and what is sent.
+    const forms: [path: string, texts: Record<string, string>, typed: string, what: string, body: Record<string, unknown> | null][] = [
+      ["login/", { email: " 050-123-456", password: "secret-1" }, "email", "token", { email: "t501234567@phone.kerem-toys.invalid", password: "secret-1" }],
+      ["forgot/", { email: " 050-123-456" }, "email", "recover", null],
+      ["login/?tab=express", { ident: "51412345", first: "דנה", last: "לוי" }, "ident", "rivhit-express", { action: "lookup", ident: "514123457" }],
+      ["register/", { ...DANA, phone: "050-123-456" }, "phone", "signup", { ...dana, password: password2, phone: "0501234567", vat_number: "514123456" }],
+    ];
+    for (const [path, texts, typed, what, body] of forms) {
+      const w = await world(browser, baseURL), { page } = w;
+      Object.assign(w.answers, {
+        token: { status: 400, json: { code: 400, error_code: "invalid_credentials", msg: "Invalid login credentials" } },
+        signup: { status: 400, json: { error: "האימייל הזה כבר רשום — אפשר להתחבר ישירות." } },
+        "rivhit-express": { json: { status: "not_found" } },
+      });
+      // An answer that comes late (another minimum order) draws the page again, and so does what he types.
+      let answer = () => {};
+      const late = new Promise<void>((ok) => { answer = ok; });
+      await w.context.route(/\/rest\/v1\/site_settings/, async (route) => { await late; await route.fulfill({ json: [{ key: "min_order_total", value: "2800" }] }); });
+      await page.goto(path);
+      await expect(field(page, typed)).toBeVisible();
+      await expect(send(page)).toBeEnabled();
+      for (const [k, v] of Object.entries(texts)) await quietly(field(page, k), v);
+      answer();
+      await expect(page.getByRole("complementary")).toContainText("2,800");
+      await field(page, typed).press("End");
+      await field(page, typed).pressSequentially("7");
+      for (const [k, v] of Object.entries(texts)) await expect(field(page, k), `${path} ${k}`).toHaveValue(k === typed ? `${v}7` : v);
+      await send(page).click();
+      if (body) await expect.poll(() => bodies(w, what)[0], path).toMatchObject(body);
+      else await expect(refusal(page)).toContainText("לחשבון שנפתח עם מספר טלפון אין קישור באימייל");
+      if (path === "login/") {
+        await expect(refusal(page)).toBeVisible();
+        for (const [k, v] of Object.entries(texts)) await expect(field(page, k), `refused, and still there: ${k}`).toHaveValue(k === typed ? `${v}7` : v);
+      }
+      expect(w.errors).toEqual([]);
+      await w.context.close();
+    }
   });
 });
 
@@ -487,10 +514,13 @@ test.describe("a forgotten password", () => {
     await expect(page.getByRole("link", { name: "שליחת קישור חדש ←" })).toBeVisible();
     const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
     const token = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: USER.id, exp: SESSION.expires_at, role: "authenticated" })}.sig`;
-    w.answers.user = { json: USER };
-    await page.goto("about:blank");
-    await page.goto(`reset/#access_token=${token}&refresh_token=r&expires_in=3600&token_type=bearer&type=recovery`);
-    await expect(field(page, "password")).toBeVisible();
+    const fromTheMail = async () => {
+      w.answers.user = { json: USER };
+      await page.goto("about:blank");
+      await page.goto(`reset/#access_token=${token}&refresh_token=r&expires_in=3600&token_type=bearer&type=recovery`);
+      await expect(field(page, "password")).toBeVisible();
+    };
+    await fromTheMail();
     expect(await page.locator('main form input[autocomplete="username"]').inputValue()).toBe(USER.email);
     for (const [msg, text] of [["New password should be different from the old password.", "זו הסיסמה הקודמת שלכם. בחרו סיסמה אחרת."], ["Password is known to be weak and easy to guess, please choose a different one.", "הסיסמה הזאת קלה מדי לניחוש. בחרו סיסמה אחרת."]]) {
       w.answers.user = { status: 422, json: { code: 422, msg } };
@@ -499,9 +529,17 @@ test.describe("a forgotten password", () => {
       await expect(refusal(page)).toHaveText(text);
       expect(bodies(w, "user").at(-1)).toMatchObject({ password: "toys2026" });
     }
+    // The keyboard is open: the page stands at the button, and the answer comes far above it.
+    await page.setViewportSize({ width: 393, height: 420 });
     w.answers.user = { json: USER };
     await send(page).click();
-    await expect(page.getByText("הסיסמה עודכנה בהצלחה")).toBeVisible();
+    for (const l of [page.getByRole("heading", { name: "בחירת סיסמה חדשה" }), page.getByText("הסיסמה עודכנה בהצלחה")]) await expect.poll(() => seen(l)).toBe(true);
+    // The link ended while the page was open: he is given the way to a new one.
+    await fromTheMail();
+    for (const k of ["password", "again"]) await field(page, k).fill("toys2026");
+    w.answers.user = { status: 403, json: { code: 403, error_code: "session_not_found", msg: "Session from session_id claim in JWT does not exist" } };
+    await send(page).click();
+    for (const l of [page.getByText("הקישור אינו תקף או שפג תוקפו. בקשו קישור חדש."), page.getByRole("link", { name: "שליחת קישור חדש ←" })]) await expect.poll(() => seen(l)).toBe(true);
     await w.context.close();
   });
 });

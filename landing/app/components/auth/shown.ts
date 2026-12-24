@@ -5,8 +5,9 @@
  *
  * React does not always know it. On a slow line people type before the code of the
  * page is there, and some password managers put the text into a field without telling
- * the page. The next drawing would wipe it, and the button would send an empty field.
- * So the forms look at their fields once when they start, and again when they send.
+ * the page. With `value` the next drawing wiped it, and the button sent an empty field.
+ * So the text is left to the browser: no field here has a `value` (`defaultValue` only
+ * shows in a field nobody has touched), and every form looks at its fields when it sends.
  */
 export function shown(form: HTMLFormElement | null): Record<string, string> {
   const out: Record<string, string> = {};
@@ -24,7 +25,7 @@ export function toSight(refusal: HTMLElement | null): void {
  *  bar at the top is measured: its height is not in the CSS yet when a press from
  *  before the code of the page is answered (AutoUpdate.tsx). */
 export function toTitle(): void {
-  const title = document.querySelector("#auth-panel h1"), bar = document.querySelector("header");
+  const title = document.querySelector("main h1"), bar = document.querySelector("header");
   if (!title) return;
   const hidden = title.getBoundingClientRect().top - Math.max(bar?.getBoundingClientRect().bottom ?? 0, 0) - 12;
   if (hidden < 0) window.scrollBy(0, hidden);
@@ -36,6 +37,7 @@ export function toTitle(): void {
  * than the form was: it stood behind the bar at the top.
  */
 export function showAnswer(panel: HTMLElement | null): void {
-  panel?.focus();
+  if (!panel) return; // as a ref: it is gone again
+  panel.focus();
   toTitle();
 }

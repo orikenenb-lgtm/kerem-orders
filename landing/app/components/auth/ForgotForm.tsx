@@ -4,7 +4,7 @@
 // the reset email; the link inside it opens /reset/, which stays a page of
 // its own because it is reached from the email, never handed out by hand.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
 import { authErrorHe } from "../../../lib/authErrors";
 import s from "./auth.module.css";
@@ -25,26 +25,17 @@ const CALL_US = [
 ];
 
 export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => void }) {
-  const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
   const [error, setError] = useState("");
 
-  // What he typed before the code was here (see shown.ts).
-  const form = useRef<HTMLFormElement>(null);
-  useLayoutEffect(() => {
-    const seen = shown(form.current);
-    if (seen.email) setEmail(seen.email);
-  }, []);
   const answer = useRef<HTMLDivElement>(null);
   useEffect(() => { if (sent) showAnswer(answer.current); }, [sent]);
 
   const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
-    const seen = shown(e.currentTarget).email;
-    setEmail(seen);
-    const address = cleanInput(seen).toLowerCase();
+    const address = cleanInput(shown(e.currentTarget).email).toLowerCase();
     if (PHONE_LOGIN && !address.includes("@") && canonPhone(address)) {
       setError(CALL_US[0]);
       return;
@@ -98,10 +89,10 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
           : "הזינו את האימייל שאיתו נרשמתם, ונשלח אליכם קישור לבחירת סיסמה חדשה."}
       </p>
       {/* method="dialog": see LoginForm. */}
-      <form ref={form} method="dialog" onSubmit={onSubmit} className={s.form}>
+      <form method="dialog" onSubmit={onSubmit} className={s.form}>
         <label className={s.field}>
           <span className={s.label}>{PHONE_LOGIN ? "אימייל או טלפון" : "אימייל"}</span>
-          <input type={PHONE_LOGIN ? "text" : "email"} autoComplete="email" inputMode={PHONE_LOGIN ? "text" : "email"} dir={PHONE_LOGIN ? "ltr" : undefined} autoCapitalize="none" autoCorrect="off" spellCheck={false} required data-k="email" value={email} onChange={(e) => setEmail(e.target.value)} className={s.input} />
+          <input type={PHONE_LOGIN ? "text" : "email"} autoComplete="email" inputMode={PHONE_LOGIN ? "text" : "email"} dir={PHONE_LOGIN ? "ltr" : undefined} autoCapitalize="none" autoCorrect="off" spellCheck={false} required data-k="email" className={s.input} />
         </label>
 
         {error && (

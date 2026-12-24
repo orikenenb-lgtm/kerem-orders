@@ -16,15 +16,13 @@ import { authErrorHe } from "../../lib/authErrors";
 import { BUSINESS_NAME } from "../../lib/config";
 import { signInName } from "../../lib/phoneLogin";
 import s from "../components/auth/auth.module.css";
-import { shown, toSight } from "../components/auth/shown";
+import { showAnswer, shown, toSight, toTitle } from "../components/auth/shown";
 
 type Phase = "checking" | "ready" | "invalid" | "done";
 
 export default function ResetPage() {
   const router = useRouter();
   const [phase, setPhase] = useState<Phase>("checking");
-  const [pw, setPw] = useState("");
-  const [pw2, setPw2] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   // Whose password it is: for the password manager only (see the form below).
@@ -83,15 +81,16 @@ export default function ResetPage() {
     setError("");
     // What the fields show is what he saves (see shown.ts).
     const { password, again } = shown(e.currentTarget);
-    setPw(password);
-    setPw2(again);
     if (password.length < 6) { setError("הסיסמה חייבת להכיל לפחות 6 תווים."); return; }
     if (password !== again) { setError("הסיסמאות אינן תואמות — בדקו את שני השדות."); return; }
     setBusy(true);
     try {
       const { error: err } = await supabase.auth.updateUser({ password });
       if (err) {
-        setError(authErrorHe(err.message));
+        const refusal = authErrorHe(err.message);
+        // The link ended while the page was open: "ask for a new one", with the way to it.
+        if (refusal.includes("קישור חדש")) { setPhase("invalid"); requestAnimationFrame(toTitle); }
+        else setError(refusal);
         setBusy(false);
         return;
       }
@@ -141,11 +140,11 @@ export default function ResetPage() {
                     show/hide button, and an implicit label must not wrap it. */}
                 <div className={s.field}>
                   <label htmlFor="reset-password" className={s.label}>סיסמה חדשה</label>
-                  <PasswordInput id="reset-password" required minLength={6} data-k="password" value={pw} onChange={(e) => setPw(e.target.value)} className={s.input} autoComplete="new-password" />
+                  <PasswordInput id="reset-password" required minLength={6} data-k="password" className={s.input} autoComplete="new-password" />
                 </div>
                 <div className={s.field}>
                   <label htmlFor="reset-password-confirm" className={s.label}>אימות סיסמה</label>
-                  <PasswordInput id="reset-password-confirm" required data-k="again" value={pw2} onChange={(e) => setPw2(e.target.value)} className={s.input} autoComplete="new-password" />
+                  <PasswordInput id="reset-password-confirm" required data-k="again" className={s.input} autoComplete="new-password" />
                 </div>
 
                 {error && (
@@ -163,7 +162,7 @@ export default function ResetPage() {
 
           {phase === "done" && (
             <>
-              <div className={s.statusPanel}>
+              <div ref={showAnswer} tabIndex={-1} role="status" className={s.statusPanel}>
                 <p className={`${s.statusTitle} ${s.statusOk}`}>
                   ✓ הסיסמה עודכנה בהצלחה.
                 </p>

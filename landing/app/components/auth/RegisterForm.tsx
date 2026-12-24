@@ -464,13 +464,13 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
           <form ref={formRef} onSubmit={onSubmit} className={s.form}>
             {ADDR ? (
               <>
-                <Field label="שם העסק / החנות" mark="req" data-k="business_name" value={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
-                <Field label="שם איש קשר" mark="req" data-k="full_name" value={form.full_name} onChange={set("full_name")} autoComplete="name" required />
+                <Field label="שם העסק / החנות" mark="req" data-k="business_name" defaultValue={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
+                <Field label="שם איש קשר" mark="req" data-k="full_name" defaultValue={form.full_name} onChange={set("full_name")} autoComplete="name" required />
                 <Field
                   label="טלפון"
                   mark="req"
                   data-k="phone"
-                  value={form.phone}
+                  defaultValue={form.phone}
                   onChange={set("phone")}
                   onBlur={onLeave("phone")}
                   error={fieldErrors.phone}
@@ -481,14 +481,14 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
                   required
                 />
                 {phoneHint}
-                <Field label="אימייל" mark="req" data-k="email" value={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
+                <Field label="אימייל" mark="req" data-k="email" defaultValue={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
                 {/* No autocomplete token exists for a VAT number — leave it off
                     rather than teach the browser a wrong mapping. */}
                 <Field
                   label="ח״פ / עוסק מורשה"
                   mark="req"
                   data-k="vat_number"
-                  value={form.vat_number}
+                  defaultValue={form.vat_number}
                   onChange={set("vat_number")}
                   onBlur={onLeave("vat_number")}
                   error={fieldErrors.vat_number}
@@ -497,40 +497,39 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
                   dir="ltr"
                   required
                 />
-                <Field label="עיר" mark="req" data-k="city" value={form.city} onChange={set("city")} list="kt-city-list" autoComplete="address-level2" required />
+                <Field label="עיר" mark="req" data-k="city" defaultValue={form.city} onChange={set("city")} list="kt-city-list" autoComplete="address-level2" required />
                 <datalist id="kt-city-list">
                   {CITY_LIST.map((c) => (
                     <option key={c} value={c} />
                   ))}
                 </datalist>
-                <Field label="רחוב" mark="req" data-k="street" value={form.street} onChange={set("street")} autoComplete="address-line1" required />
+                <Field label="רחוב" mark="req" data-k="street" defaultValue={form.street} onChange={set("street")} autoComplete="address-line1" required />
                 <Field
                   label="מספר בית"
                   mark="req"
                   data-k="house_number"
-                  value={form.house_number}
+                  defaultValue={form.house_number}
                   onChange={set("house_number")}
                   onBlur={onLeave("house_number")}
                   error={fieldErrors.house_number}
                   autoComplete="address-line2"
                   required
                 />
-                <Field label="מיקוד" mark="opt" data-k="zip_code" value={form.zip_code} onChange={set("zip_code")} inputMode="numeric" autoComplete="postal-code" dir="ltr" />
+                <Field label="מיקוד" mark="opt" data-k="zip_code" defaultValue={form.zip_code} onChange={set("zip_code")} inputMode="numeric" autoComplete="postal-code" dir="ltr" />
                 <AreaField
                   label="הערות למשלוח"
                   mark="opt"
                   data-k="delivery_notes"
-                  value={form.delivery_notes}
+                  defaultValue={form.delivery_notes}
                   onChange={set("delivery_notes")}
                   placeholder="לדוגמה: להשאיר במחסן, לתאם טלפונית לפני הגעה…"
                 />
                 {usernameForBrowser}
-                <PasswordField label="סיסמה (לפחות 6 תווים)" mark="req" data-k="password" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={6} required />
+                <PasswordField label="סיסמה (לפחות 6 תווים)" mark="req" data-k="password" onChange={set("password")} autoComplete="new-password" minLength={6} required />
                 <PasswordField
                   label="אימות סיסמה"
                   mark="req"
                   data-k="password2"
-                  value={password2}
                   onChange={(e) => setPassword2(e.target.value)}
                   error={passwordsMatch ? undefined : fieldErrors.password2}
                   autoComplete="new-password"
@@ -539,18 +538,17 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
               </>
             ) : (
               <>
-                <Field label="שם העסק / החנות" data-k="business_name" value={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
-                <Field label="שם איש קשר" data-k="full_name" value={form.full_name} onChange={set("full_name")} autoComplete="name" required />
-                <Field label="ח״פ / עוסק מורשה" data-k="vat_number" value={form.vat_number} onChange={set("vat_number")} inputMode="numeric" autoComplete="off" dir="ltr" required />
-                <Field label="טלפון" data-k="phone" value={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" dir="ltr" />
+                <Field label="שם העסק / החנות" data-k="business_name" defaultValue={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
+                <Field label="שם איש קשר" data-k="full_name" defaultValue={form.full_name} onChange={set("full_name")} autoComplete="name" required />
+                <Field label="ח״פ / עוסק מורשה" data-k="vat_number" defaultValue={form.vat_number} onChange={set("vat_number")} inputMode="numeric" autoComplete="off" dir="ltr" required />
+                <Field label="טלפון" data-k="phone" defaultValue={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" dir="ltr" />
                 {phoneHint}
-                <Field label="אימייל" data-k="email" value={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
+                <Field label="אימייל" data-k="email" defaultValue={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
                 {usernameForBrowser}
-                <PasswordField label="סיסמה (לפחות 6 תווים)" data-k="password" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={6} required />
+                <PasswordField label="סיסמה (לפחות 6 תווים)" data-k="password" onChange={set("password")} autoComplete="new-password" minLength={6} required />
                 <PasswordField
                   label="אימות סיסמה"
                   data-k="password2"
-                  value={password2}
                   onChange={(e) => setPassword2(e.target.value)}
                   error={passwordsMatch ? undefined : fieldErrors.password2}
                   autoComplete="new-password"

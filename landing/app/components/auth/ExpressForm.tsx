@@ -67,7 +67,6 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   const [step, setStep] = useState<Step>({ kind: "search" });
   const [choice, setChoice] = useState(0);
   const [phone, setPhone] = useState("");
-  const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -124,7 +123,6 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     // same, and at the next sign-in his real number did not exist.
     const phone = phoneToSignInWith(seen.phone);
     setPhone(phone || seen.phone);
-    setPassword(password);
     if (!phone) { setError("הקלידו מספר טלפון מלא, למשל 050-1234567 — איתו תתחברו."); return; }
     if (password.length < 6) { setError("הסיסמה צריכה להיות באורך 6 תווים לפחות."); return; }
     setBusy(true);
@@ -251,11 +249,11 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
           )}
           <label className={s.field}>
             <span className={s.label}>מספר טלפון (איתו תתחברו)</span>
-            <input type="tel" inputMode="tel" autoComplete="tel" dir="ltr" required data-k="phone" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="מספר הנייד שלכם" className={s.input} />
+            <input type="tel" inputMode="tel" autoComplete="tel" dir="ltr" required data-k="phone" defaultValue={phone} placeholder="מספר הנייד שלכם" className={s.input} />
           </label>
           <div className={s.field}>
             <label htmlFor="express-password" className={s.label}>בחרו סיסמה (לפחות 6 תווים)</label>
-            <PasswordInput id="express-password" autoComplete="new-password" required data-k="password" value={password} onChange={(e) => setPassword(e.target.value)} className={s.input} />
+            <PasswordInput id="express-password" autoComplete="new-password" required data-k="password" className={s.input} />
           </div>
           {errorBox}
           <button type="submit" disabled={busy} className={s.primary}>{busy ? "רגע…" : "כניסה לאתר"}</button>
@@ -275,16 +273,16 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       <form onSubmit={onSearch} className={s.form}>
         <label className={s.field}>
           <span className={s.label}>ח״פ או מספר טלפון</span>
-          <input inputMode="numeric" autoComplete="off" dir="ltr" required data-k="ident" value={ident} onChange={(e) => setIdent(e.target.value)} className={s.input} />
+          <input inputMode="numeric" autoComplete="off" dir="ltr" required data-k="ident" defaultValue={ident} className={s.input} />
         </label>
         <div className={s.twoCol}>
           <label className={s.field}>
             <span className={s.label}>שם פרטי</span>
-            <input autoComplete="given-name" required data-k="first" value={first} onChange={(e) => setFirst(e.target.value)} className={s.input} />
+            <input autoComplete="given-name" required data-k="first" defaultValue={first} className={s.input} />
           </label>
           <label className={s.field}>
             <span className={s.label}>שם משפחה</span>
-            <input autoComplete="family-name" required data-k="last" value={last} onChange={(e) => setLast(e.target.value)} className={s.input} />
+            <input autoComplete="family-name" required data-k="last" defaultValue={last} className={s.input} />
           </label>
         </div>
         <Turnstile key={tsKey} onToken={setToken} action="express" />
