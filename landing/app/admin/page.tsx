@@ -288,7 +288,7 @@ function OrdersTab() {
         body: { action: "push_order", order_id: id },
       });
       if (error) {
-        let msg = "השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב.";
+        let msg = "השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב בעוד דקה.";
         try {
           const ctx = (error as { context?: Response }).context;
           if (ctx && typeof ctx.json === "function") {
@@ -306,9 +306,9 @@ function OrdersTab() {
       // Pick up the persisted doc link too, so "צפייה במסמך" appears immediately
       // without a manual refresh.
       const row = await readBack(id);
-      if (!docId && row && !row.rivhit_doc_id) setErr("רווחית לא אישרה את השליחה. בדקו ברווחית לפני ששולחים שוב.");
+      if (!docId && !row?.rivhit_doc_id) setErr("רווחית לא אישרה את השליחה. בדקו ברווחית לפני ששולחים שוב.");
     } catch {
-      failed("השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב.");
+      failed("השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב בעוד דקה.");
     } finally {
       setPushingId(null);
     }
@@ -520,7 +520,7 @@ function heAgo(iso: string, now: number): string {
 
 // Owner-friendly Hebrew for the runs log — no technical values on screen.
 const SYNC_WHAT_HE: Record<string, string> = { full: "מלא", both: "מלא", products: "מוצרים", customers: "לקוחות" };
-const SYNC_MODE_HE: Record<string, string> = { sync: "עדכון", dry: "בדיקה", test: "בדיקה", check: "בדיקה" };
+const SYNC_MODE_HE: Record<string, string> = { sync: "עדכון", dry: "בדיקה", dryrun: "בדיקה", test: "בדיקה", check: "בדיקה" };
 const SYNC_STATUS_HE: Record<string, { word: string; color: string }> = {
   done: { word: "הצליח", color: "#1A7A4D" },
   error: { word: "נכשל", color: "#C0143C" },
@@ -716,6 +716,8 @@ function ProductsTab() {
     let q = supabase.from("products").select("id,name,price,sku,picture_link,stock_quantity,rotation_override,display_qty,display_name,carton_qty,min_order_qty,order_step,sell_by", { count: "exact" }).eq("is_active", true);
     for (const w of words) q = q.or(`name.ilike.%${w}%,sku.ilike.%${w}%,barcode.ilike.%${w}%`);
     const { data, count, error } = await q.order("name").range(0, 49);
+    // Also when he typed on meanwhile: how many there are at all does not depend on it.
+    if (!error && !words.length) setTotal(count ?? 0);
     if (no !== loadNo.current) return;
     if (error) {
       // Don't render a fake "0 מוצרים" on a failed fetch — keep what we have.
@@ -724,7 +726,6 @@ function ProductsTab() {
       return;
     }
     setLoadErr("");
-    if (!words.length) setTotal(count ?? 0);
     setItems(list.current.take(read, (data as ProductRow[]) ?? []) ?? []); setCount(count ?? 0); setBusy(false);
   }, [query]);
 
@@ -1377,6 +1378,10 @@ type SiteProfile = {
   rivhit_customer_id: number | null;
   // Optional: column may not exist until discount-setup.sql is applied.
   discount_percent?: number | null;
+  vat_number?: string | null;
+  // His agent, and how he got him: "rivhit" = with the card (supabase/2026-10-agent-customers.sql).
+  agent_user_id?: string | null;
+  agent_source?: string | null;
 };
 type RivhitCustomer = { rivhit_id: number; name: string; city: string; phone: string; email: string };
 
@@ -1414,7 +1419,7 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
   // owner sets one here and tells the customer.
   const [pwFor, setPwFor] = useState<string | null>(null);
   const [pwVal, setPwVal] = useState("");
-  const [pwMsg, setPwMsg] = useState<{ id: string; ok: boolean; text: string; password?: string } | null>(null);
+  const [rowMsg, setRowMsg] = useState<{ id: string; ok: boolean; text: string; password?: string } | null>(null);
   // Taken once per mount — render itself must stay pure.
   const [recent] = useState(() => Date.now() - 30 * 86_400_000);
 
@@ -1423,7 +1428,7 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
     void expressCall({ action: "admin_list" }).then((r) => {
       if (!live) return;
       if (Array.isArray(r.rows)) { setRows(r.rows as ExpressRow[]); setErr(""); }
-      else setErr(inHebrew(r.error, "טעינת הרשימה נכשלה."));
+      else setErr("טעינת הרשימה נכשלה.");
     });
     return () => { live = false; };
   }, [reloadKey]);
@@ -1431,23 +1436,25 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
   const revoke = async (row: ExpressRow) => {
     if (!window.confirm(`לנתק את ${row.full_name || "החשבון"} מכרטיס ${row.card}? ההנחה, הסוכן והמחירים של הכרטיס יוסרו מהחשבון, והכרטיס לא יוכל להיכנס שוב דרך ״לקוח קיים״.`)) return;
     setBusyId(row.id);
+    setRowMsg(null);
     const r = await expressCall({ action: "admin_revoke", user_id: row.id });
     setBusyId(null);
     if (r.ok === true) { setReloadKey((n) => n + 1); onChanged(); }
-    else setErr(inHebrew(r.error, "הניתוק נכשל. נסו שוב."));
+    // In his row: above a long list nobody read it, and a stranger kept the card.
+    else setRowMsg({ id: row.id, ok: false, text: inHebrew(r.error, "הניתוק נכשל. נסו שוב.") });
   };
 
   const savePassword = async (row: ExpressRow) => {
     // What is saved is what he reads out: a phone's keyboard likes to put a space after a word, and nobody sees it.
     const password = pwVal.trim();
-    if (password.length < 6) { setPwMsg({ id: row.id, ok: false, text: "לפחות 6 תווים." }); return; }
+    if (password.length < 6) { setRowMsg({ id: row.id, ok: false, text: "לפחות 6 תווים." }); return; }
     setBusyId(row.id);
     const r = await expressCall({ action: "admin_set_password", user_id: row.id, password });
     setBusyId(null);
     if (r.ok === true) {
-      setPwMsg({ id: row.id, ok: true, text: "", password });
+      setRowMsg({ id: row.id, ok: true, text: "", password });
       setPwFor(null); setPwVal("");
-    } else setPwMsg({ id: row.id, ok: false, text: inHebrew(r.error, "השמירה נכשלה. נסו שוב.") });
+    } else setRowMsg({ id: row.id, ok: false, text: inHebrew(r.error, "השמירה נכשלה. נסו שוב.") });
   };
 
   const n = rows?.length ?? 0;
@@ -1459,7 +1466,12 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
       <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body, margin: "0.3rem 0 0.6rem", lineHeight: 1.5 }}>
         כל אחד הקליד ח״פ או טלפון שרשום בכרטיס שלו ברווחית, והחשבון חובר לכרטיס אוטומטית עם המחירים שלו. לא מכירים מישהו? ״ניתוק מהכרטיס״.
       </p>
-      {err && <p role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", color: "#C0143C", margin: "0 0 0.5rem" }}>{err}</p>}
+      {err && (
+        <p role="alert" style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", color: "#C0143C", margin: "0 0 0.5rem" }}>
+          {err}{" "}
+          <button type="button" onClick={() => { setErr(""); setReloadKey((n) => n + 1); }} style={ghostBtn}>נסו שוב</button>
+        </p>
+      )}
       {rows === null && !err && <p style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.dim, margin: 0 }}>טוען…</p>}
       {rows !== null && n === 0 && <p style={{ fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.dim, margin: 0 }}>עוד אף אחד.</p>}
       {rows !== null && n > 0 && (
@@ -1478,7 +1490,7 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
                 {p.revoked ? `נותק מכרטיס ${p.card}` : p.linked_to != null ? `מחובר לכרטיס ${p.linked_to}` : `כרטיס ${p.card}`}
               </span>
               <span style={{ marginInlineStart: "auto", display: "inline-flex", gap: "0.4rem", flexWrap: "wrap" }}>
-                <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setPwVal(""); setPwMsg(null); }} disabled={busyId === p.id}
+                <button onClick={() => { setPwFor(pwFor === p.id ? null : p.id); setPwVal(""); setRowMsg(null); }} disabled={busyId === p.id}
                   style={{ fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.82rem", minHeight: 44, padding: "0.35rem 0.8rem", borderRadius: 999, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text, cursor: "pointer" }}>
                   סיסמה חדשה
                 </button>
@@ -1499,10 +1511,11 @@ function ExpressSignups({ onChanged }: { onChanged: () => void }) {
                   </button>
                 </span>
               )}
-              {pwMsg?.id === p.id && (
-                <span role={pwMsg.ok ? "status" : "alert"} style={{ flexBasis: "100%", fontFamily: tokens.assistant, fontSize: "0.88rem", color: pwMsg.ok ? "#1A7A4D" : "#C0143C" }}>
+              {rowMsg?.id === p.id && (
+                // It is written nowhere else: while it stands here the page does not load itself again (components/AutoUpdate.tsx).
+                <span role={rowMsg.ok ? "status" : "alert"} data-autoupdate={rowMsg.password ? "wait" : undefined} style={{ flexBasis: "100%", fontFamily: tokens.assistant, fontSize: "0.88rem", color: rowMsg.ok ? "#1A7A4D" : "#C0143C" }}>
                   {/* Each of the two on its own, from the left: "Kerem2026!" was read out as "!Kerem2026". */}
-                  {pwMsg.password ? <>נשמר. מסרו ל{p.full_name || "לקוח"}: טלפון <bdi dir="ltr">{p.phone || "—"}</bdi> והסיסמה <bdi dir="ltr" style={{ fontWeight: 700 }}>{pwMsg.password}</bdi></> : pwMsg.text}
+                  {rowMsg.password ? <>נשמר. מסרו ל{p.full_name || "לקוח"}: טלפון <bdi dir="ltr">{p.phone || "—"}</bdi> והסיסמה <bdi dir="ltr" style={{ fontWeight: 700 }}>{rowMsg.password}</bdi></> : rowMsg.text}
                 </span>
               )}
             </li>
@@ -1519,7 +1532,7 @@ function CustomersTab() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(true);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string; onlyHere?: boolean } | null>(null);
   const [loadErr, setLoadErr] = useState("");
 
   const load = useCallback(async () => {
@@ -1565,6 +1578,8 @@ function CustomersTab() {
     return (ph.length >= 9 ? cards.byPhone.get(ph.slice(-9)) : undefined) ?? (p.email ? cards.byEmail.get(p.email.toLowerCase()) : undefined);
   };
 
+  /** The discount that an account had before it was linked on this screen. */
+  const beforeLink = useRef(new Map<string, number>());
   const link = async (p: SiteProfile, rivhitId: number | null) => {
     setSavingId(p.id);
     setMsg(null);
@@ -1575,9 +1590,22 @@ function CustomersTab() {
     if (error || !row) setMsg({ ok: false, text: rivhitId === null ? "הניתוק נכשל. נסו שוב." : "שמירת הקישור נכשלה. נסו שוב." });
     else {
       setProfiles((ps) => ps.map((x) => (x.id === p.id ? { ...x, ...row } : x)));
-      // It does not go away with the card. Whoever linked the wrong one has to know.
-      const left = discountPct(row.discount_percent);
-      if (rivhitId === null && left > 0) setMsg({ ok: true, text: `״${nameOf(p)}״ נותק מהכרטיס. ההנחה הקבועה שלו, ${left}%, נשארה. אפשר לשנות אותה כאן.` });
+      // The card puts its discount over the one he had, also 0 over 12, and gives him its agent. Neither goes away with
+      // the card. Whoever linked the wrong one has to know, with the old number: it is written nowhere else.
+      const has = discountPct(row.discount_percent);
+      if (rivhitId !== null) beforeLink.current.set(p.id, discountPct(p.discount_percent));
+      const had = beforeLink.current.get(p.id) ?? has;
+      const agent = rivhitId === null && row.agent_source === "rivhit" ? profiles.find((x) => x.id === row.agent_user_id) : undefined;
+      const changed = had !== has && `ההנחה הקבועה שלו היא עכשיו ${has}%, ולפני הקישור הייתה ${had}%.`;
+      const stayed = [
+        changed || (has > 0 && `ההנחה הקבועה שלו, ${has}%, נשארה.`),
+        // Not said of a linked account: the next update of the customers puts the discount of the card there again.
+        (changed || has > 0) && "אפשר לשנות אותה כאן.",
+        agent && `הסוכן שבא עם הכרטיס, ${nameOf(agent)}, נשאר. אפשר לשנות אותו ברשימת הלקוחות.`,
+      ].filter(Boolean);
+      const text = rivhitId === null ? stayed.length && [`״${nameOf(p)}״ נותק מהכרטיס.`, ...stayed].join(" ")
+        : had > 0 && changed && `״${nameOf(p)}״ קושר לכרטיס. ${changed}`;
+      if (text) setMsg({ ok: true, onlyHere: !!changed, text });
     }
     setSavingId(null);
   };
@@ -1596,7 +1624,7 @@ function CustomersTab() {
   };
 
   // Search over everything the manager knows a customer by — business name,
-  // contact name, email, phone — AND the name of the linked Rivhit card, so
+  // contact name, email, phone, ח״פ — AND the name of the linked Rivhit card, so
   // typing the name as it appears in Rivhit finds the site account too. The
   // same rules as in /admin/customers (components/people.ts).
   const shown = useMemo(() => {
@@ -1604,7 +1632,7 @@ function CustomersTab() {
     if (!fits) return profiles;
     return profiles.filter((p) => {
       const linked = p.rivhit_customer_id != null ? cards.byId.get(p.rivhit_customer_id) : undefined;
-      return fits([p.business_name, p.full_name, p.email, linked?.name], [p.phone]);
+      return fits([p.business_name, p.full_name, p.email, linked?.name, p.rivhit_customer_id], [p.phone, p.vat_number]);
     });
   }, [profiles, cards, query]);
 
@@ -1618,7 +1646,7 @@ function CustomersTab() {
           הלקוח שלו ברווחית — כך נזהה אוטומטית כל הזמנה, ובעתיד גם מחירון אישי. (קריאה בלבד — לא משנה כלום ברווחית.)
         </p>
       </div>
-      {msg && <StickyAnswer text={msg.text} ok={msg.ok} onClose={() => setMsg(null)} />}
+      {msg && <StickyAnswer text={msg.text} ok={msg.ok} onlyHere={msg.onlyHere} onClose={() => setMsg(null)} />}
       {loadErr && (
         <StickyAnswer text={loadErr}>
           <button onClick={() => void load()} style={ghostBtn}>נסו שוב</button>

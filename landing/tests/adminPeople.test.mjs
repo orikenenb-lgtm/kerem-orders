@@ -76,24 +76,24 @@ t("a phone, or a part of it, finds its card; one that nobody has finds none", ()
 
 // ------------------------------------------------------------- a percent ---
 t("a discount is taken as it was typed, and what is none is not made into one", () => {
-  for (const [typed, is] of [["0", 0], ["5", 5], ["15", 15], ["015", 15], ["99", 99], ["7.5", 7.5], ["7,5", 7.5], [",5", 0.5], ["12.", 12], [" 15 ", 15], ["15%", 15], ["%15", 15], ["\u200e15", 15]]) assert.equal(percentOf(typed, 99), is, typed);
-  for (const no of ["", " ", "%", ".", ",", "-", "-5", "−5", "15-", "+5", "7..5", "7,5,", "1.2.3", "1,5.2", "99.9", "100", "150", "015000", "1e1", "0x10", "Infinity", "NaN", "חמש", "15 אחוז", "٥"]) assert.equal(percentOf(no, 99), null, JSON.stringify(no));
+  for (const [typed, is] of [["0", 0], ["5", 5], ["15", 15], ["015", 15], ["99", 99], ["7.5", 7.5], ["7,5", 7.5], [",5", 0.5], ["12.", 12], [" 15 ", 15], ["15%", 15], ["15 % ", 15], ["%15", 15], ["\u200e15", 15]]) assert.equal(percentOf(typed, 99), is, typed);
+  for (const no of ["", " ", "%", ".", ",", "-", "-5", "−5", "15-", "+5", "7..5", "7,5,", "1.2.3", "1,5.2", "1 5", "1 %5", "7, 5", "99.9", "100", "150", "015000", "1e1", "0x10", "Infinity", "NaN", "חמש", "15 אחוז", "٥"]) assert.equal(percentOf(no, 99), null, JSON.stringify(no));
 });
 t("the ceiling of an agent goes up to 100", () => {
   assert.equal(percentOf("100", 100), 100);
   assert.equal(percentOf("0", 100), 0);
   for (const no of ["100.5", "500", "-5", ""]) assert.equal(percentOf(no, 100), null, no);
 });
-t("more than half the price is asked about, with the number and the name in the question", () => {
+t("half the price and more is asked about, with the number and the name in the question", () => {
   const asked = [];
   let answer = false;
   globalThis.window = { confirm: (q) => { asked.push(q); return answer; } };
-  for (const small of [0, 5, 15, 50]) assert.equal(sureOfDiscount(small, "עולם הילד"), true);
+  for (const small of [0, 5, 15, 49.9]) assert.equal(sureOfDiscount(small, "עולם הילד"), true);
   assert.deepEqual(asked, []);
-  assert.equal(sureOfDiscount(51, "עולם הילד"), false);
+  assert.equal(sureOfDiscount(50, "עולם הילד"), false);
   answer = true;
   assert.equal(sureOfDiscount(99, "עולם הילד"), true);
-  assert.deepEqual(asked, ["לתת ל״עולם הילד״ 51% הנחה על כל המחירים?", "לתת ל״עולם הילד״ 99% הנחה על כל המחירים?"]);
+  assert.deepEqual(asked, ["לתת ל״עולם הילד״ 50% הנחה על כל המחירים?", "לתת ל״עולם הילד״ 99% הנחה על כל המחירים?"]);
 });
 
 // ------------------------------------------------------------- the words ---

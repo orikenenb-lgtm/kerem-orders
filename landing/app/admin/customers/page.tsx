@@ -19,6 +19,7 @@ import SiteFooter from "../../components/SiteFooter";
 import { StatusBadge } from "../../components/StatusBadge";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import { finder, howMany, inHebrew, percentOf, sureOfDiscount } from "../components/people";
+import { intoView } from "../components/StickyAnswer";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens, ils, num } from "../../../lib/ui";
@@ -767,11 +768,9 @@ function CapField({ value, onChange }: { value: string; onChange: (v: string) =>
   );
 }
 
-/** The answer to a save, right under what was pressed. When that was at the edge of the window, it comes into it. */
+/** The answer to a save, right under what was pressed. */
 function SaidLine({ said }: { said: Said }) {
-  const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { line.current?.scrollIntoView({ block: "nearest" }); }, [said]);
-  return <p ref={line} role={said.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", fontWeight: 700, color: said.ok ? "#1A7A4D" : "#C0143C", margin: "0.4rem 0 0", scrollMarginBottom: 72 }}>{said.text}</p>;
+  return <p ref={intoView} role={said.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", fontWeight: 700, color: said.ok ? "#1A7A4D" : "#C0143C", margin: "0.4rem 0 0", scrollMarginBottom: 72 }}>{said.text}</p>;
 }
 
 /** A customer's order history: what they bought, how much of it, and for how
@@ -993,7 +992,9 @@ function AgentPanel({
     );
   }
 
-  const source = person.agent_source ? SOURCE_HE[person.agent_source] : null;
+  // "ניתוק" of a card leaves its agent here: then "by the card" and "he has no card" stood side by side.
+  const source = person.agent_source === "rivhit" && person.rivhit_customer_id == null && person.agent_user_id ? "הסוכן נשאר מכרטיס שכבר לא מקושר"
+    : person.agent_source ? SOURCE_HE[person.agent_source] : null;
   // Without an agent of ours on the card there is nothing to go back to: the server leaves the same one there.
   const cardAgent = cardAgentNumber ? agents.find((a) => a.rivhit_agent_id === cardAgentNumber) : undefined;
   return (
