@@ -135,7 +135,7 @@ export default function InventoryPage() {
         {/* On the first screen of a worker it would only say the title twice. */}
         {(isManager || countId) && (
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, display: "flex", alignItems: "center", gap: "0.3rem", marginTop: "-0.8rem" }}>
-            {isManager && <><Link href="/admin" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
+            {isManager && <><Link href="/admin/?tab=products" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
             {countId ? (
               <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={crumb}>ספירת מלאי</a>
             ) : "ספירת מלאי"}

@@ -421,8 +421,10 @@ test.describe("quotes", () => {
       let cut = true;
       await x.page.route(/\/_next\/static\/chunks\/.*\.js/, (r) => { later.push(r.request().url()); return cut ? r.abort("connectionreset") : r.fallback(); });
       await x.page.waitForTimeout(1800);
-      if (who === "worker") { expect(later.length, "a worker does not need it").toBe(0); await x.done(); continue; }
-      expect(later.length).toBeGreaterThan(0);
+      // The menu fetches pages ahead too: only the file with the approvals counts.
+      const asked = (await Promise.all(later.map(async (u) => (await (await x.page.request.get(u)).text()).includes("q-pending-")))).filter(Boolean).length;
+      if (who === "worker") { expect(asked, "a worker does not need it").toBe(0); await x.done(); continue; }
+      expect(asked).toBeGreaterThan(0);
       cut = false;
       await btn(x.page, /^אישורים/).click();
       await expect(x.page.getByTestId(/^q-pending-/)).toBeVisible({ timeout: 15_000 });

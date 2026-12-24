@@ -303,7 +303,7 @@ function Screens({ access, userId, userName, isManager }: { access: QuoteAccess;
   return (
     <div style={stack("0.75rem")}>
       <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.dim, display: "flex", alignItems: "center", gap: "0.35rem", flexWrap: "wrap" }}>
-        {isManager && <><Link href="/admin" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
+        {isManager && <><Link href="/admin/?tab=products" style={crumb}>ניהול</Link><span aria-hidden="true">·</span></>}
         {view === "list" ? <span>הצעות מחיר</span> : (
           <a href="?" onClick={(e) => { e.preventDefault(); navigate({}); }} style={crumb}>הצעות מחיר</a>
         )}

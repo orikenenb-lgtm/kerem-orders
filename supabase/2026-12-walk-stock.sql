@@ -34,20 +34,22 @@
 
 -- Only over the versions this file was made from. If somebody changed one of
 -- them on the server only, that change would be lost here without a word.
+-- (The second value: the live server, read on 24.12.2026. inv_search and
+-- catalog_collection have other comments there, and not one other word.)
 do $$
 declare
   f record;
   v_body text;
 begin
   for f in select * from (values
-    ('public.inv_search(text)', 'cc759ac7fd0c66430c15687e2abc7095'),
-    ('public.inv_export_count(uuid)', '62990325608761f94a339a9428fc5dd0'),
-    ('public.quotes_search(text,date,date,text,integer,integer)', 'fd81d7bfb9aaf8ee2caa0f9aed114731'),
-    ('public.catalog_collection(text,text,integer,integer)', '8eddd25274709482d3dff577336ecb27')) v(sig, was)
+    ('public.inv_search(text)', array['cc759ac7fd0c66430c15687e2abc7095', '3a07f5080b1f22d7c5bb430071c427a8']),
+    ('public.inv_export_count(uuid)', array['62990325608761f94a339a9428fc5dd0']),
+    ('public.quotes_search(text,date,date,text,integer,integer)', array['fd81d7bfb9aaf8ee2caa0f9aed114731']),
+    ('public.catalog_collection(text,text,integer,integer)', array['8eddd25274709482d3dff577336ecb27', 'c51b5968971b62bc1877e78905adad61'])) v(sig, was)
   loop
     select regexp_replace(btrim(p.prosrc), '\s+', ' ', 'g') into v_body from pg_proc p where p.oid = to_regprocedure(f.sig);
     if v_body is null then raise exception '% is not here: run the files before this one first', f.sig; end if;
-    if md5(v_body) <> f.was and v_body not like '%walk-stock:%' then
+    if md5(v_body) <> all (f.was) and v_body not like '%walk-stock:%' then
       raise exception '% on the server is not the version of the repository: compare the two before you go on', f.sig;
     end if;
   end loop;

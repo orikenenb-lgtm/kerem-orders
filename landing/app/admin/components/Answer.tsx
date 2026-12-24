@@ -24,9 +24,9 @@ export default function Answer({ said, say, inBar = false }: {
   }, [said, say]);
 
   if (!said) return null;
-  // Above the update button of the admin pages (AutoUpdate.tsx) and above every bar.
+  // Above every bar of a page.
   const place: CSSProperties = inBar ? { flexBasis: "100%" }
-    : { position: "fixed", insetInline: 12, bottom: 64, zIndex: 120, maxWidth: 640, marginInline: "auto", boxShadow: "0 6px 24px rgba(20,16,32,0.18)" };
+    : { position: "fixed", insetInline: 12, bottom: 16, zIndex: 120, maxWidth: 640, marginInline: "auto", boxShadow: "0 6px 24px rgba(20,16,32,0.18)" };
   return (
     <div
       role={said.bad ? "alert" : "status"}

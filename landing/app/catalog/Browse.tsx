@@ -19,6 +19,7 @@ import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from
 import { currentUid } from "../../lib/identity";
 import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
+import { writeUrlCategory } from "../../lib/urlCategory";
 import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
@@ -65,6 +66,8 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   const [sort, setSort] = useState<Query["sort"]>(restored?.sort ?? "name");
   const [bucketKey, setBucketKey] = useState(restored?.priceBucket ?? "all");
   useUrlCategory(setCategory, !!restored);
+  /** Also in the address: after a reload he is still in the category he chose. */
+  const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
   // Products per row — the customer's own choice, remembered per browser.
   const [density, setDensity] = useGridDensity();
 
@@ -239,7 +242,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
                   key={x.category}
                   // Picking a category IS the other way out of the expanded
                   // list: the choice is made, so collapse back to the one-line strip.
-                  onClick={() => { setCategory(x.category); setCatsExpanded(false); }}
+                  onClick={() => { choose(x.category); setCatsExpanded(false); }}
                   aria-pressed={active}
                   // Pastel tint rotates per chip; "הכל" is the white reset
                   // chip; the active one is solid purple with white text.
@@ -273,7 +276,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           <div className={cx(css.fuzzy, css.named)}>
             {named.length === 1 ? "קטגוריה בשם הזה:" : "קטגוריות בשם הזה:"}
             {named.map((x) => (
-              <button key={x.category} type="button" onClick={() => { setInput(""); setCategory(x.category); }} className={cx(css.chip, css.chipAll)}>
+              <button key={x.category} type="button" onClick={() => { setInput(""); choose(x.category); }} className={cx(css.chip, css.chipAll)}>
                 {x.category} <span className={css.chipCount}>({x.n})</span>
               </button>
             ))}
