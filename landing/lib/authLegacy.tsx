@@ -180,7 +180,7 @@ export default function LegacyAuthProvider({ children, context: AuthContext }: {
     quotesRaw: undefined, // the quotes screens ask by themselves, as before
     refreshProfile: () => loadProfile(session?.user?.id),
     signOut: async () => {
-      await supabase.auth.signOut();
+      await supabase.auth.signOut({ scope: "local" }); // this phone, as in lib/identity.ts
       // The catalogue's saved view (filters / search text) never outlives the account.
       clearCatalogReturn();
       setProfile(null);

@@ -53,13 +53,13 @@ export function newServer(more = {}) {
     /** name → what it answers instead ({status, body}), or "hang". */
     instead: {},
     calls: [], dead: new Set(), n: 0,
-    /** Every token family that is still good on the server. */
-    sessions: new Map(),
+    /** Every refresh token that is still good on the server, and which sign-in it goes back to. */
+    sessions: new Map(), family: new Map(),
     file: null, // /public-catalog.json
     ...more,
   };
   const byId = (id) => Object.values(s.people).find((p) => p.id === id);
-  s.newSession = (who, life = s.tokenLife) => {
+  s.newSession = (who, life = s.tokenLife, family = s.n + 1) => {
     const p = s.people[who], n = ++s.n;
     const at = Math.floor(Date.now() / 1000) + life;
     const session = {
@@ -67,6 +67,7 @@ export function newServer(more = {}) {
       user: { id: p.id, email: p.email, aud: "authenticated", role: "authenticated", app_metadata: {}, user_metadata: { full_name: p.full_name, phone: p.phone } },
     };
     s.sessions.set(session.refresh_token, p.id);
+    s.family.set(session.refresh_token, family);
     return session;
   };
   const uidOf = (authorization) => {
@@ -141,12 +142,13 @@ export function newServer(more = {}) {
     if (s.instead[what]) a = s.instead[what];
     else if (what === "auth:refresh_token") {
       const him = s.sessions.get(args.refresh_token);
-      a = him ? ok(s.newSession(Object.keys(s.people).find((k) => s.people[k].id === him))) : { status: 400, body: { code: "refresh_token_not_found", error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" } };
+      a = him ? ok(s.newSession(Object.keys(s.people).find((k) => s.people[k].id === him), undefined, s.family.get(args.refresh_token))) : { status: 400, body: { code: "refresh_token_not_found", error_code: "refresh_token_not_found", msg: "Invalid Refresh Token" } };
     } else if (what === "auth:password") {
       const who = Object.keys(s.people).find((k) => s.people[k].email === args.email);
       a = who ? ok(s.newSession(who)) : { status: 400, body: { error_code: "invalid_credentials", msg: "Invalid login credentials" } };
     } else if (what === "auth:logout") {
-      for (const [t, id] of s.sessions) if (id === uid) s.sessions.delete(t);
+      const n = /-(\d+)$/.exec(headers.get("authorization") ?? "")?.[1], his = s.family.get(`refresh-${uid}-${n}`);
+      for (const [t, id] of s.sessions) if (id === uid && (url.searchParams.get("scope") !== "local" || s.family.get(t) === his)) s.sessions.delete(t);
       a = ok({}, uid && uid !== "expired" ? 200 : 403);
     } else if (what === "auth:user") a = ok({ id: uid, email: byId(uid)?.email ?? "new@test.invalid", user_metadata: { full_name: "חדש", phone: "050-9" } });
     else if (name === "public-catalog.json") a = s.file ? ok(s.file) : { status: 404, body: {} };

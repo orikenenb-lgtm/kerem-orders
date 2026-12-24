@@ -262,19 +262,19 @@ await t("signing out without a network and with an old token really signs out", 
 await t("the server is told about a sign-out, also with an old token, and nobody waits for it", async () => {
   const server = newServer(), phone = newPhone(server);
   phone.signedIn("dana");
-  server.newSession("dana"); // his computer at home
+  const computer = server.newSession("dana"); // in his shop
   const page = await phone.open(CATALOG); await advance(3000);
   assert.equal(server.sessions.size, 2);
   page.signOut();
   await advance(1000);
-  assert.equal(server.sessions.size, 0, "all his sessions end, as before");
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "this phone, and not his computer");
 
   phone.signedIn("dana", 1);
   later(HOUR);
   const old = await phone.open("/login/");
   old.signOut();
   await advance(2000);
-  assert.equal(server.sessions.size, 0);
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "a token that was renewed for it is the same session");
 });
 
 await t("whoever signs in while the old sign-out is still trying is not thrown out", async () => {
