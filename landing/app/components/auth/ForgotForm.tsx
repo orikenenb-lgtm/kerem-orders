@@ -96,7 +96,7 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
         </label>
 
         {error && (
-          <div ref={toSight} role="alert" className={s.alert}>
+          <div key={error} ref={toSight} role="alert" className={s.alert}>
             {error}
             {CALL_US.includes(error) && <a href={`tel:${PHONE_TEL}`} dir="ltr" className={s.inlineLink}>{PHONE_DISPLAY}</a>}
           </div>

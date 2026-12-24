@@ -546,6 +546,21 @@ test.describe("a forgotten password", () => {
     await w.context.close();
   });
 
+  test("another refusal in the place of the first one is brought into sight as well", async ({ browser, baseURL }) => {
+    // The keyboard is open on a small phone.
+    const w = await world(browser, baseURL, { screen: { ...SMALL, viewport: { width: 320, height: 330 } } }), { page } = w;
+    await page.goto("forgot/");
+    await field(page, "email").fill("dana");
+    await send(page).click();
+    await expect(refusal(page)).toHaveText("הקלידו כתובת אימייל מלאה או מספר טלפון מלא.");
+    await field(page, "email").fill("dana@");
+    // He presses while the place of the answer is behind the bar at the top.
+    await send(page).evaluate((b) => { scrollBy(0, b.getBoundingClientRect().top - document.querySelector("header")!.getBoundingClientRect().bottom - 4); (b as HTMLElement).click(); });
+    await expect(refusal(page)).toHaveText("כתובת האימייל אינה תקינה. בדקו אותה ונסו שוב.");
+    await expect.poll(() => seen(refusal(page))).toBe(true);
+    await w.context.close();
+  });
+
   test("the link was opened without a line: it is not called an old one, and another try helps", async ({ browser, baseURL }) => {
     const w = await world(browser, baseURL), { page } = w;
     const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");

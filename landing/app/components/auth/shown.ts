@@ -32,7 +32,8 @@ export function fillEmpty(form: HTMLFormElement | null, kept: Record<string, unk
 }
 
 /** As the ref of a refusal: it appears above the button he pressed, and on a small phone
- *  its last line, our phone number, was below the screen. Moves only if it has to. */
+ *  its last line, our phone number, was below the screen. Moves only if it has to. The
+ *  text is its `key`: another refusal in the place of the first is a new one, and seen too. */
 export function toSight(refusal: HTMLElement | null): void {
   refusal?.scrollIntoView({ block: "nearest" });
 }

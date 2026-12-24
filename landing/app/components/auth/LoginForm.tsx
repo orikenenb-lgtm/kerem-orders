@@ -118,7 +118,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
         </div>
 
         {error && (
-          <div ref={toSight} role="alert" className={s.alert}>
+          <div key={error} ref={toSight} role="alert" className={s.alert}>
             {error}
           </div>
         )}
