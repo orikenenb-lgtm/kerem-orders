@@ -8,7 +8,8 @@
 // this branch — so the front end re-orders each received page instead:
 //
 //   1. rows whose name contains the query as-typed (after normalization)
-//   2. rows whose name contains EVERY word of the query, in any order
+//   2. rows whose name contains EVERY word of the query, in any order, or the
+//      whole query when spaces do not count ("כדורסל" / "כדור סל")
 //   3. everything else, in the order the RPC sent it (fuzzy rank)
 //
 // SCOPE — read this before relying on the ordering:
@@ -66,11 +67,14 @@ export function orderExactFirst<T extends { name: string }>(rows: T[], rawQuery:
   const q = normalizeHe(rawQuery);
   if (q.length < 2) return rows;
   const words = q.split(" ").filter((w) => w.length >= 2);
+  // "כדורסל" for "כדור סל": the same letters, only the space is another one.
+  const letters = q.replace(/ /g, "");
 
   const tier = (name: string): number => {
     const n = normalizeHe(name);
     if (n.includes(q)) return 0;
     if (words.length > 1 && words.every((w) => n.includes(w))) return 1;
+    if (letters.length >= 5 && n.replace(/ /g, "").includes(letters)) return 1;
     return 2;
   };
 

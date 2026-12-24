@@ -171,7 +171,8 @@ flag is off (the pattern of `HomeGate`). Old warnings move with them; new files 
 - `ProductView` comes BEFORE the catalogue in the DOM and has the only `id="main-content"`; the catalogue stays mounted with `hidden` and does not render again. Its code is loaded when idle;
   if `import()` fails (the file is gone after a deploy), follow the normal link.
 - Save `scrollY` before hiding, restore it in a layout effect. Focus: product `main`, on the way back the card's link. The title as on the route.
-- "הקטלוג", "חזרה לקטלוג" and "למעבר לעגלה" go back to the grid as he left it (`history.go(-depth)`), also after related products. Keep `catalogReturn.ts` for arrivals through the route.
+- "הקטלוג", "חזרה לקטלוג" and "למעבר לעגלה" go back to the grid as he left it (`history.go(-depth)`), also after related products, the last one with the cart open (`wantCart`). The open cart is a step in the
+  history of its own (`ktCart`), so the phone's back button closes it. Keep `catalogReturn.ts` for arrivals through the route.
 - The route `/product/` shows the same `ProductView` from the store. Not in the catalogue: "not found" only when `fresh`. A refresh never resets the chosen quantity.
 
 **Cart.** `lib/cartStore.ts`: `useCart()`, `useCartQty(id)`, `getCart()`, `updateCart(fn)`. The same key and line shape, written at once, `storage` event for other tabs. Catalogue, product view and "הזמן שוב" write

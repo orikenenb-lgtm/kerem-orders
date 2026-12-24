@@ -11,13 +11,13 @@ import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMem
 import { PAGE, useFromTheStart, usePages, useUrlCategory } from "../components/usePages";
 import { runQuery, type Query } from "../../lib/catalogQuery";
 import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
-import { useCart } from "../../lib/cartStore";
+import { cartSum, useCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
 import { currentUid } from "../../lib/identity";
-import { sanitizeQuery } from "../../lib/searchRank";
+import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
 import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
@@ -40,7 +40,7 @@ const ffLeanSticky = featureFlags.ff_lean_sticky;
 // product counted twice.
 const PRICE_BUCKETS: { key: string; label: string; lo?: number; hi?: number }[] = [
   { key: "all", label: "כל המחירים" },
-  { key: "u5", label: "עד ₪5", hi: 5 },
+  { key: "u5", label: "פחות מ־₪5", hi: 5 },
   { key: "5-10", label: "₪5–10", lo: 5, hi: 10 },
   { key: "10-20", label: "₪10–20", lo: 10, hi: 20 },
   { key: "20-50", label: "₪20–50", lo: 20, hi: 50 },
@@ -52,6 +52,8 @@ const ffMobile = featureFlags.ff_mobile_polish;
 // 3B wave 6: collapse the 24-chip category row to the 6 largest + an "עוד" toggle.
 const ffCatSheet = featureFlags.ff_category_sheet;
 const CAT_CHIPS_COLLAPSED = 6;
+
+const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מוצרים`);
 
 /** `restored`: the view he left on the way to a product page (lib/catalogReturn.ts).
  *  `onOpen`: a card was tapped, and this view is already remembered. */
@@ -75,8 +77,9 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   const bucket = PRICE_BUCKETS.find((b) => b.key === bucketKey) ?? PRICE_BUCKETS[0];
   const ready = c.status === "ready";
   const found = useMemo(
-    () => runQuery({ rows: c.rows }, { text, category: activeCat, lo: ffFilters ? bucket.lo : undefined, hi: ffFilters ? bucket.hi : undefined, sort }, "member"),
-    [c.rows, text, activeCat, bucket, sort],
+    () => runQuery({ rows: c.rows }, { text, category: activeCat, lo: ffFilters ? bucket.lo : undefined, hi: ffFilters ? bucket.hi : undefined, sort }, "member",
+      (r) => priceOf(r, { priceMap: c.priceMap, discount: c.discount }).pays),
+    [c.rows, c.priceMap, c.discount, text, activeCat, bucket, sort],
   );
   const total = found.rows.length;
   const question = ready ? [activeCat, bucket.key, sort, sanitizeQuery(text)].join("|") : "";
@@ -112,6 +115,18 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
     return active ? [...top, active] : top;
   }, [c.categories, catsExpanded, activeCat]);
   const hiddenCats = c.categories.length - visibleCats.length;
+  // The chosen one comes last in the row, out of sight: then nothing on the screen says what he is looking at.
+  const chips = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    // "הכל" stands first; whoever pressed it has seen it.
+    const row = activeCat === "all" || catsExpanded ? null : chips.current, lit = row?.querySelector('[aria-pressed="true"]');
+    if (!row || !lit) return;
+    const a = lit.getBoundingClientRect(), b = row.getBoundingClientRect();
+    row.scrollLeft += a.left + a.width / 2 - (b.left + b.width / 2);
+  }, [activeCat, catsExpanded, searching, c.categories]);
+  // He writes the name of a category: "מבצעים" is in no product, and in the category there are 145.
+  const words = normalizeHe(text);
+  const named = searching && words.length >= 3 ? c.categories.filter((x) => ` ${normalizeHe(x.category)}`.includes(` ${words}`)) : [];
 
   // The price-bucket row and the tools row ("בשורה" + "מיון"). With
   // ff_lean_sticky they render right UNDER the sticky block, so they are there
@@ -171,7 +186,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           <p className={css.heroTag}>כל הצעצועים שילדים אוהבים — במחירי סיטונאות</p>
           <ul className={css.heroStats}>
             {/* Until the number is known its place is kept, and nothing is claimed. */}
-            <li className={css.heroStat} style={{ visibility: ready ? undefined : "hidden" }}><span className={css.heroStatStrong}>{ready ? num(total) : "000"}</span> מוצרים</li>
+            {c.status !== "error" && <li className={css.heroStat} style={{ visibility: ready ? undefined : "hidden" }}>{total === 1 ? "מוצר אחד" : <><span className={css.heroStatStrong}>{ready ? num(total) : "000"}</span> מוצרים</>}</li>}
             <li className={css.heroStat}>מעודכן ישירות מהמלאי</li>
             {vatIncluded ? <li className={css.heroStat}>המחירים כוללים מע״מ</li> : null}
           </ul>
@@ -202,6 +217,9 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             onKeyDown={ffMobile ? (e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } } : undefined}
             className={css.search}
           />
+          {input && (
+            <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setInput(""); field.current?.focus(); }} className={css.searchClear}>×</button>
+          )}
         </div>
         {/* Category chips apply while browsing. A text search runs across ALL
             categories, so the chips are hidden during search — leaving them
@@ -212,7 +230,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             keeps products visible and the close button on screen. */}
         {catsExpanded && catToggle}
         {!searching && (c.categories.length > 0 ? (
-          <div role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined, marginTop: "0.6rem" }}>
+          <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined, marginTop: "0.55rem" }}>
             {[{ category: "all", n: 0 }, ...visibleCats].map((x, i) => {
               const active = activeCat === x.category;
               const isAll = x.category === "all";
@@ -235,7 +253,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
         ) : c.status !== "ready" && c.status !== "error" ? (
           // Their place, so that nothing jumps when they come.
           <div aria-hidden="true" className="kt-skel">
-            <div className={css.catRow} style={{ display: "flex", gap: "0.45rem", overflow: "hidden", marginTop: "0.6rem" }}>
+            <div className={css.catRow} style={{ display: "flex", gap: "0.45rem", overflow: "hidden", marginTop: "0.55rem" }}>
               {CHIP_TINTS.map((tint) => <span key={tint} className={cx(css.chip, tint, css.skelChip)} />)}
             </div>
             {ffCatSheet && <div className={css.skelToggle} />}
@@ -247,21 +265,42 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       {ffLeanSticky && <div className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
       <div ref={results}>
-        <p role="status" className={css.srOnly}>{ready ? `${num(total)} מוצרים` : ""}</p>
+        {/* The names of the products are h3. */}
+        <h2 className={css.srOnly}>המוצרים</h2>
+        <p role="status" className={css.srOnly}>{ready ? countLabel(total) : ""}</p>
         {c.offline && <p role="status" className={css.offline}>אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.</p>}
+        {named.length > 0 && (
+          <div className={cx(css.fuzzy, css.named)}>
+            {named.length === 1 ? "קטגוריה בשם הזה:" : "קטגוריות בשם הזה:"}
+            {named.map((x) => (
+              <button key={x.category} type="button" onClick={() => { setInput(""); setCategory(x.category); }} className={cx(css.chip, css.chipAll)}>
+                {x.category} <span className={css.chipCount}>({x.n})</span>
+              </button>
+            ))}
+          </div>
+        )}
         {ready ? (
           total === 0 ? (
             <div className={css.panel}>
               <span aria-hidden="true" className={css.panelIcon}>🔍</span>
-              <p className={css.panelText}>
-                לא נמצאו מוצרים{text ? ` עבור “${text}”` : ""}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
-              </p>
+              {searching || bucket.key === "all" ? (
+                <p className={css.panelText}>
+                  לא נמצאו מוצרים{text ? ` עבור ״${text}״` : ""}. {/[a-z]/i.test(text)
+                    ? "השמות בקטלוג כתובים בעברית: נסו למשל ״לגו״ או ״פוקימון״."
+                    : "נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד."}
+                </p>
+              ) : (
+                <>
+                  <p className={css.panelText}>אין כאן מוצרים בטווח המחירים הזה.</p>
+                  <button type="button" onClick={() => setBucketKey("all")} className={css.btnPrimary}>כל המחירים</button>
+                </>
+              )}
             </div>
           ) : (
             <>
               {found.fuzzy && (
                 <div className={css.fuzzy}>
-                  🔎 לא מצאנו התאמה מדויקת ל־“{text}” — אלה המוצרים הכי דומים:
+                  🔎 לא מצאנו התאמה מדויקת ל־״{text}״ — אלה המוצרים הכי דומים:
                 </div>
               )}
               <Grid rows={found.rows} priceMap={c.priceMap} discount={c.discount} question={question} density={density} restored={restored} onOpen={open} />
@@ -302,7 +341,7 @@ function InfoRow({ discount }: { discount: number }) {
   const { loading } = useAuth();
   const { minOrder } = useShopSettings();
   const cart = useCart();
-  const cartTotal = useMemo(() => Object.values(cart).reduce((s, l) => s + l.price * l.qty, 0), [cart]);
+  const cartTotal = useMemo(() => cartSum(Object.values(cart)), [cart]);
   const below = ffMinVat && minOrder > 0 && cartTotal < minOrder;
   if (!below && !(discount > 0)) return null;
   return (
@@ -310,12 +349,12 @@ function InfoRow({ discount }: { discount: number }) {
       {below && (
         <span className={css.infoPill} style={{ visibility: loading ? "hidden" : undefined }}>
           <span aria-hidden="true" className={css.infoDot} />
-          מינימום הזמנה: {ils(minOrder)} · בעגלה: {ils(cartTotal)}
+          מינימום הזמנה: ₪{num(minOrder)} · בעגלה: {ils(cartTotal)}
         </span>
       )}
       {discount > 0 && (
         <span className={cx(css.infoPill, css.infoPillMint)}>
-          🎁 יש לך הנחה קבועה של {discount}% — כל המחירים כבר מחושבים אחרי ההנחה
+          🎁 יש לכם הנחה קבועה של {discount}% — כל המחירים כבר מחושבים אחרי ההנחה
         </span>
       )}
     </div>

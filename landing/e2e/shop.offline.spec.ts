@@ -139,7 +139,7 @@ for (const { db, rocket } of DATABASES) test.describe(`flag-gated behaviour (ass
     await page.goto("catalog/", { waitUntil: "domcontentloaded" });
     await expect(page.locator(".kt-card").first()).toBeVisible({ timeout: 30_000 });
 
-    const bucket = page.getByRole("button", { name: "עד ₪5" });
+    const bucket = page.getByRole("button", { name: "פחות מ־₪5" });
     test.skip((await bucket.count()) === 0, "ff_filters_v2 is off");
 
     const before = await page.locator(".kt-card").count();

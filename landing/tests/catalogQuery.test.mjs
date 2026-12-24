@@ -50,6 +50,20 @@ t("category, price range (from 5, up to and not including 10), order", () => {
   assert.deepEqual(shop.map((r) => r.id).join(""), "123456", "sorting never touches the catalogue");
 });
 
+t("ranges and order by price go by what he pays, not by the list", () => {
+  // 12% off, and a special price for the most expensive one.
+  const pays = (r) => (r.id === "5" ? 1 : r.price === null ? null : Math.round(r.price * 88) / 100);
+  const his = (q) => ids(runQuery({ rows: shop }, { text: "", category: "all", sort: "name", ...q }, "member", pays));
+  assert.equal(his({ hi: 5 }), "1356", "4.40, 4.40, 1.00 and 4.39");
+  assert.equal(his({ lo: 5, hi: 10 }), "2", "8.80");
+  assert.equal(his({ lo: 20 }), "");
+  assert.equal(his({ sort: "price_asc" }), "456132", "without a price first, as in the list");
+  assert.equal(his({ sort: "price_desc" }), "213654");
+  assert.equal(his({ lo: 1, sort: "price_asc" }), "56132");
+  assert.equal(his({ text: "כדור", hi: 1, sort: "price_desc" }), "345", "a search is not cut and not sorted by price");
+  assert.equal(shop.map((r) => r.id).join(""), "123456");
+});
+
 t("one letter filters a customer's list by name and codes, and only orders a guest's", () => {
   assert.equal(ids(ask({ text: "ס" })), "6");
   assert.equal(ids(ask({ text: "9" })), "6", "a digit of the barcode");

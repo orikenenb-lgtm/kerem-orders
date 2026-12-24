@@ -14,7 +14,7 @@ export type Query = {
   text: string;
   /** A category name, or "all". */
   category: string;
-  /** Price bucket on the LIST price: from `lo`, up to and not including `hi`. */
+  /** Price bucket: from `lo`, up to and not including `hi`. */
   lo?: number;
   hi?: number;
   sort: "name" | "price_asc" | "price_desc";
@@ -83,7 +83,9 @@ export function ranked(rows: readonly CatalogRow[], s: string, member: boolean):
   return kept.sort((a, b) => b[1] - a[1]);
 }
 
-export function runQuery(c: Pick<Catalog, "rows">, q: Query, rules: "member" | "public"): Found {
+/** `pays`: what one of it costs this person, for the price bucket and the order by price. Without it the list price,
+ *  which is what the server went by: with 12% off, "₪5–10" had cards of ₪4.40 in it. */
+export function runQuery(c: Pick<Catalog, "rows">, q: Query, rules: "member" | "public", pays: (r: CatalogRow) => number | null = (r) => r.price): Found {
   const member = rules === "member";
   const s = sanitizeQuery(q.text);
   const inCategory = q.category === "all" ? c.rows : c.rows.filter((r) => r.category === q.category);
@@ -92,14 +94,16 @@ export function runQuery(c: Pick<Catalog, "rows">, q: Query, rules: "member" | "
     const { lo, hi } = q;
     let hit = inCategory;
     if (lo !== undefined || hi !== undefined) {
-      hit = hit.filter((r) => r.price !== null && (lo === undefined || r.price >= lo) && (hi === undefined || r.price < hi));
+      hit = hit.filter((r) => { const x = pays(r); return x !== null && (lo === undefined || x >= lo) && (hi === undefined || x < hi); });
     }
     if (s) {
       const has = contains(s);
       hit = hit.filter((r) => has(r.name) || has(r.sku) || has(r.barcode));
     }
-    if (q.sort === "price_asc") hit = [...hit].sort((a, b) => (a.price ?? 0) - (b.price ?? 0));
-    if (q.sort === "price_desc") hit = [...hit].sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+    if (q.sort !== "name") {
+      const up = q.sort === "price_asc" ? 1 : -1;
+      hit = hit.map((r): [CatalogRow, number] => [r, pays(r) ?? 0]).sort((a, b) => (a[1] - b[1]) * up).map(([r]) => r);
+    }
     return { rows: hit, search: false, fuzzy: false };
   }
 
