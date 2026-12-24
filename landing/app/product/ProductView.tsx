@@ -11,7 +11,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
-import { useBigPhoto } from "../components/useBigPhoto";
+import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
 import { putInCart, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
@@ -89,12 +89,13 @@ export function ProductFrame() {
   );
 }
 
-/** The big photo follows the mouse. A finger moves it by itself. (From right to left the frame begins at the right: 0 is there.) */
-const follow = (e: PointerEvent<HTMLDivElement>) => {
-  if (e.pointerType !== "mouse") return;
-  const f = e.currentTarget, r = f.getBoundingClientRect();
-  f.scrollTo({ left: ((e.clientX - r.left) / r.width - 1) * (f.scrollWidth - f.clientWidth), top: ((e.clientY - r.top) / r.height) * (f.scrollHeight - f.clientHeight), behavior: "instant" });
+/** The mouse at the left edge of the frame shows the left edge of the big photo. (From right to left the frame begins at the right: 0 is there.) */
+const show: ShowPart = (f, x, y) => {
+  const r = f.getBoundingClientRect();
+  f.scrollTo({ left: ((x - r.left) / r.width - 1) * (f.scrollWidth - f.clientWidth), top: ((y - r.top) / r.height) * (f.scrollHeight - f.clientHeight), behavior: "instant" });
 };
+/** The big photo follows the mouse. A finger moves it by itself. */
+const follow = (e: PointerEvent<HTMLDivElement>) => { if (e.pointerType === "mouse") show(e.currentTarget, e.clientX, e.clientY); };
 
 function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"] }) {
   const { vatIncluded } = useShopSettings();
@@ -112,7 +113,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   /** The number he typed was rounded up to whole packs. */
   const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
-  const [frame, big, press] = useBigPhoto();
+  const [frame, big, press] = useBigPhoto(show);
   const [missing, setMissing] = useState(false);
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
   const { pays, list, special } = priceOf(p, c);
@@ -148,13 +149,17 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
       <div className={ui.layout}>
         {/* Fixed 1:1 box reserves the space before the image loads, so the
             details below don't jump when it arrives. */}
-        <div ref={frame} className={big ? `${ui.imageFrame} ${ui.imageBig}` : ui.imageFrame} onPointerMove={big ? follow : undefined}>
-          {p.picture_link ? (
-            <button type="button" onClick={press} disabled={missing && !big} aria-pressed={big} aria-label={big ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
-              {photo}
-              {!big && !missing && <span aria-hidden="true" className={ui.photoHint}>🔍 להגדלה</span>}
-            </button>
-          ) : photo}
+        <div className={ui.photoBox}>
+          <div ref={frame} className={big ? `${ui.imageFrame} ${ui.imageBig}` : ui.imageFrame} onPointerMove={big ? follow : undefined}>
+            {p.picture_link ? (
+              <button type="button" onClick={press} disabled={missing && !big} aria-label={big ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
+                {photo}
+              </button>
+            ) : photo}
+          </div>
+          {p.picture_link && (big || !missing) ? (
+            <span aria-hidden="true" className={ui.photoHint}>{big ? "✕" : "🔍"}<span> {big ? "להקטנה" : "להגדלה"}</span></span>
+          ) : null}
         </div>
 
         <div className={ui.details}>

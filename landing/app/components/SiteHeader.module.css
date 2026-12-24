@@ -442,7 +442,7 @@
  * about the VAT stands on the page itself (catalogue, prices, sign-in) and at its foot. */
 @media (max-width: 479.98px) {
   .stripInner {
-    column-gap: 0.4rem;
+    column-gap: 0.25rem; /* all of it fits into 360 px, with 2 px to spare */
   }
   .stripPart:nth-child(3) {
     display: none;

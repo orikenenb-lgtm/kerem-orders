@@ -205,6 +205,7 @@ for (const [name, device, times] of [["phone", PHONE, 1.9], ["small phone", SMAL
       await expect.poll(async () => (await seen(page)).whole, shape).toBe(true);
       const before = await seen(page);
       expect(Math.max(before.width, before.height), shape).toBeGreaterThan(220);
+      await page.waitForTimeout(450); // so soon after opening it is the second of two taps on the card
       await dialog.getByRole("button", { name: "הגדלת התמונה" }).click();
       await expect.poll(async () => (await seen(page)).width / before.width, shape).toBeGreaterThan(times);
       expect(await sideways(page)).toBeLessThanOrEqual(0);

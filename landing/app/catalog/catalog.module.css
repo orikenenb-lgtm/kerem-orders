@@ -350,6 +350,7 @@
 /* It ends softly where that button begins: a chip that is cut off there looked like a part of it. */
 .catRow:not(:only-child) {
   padding-inline-end: 12px;
+  scrollbar-width: none; /* the button opens all of them, and a bar under the row made the list jump */
   -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);
   mask-image: linear-gradient(to right, transparent, #000 12px);
 }

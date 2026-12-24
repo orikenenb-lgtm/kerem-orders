@@ -680,9 +680,10 @@ test("the photo of a product: a press makes it twice as big in its frame, and no
     await expect(img).toHaveJSProperty("complete", true);
     const sizes = async () => [(await img.boundingBox())!.width, (await title.boundingBox())!.y, await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)];
     const [small, at] = await sizes();
+    await page.waitForTimeout(450); // so soon after opening it is the second of two taps on the card
     await enlarge.click();
     const smaller = page.getByRole("button", { name: "הקטנת התמונה" });
-    await expect(smaller).toHaveAttribute("aria-pressed", "true");
+    await expect(smaller).toBeVisible();
     const [big, stays, wide] = await sizes();
     expect(big / small, "twice as big").toBeGreaterThan(1.9);
     expect([stays, wide]).toEqual([at, 0]);
@@ -693,6 +694,17 @@ test("the photo of a product: a press makes it twice as big in its frame, and no
       const b = (await frame.boundingBox())!;
       await page.mouse.move(b.x + b.width * 0.1, b.y + b.height * 0.9);
       await expect.poll(async () => (await scrolled()).map((n) => Math.round(n * 10) / 10), "it follows the mouse").toEqual([0.9, 0.9]);
+      // The wheel is the page's, also over the big photo.
+      await page.mouse.wheel(0, 120);
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(60);
+      await page.mouse.wheel(0, -500);
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      // Pressed in a corner it begins with that corner: no leap when the mouse moves by a hair.
+      await page.mouse.click(b.x + b.width * 0.8, b.y + b.height * 0.2);
+      await expect(enlarge).toBeVisible();
+      await page.mouse.click(b.x + b.width * 0.8, b.y + b.height * 0.2);
+      await expect(smaller).toBeVisible();
+      await expect.poll(async () => (await scrolled()).map((n) => Math.round(n * 10) / 10), "it begins under the mouse").toEqual([0.2, 0.2]); // counted from the right
     }
     await smaller.click();
     await expect(enlarge).toBeVisible();
@@ -703,7 +715,7 @@ test("the photo of a product: a press makes it twice as big in its frame, and no
     await expect(title).toHaveText(WITHOUT.name);
     await expect(page.locator("#main-content").getByText("אין תמונה").first()).toBeVisible();
     await expect(enlarge).toHaveCount(0);
-    await expect(page.getByText("🔍 להגדלה")).toHaveCount(0);
+    await expect(page.getByText("🔍")).toHaveCount(0);
     await x.done();
   }
 });
@@ -764,5 +776,25 @@ test("a lost phone: the way to a new password stands on the page of the orders",
   await page.getByLabel("אימות סיסמה").fill("חדשה-1234");
   await page.getByRole("button", { name: "שמירת הסיסמה" }).tap();
   await expect.poll(() => (sent as { password?: string } | null)?.password).toBe("חדשה-1234");
+  await x.done();
+});
+
+test("two quick taps on a card open the product, and do not enlarge its photo as well", async ({ browser, baseURL }) => {
+  const WITH = make("with", "מוצר עם תמונה", 10, { picture_link: "https://api.rivhit.co.il/online/FileService.svc/getItemPic/1/1" });
+  const x = await phone(browser, baseURL, new Db([WITH]), {}, { device: COMPUTER }), { page } = x;
+  await page.goto("catalog/");
+  const a = (await card(page, WITH).locator("a").first().boundingBox())!;
+  // Where the photo of the opened product will be: the card is brought under the same place.
+  for (const [dx, dy] of [[0.5, 0.5], [0.5, 0.9]]) {
+    await page.mouse.click(a.x + a.width * dx, a.y + a.height * dy);
+    await expect(page.locator("main:visible h1")).toHaveText(WITH.name);
+    const photo = (await page.getByRole("button", { name: "הגדלת התמונה" }).boundingBox())!;
+    await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
+    await expect(page.getByRole("button", { name: "הגדלת התמונה" }), "still small").toBeVisible();
+    await page.waitForTimeout(450);
+    await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
+    await expect(page.getByRole("button", { name: "הקטנת התמונה" })).toBeVisible();
+    await page.goBack();
+  }
   await x.done();
 });

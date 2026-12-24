@@ -85,7 +85,7 @@ export default function ProductPreview({ product, children, onClose }: {
 
         <div ref={frame} className={zoomed ? `${ui.photo} ${ui.photoBig}` : ui.photo}>
           {product.picture_link ? (
-            <button type="button" onClick={press} disabled={missing && !zoomed} aria-pressed={zoomed} aria-label={zoomed ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
+            <button type="button" onClick={press} disabled={missing && !zoomed} aria-label={zoomed ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
               {photo}
             </button>
           ) : photo}

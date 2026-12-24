@@ -233,7 +233,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             chips took three rows at 390px. Expanded, the row wraps so all 24 are
             laid out at once — but CAPPED at 38vh and scrolled internally, which
             keeps products visible and the close button on screen. */}
-        {catsExpanded && <div style={{ marginTop: "0.35rem" }}>{catToggle}</div>}
+        {catsExpanded && catToggle && <div style={{ marginTop: "0.35rem" }}>{catToggle}</div>}
         {!searching && (c.categories.length > 0 ? (
           <div className={css.catLine}>
             <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined }}>
