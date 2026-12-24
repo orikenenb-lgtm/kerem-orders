@@ -12,7 +12,7 @@ import { featureFlags } from "../../../lib/featureFlags";
 import { PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
 import { canonPhone, cleanInput } from "../../../lib/phoneLogin";
 import type { AuthTab } from "./AuthShell";
-import { showAnswer, shown } from "./shown";
+import { showAnswer, shown, toSight } from "./shown";
 
 // A phone account (ff_rivhit_express) has no mailbox to send a reset link to.
 const PHONE_LOGIN = featureFlags.ff_rivhit_express;
@@ -105,7 +105,7 @@ export default function ForgotForm({ onSwitch }: { onSwitch: (t: AuthTab) => voi
         </label>
 
         {error && (
-          <div role="alert" className={s.alert}>
+          <div ref={toSight} role="alert" className={s.alert}>
             {error}
             {CALL_US.includes(error) && <a href={`tel:${PHONE_TEL}`} dir="ltr" className={s.inlineLink}>{PHONE_DISPLAY}</a>}
           </div>

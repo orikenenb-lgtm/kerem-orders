@@ -14,6 +14,12 @@ export function shown(form: HTMLFormElement | null): Record<string, string> {
   return out;
 }
 
+/** As the ref of a refusal: it appears above the button he pressed, and on a small phone
+ *  its last line, our phone number, was below the screen. Moves only if it has to. */
+export function toSight(refusal: HTMLElement | null): void {
+  refusal?.scrollIntoView({ block: "nearest" });
+}
+
 /** Something new stands under the title: up to it, when it is out of sight above. The
  *  bar at the top is measured: its height is not in the CSS yet when a press from
  *  before the code of the page is answered (AutoUpdate.tsx). */

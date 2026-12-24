@@ -465,6 +465,7 @@ test.describe("a forgotten password", () => {
     const call = refusal(page).getByRole("link");
     await expect(call).toHaveAttribute("href", "tel:0508524448");
     expect(await call.evaluate((a) => a.getClientRects().length), "in one piece").toBe(1);
+    await expect.poll(() => seen(refusal(page)), "all of it, down to the number").toBe(true);
     expect(bodies(w, "recover")).toEqual([]);
     // Our mail service does not send: nothing is wrong with his address.
     w.answers.recover = { status: 400, json: { code: 400, error_code: "email_address_not_authorized", msg: 'Email address "dana@example.com" cannot be used as it is not authorized' } };

@@ -16,7 +16,7 @@ import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
 import { digits, isVatNumber, phoneToKeep, SIGNUP_FAILED, signupRefusal } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import type { AuthTab } from "./AuthShell";
-import { showAnswer, shown } from "./shown";
+import { showAnswer, shown, toSight } from "./shown";
 import { isTurnstileConfigured, canSubmitSignup } from "../../../lib/turnstile";
 
 // Wave 4: address fields in the registration form. With the flag OFF the page
@@ -560,7 +560,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
             )}
 
             {error && (
-              <div role="alert" className={s.alert}>
+              <div ref={toSight} role="alert" className={s.alert}>
                 {error}
               </div>
             )}

@@ -25,7 +25,7 @@ import { phoneToKeep } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import { CONTACT } from "../SiteHeader";
 import type { AuthTab } from "./AuthShell";
-import { showAnswer, shown } from "./shown";
+import { showAnswer, shown, toSight } from "./shown";
 
 type Option = { ticket: string; label: string; city: string };
 type Step =
@@ -160,7 +160,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   };
 
   const errorBox = error && (
-    <div role="alert" className={s.alert}>
+    <div ref={toSight} role="alert" className={s.alert}>
       {error}
     </div>
   );

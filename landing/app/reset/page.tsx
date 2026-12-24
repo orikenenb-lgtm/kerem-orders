@@ -16,7 +16,7 @@ import { authErrorHe } from "../../lib/authErrors";
 import { BUSINESS_NAME } from "../../lib/config";
 import { signInName } from "../../lib/phoneLogin";
 import s from "../components/auth/auth.module.css";
-import { shown } from "../components/auth/shown";
+import { shown, toSight } from "../components/auth/shown";
 
 type Phase = "checking" | "ready" | "invalid" | "done";
 
@@ -149,7 +149,7 @@ export default function ResetPage() {
                 </div>
 
                 {error && (
-                  <div role="alert" className={s.alert}>
+                  <div ref={toSight} role="alert" className={s.alert}>
                     {error}
                   </div>
                 )}

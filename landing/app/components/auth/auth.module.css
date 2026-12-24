@@ -455,6 +455,7 @@ textarea.input {
 /* ---------- messages ---------- */
 
 .alert {
+  scroll-margin-block: 0.75rem;
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 0.93rem;
   font-weight: 600;

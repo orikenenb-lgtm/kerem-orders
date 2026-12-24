@@ -14,7 +14,7 @@ import s from "./auth.module.css";
 import { featureFlags } from "../../../lib/featureFlags";
 import { loginIdentifier } from "../../../lib/phoneLogin";
 import type { AuthTab } from "./AuthShell";
-import { shown } from "./shown";
+import { shown, toSight } from "./shown";
 
 // Accounts opened through "לקוח קיים" sign in with their phone (ff_rivhit_express).
 const PHONE_LOGIN = featureFlags.ff_rivhit_express;
@@ -132,7 +132,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
         </div>
 
         {error && (
-          <div role="alert" className={s.alert}>
+          <div ref={toSight} role="alert" className={s.alert}>
             {error}
           </div>
         )}
