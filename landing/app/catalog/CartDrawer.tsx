@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
-import { updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
+import { emptyCartOf, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog } from "../../lib/catalogStore";
 import { VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
@@ -70,6 +70,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [cartOpen, setCartOpen] = useState(false);
+  /** The order of the last try, when no server said whether its lines arrived. Before the same goes out once more, we ask again. */
+  const doubt = useRef<{ id: string; what: string } | null>(null);
 
   const lines = useMemo(
     () => Object.entries(cart).map(([id, v]) => ({ id, ...v })),
@@ -131,6 +133,22 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       setTimeout(() => cartOpenerRef.current?.focus(), 0);
     };
   }, [cartOpen]);
+
+  /** The order is in, with all its lines. */
+  const done = (uid: string, id: string) => {
+    doubt.current = null;
+    // Auto-push the order into Rivhit as an "הזמנה" document (only if this
+    // account is linked to a Rivhit customer). Fire-and-forget: the order is
+    // safely stored either way, and the manager can push it manually later.
+    supabase.functions
+      .invoke("rivhit-push", { body: { action: "push_order", order_id: id } })
+      .catch(() => {});
+    // Somebody else may have signed in here meanwhile: it is not his order.
+    if (currentUid() === uid) setPlaced(id);
+    emptyCartOf(uid);
+    setNote("");
+    setCartOpen(false);
+  };
 
   const placeOrder = async () => {
     if (!session || lines.length === 0 || submitting) return;
@@ -239,6 +257,16 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         return;
       }
 
+      const linesOf = (id: string) => supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", id);
+      // Another word in the note makes it another order: what he typed is never dropped.
+      const what = JSON.stringify([validLines, note, contactName, contactPhone]);
+      if (doubt.current?.what === what) {
+        const { count, error: none } = await linesOf(doubt.current.id);
+        if (none) throw none;
+        if (count === validLines.length) { done(session.user.id, doubt.current.id); return; }
+      }
+      doubt.current = null;
+
       // Identity is guaranteed: email always comes from the session, and
       // name/business fall back to the signup metadata if the profile is empty.
       const meta = (session.user.user_metadata ?? {}) as Record<string, string>;
@@ -270,8 +298,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       if (iErr) {
         // No answer at all (a refusal has a code): the lines may be there all the same, and
         // then a second try would be a second order.
-        const { count } = iErr.code ? { count: 0 } : await supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", order.id);
+        const { count } = iErr.code ? { count: 0 } : await linesOf(order.id);
         if (count !== items.length) {
+          if (!iErr.code) doubt.current = { id: order.id, what };
           // The order row was created but its lines failed — roll it back so no
           // empty "orphan" order is left behind. Best-effort: if RLS forbids the
           // delete it simply stays, exactly as it would have before this guard.
@@ -279,16 +308,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           throw iErr;
         }
       }
-      // Auto-push the order into Rivhit as an "הזמנה" document (only if this
-      // account is linked to a Rivhit customer). Fire-and-forget: the order is
-      // safely stored either way, and the manager can push it manually later.
-      supabase.functions
-        .invoke("rivhit-push", { body: { action: "push_order", order_id: order.id } })
-        .catch(() => {});
-      setPlaced(order.id);
-      updateCart(() => ({}));
-      setNote("");
-      setCartOpen(false);
+      done(session.user.id, order.id);
     } catch {
       setError("שליחת ההזמנה נכשלה. נסו שוב בעוד רגע.");
     } finally {

@@ -14,7 +14,7 @@ import { tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
 import {
   codeMatchesProduct, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, loadPending, normalizeCode, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, resolveTotal, rpcErrorText,
-  withBaseline, withSavedLine, type PendingEntry,
+  WEDGE_MIN_LEN, withBaseline, withSavedLine, type PendingEntry,
 } from "../../../../lib/inventory";
 import { captureBaseline, fetchLines, fetchProduct, lookup, openCount, reopenCount, saveLine, search, similar, type Count, type Line, type Product } from "./api";
 import ItemCard, { CategoryTag, ProductCategory, type SaveMode } from "./ItemCard";
@@ -152,6 +152,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     }
     setChoices(null); setNotFound(null); setSimilarFor(null); setResults(null); setConflict(null); setEditing(false); setEditPrefill(null);
     setItem({ product, code, line });
+    wedgeRef.current?.clear(); // a quantity that he typed before the item was open would stand in front of the next code
     setQty("");
     setMode(line && !isRecountLine(line) ? null : "replace");
   };
@@ -205,12 +206,16 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
 
   /** Scanned while the item before it was being saved: opened as soon as that one is saved. */
   const nextScan = useRef<string | null>(null);
+  /** What was scanned last, and is perhaps still being looked for. */
+  const lookingFor = useRef("");
 
   /** `typed` overrides the quantity state when the caller knows it better
    *  (a scanner burst just removed itself from the quantity field).
    *  `keepMsg`: "נשמר" of the item before it stays on the screen. */
   const handleCode = async (raw: string, typed: string = qty, keepMsg = false) => {
     if (saving && ffFast) nextScan.current = raw;
+    // The next box before this one has opened: without a word his number for it would go to this one. The same code again is only a second read, and a few digits are a quantity typed too early.
+    if (busy && !saving && raw.trim().length >= WEDGE_MIN_LEN && raw.trim() !== lookingFor.current) setMsg({ ok: false, text: SCAN_MISSED });
     if (saving || busy) return;
     if (item && typed.trim()) {
       setMsg({ ok: false, text: `יש כמות שלא נשמרה ל״${item.product.name}״. שמרו אותה או לחצו ״ביטול״, ואז סרקו שוב.` });
@@ -219,6 +224,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     const norm = normalizeCode(raw);
     if (!norm.ok) { setMsg({ ok: false, text: norm.error }); return; }
     const code = norm.code;
+    lookingFor.current = raw.trim();
     if (!draft && !(await continueCounting("scan", code))) return;
     setBusy(true);
     if (!keepMsg) setMsg(null);
@@ -247,7 +253,8 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
       setChoices({ code, items: r.data });
       return;
     }
-    openItem(r.data[0], code);
+    // In one go: a key between the answer and the focus of the open item would stay in the scan field, and the rest of a second read would be its quantity.
+    flushSync(() => openItem(r.data[0], code));
   };
 
   const runSearch = async (override?: string) => {
@@ -383,7 +390,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     setMsg({ ok: false, text: `לא נשמר: ${entry.name} — ${entry.qty.toLocaleString("he-IL")} יח׳. ${rpcErrorText(err)}` });
   };
 
-  useEffect(() => { saveWaiting.current = (e) => void attemptSave(e, { entered: e.qty, addMode: false }); });
+  useEffect(() => { saveWaiting.current = (e) => void attemptSave(e, { entered: e.added ?? e.qty, addMode: e.added !== undefined }); });
 
   const save = () => {
     if (!item || saving) return;
@@ -405,7 +412,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     }
     const entry: PendingEntry = {
       countId, productId: item.product.product_id, name: item.product.name, qty: t.value,
-      expectedVersion: existing ? existing.version : null, code: item.code, at: nowMs(),
+      expectedVersion: existing ? existing.version : null, code: item.code, at: nowMs(), ...(effMode === "add" ? { added: p.value } : {}),
     };
     putPending(store(), entry);
     void attemptSave(entry, { entered: p.value, addMode: effMode === "add" });
@@ -426,10 +433,10 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
     const qtyNext = choice === "add" && theirs !== null ? theirs + entered : entry.qty;
     const t = resolveTotal("replace", 0, qtyNext);
     if (!t.ok) { setMsg({ ok: false, text: t.error }); return; }
-    const next: PendingEntry = { ...entry, qty: t.value, expectedVersion: version, at: nowMs() };
+    const next: PendingEntry = { ...entry, qty: t.value, expectedVersion: version, at: nowMs(), added: choice === "add" ? entered : undefined };
     putPending(store(), next);
     setConflict(null);
-    void attemptSave(next, { entered, addMode: false });
+    void attemptSave(next, { entered, addMode: choice === "add" });
   };
 
   const discardPending = (e: PendingEntry) => {
@@ -469,7 +476,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
               <span style={{ flex: 1, minWidth: 160, fontFamily: tokens.assistant, color: tokens.text }}>
                 {e.name} — <strong>{e.qty.toLocaleString("he-IL")}</strong> יח׳
               </span>
-              <button type="button" disabled={saving} onClick={() => void attemptSave(e, { entered: e.qty, addMode: false })} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>
+              <button type="button" disabled={saving} onClick={() => saveWaiting.current(e)} style={{ ...secondaryBtn, minHeight: 44 }}>נסו שוב</button>
               <button type="button" disabled={saving} onClick={() => discardPending(e)} style={{ ...secondaryBtn, minHeight: 44, color: tokens.body }}>ביטול</button>
             </div>
           ))}

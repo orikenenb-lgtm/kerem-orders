@@ -398,6 +398,7 @@ for (const device of DEVICES) {
     // -------------------------------------------------------------- correct --
 
     test("correct → before/after → submit → approve and send → the new quote has the picking work", async ({ browser, baseURL }) => {
+      test.slow(); // the longest way through the quotes: 8 s on GitHub's machine, over 30 on a very busy one
       const s = new QuotesState();
       s.settings.writes_enabled = true;
       const w = await open(browser, baseURL, s, "worker", device);
@@ -482,14 +483,14 @@ for (const device of DEVICES) {
       await shot(m, "14-approval-item");
 
       // Rivhit is slow: both see that it is on its way.
-      s.rivhit.delay = 250;
+      s.rivhit.delay = 2000; // longer than the reload below, also on a busy machine
       await t(m.page, "q-approve").click();
       await expect(m.page.getByText("שולח לרווחית… זה יכול לקחת")).toBeVisible();
       await shot(m, "15-sending", false);
       await page.reload();
       await expect(t(page, `q-mine-${c.id}`)).toContainText("נשלח עכשיו");
-      await expect(t(m.page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7750. הישנה בוטלה.");
       s.rivhit.delay = 0;
+      await expect(t(m.page, "q-item-msg")).toContainText("הושלם. ההצעה החדשה ברווחית: 7750. הישנה בוטלה.");
       await layout(m, "sent");
       await shot(m, "16-sent");
       expect(s.last().status).toBe("done");

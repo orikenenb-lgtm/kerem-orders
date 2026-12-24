@@ -26,7 +26,10 @@ function source(name) {
   if (!compiled.has(name)) {
     const file = [".ts", ".tsx"].map((x) => join(LIB, name + x)).find(existsSync);
     if (!file) throw new Error(`lib/${name} does not exist`);
-    compiled.set(name, ts.transpileModule(readFileSync(file, "utf8"), {
+    let code = readFileSync(file, "utf8");
+    // Every flag counts as on here. Whoever switches one off in a hurry (docs/ROLLBACK.md) must not get a red check for it. A test of "off" says so itself.
+    if (name === "featureFlags") code = code.replace(/^( {2}ff_\w+): false,/gm, "$1: true,");
+    compiled.set(name, ts.transpileModule(code, {
       fileName: file,
       compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
     }).outputText);

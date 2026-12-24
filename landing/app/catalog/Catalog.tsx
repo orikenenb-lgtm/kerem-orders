@@ -57,6 +57,9 @@ export default function Catalog() {
     if (next !== null && list.current && !list.current.hidden) spot.current = spotOf(next);
   }, []));
   const open = id !== null;
+  // The back button after an order: to a product that was open in this page only the address changes, and "sent" would stay in front of it.
+  const [was, setWas] = useState(id);
+  if (was !== id) { setWas(id); setPlaced(null); }
   // The footer is below the screen: the product does not wait for it.
   const footer = useDeferredValue(open);
 

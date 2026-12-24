@@ -460,6 +460,8 @@ export type PendingEntry = {
   name: string;
   /** The TOTAL to save (already resolved from replace/add). */
   qty: number;
+  /** How much of it he added to the number of before. Left out = he counted the total. */
+  added?: number;
   /** The line version the save expects (null = new line). */
   expectedVersion: number | null;
   code: string | null;

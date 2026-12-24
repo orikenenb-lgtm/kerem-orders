@@ -99,6 +99,15 @@ export function updateCart(next: (c: Cart) => Cart): void {
   ring();
 }
 
+/** The order of this person is in, so his lines go. Also when somebody else is signed in here by now, and they wait for him. */
+export function emptyCartOf(uid: string): void {
+  if (currentUid() === uid) return updateCart(() => ({}));
+  try {
+    const s = window.localStorage;
+    s.removeItem(s.getItem(OWNER_KEY) === uid ? CART_KEY : waiting(uid));
+  } catch { /* blocked: nothing of him is kept */ }
+}
+
 /** Sets how many units of a product are in the cart (0 = out), at the price he
  *  pays now. EVERY way into the cart comes through here, so a quantity is always
  *  whole packs. Returns what it became. */

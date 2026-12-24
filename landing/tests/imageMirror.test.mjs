@@ -351,7 +351,8 @@ await test("big photos have their own, shorter time; missing small ones go on", 
   assert.deepEqual(site.list(), ["a-", "b-", "c-", "d-"]);
   assert.equal(result.leftForNextTime, 4);
   // Dying once just before the time is up is no reason to rest for a day.
-  const { asked } = await during(async () => { await new Promise((ok) => setTimeout(ok, 250)); return 546; }, () => site.run({ MIRROR_BIG_SEC: "0.2" }));
+  // The time starts before the script has read its files: long enough that a machine that stands still for a moment does not use it up.
+  const { asked } = await during(async () => { await new Promise((ok) => setTimeout(ok, 2100)); return 546; }, () => site.run({ MIRROR_BIG_SEC: "2" }));
   assert.deepEqual(asked, ["a 960", "b 960"]);
   await during(well, () => site.run());
   assert.deepEqual(site.list(), ["a", "b", "c", "d"]);

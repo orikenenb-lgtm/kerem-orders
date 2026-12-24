@@ -664,10 +664,13 @@ test.describe("stock count", () => {
     await scan(x.page, ROBOT.sku);
     const d = door();
     s.late = { "sync:capture_baseline": d.shut };
+    const list = await hold(x.page, /\/rest\/v1\/inventory_count_lines/); // the read behind the save
     await save(x.page, "42");
     await expect(counter(x.page)).toHaveText("נספרו 1 פריטים");
+    await expect.poll(() => callsOf(s, "sync:capture_baseline").length).toBe(1);
     // The server's list does not have it yet either.
     s.lines[0].rivhit_baseline_qty = null;
+    list.open();
     await btn(x.page, "סיכום ואישור").click();
     const row = x.page.getByTestId("inv-review-table").locator("tbody tr").last();
     await expect(row).toHaveAttribute("data-unverified", "1");
@@ -824,6 +827,59 @@ test.describe("stock count", () => {
     await x.done();
   });
 
+  test("the item is open, with the cursor in its quantity, in the very step in which the answer comes: no key of a second read is left behind", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    // Where a key would go that is the next thing to happen after the answer.
+    await x.page.addInitScript(() => {
+      const text = Response.prototype.text;
+      Response.prototype.text = function (this: Response) {
+        const answer = text.call(this);
+        if (/inv_lookup/.test(this.url)) void answer.then(() => {
+          const next = new MessageChannel();
+          next.port1.onmessage = () => { document.documentElement.dataset.next = document.activeElement?.getAttribute("data-testid") ?? "nowhere"; };
+          next.port2.postMessage(0);
+        });
+        return answer;
+      };
+    });
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await scan(x.page, ROBOT.sku);
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.locator("html")).toHaveAttribute("data-next", "inv-qty");
+    await x.done();
+  });
+
+  test("the next box is scanned before the first one has opened: it is said, and the first opens. The same code twice is only a second read", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await expect(counter(x.page)).toHaveText("נספרו 0 פריטים");
+    let answer = () => {};
+    s.late = { inv_lookup: new Promise<void>((ok) => { answer = ok; }) };
+    const missed = x.page.getByRole("alert").filter({ hasText: "הסריקה לא נקלטה. סרקו שוב." });
+    await scan(x.page, ROBOT.sku);
+    await expect(x.page.getByText("מחפש…")).toBeVisible();
+    await keys(x.page, ROBOT.sku);
+    await keys(x.page, "12"); // a quantity, typed too early
+    await expect(x.page.getByTestId("inv-scan-input")).toHaveValue("");
+    await expect(missed).toHaveCount(0);
+    await keys(x.page, HELI.sku);
+    await expect(missed).toBeVisible();
+    answer();
+    s.late = {};
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.getByTestId("inv-qty")).toHaveValue("");
+    await expect(missed).toBeVisible();
+    await keys(x.page, HELI.sku);
+    await expect(item(x.page)).toHaveText(HELI.name);
+    await expect(missed).toHaveCount(0);
+    expect(callsOf(s, "inv_save_line")).toHaveLength(0);
+    await x.done();
+  });
+
   test("the save fails in the middle of the next scan: the end of the code does not become a part of the quantity", async ({ browser, baseURL }) => {
     for (const nth of [1, 4, 8]) {
       const s = newInvState();
@@ -865,6 +921,64 @@ test.describe("stock count", () => {
       expect(s.lines.map((l) => l.counted_qty)).toEqual([mine ? 12 : 24]);
       await x.done();
     }
+  });
+
+  test("two people add the same number to what was counted: the second one is asked, and nothing is lost", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [[ROBOT.sku, 12]]);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    await scan(x.page, ROBOT.sku);
+    await expect(x.page.getByTestId("inv-saved-qty")).toHaveText("12");
+    await btn(x.page, "הוספה לכמות").click();
+    // The other one found five on his shelf as well, and was a moment faster: 12 + 5.
+    Object.assign(s.lines[0], { counted_qty: 17, version: s.lines[0].version + 1, counted_by: "99999999-0000-4000-8000-000000000009" });
+    await save(x.page, "5");
+    await expect(x.page.getByTestId("inv-conflict-theirs")).toHaveText("17");
+    await btn(x.page, "להוסיף 5 ל-17 = 22").click();
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 22 יח׳`)).toBeVisible();
+    expect(s.lines.map((l) => l.counted_qty)).toEqual([22]);
+    await x.done();
+  });
+
+  test("an amount that was added waits on the phone, and another person saves the same total meanwhile: he is asked, and can add his", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, [[ROBOT.sku, 12]]);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    const pause = await paused(x.page);
+    await scan(x.page, ROBOT.sku);
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await btn(x.page, "הוספה לכמות").click();
+    await save(x.page, "5");
+    await expect(alert(x.page, "השמירה נכשלה — הערך נשמר במכשיר")).toBeVisible();
+    await btn(x.page.getByTestId("inv-item-card"), "ביטול").click();
+    pause.on = false;
+    Object.assign(s.lines[0], { counted_qty: 17, version: s.lines[0].version + 1, counted_by: "99999999-0000-4000-8000-000000000009" });
+    await btn(x.page, "נסו שוב").first().click();
+    await btn(x.page, "להוסיף 5 ל-17 = 22").click();
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 22 יח׳`)).toBeVisible();
+    expect(s.lines.map((l) => l.counted_qty)).toEqual([22]);
+    await x.done();
+  });
+
+  test("a quantity that was typed before the item was open does not stand before the next code", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    const id = seedDraftCount(s, []);
+    const x = await count(browser, baseURL, s);
+    await x.page.goto(`admin/inventory/?count=${id}`);
+    const d = door();
+    s.late = { inv_lookup: d.shut };
+    await scan(x.page, ROBOT.sku);
+    await x.page.keyboard.type("12", { delay: 150 });
+    d.open();
+    await expect(item(x.page)).toHaveText(ROBOT.name);
+    await expect(x.page.getByTestId("inv-scan-input")).toHaveValue("");
+    await save(x.page, "12");
+    await expect(said(x.page, `נשמר: ${ROBOT.name} — 12 יח׳`)).toBeVisible();
+    await keys(x.page, HELI.sku);
+    await expect(item(x.page)).toHaveText(HELI.name);
+    await x.done();
   });
 
   test("the count was approved on another phone: a number that waits here stays, and the message names it", async ({ browser, baseURL }) => {

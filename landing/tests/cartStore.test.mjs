@@ -230,4 +230,25 @@ await t("nearly full storage and another person: everybody keeps his own lines",
   assert.deepEqual(Object.keys(phone.stored()), ["b", "c"]);
 });
 
+await t("an order is in: the lines of the one who sent it go, wherever they are by now", async () => {
+  const phone = newPhone(), tab = await phone.open("dana");
+  tab.putInCart(row("a"), 5, () => 2);
+  tab.emptyCartOf("dana"); // she is still here
+  assert.deepEqual([tab.getCart(), phone.stored()], [{}, {}]);
+  tab.putInCart(row("b"), 5, () => 2);
+  tab.becomes("noa");
+  tab.putInCart(row("c"), 5, () => 3);
+  tab.emptyCartOf("dana"); // hers wait, and the cart of this phone is Noa's
+  assert.deepEqual(Object.keys(phone.stored()), ["c"]);
+  tab.becomes("dana");
+  assert.deepEqual(tab.getCart(), {});
+  tab.putInCart(row("d"), 5, () => 1);
+  tab.becomes(null); // she signed out meanwhile, and nobody came after her
+  tab.emptyCartOf("dana");
+  tab.becomes("dana");
+  assert.deepEqual(tab.getCart(), {});
+  phone.blocked = true;
+  tab.emptyCartOf("noa");
+});
+
 console.log(`\n${n} cartStore tests passed`);

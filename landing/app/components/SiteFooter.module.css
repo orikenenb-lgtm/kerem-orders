@@ -10,6 +10,7 @@
   border-top: 1px solid var(--kt-border, rgba(26, 23, 48, 0.08));
   color: var(--kt-body, #4B4860);
   font-family: var(--font-assistant), system-ui, sans-serif;
+  overflow-anchor: none; /* see LoadMoreTail.module.css */
 }
 
 .inner {

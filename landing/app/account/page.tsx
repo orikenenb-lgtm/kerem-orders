@@ -136,7 +136,7 @@ function Orders({ userId }: { userId: string }) {
         setReorderMsg("אין בהזמנה הזאת מוצרים שאפשר להזמין שוב.");
         return;
       }
-      const [{ data: prods, error: pErr }, { data: ovr }] = await Promise.all([
+      const [{ data: prods, error: pErr }, { data: ovr, error: oErr }] = await Promise.all([
         supabase
           .from("products")
           .select("id,name,price,sku,picture_link,display_qty,display_name,min_order_qty,order_step,sell_by")
@@ -144,7 +144,8 @@ function Orders({ userId }: { userId: string }) {
           .eq("is_active", true),
         supabase.from("price_overrides").select("product_id,user_id,price").in("product_id", ids),
       ]);
-      if (pErr) throw pErr;
+      // Without his special prices the cart would show the list price as his.
+      if (pErr || oErr) throw pErr ?? oErr;
 
       const priceMap = buildPriceMap((ovr ?? []) as PriceOverrideRow[], userId);
       const d = discountPct(profile?.discount_percent);

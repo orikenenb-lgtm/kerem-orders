@@ -183,7 +183,7 @@ test("the site is slow, or gone: a page that was here before starts from the pho
   });
 });
 
-test("the catalogue of a signed-in customer, the site slow by three seconds and then gone: products with his prices", async () => {
+test("the catalogue of a signed-in customer, the site slow by twelve seconds and then gone: products with his prices", async () => {
   await world(async (w) => {
     // With route(), so the browser's own cache is off: what comes here comes from the worker.
     await mockSupabase(w.context, { rocket: true });
@@ -196,13 +196,13 @@ test("the catalogue of a signed-in customer, the site slow by three seconds and 
     const cdp = await w.context.newCDPSession(w.page);
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
     const took: number[] = [];
-    for (const trouble of [{ htmlDelay: 3000 }, { down: true }]) {
+    for (const trouble of [{ htmlDelay: 12_000 }, { down: true }]) {
       Object.assign(w.site, { htmlDelay: 0, down: false }, trouble);
       await w.page.goto(`${w.url}catalog/`, { waitUntil: "commit" });
       took.push(await priced());
     }
-    console.log(`products with prices: site slow by 3 s ${took[0]} ms, site gone ${took[1]} ms (CPU 4 times slower)`);
-    expect(took[0], "long before the site answers").toBeLessThan(2500);
+    console.log(`products with prices: site slow by 12 s ${took[0]} ms, site gone ${took[1]} ms (CPU 4 times slower)`);
+    expect(took[0], "long before the site answers").toBeLessThan(8000); // 0.7 s on GitHub's machine, 1 to 4 s on a very busy one
     expect(w.errors).toEqual([]);
   });
 });
@@ -384,6 +384,7 @@ test("an order is on its way, and so far it has only asked: the update waits unt
 });
 
 test("the open cart: the update waits, as long as nothing went wrong. After a refused order only what she typed holds it up", async () => {
+  test.slow(); // 5 s on GitHub's machine, 30 on a very busy one
   await world(async (w) => {
     const drawer = await atTheCart(w);
     const phoneField = drawer.getByLabel("טלפון"), send = drawer.getByRole("button", { name: "שליחת הזמנה למנהל" });
@@ -398,8 +399,10 @@ test("the open cart: the update waits, as long as nothing went wrong. After a re
     await expect(drawer.getByRole("alert")).toBeVisible();
     await nothingHappens();
     // The same without a phone number of her own.
+    const from = w.log.length;
     await w.page.reload();
     await untilBuild(w.page, "bbbb");
+    await expect.poll(() => w.log.slice(from).some((r) => r.path.includes("/build-id.json") && r.status === 200)).toBe(true); // as in visit()
     w.site.dir = A;
     await w.page.getByRole("button", { name: /העגלה \(/ }).click();
     await expect(phoneField).toHaveValue("050-000-1001");

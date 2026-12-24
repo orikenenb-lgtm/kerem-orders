@@ -94,9 +94,9 @@ t("names that hold the text come first inside every page of 48, not across pages
 
 t("fast: 689 products, a search takes a few milliseconds at most", () => {
   runQuery({ rows }, { text: "כדור", category: "all", sort: "name" }, "member");
-  const from = performance.now();
+  const from = process.cpuUsage(); // work, not time: a busy machine makes everything slow
   for (const [s] of golden.search_products.slice(0, 200)) runQuery({ rows }, { text: s, category: "all", sort: "name" }, "member");
-  const each = (performance.now() - from) / 200;
+  const { user, system } = process.cpuUsage(from), each = (user + system) / 1000 / 200;
   assert.ok(each < 10, `${each} ms`);
 });
 

@@ -6,7 +6,7 @@ Supabase cannot move a project to another region, so a second project gets a cop
 | | project | region |
 |---|---|---|
 | **OLD** | `mcdchalyzeqjkkgfeznd` | ap-southeast-2 (Sydney) |
-| **NEW** | `vpfyrbkczmdkbzezwwpb` | eu-central-1 (Frankfurt), made on 2026-12-23, empty |
+| **NEW** | `vpfyrbkczmdkbzezwwpb` | eu-central-1 (Frankfurt), made on 2026-12-23. Since the rehearsal of that day (part 11) a closed copy: part 4 does not begin at R1 again, part 11 says what is left |
 
 - **The pause:** nobody can save for about 4 minutes. Reading, searching and prices keep working. Plan 15 minutes.
 - **What people notice:** nothing but the pause. Whoever is signed in stays signed in; passwords and carts stay.
@@ -15,6 +15,8 @@ Supabase cannot move a project to another region, so a second project gets a cop
 
 **Who does what.** *Main* = the main Claude session (Supabase tools, GitHub, shell). *Owner* = steps in a dashboard that nobody else can do; they are collected in
 Hebrew in part 9. Every SQL call says on which project it runs. Run nothing in part 5 before the owner said yes to a day and an hour.
+
+> **THE PULL REQUEST OF THE SITE IS MERGED LAST: only after `take_over()` (C7) answered `LIVE`.** Merged a minute too early, every customer and worker who has the site open is signed out for good (C8).
 
 Contents: 1 what knows the old project, 2 questions to OLD, 3 how the copy works, 4 rehearsal, 5 the move, 6 way back, 7 closing, 8 risks, 9 לבעלים, 10 what is proven.
 
@@ -257,11 +259,12 @@ Captcha: a real sign-up is possible only from the live site, so look at the log 
 
 ### R14. The site against NEW
 **Main**, on a branch from a `main` that already has the fast site (the script then says 13 files; an older branch leaves three test files on OLD, and the script refuses to run twice):
+The branch `feat/frankfurt-live` of 23 December (9 files) is such an older one. It would merge without a conflict: if its pull request is still open, close it.
 ```
 node scripts/move/switch-site.mjs vpfyrbkczmdkbzezwwpb <PUB> eu-central-1 --sql-key <KEY> --write
 ```
 It needs `FORMER_REF` in `landing/lib/supabaseUrl.ts` (`docs/performance/ROCKET.md`, section 16) and refuses without it. Run the checks of `landing/` and the offline e2e specs, then open it as a **draft**
-pull request, "Do not merge before the move". Its CI reads all products from NEW and fetches 12 photos through NEW's `rivhit-img`: look at the step "Product-photo step smoke test".
+pull request. **The commit and the pull request both get the title "[urgent] NOT BEFORE LIVE (C7): the site moves to Frankfurt"**: GitHub makes the message of a squash from the one or from the other. Its CI reads all products from NEW and fetches 12 photos through NEW's `rivhit-img`: look at the step "Product-photo step smoke test".
 *Check:* CI green, and `git grep -l mcdchalyzeqjkkgfeznd -- landing` finds only `lib/supabaseUrl.ts`, as `FORMER_REF`. *Undo:* close it.
 
 After the rehearsal NEW stays as it is: closed, no jobs, no token. Later runs of R6 only bring what changed.
@@ -270,18 +273,20 @@ After the rehearsal NEW stays as it is: closed, no jobs, no token. Later runs of
 
 ## 5. The move
 
-**When.** Nobody counts stock, nobody picks quotes, few orders: Friday afternoon or Saturday night. Not between 01:15 and 04:15 UTC (nightly quotes, nightly sync, daily deploy).
+**When.** Nobody counts stock, nobody picks quotes, few orders: Friday afternoon or Saturday night. Not between 01:15 and 04:15 UTC (nightly quotes, nightly sync, daily deploy), which is 03:15 to 06:15 in Israel in winter.
 
 **Only if all of this is true:**
 - every line of R12 and R13 was ok, and the draft pull request is green and has the newest `main`;
-- the site with the new update rule is live since a few days (`docs/performance/ROCKET.md`, section 9). With the old rule a page with a product in the cart does not reload itself, and that
-  customer could not send his order until he reloads by hand;
-- the last three deploys succeeded, and the photo step has no backlog: its last line says as many photos "also big" as published, give or take a few. After the fast site came out this takes several deploys. The merge in C8 is a
-  push, and a push gives missing big photos up to 5 minutes, which is pause. "Run workflow" the day before fetches them without one;
+- open pages follow the move by themselves: they do since the evening of 23 December (#127), within a minute, also with products in the cart or a word in a field (both tried, with the site of that evening and with
+  the fast site). A page that is open since before that evening does not while there is a product in the cart: that customer cannot send his order until he reloads by hand, as the message tells him;
+- the last three deploys succeeded, and the last line of the photo step says "N of N photos published": missing small photos would hold up the deploy of C8, for up to 12 minutes. Missing big ones ("also big") do not,
+  because `[urgent]` in C8 skips them. "Run workflow" fetches them (in the lab the release and two runs of 12 minutes each brought 634 of 689);
 - question 20 is empty; the owner knows, and can be reached.
 
 ### C1. An hour before: up to date
-**Main**, NEW: R6, then R12. If a definition changed on OLD: `copy_schema('<KEY>', true)`, R6, R8, R12. *Go on only with 7 × ok.*
+**Main**, NEW: R6, R11, then R12. If a definition changed on OLD: `copy_schema('<KEY>', true)`, R6, R8, R11, R12. *Go on only with 7 × ok.*
+R11 brings the photos that were uploaded since the rehearsal; nothing else copies them. Nobody uploads a photo from here on: one that is missing on NEW makes C7 say `NOT LIVE` in the middle of the pause.
+A draft cannot be merged: make the pull request ready for review now. That starts its checks again (3 to 8 minutes, measured), and they must not fall into the pause. **Do not merge it yet.**
 
 ### C2. Put the guard on every table of OLD
 ```sql
@@ -316,7 +321,7 @@ select move.freeze();                                                           
 ```sql
 select * from move.take_over();                                                   -- NEW: last copy, all checks, go_live()
 ```
-*Check:* the last line is `LIVE`. All of it happens or none of it. `NOT LIVE: nothing was started` names the reason: repair and call again, or undo with C4.
+*Check:* the last line is `LIVE`. All of it happens or none of it. `NOT LIVE: nothing was started` names the reason: repair and call again, or undo with C4 (`photo files … missing here`: R11).
 *The tool gives up waiting:* do not call again blindly. `select * from move.sides();` says whether it is live.
 ```sql
 select * from move.sides();                                                       -- NEW
@@ -324,10 +329,12 @@ select * from move.sides();                                                     
 `accepts writes` true / false, `cron jobs on` N / 0, `has the Rivhit token` true / false. **Any other picture: stop and find out.**
 
 ### C8. The site
-**Main:** merge the pull request. *Check:* the deploy is green, `https://orikenenb-lgtm.github.io/kerem-orders/build-id.json` has a new `id` and `vpfyrbkczmdkbzezwwpb` in `db`. Judge by this file: a phone that was
+**First look at the answer of C7. Its last line is `LIVE`? Only then go on.** Not before, also not to make the pause shorter: the reason stands below.
+**Main:** merge the pull request. `[urgent]` must stand in the message of the merge (with `gh api`: `-f commit_title='[urgent] The site moves to Frankfurt'`): without it this deploy fetches missing big photos first, up to 5 minutes of
+the pause. *Check:* the deploy is green, `https://orikenenb-lgtm.github.io/kerem-orders/build-id.json` has a new `id` and `vpfyrbkczmdkbzezwwpb` in `db`. Judge by this file: a phone that was
 here before can show its kept old page once.
 **If it is not out after 15 minutes: way back (part 6).** *Undo:* part 6.
-**Never merge before C7 says `LIVE`**, also not to make the pause shorter. Everybody who comes over before the last copy is signed out for good. NEW was never live, so it lets people in and renews their sessions, and the last copy
+**Why never before `LIVE`:** everybody who comes over before the last copy is signed out for good. NEW was never live, so it lets people in and renews their sessions, and the last copy
 deletes what NEW gave out: he is out when his token ends, within the hour. A session that OLD gave out or renewed since the copy before is not known to NEW, and he is out at once (it answers 400, and the library on the phone then
 forgets the session). Tried on two local clusters and in the browser.
 
