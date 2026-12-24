@@ -288,7 +288,8 @@ test.describe("manager on an iPhone 13", () => {
     await page.getByRole("button", { name: "שמור והמשך" }).click();
     await expect(page.getByRole("status").filter({ hasText: "נשמר" })).toContainText("41");
     await page.getByRole("button", { name: /סיכום/ }).click();
-    await page.getByRole("button", { name: "המשך עדכון" }).click();
+    // The update in the background (syncRunner.ts) may be faster than his finger: then there is nothing left to press.
+    await page.getByRole("button", { name: "המשך עדכון" }).click({ timeout: 3_000 }).catch(() => undefined);
     await expect(page.getByTestId("inv-count-status")).toHaveText("הושלם", { timeout: 15_000 });
     expect(callsOf(s, "sync:sync_count")).toHaveLength(2);
 
