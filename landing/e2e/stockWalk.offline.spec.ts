@@ -670,7 +670,9 @@ test.describe("a save that takes long", () => {
     await burst(x.page, [...FROZEN.sku, "Enter"], { before: 3, ms: 300 });
     await expect(alert(x.page, "הסריקה לא נקלטה. סרקו שוב.")).toBeVisible();
     arrive();
-    await expect(alert(x.page, `נשמר: ${HELI.name} — 3 יח׳. הסריקה לא נקלטה. סרקו שוב.`)).toBeVisible();
+    const said = alert(x.page, `נשמר: ${HELI.name} — 3 יח׳. הסריקה לא נקלטה. סרקו שוב.`);
+    await seen(x.page, said);
+    await expect(said).not.toContainText("נספר"); // the last word is what he has to do
     await expect(item(x.page)).toHaveCount(0);
     expect(callsOf(s, "inv_lookup")).toHaveLength(1);
     await x.done();

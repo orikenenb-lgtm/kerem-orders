@@ -587,7 +587,7 @@ export default function CountView({ count, lines, simulation, onLinesChanged, on
       )}
 
       {msg && !inCard && (
-        <Said m={msg} more={msg.total && ` ${countedHe(lines.length)}.`}>
+        <Said m={msg} more={msg.total && msg.ok && ` ${countedHe(lines.length)}.`}>
           {msg.lineId && verify && verify.lineId === msg.lineId && (
             <span data-testid="inv-verify" style={{ fontSize: "0.85rem", color: verify.state === "ok" ? "#1A7A4D" : tokens.dim, whiteSpace: "nowrap" }}>
               {verify.state === "pending" ? "בודק מול רווחית…" : verify.state === "ok" ? VERIFIED_TEXT : NOT_VERIFIED_TEXT}
