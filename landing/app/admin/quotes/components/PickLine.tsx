@@ -7,8 +7,9 @@ import { memo, useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
 import { formatQty, isItemLine, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
-import { useQtyBurstGuard } from "../../inventory/components/WedgeInput";
+import { QTY_MISSED, useQtyBurstGuard } from "../../inventory/components/WedgeInput";
 import { useNoteScan } from "./noteScan";
+import { feedback } from "./StatusBits";
 import { choiceBtn, field, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 
 /** Stable functions: they must not change between renders, or memo is useless. */
@@ -121,7 +122,11 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
     typeQty("");
     actions.mark(l.line, "partial", p.value);
   };
-  const onKeyDown = useQtyBurstGuard({ getValue: () => now.current.qty, setValue: typeQty, onBurst: (code) => actions.scan(code), onEnter: save });
+  const onKeyDown = useQtyBurstGuard({
+    getValue: () => now.current.qty, setValue: typeQty, onBurst: (code) => actions.scan(code), onEnter: save,
+    // A code with a pause in it: its end is not the code of another line, and its beginning no number.
+    onMissed: () => { feedback("bad"); setErr(QTY_MISSED); },
+  });
   const noteScan = useNoteScan({ getValue: () => now.current.note ?? "", setValue: typeNote, onScan: (code) => actions.scan(code) });
   return (
     <div data-testid="q-panel" style={{ ...stack("0.55rem"), borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem" }}>

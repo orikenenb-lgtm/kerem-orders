@@ -388,6 +388,31 @@ test.describe("money and quantities: what is on the screen is what is sent", () 
 });
 
 test.describe("scans", () => {
+  test("a code with a hole in it, into the number field of a line: nothing is marked, and the field keeps what it held", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.goto(QUOTE);
+    await btn(line(page, 5), "חלקי").click();
+    const missed = t(page, "q-panel").getByRole("alert");
+    for (const held of ["", "7"]) {
+      await t(page, "q-qty").click();
+      if (held) { await page.keyboard.type(held); await page.waitForTimeout(1_100); }
+      for (const code of ["690026|0202012", "69|00260202012"]) {
+        await keys(page, code);
+        await expect(missed).toHaveText("הסריקה לא נקלטה. בדקו את הכמות וסרקו שוב.");
+        await expect(t(page, "q-qty")).toHaveValue(held);
+        await page.waitForTimeout(1_100);
+      }
+    }
+    expect(s.marks).toEqual([]);
+    // The number is still there to be saved, and the message is over.
+    await btn(t(page, "q-panel"), "שמירה").click();
+    await expect.poll(() => marksOf(s)).toEqual([[5, "partial", 7]]);
+    await expect(missed).toHaveCount(0);
+    await x.done();
+  });
+
   for (const [width, height] of [[390, 664], [360, 640], [320, 568]] as const) {
     test(`${width}×${height}: typing or scanning into the bar leaves the list where it is`, async ({ browser, baseURL }) => {
       const s = new QuotesState();
