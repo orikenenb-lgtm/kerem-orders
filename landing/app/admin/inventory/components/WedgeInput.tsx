@@ -176,7 +176,7 @@ const WedgeInput = forwardRef<WedgeHandle, {
 
 export default WedgeInput;
 
-/** From the keys to the trigger of the scanner nobody is faster. */
+/** With the same hand nobody gets from the keys to the trigger of the scanner in less. */
 const HAND_MS = 400;
 const NO_RUN = { before: "", text: "", fast: false, torn: false };
 /** Four digits at least, and nothing but what a code is made of. */
