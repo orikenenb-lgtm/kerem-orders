@@ -92,7 +92,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       return;
     }
     if (!turnstileConfigured || !token) {
-      setError(turnstileConfigured ? "אנא השלימו את אימות האבטחה כדי להמשיך." : "אימות האבטחה אינו זמין כרגע. נסו שוב מאוחר יותר או הירשמו רגיל.");
+      setError(turnstileConfigured ? "אנא השלימו את אימות האבטחה כדי להמשיך." : "אימות האבטחה אינו זמין כרגע. נסו שוב מאוחר יותר או פתחו חשבון רגיל.");
       return;
     }
     setBusy(true);
@@ -143,7 +143,8 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
       if (r.status === "blocked") { setStep({ kind: "blocked" }); return; }
       // "Search again" (20 minutes have passed): back to the search, where he can.
       if (r.error.includes("חפשו שוב")) setStep({ kind: "search" });
-      setError(r.error);
+      // One answer of the server names our accounting program, which a customer does not know.
+      setError(r.error.replace(" ברווחית", ""));
       return;
     }
     if (r.ok === true && typeof r.login_email === "string") {
@@ -204,7 +205,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
         <p className={s.body}>
           לכרטיס הזה לא ניתן להיכנס בדרך המהירה. התקשרו אלינו ונסדר לכם חשבון: {callUs}
         </p>
-        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>פתיחת חשבון</button>
+        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>פתיחת חשבון רגיל</button>
       </div>
     );
   }
@@ -271,7 +272,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   return (
     <>
       <p className={s.intro}>
-        כבר קונים אצלנו? אין צורך בהרשמה מלאה — הקלידו ח״פ או טלפון ושם, ונמצא אתכם אצלנו.
+        כבר קונים אצלנו? הקלידו ח״פ או טלפון ושם, ונמצא אתכם — בלי למלא את כל הטופס.
       </p>
       <form onSubmit={onSearch} className={s.form}>
         <label className={s.field}>

@@ -16,7 +16,7 @@ test.describe.configure({ timeout: 120_000 });
 const PHONE = { viewport: { width: 393, height: 786 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: "he-IL" };
 const SMALL = { ...PHONE, viewport: { width: 320, height: 640 } };
 const COMPUTER = { viewport: { width: 1440, height: 900 }, locale: "he-IL" };
-const FAILED = "ההרשמה נכשלה. נסו שוב בעוד רגע.";
+const FAILED = "פתיחת החשבון נכשלה. נסו שוב בעוד רגע.";
 
 type Answer = { status?: number; json?: unknown; text?: string } | "no network";
 type World = {

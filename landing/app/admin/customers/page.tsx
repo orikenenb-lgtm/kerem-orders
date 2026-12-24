@@ -703,7 +703,7 @@ function DiscountEditor({
           )}
           {said?.at === "discount" && <SaidLine said={said} />}
           <p style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim, marginTop: "0.35rem" }}>
-            כרגע: {current}% · ההנחה חלה על כל הקטלוג ונרשמת ביומן עם השם שלכם.
+            כרגע: {current}% · ההנחה חלה על כל הקטלוג ונרשמת ביומן עם השם שלכם.{person.rivhit_customer_id ? " אם ההנחה בכרטיס הלקוח ברווחית תשתנה, היא תחליף את זו בעדכון הבא." : ""}
           </p>
         </div>
       ) : (

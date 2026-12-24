@@ -384,6 +384,7 @@ await t("he signs in again in another tab: this one follows", async () => {
 await t("blocked storage: he can sign in, work and sign out; nothing is kept", async () => {
   const server = newServer(), phone = newPhone(server);
   phone.storageBlocked = true; phone.idb = "throws";
+  const computer = server.newSession("dana");
   const page = await phone.open("/login/");
   await advance(500);
   assert.equal(page.who().phase, "guest");
@@ -394,6 +395,7 @@ await t("blocked storage: he can sign in, work and sign out; nothing is kept", a
   assert.deepEqual((await page.last.readLast("orders")).data, [1], "as long as the page is open");
   page.signOut(); await advance(2000);
   assert.equal(page.who().phase, "guest");
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "this phone, and not his computer");
   assert.equal(page.cat().rows.length, 0);
   assert.equal(phone.kv.size, 0);
   const again = page.signIn("dana"); await advance(3000); await again;

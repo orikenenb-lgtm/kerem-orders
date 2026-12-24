@@ -39,7 +39,7 @@ export function isVatNumber(raw: string): boolean {
   return sum % 10 === 0;
 }
 
-export const SIGNUP_FAILED = "ההרשמה נכשלה. נסו שוב בעוד רגע.";
+export const SIGNUP_FAILED = "פתיחת החשבון נכשלה. נסו שוב בעוד רגע.";
 
 /**
  * The answer of the signup function: "" = there is an account, else what he reads,

@@ -214,8 +214,8 @@ export function useQtyBurstGuard(opts: {
   onEnter: () => void;
   /** A code with a pause in it (a weak Bluetooth line). Its beginning looks like a number that he typed, and its end like
    *  the code of another product: the field gets back what it held, and nothing is looked for. Without this function the
-   *  part after the pause is taken for the code. */
-  onMissed?: () => void;
+   *  part after the pause is taken for the code. `all` = its pieces together, with a number that he typed right before it. */
+  onMissed?: (all: string) => void;
 }) {
   const keys = useRef<string[]>([]);
   const times = useRef<number[]>([]);
@@ -249,7 +249,8 @@ export function useQtyBurstGuard(opts: {
       }
       // His last digit came only a moment before the code, and the two arrived as one: a digit more than a barcode has, and
       // without it a whole one. (None of our codes looks like that.) The digit stays in the field.
-      if (burst && optsRef.current.onMissed && text.length >= BARCODE_MAX && isWholeBarcode(text.slice(1)) && (text[0] === "0" || !isWholeBarcode(text))) {
+      // A 0 in a field that was empty is no digit of his: some scanners make 14 digits of 13. As "his", it was counted as 0 pieces.
+      if (burst && optsRef.current.onMissed && text.length >= BARCODE_MAX && isWholeBarcode(text.slice(1)) && (text[0] === "0" ? rest !== "" : !isWholeBarcode(text))) {
         text = text.slice(1);
         rest = after1;
       }
@@ -266,7 +267,7 @@ export function useQtyBurstGuard(opts: {
         e.preventDefault();
         take(now);
         optsRef.current.setValue(r.before);
-        optsRef.current.onMissed();
+        optsRef.current.onMissed(r.text);
         return;
       }
       if (burst) {

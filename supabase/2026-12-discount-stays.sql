@@ -8,12 +8,13 @@
 -- manager gave in "לקוחות" was 0% again the next morning, with nothing in the log.
 --
 -- WHAT CHANGES: the same function, called only when it has something to say.
---   * the discount of a card changes in Rivhit: it goes to the account that is linked to the card, as before. The last
---     thing that a person did counts, wherever he did it;
+--   * the discount of a card changes in Rivhit: from the next update on it goes to the account that is linked to the
+--     card, as before, also over one that was set by hand (the screen of the customers says so);
 --   * the card is written again with the same discount: nothing happens to the account (this is the change);
 --   * a card comes for the first time: as before;
 --   * an account is linked to a card: it takes the discount of the card, as before (trg_pull_discount_on_link).
--- Empty and 0 are the same thing: no discount.
+-- Empty and 0 are the same thing: no discount. "By hand" is the manager, and also an agent for a customer of his, up to his
+-- ceiling: that one stays too.
 --
 -- TESTED on a local Postgres 16 with the schema of production: supabase/tests/discount-stays.test.sql. Safe to run twice.
 --

@@ -68,6 +68,12 @@ export default function AccountPage() {
           <p className={s.sub}>
             {profile?.business_name ? `${profile.business_name} · ` : ""}היסטוריית ההזמנות שלכם.
           </p>
+          {/* The way to throw out a phone that was lost: "התנתקות" ends only the session of the device where it is pressed. */}
+          {session && (
+            <p className={s.password}>
+              <Link href="/reset" prefetch={false} className={s.passwordLink}>החלפת סיסמה</Link> מנתקת את כל שאר המכשירים.
+            </p>
+          )}
         </header>
         {/* The key: whoever signs in next on this phone starts with an empty list. */}
         {session ? <Orders key={session.user.id} userId={session.user.id} /> : <Loading />}

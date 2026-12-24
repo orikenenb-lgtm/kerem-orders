@@ -15,7 +15,7 @@ import {
   type Correction, type CorrectionGet, type PickStatus, type PickStore, type QuoteError, type QuoteEvent, type QuoteLine, type ScanOutcome,
 } from "../../../../lib/quotes";
 import Scanner from "../../inventory/components/Scanner";
-import WedgeInput, { SCAN_MISSED, type WedgeHandle } from "../../inventory/components/WedgeInput";
+import WedgeInput, { QTY_MISSED, SCAN_MISSED, type WedgeHandle } from "../../inventory/components/WedgeInput";
 import { fetchCorrection, getPickStore, setPickStatus, type QuoteViewProps } from "./api";
 import DiffTable, { CommentsDiff } from "./DiffTable";
 import { OthersMarks, UnsentDrafts } from "./ListView";
@@ -165,7 +165,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     if (unsaved) { feedback("bad"); show("bad", unsaved); if (active !== null) goTo(active); return; }
     say(store.scan(code));
   }, [store, say, show, goTo]);
-  const onMissed = useCallback(() => { setCamera(false); feedback("bad"); show("bad", SCAN_MISSED); }, [show]);
+  const missed = useCallback((text: string) => { setCamera(false); feedback("bad"); show("bad", text); }, [show]);
+  const onMissed = useCallback(() => missed(SCAN_MISSED), [missed]);
 
   // Stable for the whole life of the screen, so PickLine's memo holds.
   const actions = useMemo<LineActions>(() => {
@@ -179,9 +180,10 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       resolve: (line, choice) => store.resolve(line, choice),
       scan: onScan,
       scanField: (text) => { openLine.current?.(); say(store.scanFromField(text)); },
+      missed: () => missed(QTY_MISSED),
       beforeScan: (ask) => { openLine.current = ask; },
     };
-  }, [store, onScan, say]);
+  }, [store, onScan, say, missed]);
 
   if (!data || !quote) {
     const e = live === "failed" ? liveErr : null;

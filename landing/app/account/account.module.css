@@ -56,6 +56,21 @@
   color: rgba(255, 255, 255, 0.92);
   margin: 0.45rem 0 0;
 }
+.password {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.92);
+  margin: 0.3rem 0 -0.6rem;
+}
+.passwordLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #FFFFFF;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 
 /* ---------- states ---------- */
 

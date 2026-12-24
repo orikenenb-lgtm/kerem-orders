@@ -2,8 +2,10 @@
 -- הפעלת הנחה קבועה ללקוחות (per-customer fixed discount)
 -- ============================================================
 -- ✅ כבר הורץ על מסד הנתונים בפרודקשן (migration: customer_fixed_discounts).
---    הקובץ נשמר לתיעוד/שחזור. בטוח להריץ שוב — הכול idempotent, לא מוחק
---    נתונים ולא נוגע בהרשאות RLS.
+--    הקובץ נשמר לתיעוד ולשחזור של מסד ריק בלבד.
+-- ⛔ לא להריץ שוב על מסד חי (מאז 12/2026): חלק 6 כותב לכל חשבון מקושר את ההנחה
+--    של הכרטיס ברווחית, ומוחק כל הנחה שנקבעה ביד, בלי רישום ביומן. חלק 3 מחזיר
+--    טריגר ש־security-hardening.sql הסיר.
 --
 -- מה זה עושה:
 --   1. עמודת discount_percent ל-profiles ול-customers (0-99, ברירת מחדל 0).
@@ -90,7 +92,7 @@ end $$;
 revoke execute on function public.propagate_customer_discount() from public, anon, authenticated;
 
 -- (2026-12-discount-stays.sql החליף את הטריגר הזה, כדי שהנחה שנקבעה ביד לא תימחק בכל לילה.
---  אם מריצים את הקובץ הזה שוב, להריץ אחריו גם אותו.)
+--  לחזרה אחורה מריצים רק את שתי הפקודות שכאן, אף פעם לא את כל הקובץ: ראו בראשו.)
 drop trigger if exists trg_propagate_customer_discount on public.customers;
 create trigger trg_propagate_customer_discount
   after insert or update of discount_percent on public.customers
