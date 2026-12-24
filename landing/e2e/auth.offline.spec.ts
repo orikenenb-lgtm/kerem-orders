@@ -179,14 +179,14 @@ test.describe("registration", () => {
     // A digit is missing: that is a slip, and it is said while he is still there.
     await field(page, "phone").fill("050-123-456");
     await field(page, "email").focus();
-    await expect(page.getByText("מספר טלפון לא תקין — כתבו מספר מלא, למשל 050-1234567")).toBeVisible();
+    await expect(page.getByText("מספר טלפון לא תקין — כתבו מספר מלא, למשל 0501234567")).toBeVisible();
     await w.context.close();
   });
 
   test("something wrong far above the button: the page goes there, and nothing is sent", async ({ browser, baseURL }) => {
     const w = await world(browser, baseURL), { page } = w;
     const wrong: [Partial<typeof DANA>, keyof typeof DANA, string][] = [
-      [{ phone: "050-123-456" }, "phone", "מספר טלפון לא תקין — כתבו מספר מלא, למשל 050-1234567"],
+      [{ phone: "050-123-456" }, "phone", "מספר טלפון לא תקין — כתבו מספר מלא, למשל 0501234567"],
       [{ vat_number: "אין" }, "vat_number", "מספר לא תקין — צריך 9 ספרות"],
       [{ vat_number: "51412345" }, "vat_number", "מספר לא תקין — צריך 9 ספרות"],
       [{ house_number: "  " }, "house_number", "צריך למלא מספר בית"],
@@ -427,7 +427,7 @@ test.describe("לקוח קיים", () => {
     await field(page, "phone").fill("050-123456");
     await field(page, "password").fill("secret-1");
     await send(page).click();
-    await expect(refusal(page)).toHaveText("הקלידו מספר טלפון מלא, למשל 050-1234567 — איתו תתחברו.");
+    await expect(refusal(page)).toHaveText("הקלידו מספר טלפון מלא, למשל 0501234567 — איתו תתחברו.");
     expect(bodies(w, "rivhit-express")).toHaveLength(1);
     await field(page, "phone").fill("+972501234567");
     await send(page).click();

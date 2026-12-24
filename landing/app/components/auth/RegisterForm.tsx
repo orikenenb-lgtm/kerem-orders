@@ -115,8 +115,9 @@ const CITY_LIST = [
 const PASSWORD_MATCH_ERROR = "הסיסמאות אינן תואמות — בדקו את שני השדות";
 
 // What is wrong with a field: the same rules when he leaves it and when he sends.
+// The number without a hyphen: a small phone breaks the line there.
 const CHECKS = {
-  phone: (v: string) => (phoneToKeep(v) ? undefined : "מספר טלפון לא תקין — כתבו מספר מלא, למשל 050-1234567"),
+  phone: (v: string) => (phoneToKeep(v) ? undefined : "מספר טלפון לא תקין — כתבו מספר מלא, למשל 0501234567"),
   vat_number: (v: string) => (isVatNumber(v) ? undefined : "מספר לא תקין — צריך 9 ספרות"),
   house_number: (v: string) => (v.trim() ? undefined : "צריך למלא מספר בית"),
 };
