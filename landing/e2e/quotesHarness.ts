@@ -49,7 +49,7 @@ export async function layout(x: Session, where: string) {
 const scanners = new WeakMap<Page, { wire: CDPSession; at: number }>();
 /**
  * A wedge scanner: fast keys, then Enter. Where the focus is, there it lands. The keys carry their own times, 5 ms apart:
- * a busy machine must not turn the scanner into a person. "|" in the code = a hole of 300 ms. `ahead` = it is pressed
+ * a busy machine must not turn the scanner into a person. "|" in the code = a hole of 300 ms, "¦" = one of 90. `ahead` = it is pressed
  * so many ms from now, and the next call goes on right behind it.
  */
 export async function keys(page: Page, code: string, { ahead = 0, enter = true } = {}) {
@@ -60,7 +60,7 @@ export async function keys(page: Page, code: string, { ahead = 0, enter = true }
     const e = { key, windowsVirtualKeyCode, timestamp: (w.at += 5) / 1000 };
     return [w.wire.send("Input.dispatchKeyEvent", { ...e, type: "keyDown", text, unmodifiedText: text }), w.wire.send("Input.dispatchKeyEvent", { ...e, type: "keyUp" })];
   };
-  const sent = [...code].flatMap((c) => { if (c !== "|") return press(c, c, c.toUpperCase().charCodeAt(0)); w.at += 300; return []; });
+  const sent = [...code].flatMap((c) => { if (c !== "|" && c !== "¦") return press(c, c, c.toUpperCase().charCodeAt(0)); w.at += c === "|" ? 300 : 90; return []; });
   await Promise.all([...sent, ...(enter ? press("Enter", "\r", 13) : [])]);
 }
 export async function scan(page: Page, code: string) {

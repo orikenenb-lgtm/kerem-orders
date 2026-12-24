@@ -105,6 +105,10 @@ await t("words: the hyphen after ו stands only before a digit; a date looks as 
 });
 
 // ------------------------------------------------------------------ scan ---
+await t("isWholeBarcode: a code, and not its rest, nor a typed number with a code behind it", () => {
+  for (const code of ["6929420705910", "0012345678905", "036000291452", "96385074", "10012345678902"]) assert.equal(Q.isWholeBarcode(code), true, code);
+  for (const rest of ["929420705910", "29420705910", "0705910", "05910", "6929420705911", "KT-302", "", "06929420705910", "206929420705910"]) assert.equal(Q.isWholeBarcode(rest), false, rest);
+});
 await t("matchScan: sku, barcode, UPC/EAN zero, several lines, free text never", () => {
   const lines = [L(1, 11, 5, 2), L(2, 12, 1, 3), L(3, 0, 1, 0), L(4, 11, 7, 2), L(5, 13, 2, 1, { catalog_number: "" })];
   const products = { 11: P(11), 12: P(12, { barcode: "071234567892" }), 13: P(13, { sku: "", barcode: null }) };

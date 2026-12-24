@@ -13,12 +13,13 @@ const noMouse = (page: Page) => page.addInitScript(() => {
   window.matchMedia = (q: string) => (q === "(pointer: fine)" ? mm("(max-width: 0px)") : mm(q));
 });
 const nothingFocused = (page: Page) => page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-/** A terminal that hands the code over as a text: the key has no name, and the field changes at once. */
-async function asText(page: Page, code: string) {
+/** Typed on the glass: the keys of a phone's own keyboard have no name. */
+async function onGlass(page: Page, text: string) {
   await page.evaluate(() => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Unidentified", bubbles: true })));
-  await page.keyboard.insertText(code);
-  await page.keyboard.press("Enter");
+  await page.keyboard.insertText(text);
 }
+/** A terminal that hands the code over as a text: no name either, and the field changes at once. */
+async function asText(page: Page, code: string) { await onGlass(page, code); await page.keyboard.press("Enter"); }
 const topOf = (where: Locator) => where.evaluate((e) => Math.round(e.getBoundingClientRect().top));
 /** An answer that is on its way until `go()`. */
 const onItsWay = () => { let go = () => {}; const wait = new Promise<void>((ok) => { go = ok; }); return { wait, go }; };
@@ -78,6 +79,26 @@ test.describe("money and quantities: what is on the screen is what is sent", () 
     await qty(page, 1).fill("20");
     await toReview(page);
     await expect(t(page, "q-diff")).toContainText("20");
+    await x.done();
+  });
+
+  test("on the smallest phone too he is brought to the red field, and not behind the bar", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.setViewportSize({ width: 320, height: 568 });
+    await openEditor(page);
+    await scan(page, "7290000088888"); // it has no price, and the bar says that too
+    await expect(t(page, "q-e-added-204")).toBeVisible();
+    for (const [n, was] of [[1, "24"], [6, "6"]] as const) {
+      await qty(page, n).fill("0");
+      await page.evaluate(() => window.scrollTo({ top: 0 }));
+      await still(page);
+      await t(page, "q-to-review").click();
+      await expect(t(page, "q-edit-msg")).toContainText("תקנו את השדות המסומנים באדום.");
+      await reachable(qty(page, n));
+      await qty(page, n).fill(was);
+    }
     await x.done();
   });
 
@@ -182,6 +203,82 @@ test.describe("money and quantities: what is on the screen is what is sent", () 
     await still(page);
     await submit(page);
     expect(s.last().lines[0]).toMatchObject({ quantity: 21, price_nis: 11.5 });
+    await x.done();
+  });
+
+  test("a number that was typed right before the scan is his, and the scan counts", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    s.products.push({ ...PRODUCTS[5], id: "product-302", rivhit_id: 302, name: "מארז לוחמים", sku: "KT-302", barcode: "" });
+    const x = await open(browser, baseURL, s, "approver");
+    const { page } = x;
+    await openEditor(page);
+    const added = t(page, "q-e-added-201").getByTestId("q-e-qty");
+    // One hand on the keys, the other one on the trigger: 0.3 seconds between them.
+    await qty(page, 1).click();
+    await keys(page, "2|0|6929420705910");
+    await expect(added).toHaveValue("1");
+    await expect(qty(page, 1)).toHaveValue("20");
+    await still(page);
+    await btn(t(page, "q-e-3"), "שינוי מחיר").click();
+    const price = t(page, "q-e-3").getByTestId("q-e-price");
+    await price.click();
+    await keys(page, "1|0|6929420705910");
+    await expect(added).toHaveValue("2");
+    await expect(price).toHaveValue("10");
+    // Typed on the glass of a terminal, and scanned in the same moment.
+    await qty(page, 5).click();
+    await onGlass(page, "1");
+    await page.waitForTimeout(130);
+    await onGlass(page, "5");
+    await keys(page, "6929420705910");
+    await expect(added).toHaveValue("3");
+    await expect(qty(page, 5)).toHaveValue("15");
+    // A short code could as well be the rest of a longer one, and a digit that came in the same moment (0.09 seconds) a part of
+    // the code: then nothing is taken, the number is the old one (and not 2 of the "20"), and he hears it.
+    for (const together of ["7|KT-302", "2|0¦6929420705910"]) {
+      await still(page);
+      await qty(page, 4).click();
+      await qty(page, 4).selectText();
+      await keys(page, together);
+      await expect(t(page, "q-add-msg")).toContainText("הסריקה לא נקלטה. סרקו שוב.");
+      await expect(qty(page, 4)).toHaveValue("1");
+      await btn(t(page, "q-e-4"), /^עוד: /).click(); // the message is over, and he does it again
+      await btn(t(page, "q-e-4"), /^פחות: /).click();
+      await expect(t(page, "q-add-msg")).toHaveCount(0);
+    }
+    await expect(t(page, "q-e-added-302")).toHaveCount(0);
+    await still(page);
+    await submit(page);
+    expect(s.last().lines.map((l) => [l.src_line, l.quantity, l.price_nis])).toEqual([[1, 20, 12.5], [2, 1, 0], [3, 3, 10], [4, 1, 38], [5, 15, 6], [6, 6, 5.5], [null, 3, 60]]);
+    await x.done();
+  });
+
+  test("in 'only what I changed' a line stays while its number is typed, and a second tap on + is its own", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await openEditor(page);
+    await qty(page, 1).fill("23");
+    await qty(page, 5).fill("20");
+    await still(page);
+    await btn(page, "רק מה ששיניתי").click();
+    await expect(t(page, "q-e-4")).toHaveCount(0);
+    await still(page);
+    await qty(page, 5).click();
+    await page.keyboard.type("120", { delay: 40 }); // on the way it is 12, as in the quote
+    await expect(qty(page, 5)).toHaveValue("120");
+    // 23, then 24 as in the quote, then 25. The line under it does not come up to the finger.
+    const b = (await btn(t(page, "q-e-1"), /^עוד: /).boundingBox())!;
+    for (let i = 0; i < 2; i++) await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+    await expect(qty(page, 1)).toHaveValue("25");
+    await expect(qty(page, 5)).toHaveValue("120");
+    // As in the quote again: it goes when he goes on to another line.
+    await qty(page, 1).fill("24");
+    await expect(t(page, "q-e-1")).toBeVisible();
+    await qty(page, 5).fill("12.5");
+    await expect(t(page, "q-e-1")).toHaveCount(0);
+    await submit(page);
+    expect(s.last().lines.map((l) => [l.src_line, l.quantity])).toEqual([[1, 24], [2, 1], [3, 3], [4, 1], [5, 12.5], [6, 6]]);
     await x.done();
   });
 
@@ -473,6 +570,55 @@ test.describe("scans", () => {
   });
 });
 
+test.describe("scans that wait", () => {
+  test("'which product' is answered before he goes on, and two such codes wait one behind the other", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    s.products.push({ ...PRODUCTS[5], id: "product-301", rivhit_id: 301, name: "לגו לוחמים כחול" }, { ...PRODUCTS[6], id: "product-302", rivhit_id: 302, name: "ווקי טוקי אדום" });
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await openEditor(page);
+    const several = t(page, "q-several");
+    for (const code of ["6929420705910", "6987544151517", "6929420705910"]) await scan(page, code);
+    await expect(several).toContainText("לקוד 6929420705910 יש כמה מוצרים (נסרק 2 פעמים)");
+    // One more product: the bar speaks of that one now, and the question is off the screen.
+    await scan(page, "6900260202012");
+    await expect(t(page, "q-add-msg")).toContainText("כבר בהצעה, בשורה 4");
+    await expect(several).not.toBeInViewport();
+    await still(page);
+    await t(page, "q-to-review").click();
+    await expect(t(page, "q-edit-msg")).toContainText("המוצר שסרקתם עוד לא נוסף, כי הקוד שייך לכמה מוצרים.");
+    await expect(several).toBeInViewport();
+    await layout(x, "which product");
+    await still(page);
+    await several.getByTestId("q-product-301").click();
+    await expect(t(page, "q-e-added-301").getByTestId("q-e-qty")).toHaveValue("2");
+    await expect(several).toContainText("לקוד 6987544151517 יש כמה מוצרים:");
+    await still(page);
+    await btn(several, "ביטול").click();
+    await expect(several).toHaveCount(0);
+    await submit(page);
+    expect(s.corrections.length).toBe(1);
+    expect(s.last().lines.slice(-2)).toMatchObject([{ src_line: 6 }, { src_line: null, item_id: 301, quantity: 2 }]);
+    await x.done();
+  });
+
+  test("on a slow line the scans wait together, and come in their order", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await openEditor(page);
+    const find = onItsWay();
+    x.net.late.quotes_products = find.wait;
+    for (const code of ["6929420705910", "6987544151517", "7290000099999"]) await scan(page, code);
+    await expect.poll(() => s.countOf("quotes_products")).toBe(3); // and none of them has been answered yet
+    find.go();
+    await expect(t(page, "q-e-added-203")).toBeVisible();
+    await submit(page);
+    expect(s.last().lines.slice(-3).map((l) => l.item_id)).toEqual([201, 202, 203]);
+    await x.done();
+  });
+});
+
 test.describe("what the worker has to see", () => {
   test("cancelled in Rivhit in the middle of the picking: the bar says it, and a scan is answered aloud", async ({ browser, baseURL }) => {
     const s = new QuotesState();
@@ -678,6 +824,58 @@ test.describe("what the worker has to see", () => {
     await x.done();
   });
 
+  test("cancelled in 'mine': the number on the tab and the list know it", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const sentBack = await prepared(s, 5, 7739);
+    s.rpc("approver", "quote_reject", { p_id: sentBack, p_reason: "לא נכון", p_expected_version: 2 });
+    const draft = await prepared(s);
+    s.rpc("worker", "quote_reopen", { p_id: draft, p_expected_version: 2 });
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.goto(`${LIST}?view=mine`);
+    await expect(t(page, "q-mine-badge")).toHaveText("1");
+    await btn(t(page, `q-mine-${sentBack}`), "ביטול התיקון").click();
+    await expect(t(page, `q-mine-${sentBack}`)).toContainText("בוטל");
+    await expect(t(page, "q-mine-badge")).toHaveCount(0);
+    // And while the server is still being asked.
+    const slow = onItsWay();
+    x.net.late.quotes_mine = slow.wait;
+    await btn(t(page, `q-mine-${draft}`), "ביטול התיקון").click();
+    await expect.poll(() => s.last().status).toBe("cancelled");
+    await btn(page, "הצעות").click();
+    await expect(t(page, "q-card-7741")).toBeVisible();
+    await expect(t(page, "q-unsent")).toHaveCount(0);
+    slow.go();
+    await page.waitForTimeout(300);
+    await expect(t(page, "q-unsent")).toHaveCount(0);
+    await x.done();
+  });
+
+  test("a note is not lost when it is saved while the lines are being loaded again", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.goto(QUOTE);
+    await expect(line(page, 1)).toBeVisible();
+    const box = page.getByRole("region", { name: "הערה להצעה" });
+    await btn(box, "הוספת הערה").click();
+    await t(page, "q-note").fill("להתקשר לנהג");
+    s.editInRivhit(7741, (d) => { d.items[0].quantity = 8; });
+    await syncList(s);
+    s.rivhit.down = true;
+    await lookAgain(page);
+    await expect(t(page, "q-stale")).toBeVisible();
+    await expect(btn(box, "שמירה")).toBeDisabled();
+    await expect(t(page, "q-note")).toHaveValue("להתקשר לנהג");
+    s.rivhit.down = false;
+    await lookAgain(page);
+    await expect(t(page, "q-stale")).toHaveCount(0);
+    await still(page);
+    await btn(box, "שמירה").click();
+    await expect.poll(() => s.quotes.get(7741)!.note).toBe("להתקשר לנהג");
+    await x.done();
+  });
+
   test("one line, one mark, a line of text, a price list without a discount: the words fit", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     s.customers.find((c) => c.rivhit_id === 367)!.discount_percent = 0;
@@ -771,6 +969,29 @@ test.describe("the list", () => {
     await page.goBack();
     await expect(cards).toHaveCount(135);
     expect(await numbers()).toEqual([7743, 7742, ...all]);
+    await x.done();
+  });
+
+  test("the title and the buttons under it stay where they are, when the page opens and from one button to the other", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    // The page as it comes, before a line of it has run.
+    await page.route(/\/_next\/static\/chunks\/.*\.js/, (r) => r.abort());
+    await page.goto(LIST);
+    const title = page.getByRole("heading", { name: "הצעות מחיר", level: 1 });
+    const first = await topOf(title);
+    await page.unroute(/\/_next\/static\/chunks\/.*\.js/);
+    await page.goto(LIST);
+    await expect(t(page, "q-card-7741")).toBeVisible();
+    expect(await topOf(title)).toBe(first);
+    const tabs = page.getByRole("navigation", { name: "מסכי הצעות המחיר" });
+    const at = await topOf(tabs);
+    for (const name of ["התיקונים שלי", "הצעה חדשה", "הצעות"]) {
+      await btn(tabs, name).click();
+      await expect(btn(tabs, name)).toHaveAttribute("aria-current", "page");
+      expect(await topOf(tabs), name).toBe(at);
+    }
     await x.done();
   });
 

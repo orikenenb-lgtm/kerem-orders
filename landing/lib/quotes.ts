@@ -339,6 +339,13 @@ export function newUuid(): string {
 
 export const isItemLine = (l: { item_id: number }): boolean => l.item_id > 0;
 
+/** A whole barcode (EAN-8, UPC-A, EAN-13, GTIN-14): its last digit fits the others. Nearly all of our codes are like that, and one in
+ *  ten of the pieces that a pause cuts off. A 0 before 13 digits is no part of a code: somebody typed "20", and scanned. */
+export function isWholeBarcode(text: string): boolean {
+  if (!/^(\d{8}|\d{12,13}|[1-9]\d{13})$/.test(text)) return false;
+  return [...text].reverse().reduce((sum, d, i) => sum + Number(d) * (i % 2 ? 3 : 1), 0) % 10 === 0;
+}
+
 /** Every item line the code belongs to, in document order. */
 export function matchScan(code: string, lines: readonly QuoteLine[], products: Products): QuoteLine[] {
   const n = normalizeCode(code);

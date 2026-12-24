@@ -18,7 +18,7 @@ import { featureFlags } from "../../../../lib/featureFlags";
 import { WEDGE_IDLE_MS, WEDGE_MAX_AVG_MS, WEDGE_MAX_GAP_MS } from "../../../../lib/inventory";
 import { normalizeHe } from "../../../../lib/searchRank";
 import {
-  applyPicking, baseToEdit, cleanComments, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, hasEmoji, isItemLine, lineTotal, newUuid, normText, openPairText, parseQuantity,
+  applyPicking, baseToEdit, cleanComments, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, hasEmoji, isItemLine, isWholeBarcode, lineTotal, newUuid, normText, openPairText, parseQuantity,
   parseQuotePrice, productToEdit, quoteErrorText, rebaseLines, round2, serverPrice, storedToEdit, toCents, toClientLines,
   type Correction, type CorrectionGet, type CorrectionStatus, type EditLine, type Mark, type ParsedNumber, type PickStore, type ProductInfo, type Products, type QuoteAccess, type QuoteCustomer, type QuoteError,
   type QuoteGet, type QuoteLine, type Tone, type UnmatchedEdit,
@@ -26,7 +26,7 @@ import {
 import { DRAFT_PREFIX } from "../../../../lib/quotesDevice";
 import { SCAN_MISSED, useQtyBurstGuard } from "../../inventory/components/WedgeInput";
 import {
-  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchQuote, getPickStore, lockQuote, overHere, rebaseCorrection, reopenCorrection, saveCorrection, submitCorrection, unlockQuote,
+  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchQuote, getPickStore, lockQuote, rebaseCorrection, reopenCorrection, saveCorrection, submitCorrection, unlockQuote,
   type EditViewProps, type NavTarget, type ViewProps,
 } from "./api";
 import CustomerPicker, { CustomerTermsPills } from "./CustomerPicker";
@@ -473,6 +473,9 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
   /** Scanned products that are still being looked for. */
   const looking = useRef(0);
   const onLook = useCallback((n: number) => { looking.current += n; }, []);
+  /** "Which product was it?" is still open: what he scanned is not in the quote. */
+  const asking = useRef(false);
+  const onAsk = useCallback((is: boolean) => { asking.current = is; }, []);
   const [offline, setOffline] = useState(opened.offline);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -595,8 +598,15 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
   /** Nothing is missing and nothing is on its way. What is not true is said. */
   const mayGoOn = (): boolean => {
     const wait = looking.current > 0;
-    const p = wait ? "עוד מחפשים מוצר שסרקתם. חכו רגע ולחצו שוב." : problem();
-    if (p) { setMsg({ tone: wait ? "warn" : "bad", text: p }); document.querySelector("[data-bad]")?.scrollIntoView({ block: "center" }); }
+    const p = wait ? "עוד מחפשים מוצר שסרקתם. חכו רגע ולחצו שוב."
+      : asking.current ? `המוצר שסרקתם עוד לא נוסף, כי הקוד שייך לכמה מוצרים. בחרו אחד, או לחצו "ביטול".` : problem();
+    if (p) {
+      setMsg({ tone: wait ? "warn" : "bad", text: p });
+      // At the top: lower down, the bar at the bottom covers it on a small phone. Twice: the lines above get their real height only now.
+      const at = document.querySelector("[data-bad]"), show = () => at?.scrollIntoView({ block: "start" });
+      show();
+      requestAnimationFrame(show);
+    }
     return !p;
   };
   const showReview = async (warn?: string) => {
@@ -621,7 +631,6 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     if (r.ok) {
       closed.current = true;
       writeDraft(storageKey, null);
-      overHere.set(now.current.id, now.current.version);
       onFinished();
       const c = step.s === "review" ? step.g.correction : null;
       goStep({ s: "done", status: r.data.status, allowed: c?.customer_allowed !== false, missing: !!c?.lines.some((l) => l.price_source === "missing") });
@@ -645,7 +654,6 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
         const r = await cancelCorrection(d.id, g.data.correction.version);
         if (!alive.current) return;
         if (!r.ok) { fail(r.err); return; }
-        overHere.set(d.id, g.data.correction.version);
       }
     }
     closed.current = true;
@@ -717,7 +725,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
   }
 
   return (
-    <EditStep draft={draft} latest={latest} put={edit} quote={quote} store={store} can={can} bad={bad} wrong={wrong} onLook={onLook} busy={busy} isNew={isNew} locked={lostTo} head={(
+    <EditStep draft={draft} latest={latest} put={edit} quote={quote} store={store} can={can} bad={bad} wrong={wrong} onLook={onLook} onAsk={onAsk} busy={busy} isNew={isNew} locked={lostTo} head={(
       <>
         {lostTo && <Notice tone="bad" alert testId="q-lock-lost">ההצעה בעריכה עכשיו אצל {lostTo}. השינויים שלכם שמורים במכשיר, ואפשר יהיה לשמור אחרי שיסיימו.</Notice>}
         {offline && <Notice tone="warn" testId="q-offline">אין חיבור. אפשר לערוך את העותק השמור, והשינויים נשמרים במכשיר. לפני השליחה נבדוק מול רווחית.</Notice>}
@@ -788,6 +796,7 @@ function Done({ kind, id, number, status, allowed, missing, canApprove, off, nav
 const CSS = `
 .kt-q-eline{content-visibility:auto;contain-intrinsic-size:auto 150px}
 .kt-q-scan #inv-scan-help{display:none}
+li [data-bad]{scroll-margin-top:4.5rem}
 .kt-q-ebar{position:sticky;bottom:0;z-index:55}
 @media (max-height:480px){.kt-q-ebar{position:static}.kt-q-said{position:fixed;inset-inline:8px;bottom:8px;z-index:56;background:#fff;border-radius:12px;box-shadow:0 0 0 6px #fff}}
 `;
@@ -803,13 +812,16 @@ type RowActions = {
   missed: () => void;
 };
 
-function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, busy, isNew, locked, head, foot, below }: {
+function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, onAsk, busy, isNew, locked, head, foot, below }: {
   draft: Draft; latest: () => Draft; put: (d: Draft) => void; quote: QuoteGet | null; store: PickStore | null; can: QuoteAccess;
-  bad: ReadonlySet<string>; wrong: RowActions["bad"]; onLook: (n: 1 | -1) => void;
+  bad: ReadonlySet<string>; wrong: RowActions["bad"]; onLook: (n: 1 | -1) => void; onAsk: (is: boolean) => void;
   busy: string; isNew: boolean; locked: string | null; head: ReactNode; foot: ReactNode; below: ReactNode;
 }) {
   const [said, setSaid] = useState<Said | null>(null);
-  const [several, setSeveral] = useState<{ code: string; rows: ProductInfo[]; n: number } | null>(null);
+  /** Codes of several products, in the order in which they came. He is asked about the first one. */
+  const [several, setSeveral] = useState<{ code: string; rows: ProductInfo[]; n: number }[]>([]);
+  const unanswered = several.length > 0;
+  useEffect(() => { onAsk(unanswered); return () => onAsk(false); }, [unanswered, onAsk]);
   /** The product is already in the quote. We went to its line; or did the user want another one? */
   const [ask, setAsk] = useState<{ p: ProductInfo; line: number; removed: boolean } | null>(null);
   /** The line a scan led to. */
@@ -819,8 +831,11 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
   const [undo, setUndo] = useState<DraftLine[] | null>(null);
   const [find, setFind] = useState("");
   const [onlyChanged, setOnlyChanged] = useState(false);
+  /** The line he changed last. In "only what I changed" it stays until the next one: with 12 in the quote, it would be gone at the
+   *  12 of "120", and with it the 0; and the second tap on "+" would fall on another line. */
+  const [kept, setKept] = useState<string | null>(null);
   const known = useMemo(() => ({ ...(quote?.products ?? {}), ...draft.products }), [quote, draft.products]);
-  const guard = useTapGuard(`${draft.lines.map((l) => l.k).join()}|${several ? `${several.code}*${several.n}` : ""}|${onlyChanged}`);
+  const guard = useTapGuard(`${draft.lines.map((l) => l.k).join()}|${several.map((x) => `${x.code}*${x.n}`).join()}|${onlyChanged}`);
   const { moved } = guard;
   /** The answer to a scan. The buttons under the answer before it were about another product. */
   const say = useCallback((m: Said) => { setAsk(null); setSaid(m); }, []);
@@ -880,13 +895,13 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
   }, [latest, setLines, addNew, goTo]);
   const scan = useProductScan({
     known, onPick, say, onLook,
-    onSeveral: (code, rows) => { setSeveral((s) => ({ code, rows, n: s?.code === code ? s.n + 1 : 1 })); requestAnimationFrame(() => document.getElementById("q-add-item")?.scrollIntoView({ block: "start" })); },
+    onSeveral: (code, rows) => { setSeveral((s) => (s.some((x) => x.code === code) ? s.map((x) => (x.code === code ? { code, rows, n: x.n + 1 } : x)) : [...s, { code, rows, n: 1 }])); requestAnimationFrame(() => document.getElementById("q-add-item")?.scrollIntoView({ block: "start" })); },
   });
 
   const actions = useMemo<RowActions>(() => {
     // What the last scan said is over once the user changes something himself.
     const quiet = () => { setSaid(null); setAsk(null); };
-    const edit = (k: string, patch: Partial<EditLine>) => { quiet(); setLines(latest().lines.map((l) => (l.k === k ? { ...l, ...patch } : l))); };
+    const edit = (k: string, patch: Partial<EditLine>) => { quiet(); setKept(k); setLines(latest().lines.map((l) => (l.k === k ? { ...l, ...patch } : l))); };
     return {
       qty: (k, quantity) => edit(k, { quantity }),
       price: (k, price_nis) => edit(k, { price_nis }),
@@ -903,7 +918,7 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
         quiet();
         const d = latest();
         const b = d.base_lines.find((x) => x.line === line);
-        if (b && !d.lines.some((l) => l.src_line === line)) setLines([...d.lines, ...withKeys(baseToEdit([b]))]);
+        if (b && !d.lines.some((l) => l.src_line === line)) { setKept(`s${line}`); setLines([...d.lines, ...withKeys(baseToEdit([b]))]); }
       },
       bad: wrong,
       scan,
@@ -919,7 +934,7 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
   const shown = draft.base_lines.filter((b) => {
     // Hidden, it would forget what was typed, and nothing could be sent because of a red field that nobody sees.
     if (bad.has(`s${b.line}:q`) || bad.has(`s${b.line}:p`)) return true;
-    if (onlyChanged && !changed.has(b.line)) return false;
+    if (onlyChanged && !changed.has(b.line) && kept !== `s${b.line}`) return false;
     if (!words.length) return true;
     const p = known[String(b.item_id)];
     const h = normalizeHe([b.description, b.catalog_number, p?.sku, p?.barcode].filter(Boolean).join(" "));
@@ -956,7 +971,7 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
 
       <section id="q-add-item" aria-label="הוספת פריט" style={{ ...card, padding: "0.8rem", ...stack("0.6rem") }}>
         <h2 style={h2}>{isNew ? "2. הוסיפו פריטים" : "הוספת פריט"}</h2>
-        <ProductPicker scan={scan} missed={missed} several={several} onClearSeveral={() => setSeveral(null)} onPick={onPick} />
+        <ProductPicker scan={scan} missed={missed} several={several[0] ?? null} onClearSeveral={() => setSeveral((s) => s.slice(1))} onPick={onPick} />
         {added.length > 0 && (
           <ul data-testid="q-added" aria-label="פריטים שנוספו" style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
             {added.map((l) => <EditRow key={l.k} l={l} base={undefined} hot={hot === l.k} product={known[String(l.item_id)]} price={l.price_nis ?? serverPrice(l, draft.base_lines, draft.products)} canPrice={can.prices} isChanged={false} actions={actions} />)}
@@ -970,7 +985,7 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, b
           <h2 style={h2}>שורות ההצעה</h2>
           {store && <Picking store={store} draft={draft} undo={undo} moved={moved} onApply={(lines, prev) => { put({ ...latest(), lines }); setSaid(null); setAsk(null); setGone(null); setUndo(prev); }} onUndo={() => { if (undo) setLines(undo); }} />}
           <input type="search" data-testid="q-find-line" aria-label="חיפוש שורה בהצעה" value={find} onChange={(e) => setFind(e.target.value)} placeholder="חיפוש שורה לפי שם או קוד" autoComplete="off" style={field} />
-          <button type="button" aria-pressed={onlyChanged} onClick={() => setOnlyChanged(!onlyChanged)} style={{ ...choiceBtn(onlyChanged), minHeight: 44 }}>{onlyChanged ? "להציג את כל השורות" : "רק מה ששיניתי"}</button>
+          <button type="button" aria-pressed={onlyChanged} onClick={() => { setKept(null); setOnlyChanged(!onlyChanged); }} style={{ ...choiceBtn(onlyChanged), minHeight: 44 }}>{onlyChanged ? "להציג את כל השורות" : "רק מה ששיניתי"}</button>
           <ul data-testid="q-edit-lines" style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
             {shown.map((b) => {
               const l = byLine.get(b.line);
@@ -1115,9 +1130,12 @@ const EditRow = memo(function EditRow({ l, base, hot, product, price, canPrice, 
   );
 });
 
-/** Nobody goes from the keys to a scanner faster than that. */
+/** Nobody goes from the keys to a scanner faster than that, unless he has it in his other hand. */
 const HAND_MS = 400;
 const stepBtn = { ...choiceBtn(false), width: 48, minHeight: 48, fontSize: "1.3rem", flex: "0 0 auto", padding: 0 } as const;
+
+/** A field at one moment: what was typed in it (null = nothing), and what its line had. */
+type Before<T> = { text: string | null; kept: T };
 
 /**
  * A number of one line, typed. A legal text goes into the line at once. While it is not legal the line keeps what it had
@@ -1138,9 +1156,11 @@ function useNumberField<T>({ id, shown, kept, parse, set, actions: { bad, scan, 
   // Counted from here and not by the buttons: whatever takes the text away (a scan, "ביטול", the end of the line) takes it off the count, and nothing else does.
   useEffect(() => { if (!red) return; bad(id, true); return () => bad(id, false); }, [red, id, bad]);
   const start = useRef({ shown, kept });
-  /** The last quick run of keys, and the field before it: a barcode that was scanned into the field leaves no trace.
-   *  `torn` = if it ends as a code, that is only the rest of one with a hole in it. */
-  const run = useRef<{ text: string | null; kept: T; from: number; to: number; keys: number; torn: boolean }>({ text: null, kept, from: 0, to: -Infinity, keys: 0, torn: false });
+  /** The last keys, and the field before them: a barcode that was scanned into the field leaves no trace. A pause cuts them into pieces.
+   *  `first` = before the first piece, `last` = before this one, `all` = the keys of all of them. `torn` = there is a piece before this one.
+   *  `quick` = and it came as only a scanner types. `even` = no pause in this one, however small. */
+  const run = useRef<{ first: Before<T>; last: Before<T>; all: string; torn: boolean; quick: boolean; even: boolean; named: boolean; from: number; to: number; keys: number }>(
+    { first: { text: null, kept }, last: { text: null, kept }, all: "", torn: false, quick: false, even: true, named: true, from: 0, to: -Infinity, keys: 0 });
   /** True = a legal text. */
   const type = (text: string): boolean => {
     if (!live) start.current = { shown, kept };
@@ -1153,9 +1173,17 @@ function useNumberField<T>({ id, shown, kept, parse, set, actions: { bad, scan, 
   const settle = () => { if (!err) setTyped(null); };
   const guard = useQtyBurstGuard({
     getValue: () => inField,
-    // What was typed before the scan is complete: whatever is typed after it begins there.
-    setValue: () => { const { text, kept: was } = run.current; if (text === null) put(was); else if (type(text)) setTyped(null); },
-    onBurst: (code) => { if (run.current.torn) missed(); else scan(code); },
+    setValue: () => undefined, // below, once it is known what came
+    onBurst: (code) => {
+      const r = run.current;
+      // A whole code right behind a number that he typed: he pulled the trigger with his other hand, and the number is his.
+      // Otherwise it is only the rest of a code with a hole in it, and the "number" was its beginning.
+      const broken = r.torn && (r.quick || !r.even || !isWholeBarcode(code) || isWholeBarcode(r.all));
+      const { text, kept: was } = broken ? r.first : r.last;
+      // What was typed before the scan is complete: whatever is typed after it begins there.
+      if (text === null) put(was); else if (type(text)) setTyped(null);
+      if (broken) missed(); else scan(code);
+    },
     onEnter: () => {
       const t = (live?.text ?? "").trim();
       // From a scanner too slow for the burst to be recognised. No quantity and no price is that long.
@@ -1170,18 +1198,20 @@ function useNumberField<T>({ id, shown, kept, parse, set, actions: { bad, scan, 
       onChange: (e: ChangeEvent<HTMLInputElement>) => type(e.target.value),
       onBlur: settle,
       onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
-        // A key without a name: some terminals put the code into the field as a text.
-        const r = run.current, at = e.timeStamp, isChar = e.key.length === 1 || e.key === "Unidentified";
-        if (isChar && at - r.to > WEDGE_MAX_GAP_MS) {
+        // A key without a name: the phone's own keyboard, or a terminal that puts the code into the field as a text.
+        const r = run.current, at = e.timeStamp, gap = at - r.to, named = e.key.length === 1, isChar = named || e.key === "Unidentified";
+        const other = named !== r.named; // typed on the glass, and then the scanner: no part of one code
+        if (isChar && (other || gap > WEDGE_MAX_GAP_MS)) {
           // After a pause. What came as quick as a scanner before it, or only a moment ago, may be the beginning of the same code.
-          const quick = r.keys > 2 && (r.to - r.from) / (r.keys - 1) <= WEDGE_MAX_AVG_MS;
-          const torn = at - r.to < (quick ? WEDGE_IDLE_MS : HAND_MS);
-          run.current = { ...(torn ? r : { text: live?.text ?? null, kept }), from: at, to: at, keys: 0, torn };
-        }
-        if (isChar) { run.current.to = at; run.current.keys++; }
+          const quick = r.quick || (r.keys > 2 && (r.to - r.from) / (r.keys - 1) <= WEDGE_MAX_AVG_MS);
+          const torn = !other && gap < (quick ? WEDGE_IDLE_MS : HAND_MS);
+          const last = { text: live?.text ?? null, kept };
+          run.current = { first: torn ? r.first : last, last, all: torn ? r.all : "", torn, quick: torn && quick, even: true, named, from: at, to: at, keys: 0 };
+        } else if (isChar && gap > WEDGE_MAX_AVG_MS) r.even = false;
+        if (isChar) { const n = run.current; n.to = at; n.keys++; n.all += e.key; }
         guard(e);
         // Enter: what comes next is another code. Shift is a part of it: a capital letter.
-        if (!isChar && e.key !== "Shift") run.current = { ...run.current, to: -Infinity, keys: 0, torn: false };
+        if (!isChar && e.key !== "Shift") run.current = { ...run.current, to: -Infinity, keys: 0, torn: false, quick: false };
       },
     } as const,
   };

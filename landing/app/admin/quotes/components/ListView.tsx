@@ -299,7 +299,8 @@ function WaitingMarks({ userId, navigate }: { userId: string; navigate: Navigate
 
 // ------------------------------------------------------------------ mine ---
 
-export function MineView({ user, navigate }: ViewProps) {
+/** `onRows`: the page counts from them what waits for him, and lists what he has not sent. */
+export function MineView({ user, navigate, onRows }: ViewProps & { onRows: (rows: Correction[]) => void }) {
   const [rows, setRows] = useState<Correction[] | null>(null);
   /** From his last visit: what changes something waits for the server's answer. */
   const [old, setOld] = useState(false);
@@ -318,8 +319,9 @@ export function MineView({ user, navigate }: ViewProps) {
   }, []);
   const load = useCallback(async () => {
     const r = await fetchMine();
+    if (r.ok) onRows(r.data);
     if (alive.current) take(r);
-  }, [take]);
+  }, [take, onRows]);
   useEffect(() => {
     let live = true;
     let answered = false;
