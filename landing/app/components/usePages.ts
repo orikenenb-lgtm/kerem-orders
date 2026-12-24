@@ -125,6 +125,25 @@ export function useFromTheStart(question: string, bar: RefObject<HTMLElement | n
   }, [question, bar, results]);
 }
 
+/** "קטלוג" in the menu or at the foot, pressed on the very page that it leads to. Next only goes up and takes the category
+ *  out of the address, and the list stayed in the category. `all` brings every product again, from the top. */
+export function useLinkToHere(all: () => void): void {
+  const now = useRef(all);
+  useEffect(() => { now.current = all; });
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const a = (e.target as Element).closest?.("a");
+      // With one of these keys it opens somewhere else.
+      if (a && a.pathname === window.location.pathname && a.host === window.location.host && !a.search && !a.hash && !(e.ctrlKey || e.metaKey || e.shiftKey)) {
+        window.scrollTo({ top: 0, behavior: "instant" }); // before the new list: it would come from as deep as he is
+        now.current();
+      }
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, []);
+}
+
 /** The category of a link (?cat=, the tiles of the home page). In a layout effect:
  *  the address is right by then, also after a <Link>, and nothing is painted yet.
  *  `off`: he comes back to a list that has a category of its own. */

@@ -19,7 +19,7 @@ import LoadMoreTail from "./LoadMoreTail";
 import PaperNote from "./PaperNote";
 import ProductImage from "./ProductImage";
 import ProductPreview from "./ProductPreview";
-import { cameBack, PAGE, useChosenInSight, useFromTheStart, usePages, useUrlCategory } from "./usePages";
+import { cameBack, PAGE, useChosenInSight, useFromTheStart, useLinkToHere, usePages, useUrlCategory } from "./usePages";
 import { usePreview } from "./usePreview";
 import { useAuth } from "../../lib/auth";
 import { runQuery } from "../../lib/catalogQuery";
@@ -69,6 +69,7 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
   const [category, setCategory] = useState(() => (cameBack() ? readUrlCategory() ?? "all" : "all"));
   useUrlCategory(setCategory);
   const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
+  useLinkToHere(() => { setInput(""); choose("all"); });
   // Products per row — the visitor's own choice, remembered per browser.
   const [density, setDensity] = useGridDensity();
 
@@ -94,6 +95,8 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
   useFromTheStart(question, bar, results);
   const chips = useChosenInSight(activeCat, c.categories.length);
   const inCategory = activeCat === "all" ? "" : ` בקטגוריה ״${activeCat}״`;
+  // Of a search it is what was found: "0 מוצרים בקטגוריה ״סליים״" would say that the category is empty.
+  const howMany = (!asked ? countLabel(total) : total === 0 ? "לא נמצאו מוצרים" : total === 1 ? "נמצא מוצר אחד" : `נמצאו ${countLabel(total)}`) + inCategory;
 
   const [preview, openPreview, closePreview] = usePreview<CatalogRow>();
 
@@ -113,7 +116,7 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
               {showPrices ? "קטלוג ומחירון" : "קטלוג המוצרים"}
             </h1>
             <p className={ui.meta}>
-              {ready ? `${countLabel(total)}${inCategory} · ` : ""}לצפייה בלבד
+              {ready ? `${howMany} · ` : ""}לצפייה בלבד
               {showPrices && vatIncluded ? " · המחירים כוללים מע״מ" : ""}
             </p>
           </div>
@@ -197,7 +200,7 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
         <div ref={results}>
           {/* Between the title of the page (h1) and the names of the products (h3). */}
           <h2 className={ui.srOnly}>המוצרים</h2>
-          <p role="status" className={ui.srOnly}>{ready ? `${countLabel(total)}${inCategory}` : ""}</p>
+          <p role="status" className={ui.srOnly}>{ready ? howMany : ""}</p>
           {noPrices ? (
             <div className={ui.note}>
               <p role="status" className={ui.noteText}>המחירים לא הגיעו. בדקו את החיבור ונסו שוב.</p>

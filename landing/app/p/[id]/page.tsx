@@ -5,6 +5,7 @@ import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import ProductImage from "../../components/ProductImage";
 import PriceBox from "./PriceBox";
+import CatalogLink from "../CatalogLink";
 import ui from "../p.module.css";
 import { rivhitImg } from "../../../lib/images";
 import { categoryAnchor, getPublicCatalog, PLACEHOLDER_ID } from "../../../lib/publicProducts";
@@ -100,7 +101,7 @@ export default async function PublicProductPage({ params }: { params: Promise<{ 
             <PriceBox id={product.id} />
 
             <p className={ui.moreLink}>
-              <Link href="/view">לקטלוג המלא ←</Link>
+              <CatalogLink>לקטלוג המלא ←</CatalogLink>
             </p>
           </div>
         </div>

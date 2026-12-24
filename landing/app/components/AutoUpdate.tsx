@@ -87,9 +87,10 @@ export default function AutoUpdate() {
 }
 
 /** For the staff: clears the files that are kept on this phone and loads the newest version. It stands in the strip at
- *  the top of every admin page (SiteHeader.tsx), and never over a page: floating in the corner it covered the buttons
- *  of the stock count and the totals of the orders, and a wrong tap loads the page again. */
-export function UpdateButton({ className, face }: { className: string; face: string }) {
+ *  the top of every admin page (SiteHeader.tsx) and on the card of one that broke (error.tsx), and never over a page:
+ *  floating in the corner it covered the buttons of the stock count and the totals of the orders, and a wrong tap loads
+ *  the page again. */
+export function UpdateButton({ className, face }: { className: string; face?: string }) {
   const [busy, setBusy] = useState(false);
   const refresh = async () => {
     setBusy(true);
