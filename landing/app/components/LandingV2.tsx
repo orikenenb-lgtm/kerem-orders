@@ -6,7 +6,7 @@ import SiteFooter from "./SiteFooter";
 import ProductImage from "./ProductImage";
 import Reveal from "./premium/Reveal";
 import HeroArt from "./home/HeroArt";
-import { categoryEmoji, NEW_STOCK_CATEGORY, SALE_CATEGORY } from "./home/categoryEmoji";
+import { categoryEmoji, NEW_STOCK_CATEGORY, SALE_CATEGORIES } from "./home/categoryEmoji";
 import { useHomeCatalog } from "./home/useHomeCatalog";
 import styles from "./LandingV2.module.css";
 import { useShopSettings } from "../../lib/siteSettings";
@@ -55,7 +55,7 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
 
   const catList = Array.isArray(categories) ? categories : [];
   const newStock = catList.find((c) => c.category === NEW_STOCK_CATEGORY);
-  const sale = catList.find((c) => c.category === SALE_CATEGORY);
+  const sale = SALE_CATEGORIES.map((name) => catList.find((c) => c.category === name)).find(Boolean);
   const minOrderText = (
     <span className={styles.num}>₪{num(minOrder)}</span>
   );
@@ -146,8 +146,8 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
                   <Link href={catHref(sale.category)} className={`${styles.highlight} ${styles.highlightSale}`}>
                     <span className={styles.highlightEmoji} aria-hidden="true">🏷️</span>
                     <span className={styles.highlightBody}>
-                      <span className={styles.highlightTitle}>מבצעים: {sale.category}</span>
-                      <span className={styles.highlightSub}>{countLabel(sale.n)} בקטגוריה</span>
+                      <span className={styles.highlightTitle}>מבצעים</span>
+                      <span className={styles.highlightSub}>{countLabel(sale.n)} בקטגוריה <span className={styles.num}>״{sale.category}״</span></span>
                     </span>
                     <span className={styles.highlightArrow} aria-hidden="true">←</span>
                   </Link>
