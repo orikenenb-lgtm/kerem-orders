@@ -42,8 +42,11 @@ function readReturn(): CatalogReturn | null {
 export default function Catalog() {
   const router = useRouter();
   const { session, loading } = useAuth();
+  // "ended": he was in, so the sign-in page tells him why it is there and that his cart is kept.
+  const wasIn = useRef(false);
   useEffect(() => {
-    if (!loading && !session) router.replace("/login");
+    if (session) wasIn.current = true;
+    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
   }, [loading, session, router]);
   useEffect(() => { whenIdle(() => { void fetchProductView().catch(() => { /* asked again at the tap */ }); }); }, []);
 
@@ -60,6 +63,15 @@ export default function Catalog() {
   // The back button after an order: to a product that was open in this page only the address changes, and "sent" would stay in front of it.
   const [was, setWas] = useState(id);
   if (was !== id) { setWas(id); setPlaced(null); }
+  // Whoever does not see that the screen is another one hears it: the button he was on is gone.
+  const titleBefore = useRef("");
+  useLayoutEffect(() => {
+    if (!placed && !titleBefore.current) return; // nothing was sent yet
+    if (placed) titleBefore.current = document.title;
+    document.title = placed ? document.title.replace(/^.*(?= — )/, "ההזמנה נשלחה") : titleBefore.current;
+    if (!placed) titleBefore.current = "";
+    document.getElementById("main-content")?.focus({ preventScroll: true });
+  }, [placed]);
   // The footer is below the screen: the product does not wait for it.
   const footer = useDeferredValue(open);
 
@@ -113,12 +125,15 @@ export default function Catalog() {
   if (placed) {
     return (
       <>
-        <SiteHeader />
-        <main id="main-content" tabIndex={-1} className={css.placed} data-autoupdate="wait">
+        {/* "קטלוג" in the menu leads to the address he is already at. */}
+        <div style={{ display: "contents" }} onClick={(e) => { if (opensHere(e) && (e.target as HTMLElement).closest('a[href$="/catalog/"], a[href$="/catalog"]')) setPlaced(null); }}>
+          <SiteHeader />
+        </div>
+        <main id="main-content" tabIndex={-1} aria-labelledby="kt-placed" className={css.placed} data-autoupdate="wait">
           <div className={css.placedCard}>
             <div aria-hidden="true" className={css.placedBand} />
             <div aria-hidden="true" className={css.placedIcon}>🎉</div>
-            <h1 className={css.placedTitle}>ההזמנה נשלחה!</h1>
+            <h1 id="kt-placed" className={css.placedTitle}>ההזמנה נשלחה!</h1>
             <p className={css.placedText}>
               ההזמנה התקבלה ונשלחה למנהל. מספר הזמנה: <b dir="ltr" className={css.orderNo}>{placed.slice(0, 8)}</b>
             </p>
@@ -141,11 +156,11 @@ export default function Catalog() {
           {footer && <SiteFooter />}
         </>
       )}
+      {/* The key: what one typed is gone when somebody else signs in. Its button floats; for the keyboard it comes before hundreds of cards. */}
+      <CartDrawer key={session?.user.id} away={open} setPlaced={setPlaced} />
       <main ref={list} id={open ? undefined : "main-content"} tabIndex={-1} hidden={open} className={css.main}>
         <Browse restored={restored} onOpen={onOpen} />
       </main>
-      {/* The key: what one typed is gone when somebody else signs in. */}
-      <CartDrawer key={session?.user.id} away={open} setPlaced={setPlaced} />
     </>
   );
 }

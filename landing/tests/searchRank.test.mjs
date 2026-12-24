@@ -55,6 +55,16 @@ t("multi-word query: all words anywhere ranks tier 1", () => {
   assert.deepEqual(out, ["ספוג כדור", "כדור ספוג זוהר", "בובה רכה"]);
 });
 
+t("a space more or less: \"כדורסל\" finds \"כדור סל\" first", () => {
+  const rows = ["אקדח כדורי ספוג", "כדור סל מס 5", "לוח כדור סל קיטי", "כדורי סליים", "כדורסל מקצועי"].map((name) => ({ name }));
+  const order = (q) => orderExactFirst(rows, q).map((r) => r.name);
+  assert.deepEqual(order("כדורסל"), ["כדורסל מקצועי", "כדור סל מס 5", "לוח כדור סל קיטי", "אקדח כדורי ספוג", "כדורי סליים"]);
+  // Written as in the names: those stay first. ("סליים" holds "סל".)
+  assert.deepEqual(order("כדור סל"), ["כדור סל מס 5", "לוח כדור סל קיטי", "כדורי סליים", "כדורסל מקצועי", "אקדח כדורי ספוג"]);
+  // A short text would meet itself across two words by chance.
+  assert.deepEqual(orderExactFirst([{ name: "אור רובה" }, { name: "כדור ובהיר" }, { name: "רובה מים" }], "רובה").map((r) => r.name), ["אור רובה", "רובה מים", "כדור ובהיר"]);
+});
+
 t("short query returns rows untouched", () => {
   const rows = [{ name: "ב" }, { name: "א" }];
   assert.deepEqual(orderExactFirst(rows, "א").map((r) => r.name), ["ב", "א"]);

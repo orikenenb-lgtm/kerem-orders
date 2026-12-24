@@ -189,7 +189,8 @@ const list = "main:not([hidden]) .kt-card[data-pid]";
 const cards = (page: Page) => page.locator(list);
 const card = (page: Page, p: { id: string }) => page.locator(`.kt-card[data-pid="${p.id}"]`);
 const money = (n: number) => `₪${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const names = (page: Page) => page.locator("main:not([hidden]) .kt-card h3").allTextContents();
+/** "72 יח" on a card is one piece (a space that does not break). */
+const names = async (page: Page) => (await page.locator("main:not([hidden]) .kt-card h3").allTextContents()).map((n) => n.replace(/\u00a0/g, " "));
 const search = (page: Page) => page.locator("#kt-catalog-search");
 const chip = (page: Page, name: string) => page.locator('[aria-label="סינון לפי קטגוריה"] button').filter({ hasText: name }).first();
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}") as Record<string, { qty: number; price: number }>);
@@ -324,12 +325,12 @@ for (const rocket of [true, false]) {
       await x.page.getByRole("button", { name: /העגלה \(/ }).tap();
       await expect(drawer.getByText(gone.name)).toBeVisible();
       await send.tap();
-      await expect(drawer.getByRole("alert")).toHaveText(`חלק מהמוצרים אזלו והוסרו מהעגלה: ${gone.name}. בדקו את העגלה ואשרו שוב.`);
+      await expect(drawer.getByRole("alert")).toHaveText(`מוצר אחד כבר לא זמין והוסר מהעגלה: ${gone.name}. בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.`);
       expect(Object.keys(await stored(x.page)).sort()).toEqual([stays.id, dearer.id].sort());
       expect(s.orders).toEqual([]);
       s.change(dearer.id, { price: dearer.price + 1 });
       await send.tap();
-      await expect(drawer.getByRole("alert")).toHaveText("המחירים התעדכנו מאז שהוספתם לעגלה. בדקו את הסכום ואשרו שוב.");
+      await expect(drawer.getByRole("alert")).toHaveText(`המחיר התעדכן מאז שהוספתם לעגלה: ${dearer.name}. בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.`);
       expect((await stored(x.page))[dearer.id].price).toBe(s.pays("dana", s.nth(5)));
       expect(s.orders).toEqual([]);
       await drawer.getByLabel("הערה להזמנה (לא חובה)").fill("לפני חמישי");
@@ -407,7 +408,8 @@ test("search on the screen: the products and the order of the server's rules, wi
   await x.page.goto("catalog/");
   await expect(cards(x.page).first()).toBeVisible();
   const rows = sorted(s.shop.products) as unknown as Parameters<typeof runQuery>[0]["rows"];
-  const expected = (q: Partial<Query>) => runQuery({ rows }, { text: "", category: "all", sort: "name", ...q }, "member");
+  // Prices: what she pays, as on the cards.
+  const expected = (q: Partial<Query>) => runQuery({ rows }, { text: "", category: "all", sort: "name", ...q }, "member", (r) => s.pays("dana", r as unknown as Product));
   const one = s.nth(100), words = one.name.split(" ");
   // A word, two words, part of a code, a slip of the finger, a wrong letter, nothing like it, signs with a meaning in SQL.
   const texts = [words[0], `${words[0]} ${words[1]}`, one.sku!.slice(0, 9), one.sku!.slice(3), `${words[0].slice(0, -1)}ל`, `${words[1]}${words[1].slice(-1)}`, "קסילופון", "100%", "_", "ב", " ", `${words[0]}  `, "(,)"];
@@ -419,7 +421,7 @@ test("search on the screen: the products and the order of the server's rules, wi
     await expect(x.page.getByText("לא מצאנו התאמה מדויקת"), text).toHaveCount(want.fuzzy ? 1 : 0);
   }
   await search(x.page).fill("");
-  for (const [label, lo, hi] of [["עד ₪5", undefined, 5], ["₪10–20", 10, 20], ["₪100+", 100, undefined]] as const) {
+  for (const [label, lo, hi] of [["פחות מ־₪5", undefined, 5], ["₪10–20", 10, 20], ["₪100+", 100, undefined]] as const) {
     await x.page.getByRole("group", { name: "סינון לפי מחיר" }).getByRole("button", { name: label, exact: true }).tap();
     for (const sort of ["price_desc", "price_asc", "name"] as const) {
       await x.page.locator("#kt-sort").selectOption(sort);
@@ -489,13 +491,12 @@ test.describe("a product opens inside the catalogue", () => {
     const back: [string, () => Promise<unknown>][] = [
       ["the back button", () => x.page.goBack()],
       ["the breadcrumb", () => x.page.getByRole("navigation", { name: "נתיב" }).getByRole("link", { name: "הקטלוג" }).tap()],
-      ["to the cart", async () => { await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap(); await x.page.getByRole("link", { name: /למעבר לעגלה/ }).tap(); }],
     ];
     for (const [how, go] of back) {
       const was = await openAt(x.page, p);
       await expect(heading(x.page, p), how).toBeVisible();
       await expect(x.page).toHaveURL(new RegExp(`/product/\\?id=${p.id}$`));
-      await expect(x.page).toHaveTitle("פרטי מוצר — כרם טויס");
+      await expect(x.page).toHaveTitle(`${p.name} — כרם טויס`);
       await expect(x.page.locator("main#main-content")).toHaveCount(1);
       await expect(x.page.locator("main#main-content")).toBeFocused();
       expect(await x.page.evaluate(() => scrollY)).toBe(0);
@@ -509,11 +510,23 @@ test.describe("a product opens inside the catalogue", () => {
       await expect(openLink(x.page, p), how).toBeFocused();
       await expect(cards(x.page)).toHaveCount(96);
     }
+    // "To the cart" opens it, over the list at the same place.
+    const was = await openAt(x.page, p);
+    await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+    await x.page.getByRole("link", { name: /למעבר לעגלה/ }).tap();
+    await expect(drawerOf(x.page).getByText(p.name)).toBeVisible();
+    await expect(x.page).toHaveURL(/\/catalog\/$/);
+    await expect(x.page).toHaveTitle(title);
+    await x.page.goBack();
+    await expect(drawerOf(x.page)).toHaveCount(0);
+    await expect(x.page).toHaveURL(/\/catalog\/$/);
+    await expect(card(x.page, p)).toBeInViewport();
+    expect(Math.abs((await topOf(x.page, p)) - was)).toBeLessThan(2);
     // A moment later the list is as it always is: nothing starts late, and what she adds now shows it.
     await expect(x.page.locator("main")).not.toHaveAttribute("data-back");
     expect(await entrances()).toBe(0);
     const other = s.nth(60);
-    await card(x.page, other).getByRole("button", { name: "הוספה", exact: true }).tap();
+    await card(x.page, other).getByRole("button", { name: `הוספה לעגלה — ${other.name}` }).tap();
     await expect(card(x.page, other).getByText("✓ בעגלה")).toHaveCSS("animation-duration", "0.22s");
     expect(s.names(asked)).toEqual([]);
     expect(files, "nothing is downloaded for it").toEqual([]);
@@ -524,7 +537,11 @@ test.describe("a product opens inside the catalogue", () => {
   test("similar products one after the other; back goes one step, the catalogue is one tap away from all of them", async ({ browser, baseURL }) => {
     const { x, s, p } = await deepInTheList(browser, baseURL);
     const was = await openAt(x.page, p);
-    const similarTo = (to: Product) => sorted(s.shop.products).filter((r) => r.category === to.category && r.id !== to.id).slice(0, 8);
+    /** The neighbours by name: four on each side, and at an end of the list as many as there are. */
+    const similarTo = (to: Product) => {
+      const all = sorted(s.shop.products).filter((r) => r.category === to.category), from = Math.max(0, Math.min(all.findIndex((r) => r.id === to.id) - 4, all.length - 9));
+      return all.slice(from, from + 9).filter((r) => r.id !== to.id);
+    };
     const similar = similarTo(p);
     const strip = x.page.getByRole("region", { name: "מוצרים דומים" });
     await expect(strip.getByRole("link")).toHaveCount(similar.length);
@@ -570,7 +587,7 @@ test.describe("a product opens inside the catalogue", () => {
     await later(x.page);
     await backToTheTab(x.page);
     await expect(x.page.getByRole("heading", { name: "המוצר לא נמצא" })).toBeVisible();
-    await x.page.getByRole("link", { name: "← חזרה לקטלוג" }).tap();
+    await x.page.getByRole("link", { name: "→ חזרה לקטלוג" }).tap();
     await expect(cards(x.page).first()).toBeVisible();
     await expect(card(x.page, p)).toHaveCount(0);
     await x.done();
@@ -594,7 +611,7 @@ test.describe("a product opens inside the catalogue", () => {
     await x.page.getByRole("button", { name: "תפריט" }).tap();
     await x.page.getByRole("link", { name: "ההזמנות שלי" }).first().tap();
     await expect(x.page.getByRole("heading", { name: "ההזמנות שלי" })).toBeVisible();
-    await expect(x.page).toHaveTitle(/^(?!פרטי מוצר)/);
+    await expect(x.page).not.toHaveTitle(new RegExp(p.name));
     await x.page.goBack();
     await expect(heading(x.page, p)).toBeVisible();
     await x.page.goBack();
@@ -691,8 +708,8 @@ test.describe("one cart", () => {
     await field.fill("13");
     await field.press("Enter");
     await expect(field).toHaveValue("24");
-    await expect(card(x.page, pack).getByRole("status")).toContainText("עיגלנו ל־24 יחידות (2 מארזים (24 יח׳))");
-    await x.page.getByRole("button", { name: /העגלה \(48\)/ }).tap();
+    await expect(card(x.page, pack).getByRole("status")).toContainText("עיגלנו ל־24 יחידות — המוצר נמכר במארזים שלמים.");
+    await x.page.getByRole("button", { name: /העגלה \(48 יח׳\)/ }).tap();
     const drawer = x.page.getByRole("dialog", { name: "עגלת הקניות" });
     await expect(drawer.getByRole("img", { name: turned.name })).toHaveAttribute("src", BUILT.length ? /_r180\.webp$|rot=180/ : /rot=180/);
     await drawer.getByRole("button", { name: `מחיקת ${pack.name} מהעגלה` }).tap();
@@ -701,7 +718,7 @@ test.describe("one cart", () => {
     expect((await stored(x.page))[pack.id].qty).toBe(24);
     await x.page.keyboard.press("Escape");
     await expect(drawer).toHaveCount(0);
-    await expect(x.page.getByRole("button", { name: /העגלה \(48\)/ })).toBeFocused();
+    await expect(x.page.getByRole("button", { name: /העגלה \(48 יח׳\)/ })).toBeFocused();
     await x.done();
   });
 
@@ -714,11 +731,11 @@ test.describe("one cart", () => {
     ] }];
     const x = await phone(browser, baseURL, s, "dana", { cart: { [before.id]: lineOf(before, 12, 1) } });
     await x.page.goto("account/");
-    await x.page.getByRole("button", { name: "🔁 הזמן שוב" }).tap();
-    await expect(x.page.getByRole("status")).toContainText("נוספו 2 מוצרים לעגלה. לא זמינים יותר: מוצר שנעלם");
+    await x.page.getByRole("button", { name: "הזמינו שוב" }).tap();
+    await expect(x.page.getByRole("status")).toContainText("2 מוצרים נוספו לעגלה. מוצר אחד כבר לא זמין: מוצר שנעלם.");
     expect(await stored(x.page)).toMatchObject({ [before.id]: { qty: 12 }, [single.id]: { qty: 5, price: 7.77 }, [pack.id]: { qty: 24, price: s.pays("dana", pack) } });
     await x.page.getByRole("link", { name: "מעבר לעגלה" }).tap();
-    await expect(x.page.getByRole("button", { name: /העגלה \(41\)/ })).toBeVisible();
+    await expect(drawerOf(x.page).getByRole("heading", { name: /העגלה \(41 יח׳\)/ })).toBeVisible();
     await x.done();
   });
 
@@ -726,7 +743,7 @@ test.describe("one cart", () => {
     const s = new Server(), single = s.first((p) => p.display_qty === 1);
     s.shop.overrides = [{ product_id: single.id, user_id: s.people.dana.id, price: 7.77 }];
     s.orders = [{ ...orderOf(s.people.dana, single.name), order_items: [{ id: "i1", product_id: single.id, product_name: single.name, unit_price: 1, quantity: 5 }] }];
-    const x = await phone(browser, baseURL, s), again = x.page.getByRole("button", { name: "🔁 הזמן שוב" });
+    const x = await phone(browser, baseURL, s), again = x.page.getByRole("button", { name: "הזמינו שוב" });
     await x.page.goto("account/");
     await expect(again).toBeEnabled();
     const prices = /\/rest\/v1\/price_overrides/;
@@ -764,8 +781,8 @@ test("no network: the last visit, a quiet line, everything but sending works, an
   await x.page.getByRole("button", { name: /העגלה \(/ }).tap();
   const drawer = x.page.getByRole("dialog", { name: "עגלת הקניות" });
   await drawer.getByRole("button", { name: "שליחת הזמנה למנהל" }).tap();
-  // The library tries each of the three reads four times, so it takes about 21 seconds; the clock helps.
-  await expect.poll(async () => { await later(x.page, 5000); return drawer.getByRole("alert").allTextContents(); }, { timeout: 20_000 }).toEqual(["שליחת ההזמנה נכשלה. נסו שוב בעוד רגע."]);
+  // The library tries every read four times, so it takes about 7 seconds; the clock helps.
+  await expect.poll(async () => { await later(x.page, 5000); return drawer.getByRole("alert").allTextContents(); }, { timeout: 20_000 }).toEqual([failed]);
   expect(Object.keys(await stored(x.page)).length).toBe(2);
   expect(s.orders).toEqual([]);
   s.down = false;
@@ -919,7 +936,7 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
   await expect(x.page.getByText("הזמנה של דנה")).toBeVisible();
   await x.page.goto("catalog/");
   await expect(card(x.page, special)).toContainText(money(7.77));
-  await expect(x.page.getByRole("button", { name: /העגלה \(12\)/ })).toBeVisible();
+  await expect(x.page.getByRole("button", { name: /העגלה \(12 יח׳\)/ })).toBeVisible();
   await search(x.page).fill("סוד של דנה");
   await search(x.page).fill("");
   await openLink(x.page, special).tap();
@@ -952,7 +969,7 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
   await expect(x.page.getByText("הזמנה של דנה")).toBeVisible();
   await expect(x.page.getByText("הזמנה של נועה")).toHaveCount(0);
   await x.page.goto("catalog/");
-  await expect(x.page.getByRole("button", { name: /העגלה \(12\)/ })).toBeVisible();
+  await expect(x.page.getByRole("button", { name: /העגלה \(12 יח׳\)/ })).toBeVisible();
   await expect(card(x.page, special)).toContainText(money(7.77));
   await x.done();
 });
@@ -960,7 +977,7 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
 // ------------------------------------------------------------------------------------- an order whose answer does not come --
 
 const sendButton = (page: Page) => drawerOf(page).getByRole("button", { name: "שליחת הזמנה למנהל" });
-const failed = "שליחת ההזמנה נכשלה. נסו שוב בעוד רגע.";
+const failed = "שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב. אם זה חוזר, התקשרו אלינו: 050-852-4448";
 
 test("only the answer to the order gets lost: she reads that it was sent, and the shop has it once", async ({ browser, baseURL }) => {
   const s = new Server(), x = await phone(browser, baseURL, s, "dana", { cart: enough(s) });
@@ -1052,7 +1069,7 @@ test("the prices changed since she filled her cart: she sees the message where s
   s.change(id, { price: s.shop.products.find((p) => p.id === id)!.price + 10 });
   await sendButton(x.page).tap();
   const message = drawerOf(x.page).getByRole("alert");
-  await expect(message).toContainText("המחירים התעדכנו");
+  await expect(message).toContainText("המחיר התעדכן");
   await expect(message).toBeInViewport({ ratio: 1 });
   expect(s.orders).toEqual([]);
   await sendButton(x.page).tap();
@@ -1093,7 +1110,7 @@ test("\"order again\" waits until her discount is known: the cart gets her price
   let answer = () => {};
   s.late.app_bootstrap = new Promise((ok) => { answer = ok; });
   await x.page.goto("account/");
-  const again = x.page.getByRole("button", { name: "הזמן שוב" });
+  const again = x.page.getByRole("button", { name: "הזמינו שוב" });
   await expect(again).toBeDisabled();
   answer();
   await expect(again).toBeEnabled();
@@ -1118,7 +1135,7 @@ test("somebody else signs in while an order is still being checked: his cart sta
   const other = await x.context.newPage();
   await other.goto("accessibility/");
   await signIn(other, s, "noa");
-  await expect(cartButton(x.page)).toContainText("(12)");
+  await expect(cartButton(x.page)).toContainText("(12 יח׳)");
   answer();
   await x.page.waitForTimeout(500);
   expect(await stored(x.page)).toEqual(his);
@@ -1141,7 +1158,7 @@ test("somebody else signs in while the last answer to an order is on its way: he
   const other = await x.context.newPage();
   await other.goto("accessibility/");
   await signIn(other, s, "noa");
-  await expect(cartButton(x.page)).toContainText("(12)");
+  await expect(cartButton(x.page)).toContainText("(12 יח׳)");
   expect(await x.page.evaluate((k) => localStorage.getItem(k), hers)).not.toBeNull();
   answer();
   await expect.poll(() => x.page.evaluate((k) => localStorage.getItem(k), hers)).toBeNull();
@@ -1179,7 +1196,7 @@ test("a link to a category: only its products are ever drawn, also from the home
     await x.page.addInitScript(() => {
       const seen = ((window as unknown as { shown: Set<string> }).shown = new Set<string>());
       const look = () => {
-        if (/\/(view|catalog)\//.test(location.pathname)) for (const h of document.querySelectorAll(".kt-card h3")) if (h.checkVisibility({ visibilityProperty: true })) seen.add(h.textContent ?? "");
+        if (/\/(view|catalog)\//.test(location.pathname)) for (const h of document.querySelectorAll(".kt-card h3")) if (h.checkVisibility({ visibilityProperty: true })) seen.add((h.textContent ?? "").replace(/\u00a0/g, " "));
         requestAnimationFrame(look);
       };
       requestAnimationFrame(look);

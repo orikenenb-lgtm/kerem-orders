@@ -6,17 +6,17 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useMemo, useState, type MouseEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
-import { putInCart } from "../../lib/cartStore";
+import { putInCart, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
 import { warmBigPhoto } from "../../lib/imageMirror";
-import { resolveQuantity, stepOf } from "../../lib/quantity";
+import { MAX_UNITS, pluralPack, resolveQuantity, roundedNote, stepOf, typedQuantity } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
 import { ils, num, tokens } from "../../lib/ui";
 import { openProduct, opensHere, productHref } from "./address";
@@ -30,9 +30,11 @@ const NONE: readonly CatalogRow[] = [];
  *  where he left it. Without it (the route) the links are ordinary ones. */
 type Props = { id: string; onBack?: (e: MouseEvent) => void };
 
-function ToCatalog({ onBack, className, children }: Pick<Props, "onBack"> & { className: string; children: string }) {
+/** `cart`: the link promises the cart, so the catalogue opens with it. */
+function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> & { cart?: boolean; className: string; children: string }) {
+  const go = (e: MouseEvent) => { if (cart && opensHere(e)) wantCart(); onBack?.(e); };
   // With the catalogue behind it there is nothing to load ahead.
-  return <Link href="/catalog" onClick={onBack} prefetch={onBack ? false : undefined} className={className}>{children}</Link>;
+  return <Link href="/catalog" onClick={go} prefetch={onBack ? false : undefined} className={className}>{children}</Link>;
 }
 
 export default function ProductView({ id, onBack }: Props) {
@@ -46,7 +48,7 @@ export default function ProductView({ id, onBack }: Props) {
         <div className={ui.notFound}>
           <div className={ui.notFoundIcon} aria-hidden="true">🧸</div>
           <h1 className={ui.notFoundTitle}>המוצר לא נמצא</h1>
-          <ToCatalog onBack={onBack} className={ui.primaryLink}>← חזרה לקטלוג</ToCatalog>
+          <ToCatalog onBack={onBack} className={ui.primaryLink}>→ חזרה לקטלוג</ToCatalog>
         </div>
       </main>
     );
@@ -88,17 +90,35 @@ export function ProductFrame() {
 
 function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"] }) {
   const { vatIncluded } = useShopSettings();
-  const step = ffQty ? stepOf({ ...p, price: p.price ?? 0 }) : 1;
+  const product = { ...p, price: p.price ?? 0 };
+  const step = ffQty ? stepOf(product) : 1;
+  /** What of `n` can be bought: whole packs, and never less than one step. */
+  const sold = (n: number) => { const x = Math.min(Math.max(n, step), MAX_UNITS); return ffQty ? resolveQuantity(product, x).units : x; };
+  const dq = Math.floor(Number(p.display_qty) || 0);
+  // Sold in packs: the same rule and the same words as on the card.
+  const packName = ffQty && step > 1 && dq > 1 ? (p.display_name ?? "").trim() || "מארז" : null;
   // What he chose stays, whatever the server sends meanwhile.
   const [qty, setQty] = useState(step);
+  /** What he is typing. An erased field stays empty until he leaves it: when the 1 came back at once, 50 became 150. */
+  const [draft, setDraft] = useState<string | null>(null);
+  /** The number he typed was rounded up to whole packs. */
+  const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
+  useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
   const { pays, list, special } = priceOf(p, c);
   const { discount } = c;
   // The button total reflects the quantity that will ACTUALLY be added: for
   // pack-sold products a typed number is rounded up to a whole pack, so preview
-  // the resolved units, not the raw input.
-  const effectiveQty = ffQty ? resolveQuantity({ ...p, price: p.price ?? 0 }, qty).units : qty;
-  const similar = useMemo(() => (p.category ? c.rows.filter((r) => r.category === p.category && r.id !== p.id).slice(0, SIMILAR) : NONE), [c.rows, p]);
+  // the resolved units, not the raw input. An empty field counts as the least.
+  const effectiveQty = sold(draft === null ? qty : Number(draft));
+  const choose = (n: number, typed = 0) => { setQty(sold(n)); setDraft(null); setRounded(!!packName && typed > 0 && sold(n) !== typed); };
+  // His neighbours in the list of names: under a watch other watches. The first eight of a category were the same under everything.
+  const similar = useMemo(() => {
+    if (!p.category) return NONE;
+    const all = c.rows.filter((r) => r.category === p.category);
+    const from = Math.max(0, Math.min(all.indexOf(p) - SIMILAR / 2, all.length - SIMILAR - 1));
+    return all.slice(from, from + SIMILAR + 1).filter((r) => r !== p).slice(0, SIMILAR);
+  }, [c.rows, p]);
   // Opened with a tap: they are below the screen, so the product comes first.
   const related = useDeferredValue(similar, onBack ? NONE : similar);
 
@@ -115,7 +135,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
         <div className={ui.imageFrame}>
           <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0}
             imgStyle={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
-            placeholderStyle={{ fontSize: "4rem" }} />
+            placeholderStyle={{ fontSize: "4rem", background: "none" }} />
         </div>
 
         <div className={ui.details}>
@@ -148,25 +168,30 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
               )}
               <span className={ui.perUnit}>ליחידה{vatIncluded ? " · כולל מע״מ" : ""}</span>
             </div>
+            {packName && <div className={ui.pack}>{packName} = {num(dq)} יחידות, נמכר ב{pluralPack(packName, 2)} שלמים</div>}
           </div>
 
           <div className={ui.buyRow}>
             <div className={ui.stepper}>
-              <button type="button" aria-label="פחות" onClick={() => setQty((n) => Math.max(step, n - step))} className={ui.stepBtn}>−</button>
+              <button type="button" aria-label="פחות" onClick={() => choose(effectiveQty - step)} className={ui.stepBtn}>−</button>
               {/* As long as he did not change it, there is nothing to lose in a new build of the site (AutoUpdate). */}
-              <input value={qty} aria-label="כמות" data-autoupdate={qty === step ? "ignore" : undefined} onChange={(e) => { const n = parseInt(e.target.value.replace(/\D/g, ""), 10); setQty(Number.isFinite(n) && n > 0 ? n : step); }} inputMode="numeric"
-                className={ui.qty} />
-              <button type="button" aria-label="עוד" onClick={() => setQty((n) => n + step)} className={ui.stepBtn}>+</button>
+              <input value={draft ?? effectiveQty} aria-label="כמות" data-autoupdate={draft === null && qty === step ? "ignore" : undefined}
+                onChange={(e) => { setRounded(false); setDraft(typedQuantity(e.target.value)); }}
+                onBlur={() => { if (draft !== null) choose(Number(draft), Number(draft)); }}
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} inputMode="numeric" className={ui.qty} />
+              <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
-            <button type="button" onClick={() => setAdded(putInCart(p, pays, (have) => have + qty).units)} className={ui.addBtn}>
+            <button type="button" onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
               🛒 הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
             </button>
           </div>
+          {/* Below the button: whoever presses it right after typing must still hit it. */}
+          {rounded && <div role="status" className={ui.rounded}>{roundedNote(product, qty)}</div>}
 
           {added > 0 && (
             <div role="status" className={ui.added}>
               <span>✓ נוסף לעגלה ({num(added)} בעגלה)</span>
-              <ToCatalog onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
+              <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
             </div>
           )}
         </div>
@@ -199,7 +224,7 @@ function Related({ rows, c }: { rows: readonly CatalogRow[]; c: Catalog }) {
             <a key={r.id} href={productHref(r.id)} onClick={(e) => open(e, r.id)} onPointerDown={() => warmBigPhoto(r.picture_link, r.rotation_override)}
               className={`kt-card ${ui.relCard}`} style={{ boxShadow: tokens.shadowCard }}>
               <div className={ui.relFrame}>
-                <ProductImage pictureLink={r.picture_link} name={r.name} rotation={r.rotation_override ?? 0} placeholderStyle={{ fontSize: "2.6rem" }} />
+                <ProductImage pictureLink={r.picture_link} name={r.name} rotation={r.rotation_override ?? 0} placeholderStyle={{ fontSize: "2.6rem", background: "none" }} />
               </div>
               <div className={ui.relName}>{r.name}</div>
               <div className={ui.relPrice} style={{ color: c.discount > 0 ? "#1A7A4D" : tokens.text }}>{pays === null ? "\u00a0" : ils(pays)}</div>
