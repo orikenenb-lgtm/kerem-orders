@@ -105,8 +105,11 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     if (r.status === "blocked") { setStep({ kind: "blocked" }); return; }
     if (r.status === "found" && Array.isArray(r.options) && r.options.length > 0) {
       setChoice(0);
-      // The phone he typed is the obvious one to sign in with; a ח״פ is not.
-      setPhone(phoneToSignInWith(seen.ident));
+      // The mobile he typed is the obvious one to sign in with; a ח״פ is not. Nine digits
+      // may be either: many a ת״ז looks like a landline (034567890), and the account was
+      // opened under it. So then the field waits for his mobile.
+      const typed = phoneToSignInWith(seen.ident);
+      setPhone(typed.length === 10 ? typed : "");
       setStep({ kind: "found", options: r.options as Option[] });
       return;
     }

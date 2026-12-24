@@ -11,13 +11,29 @@
  */
 export function shown(form: HTMLFormElement | null): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const el of form?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-k]") ?? []) out[el.dataset.k!] = el.value;
+  for (const el of fields(form)) out[el.dataset.k!] = el.value;
   return out;
 }
 
+const fields = (form: HTMLFormElement | null) => form?.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("[data-k]") ?? [];
+
+/**
+ * Puts kept text into the fields that are still empty, and says what it put there.
+ * Into the fields themselves: given only as `defaultValue`, React goes on believing
+ * that they are empty, is not told when he empties one, and the old text comes back.
+ */
+export function fillEmpty(form: HTMLFormElement | null, kept: Record<string, unknown>): Record<string, string> {
+  const put: Record<string, string> = {};
+  for (const el of fields(form)) {
+    const k = el.dataset.k!, text = kept[k];
+    if (!el.value && el.type !== "password" && typeof text === "string") el.value = put[k] = text;
+  }
+  return put;
+}
+
 /** As the ref of a refusal: it appears above the button he pressed, and on a small phone
- *  its last line, our phone number, was below the screen. Moves only if it has to.
- *  With key={error}: another refusal in the same place can be longer, and React keeps the element. */
+ *  its last line, our phone number, was below the screen. Moves only if it has to. The
+ *  text is its `key`: another refusal in the place of the first is a new one, and seen too. */
 export function toSight(refusal: HTMLElement | null): void {
   refusal?.scrollIntoView({ block: "nearest" });
 }

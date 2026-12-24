@@ -183,6 +183,33 @@ test.describe("registration", () => {
     await w.context.close();
   });
 
+  test("a draft that came back: what he empties stays empty", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    await page.goto("accessibility/");
+    await page.evaluate((d) => localStorage.setItem("kt_reg_draft", JSON.stringify(d)), { ...DANA, zip_code: "2412345", delivery_notes: "להשאיר במחסן" });
+    await page.goto("register/");
+    await expect(field(page, "delivery_notes")).toHaveValue("להשאיר במחסן");
+    await expect(field(page, "password"), "a password is never kept, and never comes from there").toHaveValue("");
+    for (const k of ["zip_code", "delivery_notes"]) await field(page, k).fill("");
+    await expect.poll(() => storage(page, "kt_reg_draft")).toContain('"zip_code":"","delivery_notes":""');
+    await page.getByRole("tab", { name: "התחברות" }).click();
+    await page.getByRole("tab", { name: "הרשמה" }).click();
+    await expect(field(page, "city")).toHaveValue("עכו");
+    for (const k of ["zip_code", "delivery_notes"]) await expect(field(page, k), k).toHaveValue("");
+    await w.context.close();
+  });
+
+  test("an address that was copied with a mark nobody sees is not refused", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    w.answers.signup = { status: 400, json: { error: "האימייל הזה כבר רשום — אפשר להתחבר ישירות." } };
+    await register(page);
+    await field(page, "email").fill("");
+    await field(page, "email").evaluate((el) => { el.focus(); document.execCommand("insertText", false, "\u200fDana@Example.com\u200e"); });
+    await send(page).click();
+    await expect.poll(() => bodies(w, "signup").at(-1)?.email).toBe("Dana@Example.com");
+    await w.context.close();
+  });
+
   test("something wrong far above the button: the page goes there, and nothing is sent", async ({ browser, baseURL }) => {
     const w = await world(browser, baseURL), { page } = w;
     const wrong: [Partial<typeof DANA>, keyof typeof DANA, string][] = [
@@ -205,6 +232,17 @@ test.describe("registration", () => {
     // Put right, the red line goes at once.
     await field(page, "password2").fill(DANA.password);
     await expect(page.getByText("הסיסמאות אינן תואמות — בדקו את שני השדות")).toHaveCount(0);
+    // And not only when he leaves the field: he does that by pressing the button, and the page must not move away under his finger.
+    w.answers.signup = { status: 400, json: { error: "האימייל הזה כבר רשום — אפשר להתחבר ישירות." } };
+    await field(page, "house_number").fill(" ");
+    await send(page).click();
+    await expect(page.getByText("צריך למלא מספר בית")).toBeVisible();
+    await field(page, "house_number").press("End");
+    await field(page, "house_number").pressSequentially("7");
+    await expect(page.getByText("צריך למלא מספר בית")).toHaveCount(0);
+    const at = await send(page).evaluate((b) => { scrollBy(0, b.getBoundingClientRect().bottom - innerHeight + 16); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 8]; });
+    await page.touchscreen.tap(at[0], at[1]);
+    await expect.poll(() => bodies(w, "signup").map((b) => b.house_number)).toEqual([" 7"]);
     await w.context.close();
   });
 
@@ -343,6 +381,12 @@ test.describe("signing in", () => {
       await expect(refusal(page)).toHaveText(text);
       expect(await seen(refusal(page))).toBe(true);
     }
+    // A filter or the WiFi answers in place of our server: he has no link, and is not told of an old one.
+    for (const status of [200, 418]) {
+      w.answers.token = { status, text: "<!doctype html><html>Blocked</html>" };
+      await send(page).click();
+      await expect(refusal(page), `${status}`).toHaveText("שגיאת רשת. בדקו את החיבור ונסו שוב.");
+    }
     await w.context.close();
   });
 
@@ -447,8 +491,13 @@ test.describe("לקוח קיים", () => {
     await send(page).click();
     await expect(refusal(page)).toHaveText("מלאו שם פרטי ושם משפחה.");
     expect(bodies(w, "rivhit-express")).toEqual([]);
-    await search(page, "514123456");
-    await expect(field(page, "phone")).toHaveValue("");
+    // Nor a ת״ז that looks like a landline: the account would be opened under it.
+    for (const [ident, asked] of [["034567890", "034567890"], ["\u200f00972-50-1234567", "+972-50-1234567"], ["514123456", "514123456"]]) {
+      await search(page, ident);
+      await expect(field(page, "phone"), ident).toHaveValue(asked.startsWith("+") ? "0501234567" : "");
+      expect(bodies(w, "rivhit-express").at(-1)!.ident, "what the server can read").toBe(asked);
+      if (ident !== "514123456") await page.getByRole("button", { name: "זה לא העסק שלי" }).click();
+    }
     // Twenty minutes later the server asks to search again: he is back where he can.
     w.answers["rivhit-express"] = { status: 400, json: { error: "עבר יותר מדי זמן מהחיפוש. חפשו שוב." } };
     await field(page, "phone").fill("0501234567");
@@ -505,6 +554,47 @@ test.describe("a forgotten password", () => {
     await expect(page.getByRole("button", { name: "→ חזרה להתחברות" })).toBeVisible();
     // The form was longer than this answer: on a small phone it stood behind the bar.
     for (const l of [page.getByRole("heading", { name: "איפוס סיסמה" }), page.getByText("נשלח אליה מייל")]) await expect.poll(() => seen(l)).toBe(true);
+    await w.context.close();
+  });
+
+  test("another refusal in the place of the first one is brought into sight as well", async ({ browser, baseURL }) => {
+    // The keyboard is open on a small phone.
+    const w = await world(browser, baseURL, { screen: { ...SMALL, viewport: { width: 320, height: 330 } } }), { page } = w;
+    await page.goto("forgot/");
+    await field(page, "email").fill("dana");
+    await send(page).click();
+    await expect(refusal(page)).toHaveText("הקלידו כתובת אימייל מלאה או מספר טלפון מלא.");
+    await field(page, "email").fill("dana@");
+    // He presses while the place of the answer is behind the bar at the top.
+    await send(page).evaluate((b) => { scrollBy(0, b.getBoundingClientRect().top - document.querySelector("header")!.getBoundingClientRect().bottom - 4); (b as HTMLElement).click(); });
+    await expect(refusal(page)).toHaveText("כתובת האימייל אינה תקינה. בדקו אותה ונסו שוב.");
+    await expect.poll(() => seen(refusal(page))).toBe(true);
+    await w.context.close();
+  });
+
+  test("the link was opened without a line: it is not called an old one, and another try helps", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    const part = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
+    const token = `${part({ alg: "HS256", typ: "JWT" })}.${part({ sub: USER.id, exp: SESSION.expires_at, role: "authenticated" })}.sig`;
+    const old = page.getByText("הקישור אינו תקף או שפג תוקפו. בקשו קישור חדש."), again = page.getByRole("button", { name: "נסו שוב" });
+    w.answers.user = "no network";
+    await page.goto(`reset/#access_token=${token}&refresh_token=r&expires_in=3600&token_type=bearer&type=recovery`);
+    await expect(refusal(page)).toHaveText("שגיאת רשת. בדקו את החיבור ונסו שוב.");
+    w.answers.user = { status: 418, text: "<html>Blocked</html>" };
+    await again.click();
+    await expect.poll(() => bodies(w, "user").length).toBe(2);
+    await expect(refusal(page)).toHaveText("שגיאת רשת. בדקו את החיבור ונסו שוב.");
+    await expect(old).toHaveCount(0);
+    w.answers.user = { json: USER };
+    await again.click();
+    await expect(field(page, "password")).toBeVisible();
+    await expect(refusal(page), "nothing is left of the first try").toHaveCount(0);
+    // And an old one is an old one.
+    w.answers.user = { status: 403, json: { code: 403, error_code: "bad_jwt", msg: "invalid JWT: unable to parse or verify signature, token is expired" } };
+    await page.goto("about:blank");
+    await page.goto(`reset/#access_token=${token}&refresh_token=r&expires_in=3600&token_type=bearer&type=recovery`);
+    await expect(old).toBeVisible();
+    await expect(again).toHaveCount(0);
     await w.context.close();
   });
 

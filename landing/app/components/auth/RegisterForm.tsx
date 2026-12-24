@@ -12,11 +12,11 @@ import { supabase } from "../../../lib/supabaseClient";
 import { SUPABASE_KEY, SUPABASE_URL } from "../../../lib/supabaseUrl";
 import { useAuth } from "../../../lib/auth";
 import { featureFlags } from "../../../lib/featureFlags";
-import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
+import { cleanInput, isPhoneLoginEmail } from "../../../lib/phoneLogin";
 import { digits, isVatNumber, phoneToKeep, SIGNUP_FAILED, signupRefusal } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import type { AuthTab } from "./AuthShell";
-import { showAnswer, shown, toSight } from "./shown";
+import { fillEmpty, showAnswer, shown, toSight } from "./shown";
 import { isTurnstileConfigured, canSubmitSignup } from "../../../lib/turnstile";
 
 // Wave 4: address fields in the registration form. With the flag OFF the page
@@ -194,16 +194,8 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     try {
       const raw = localStorage.getItem(DRAFT_KEY);
       if (!raw) return;
-      const draft = JSON.parse(raw) as Record<string, unknown>;
-      setForm((f) => {
-        const next = { ...f };
-        (Object.keys(next) as (keyof typeof next)[]).forEach((k) => {
-          if (k !== "password" && !next[k] && typeof draft[k] === "string") {
-            next[k] = draft[k] as string;
-          }
-        });
-        return next;
-      });
+      const back = fillEmpty(formRef.current, JSON.parse(raw) as Record<string, unknown>);
+      setForm((f) => ({ ...f, ...back }));
     } catch {
       /* corrupt draft or blocked storage — just start clean */
     }
@@ -242,8 +234,16 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
 
   const set =
     (k: keyof typeof form) =>
-    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+      // A copied address may bring marks along that nobody sees, and for them the
+      // browser itself refuses an email that looks right.
+      if (k === "email" && cleanInput(e.target.value) !== e.target.value) e.target.value = cleanInput(e.target.value);
       setForm((f) => ({ ...f, [k]: e.target.value }));
+      // Put right, the red line goes at once. When it only went as he left the field, he
+      // left it by pressing the button: the page moved up under his finger, and the press
+      // was lost.
+      if (k in CHECKS && !CHECKS[k as keyof typeof CHECKS](e.target.value)) setFieldErrors((p) => ({ ...p, [k]: undefined }));
+    };
 
   // Checks run when leaving a field (blur) — not on every keystroke. The text is
   // taken from the field: when Chrome fills in the whole form it also leaves every

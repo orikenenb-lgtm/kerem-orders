@@ -38,6 +38,9 @@ export function authErrorHe(raw: string | undefined | null): string {
   }
   const typed = inputErrorHe(m);
   if (typed) return typed;
+  // Not our server answered but the page of a filter or of some WiFi: "Unexpected token '<' …
+  // is not valid JSON". The "token" in it made an old link of that, for one who only signs in.
+  if (/json/.test(m)) return "שגיאת רשת. בדקו את החיבור ונסו שוב.";
   if (/expired|invalid|not found|token|session/.test(m)) {
     return "הקישור אינו תקף או שפג תוקפו. בקשו קישור חדש.";
   }
