@@ -520,7 +520,7 @@ function heAgo(iso: string, now: number): string {
 
 // Owner-friendly Hebrew for the runs log — no technical values on screen.
 const SYNC_WHAT_HE: Record<string, string> = { full: "מלא", both: "מלא", products: "מוצרים", customers: "לקוחות" };
-const SYNC_MODE_HE: Record<string, string> = { sync: "עדכון", dry: "בדיקה", test: "בדיקה", check: "בדיקה" };
+const SYNC_MODE_HE: Record<string, string> = { sync: "עדכון", dry: "בדיקה", dryrun: "בדיקה", test: "בדיקה", check: "בדיקה" };
 const SYNC_STATUS_HE: Record<string, { word: string; color: string }> = {
   done: { word: "הצליח", color: "#1A7A4D" },
   error: { word: "נכשל", color: "#C0143C" },
@@ -1596,9 +1596,11 @@ function CustomersTab() {
       if (rivhitId !== null) beforeLink.current.set(p.id, discountPct(p.discount_percent));
       const had = beforeLink.current.get(p.id) ?? has;
       const agent = rivhitId === null && row.agent_source === "rivhit" ? profiles.find((x) => x.id === row.agent_user_id) : undefined;
-      const changed = had !== has && `ההנחה הקבועה שלו היא עכשיו ${has}%, ולפני הקישור הייתה ${had}%. אפשר לשנות אותה כאן.`;
+      const changed = had !== has && `ההנחה הקבועה שלו היא עכשיו ${has}%, ולפני הקישור הייתה ${had}%.`;
       const stayed = [
-        changed || (has > 0 && `ההנחה הקבועה שלו, ${has}%, נשארה. אפשר לשנות אותה כאן.`),
+        changed || (has > 0 && `ההנחה הקבועה שלו, ${has}%, נשארה.`),
+        // Not said of a linked account: the next update of the customers puts the discount of the card there again.
+        (changed || has > 0) && "אפשר לשנות אותה כאן.",
         agent && `הסוכן שבא עם הכרטיס, ${nameOf(agent)}, נשאר. אפשר לשנות אותו ברשימת הלקוחות.`,
       ].filter(Boolean);
       const text = rivhitId === null ? stayed.length && [`״${nameOf(p)}״ נותק מהכרטיס.`, ...stayed].join(" ")

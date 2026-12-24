@@ -541,7 +541,8 @@ test("the wrong card: the discount that it took away and the agent that it broug
   await box.getByLabel("חיפוש לקוח רווחית לפי שם או טלפון").fill("סניף 2");
   await btn(box, /עולם הילד סניף 2/).click();
   await expect(box.getByLabel(FIELD)).toHaveValue("0");
-  await expect(said).toContainText("״חנות חדשה״ קושר לכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%. אפשר לשנות אותה כאן.");
+  await expect(said).toContainText("״חנות חדשה״ קושר לכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%.");
+  await expect(said).not.toContainText("אפשר לשנות"); // the card decides, also tomorrow
   await seen(said);
   // The old number stands nowhere else: no new version of the site loads itself over it.
   await expect(said).toHaveAttribute("data-autoupdate", "wait");
@@ -597,15 +598,15 @@ test("the fixed discount: a slip is never saved as something else, and every way
   await save.click();
   await expect(box.getByText("הלקוח רואה את כל המחירים אחרי 7.5% הנחה")).toBeVisible();
   expect(sent()).toEqual([{ p_customer: shop.id, p_percent: 15 }, { p_customer: shop.id, p_percent: 7.5 }]);
-  // More than half: only after a question. "No" sends nothing.
-  await field.fill("55");
+  // Half and more (a 5 before the old 0): only after a question. "No" sends nothing.
+  await field.fill("50");
   x.dialogs.answer = false;
   await save.click();
-  expect(x.dialogs.seen).toEqual(["לתת ל״עולם הילד״ 55% הנחה על כל המחירים?"]);
+  expect(x.dialogs.seen).toEqual(["לתת ל״עולם הילד״ 50% הנחה על כל המחירים?"]);
   expect(sent()).toHaveLength(2);
   x.dialogs.answer = true;
   await save.click();
-  await expect.poll(() => shop.discount_percent).toBe(55);
+  await expect.poll(() => shop.discount_percent).toBe(50);
   // 0 takes the discount away, because he typed it.
   await field.fill("0");
   await save.click();

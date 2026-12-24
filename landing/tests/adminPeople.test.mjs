@@ -84,16 +84,16 @@ t("the ceiling of an agent goes up to 100", () => {
   assert.equal(percentOf("0", 100), 0);
   for (const no of ["100.5", "500", "-5", ""]) assert.equal(percentOf(no, 100), null, no);
 });
-t("more than half the price is asked about, with the number and the name in the question", () => {
+t("half the price and more is asked about, with the number and the name in the question", () => {
   const asked = [];
   let answer = false;
   globalThis.window = { confirm: (q) => { asked.push(q); return answer; } };
-  for (const small of [0, 5, 15, 50]) assert.equal(sureOfDiscount(small, "עולם הילד"), true);
+  for (const small of [0, 5, 15, 49.9]) assert.equal(sureOfDiscount(small, "עולם הילד"), true);
   assert.deepEqual(asked, []);
-  assert.equal(sureOfDiscount(51, "עולם הילד"), false);
+  assert.equal(sureOfDiscount(50, "עולם הילד"), false);
   answer = true;
   assert.equal(sureOfDiscount(99, "עולם הילד"), true);
-  assert.deepEqual(asked, ["לתת ל״עולם הילד״ 51% הנחה על כל המחירים?", "לתת ל״עולם הילד״ 99% הנחה על כל המחירים?"]);
+  assert.deepEqual(asked, ["לתת ל״עולם הילד״ 50% הנחה על כל המחירים?", "לתת ל״עולם הילד״ 99% הנחה על כל המחירים?"]);
 });
 
 // ------------------------------------------------------------- the words ---

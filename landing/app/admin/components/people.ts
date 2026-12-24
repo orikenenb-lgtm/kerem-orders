@@ -59,9 +59,10 @@ export function percentOf(typed: string, max: number): number | null {
   return n <= max ? n : null;
 }
 
-/** More than half the price is asked about once more, as in the customers' catalogues (D-014): it is mostly a slip. */
+/** Half the price and more is asked about once more, much as in the customers' catalogues (D-014): it is mostly a slip.
+ *  50 too: that is what a 5 makes when it comes to stand before the old 0. */
 export const sureOfDiscount = (percent: number, name: string): boolean =>
-  percent <= 50 || window.confirm(`לתת ל״${name}״ ${percent}% הנחה על כל המחירים?`);
+  percent < 50 || window.confirm(`לתת ל״${name}״ ${percent}% הנחה על כל המחירים?`);
 
 /** "הזמנה אחת", "2 הזמנות", "1,204 הזמנות". */
 export const howMany = (n: number, one: string, many: string): string => (n === 1 ? one : `${num(n)} ${many}`);
