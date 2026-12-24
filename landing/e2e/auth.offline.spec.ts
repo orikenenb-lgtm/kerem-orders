@@ -232,6 +232,17 @@ test.describe("registration", () => {
     // Put right, the red line goes at once.
     await field(page, "password2").fill(DANA.password);
     await expect(page.getByText("הסיסמאות אינן תואמות — בדקו את שני השדות")).toHaveCount(0);
+    // And not only when he leaves the field: he does that by pressing the button, and the page must not move away under his finger.
+    w.answers.signup = { status: 400, json: { error: "האימייל הזה כבר רשום — אפשר להתחבר ישירות." } };
+    await field(page, "house_number").fill(" ");
+    await send(page).click();
+    await expect(page.getByText("צריך למלא מספר בית")).toBeVisible();
+    await field(page, "house_number").press("End");
+    await field(page, "house_number").pressSequentially("7");
+    await expect(page.getByText("צריך למלא מספר בית")).toHaveCount(0);
+    const at = await send(page).evaluate((b) => { scrollBy(0, b.getBoundingClientRect().bottom - innerHeight + 16); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.bottom - 8]; });
+    await page.touchscreen.tap(at[0], at[1]);
+    await expect.poll(() => bodies(w, "signup").map((b) => b.house_number)).toEqual([" 7"]);
     await w.context.close();
   });
 

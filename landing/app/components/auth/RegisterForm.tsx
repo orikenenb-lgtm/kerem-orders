@@ -239,6 +239,10 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       // browser itself refuses an email that looks right.
       if (k === "email" && cleanInput(e.target.value) !== e.target.value) e.target.value = cleanInput(e.target.value);
       setForm((f) => ({ ...f, [k]: e.target.value }));
+      // Put right, the red line goes at once. When it only went as he left the field, he
+      // left it by pressing the button: the page moved up under his finger, and the press
+      // was lost.
+      if (k in CHECKS && !CHECKS[k as keyof typeof CHECKS](e.target.value)) setFieldErrors((p) => ({ ...p, [k]: undefined }));
     };
 
   // Checks run when leaving a field (blur) — not on every keystroke. The text is
