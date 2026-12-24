@@ -438,6 +438,16 @@
     white-space: nowrap;
   }
 }
+/* On a phone the strip stands over every screen, all the time: the phone number goes beside the text, and what is said
+ * about the VAT stands on the page itself (catalogue, prices, sign-in) and at its foot. */
+@media (max-width: 479.98px) {
+  .stripInner {
+    column-gap: 0.4rem;
+  }
+  .stripPart:nth-child(3) {
+    display: none;
+  }
+}
 
 /* The narrowest screens: everything inside the margins of the page. */
 @media (max-width: 345px) {
