@@ -4,7 +4,12 @@ import type { Metadata } from "next";
 // protecting a per-customer, discounted price list. Keeping it out of the
 // sitemap is not enough — without this, one forward into an indexable surface
 // makes that price list permanently searchable. Same treatment as /admin.
+const description = "קטלוג שהוכן במיוחד בשבילכם — לצפייה בלבד.";
 export const metadata: Metadata = {
+  title: "קטלוג אישי",
+  description,
+  // What the link says in WhatsApp. (Without an address: the real one has the customer's key in it.)
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג אישי — כרם טויס", description },
   robots: { index: false, follow: false },
 };
 

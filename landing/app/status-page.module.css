@@ -68,7 +68,7 @@
   color: var(--kp-purple, #6D28D9);
   background: var(--kp-lav, #EEE5FF);
   border-radius: var(--kp-radius-pill, 999px);
-  padding: 0.3rem 0.9rem 0.3rem 0.7rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.9rem; /* the space after the last digit is on its right */
   margin: 0;
 }
 

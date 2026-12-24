@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useLayoutEffect, useState } from "react";
-import { usePathname } from "next/navigation";
 import { buildId, forgetEverything, forgetPages, isGoneFile, noteBuild, takeReloadTurn } from "../../lib/siteUpdate";
 import { isSaving } from "../../lib/supabaseClient";
 import { SUPABASE_URL } from "../../lib/supabaseUrl";
@@ -23,8 +22,6 @@ const typing = () =>
 // nobody has to close the tab or clear the browser cache. Skipped while a field
 // holds typed text (nothing is lost) and at most once per minute (no loops).
 export default function AutoUpdate() {
-  const path = usePathname() ?? "";
-  const [busy, setBusy] = useState(false);
   // In a layout effect: from this very moment React answers every press itself.
   useLayoutEffect(() => {
     window.ktRuns = true; // for lib/headGuard.ts
@@ -86,8 +83,14 @@ export default function AutoUpdate() {
       window.removeEventListener("keydown", onTouch, true);
     };
   }, []);
-  if (!path.includes("/admin")) return null;
-  // Manual button for the admin pages: clears cached files and loads the newest build.
+  return null;
+}
+
+/** For the staff: clears the files that are kept on this phone and loads the newest version. It stands in the strip at
+ *  the top of every admin page (SiteHeader.tsx), and never over a page: floating in the corner it covered the buttons
+ *  of the stock count and the totals of the orders, and a wrong tap loads the page again. */
+export function UpdateButton({ className, face }: { className: string; face: string }) {
+  const [busy, setBusy] = useState(false);
   const refresh = async () => {
     setBusy(true);
     await forgetEverything();
@@ -95,14 +98,9 @@ export default function AutoUpdate() {
     u.searchParams.set("_v", String(Date.now()));
     window.location.replace(u.toString());
   };
-  // The quotes screens are worked with a thumb down to the bottom edge. There it
-  // waits at the end of the page: floating, it covered buttons, and a wrong tap reloads.
-  const place: React.CSSProperties = /\/admin\/quotes(\/|$)/.test(path)
-    ? { display: "block", margin: "0 auto 16px" } : { position: "fixed", insetInlineEnd: 12, bottom: 12, zIndex: 50 };
   return (
-    <button type="button" onClick={() => void refresh()} disabled={busy} data-testid="update-software"
-      style={{ ...place, minHeight: 44, padding: "0 1rem", borderRadius: 999, border: "1px solid #c9b6ee", background: "#fff", color: "#4a2d8f", fontWeight: 700, fontSize: "0.9rem", boxShadow: "0 2px 10px rgba(0,0,0,.15)" }}>
-      {busy ? "מעדכן…" : "↻ עדכון תוכנה"}
+    <button type="button" onClick={() => void refresh()} disabled={busy} data-testid="update-software" className={className}>
+      <span className={face}>{busy ? "מעדכן…" : "↻ עדכון תוכנה"}</span>
     </button>
   );
 }

@@ -126,6 +126,7 @@
   font-family: var(--font-rubik), system-ui, sans-serif;
   font-size: 1.05rem;
   font-weight: 700;
+  text-align: center; /* on a narrow phone the text takes two lines */
   text-decoration: none;
   transition: transform var(--kp-fast, 160ms) var(--kp-ease, ease);
 }
@@ -167,6 +168,15 @@
   display: grid;
   gap: 0.15rem;
   justify-items: start;
+}
+@media (pointer: coarse) {
+  .heroLinks {
+    gap: 0;
+  }
+  .heroLinks .heroLink,
+  .quietLinks .quietLink {
+    min-height: 44px;
+  }
 }
 .heroLink {
   display: inline-flex;

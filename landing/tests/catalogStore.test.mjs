@@ -399,6 +399,30 @@ await t("/prices: the names at once, the prices from the server only", async () 
   assert.equal(page.cat("prices").priceMap.size, 0);
 });
 
+await t("/prices, first visit, and the prices do not come: said at the first failure, and gone when they are here", async () => {
+  for (const build of [{ minutes: 2 }, { minutes: 600 }, { minutes: 2, fileLater: 1000 }]) {
+    const server = newServer(), phone = newPhone(server);
+    server.build("v1"); later(build.minutes * MIN);
+    if (build.fileLater) server.slower[FILE] = build.fileLater; // the bad news comes first
+    server.instead[ASK] = { status: 500, body: {} };
+    server.instead.catalog_public_prices = { status: 500, body: {} };
+    const page = await phone.open(PRICES); const close = mount(page, "prices"); await advance(1500, 10);
+    const c = page.cat("prices");
+    assert.deepEqual([c.status, ids(c), c.rows[0].price, c.offline], ["ready", "abc", null, true], JSON.stringify(build));
+    server.instead = {};
+    void page.store.refreshCatalog("prices", true); await advance(1000);
+    assert.deepEqual([page.cat("prices").offline, page.cat("prices").rows[0].price], [false, 10]);
+    close();
+  }
+  // Without prices nothing is missing: the names of today's build are as good as the server's.
+  const server = newServer(), phone = newPhone(server);
+  server.build("v1"); later(2 * MIN);
+  server.instead[ASK] = { status: 500, body: {} }; server.instead.catalog_public = { status: 500, body: {} };
+  const page = await phone.open(VIEW); const close = mount(page, "public"); await advance(1500, 10);
+  assert.deepEqual([page.cat("public").status, page.cat("public").offline], ["ready", false]);
+  close();
+});
+
 await t("the owner closed the price list: nothing of it stays", async () => {
   const server = newServer(), phone = newPhone(server);
   await visit(phone, PRICES);

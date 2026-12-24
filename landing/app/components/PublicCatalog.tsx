@@ -11,13 +11,15 @@
 // phone or from the CDN (lib/catalogStore.ts). Every category and search is then
 // answered right here. No price is ever in the HTML.
 
-import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { memo, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import Link from "next/link";
 import SiteHeader from "./SiteHeader";
 import SiteFooter from "./SiteFooter";
 import LoadMoreTail from "./LoadMoreTail";
+import PaperNote from "./PaperNote";
 import ProductImage from "./ProductImage";
-import { PAGE, useFromTheStart, usePages, useUrlCategory } from "./usePages";
+import ProductPreview, { usePreview } from "./ProductPreview";
+import { cameBack, PAGE, useChosenInSight, useFromTheStart, usePages, useUrlCategory } from "./usePages";
 import { useAuth } from "../../lib/auth";
 import { runQuery } from "../../lib/catalogQuery";
 import { refreshCatalog, useCatalog, type CatalogRow, type FirstScreen } from "../../lib/catalogStore";
@@ -26,7 +28,8 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
 import { sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
-import { ils, num, tokens } from "../../lib/ui";
+import { countLabel, ils, num, tokens } from "../../lib/ui";
+import { readUrlCategory, writeUrlCategory } from "../../lib/urlCategory";
 import ui from "./PublicCatalog.module.css";
 
 // The "בשורה" picker scrolls away with the page instead of pinning (see ff_lean_sticky).
@@ -50,15 +53,21 @@ const CHIP_PASTELS = [
 
 type Preview = (p: CatalogRow, opener: HTMLElement) => void;
 
+/** What he was looking for on each of the two pages, for the way back to it (the phone's back button). */
+const typed = { prices: "", public: "" };
+
 export default function PublicCatalog({ showPrices, first }: { showPrices: boolean; first: FirstScreen }) {
-  const c = useCatalog(showPrices ? "prices" : "public", first);
+  const scope = showPrices ? "prices" : "public";
+  const c = useCatalog(scope, first);
   const { vatIncluded } = useShopSettings();
   // Only to pick which call to action the banner shows — no data depends on it.
   const { session } = useAuth();
 
-  const [input, setInput] = useState("");
-  const [category, setCategory] = useState("all");
+  const [input, setInput] = useState(() => (cameBack() ? typed[scope] : ""));
+  useEffect(() => { typed[scope] = input; }, [scope, input]);
+  const [category, setCategory] = useState(() => (cameBack() ? readUrlCategory() ?? "all" : "all"));
   useUrlCategory(setCategory);
+  const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
   // Products per row — the visitor's own choice, remembered per browser.
   const [density, setDensity] = useGridDensity();
 
@@ -82,20 +91,15 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
   const bar = useRef<HTMLDivElement>(null);
   const results = useRef<HTMLDivElement>(null);
   useFromTheStart(question, bar, results);
+  const chips = useChosenInSight(activeCat, c.categories.length);
+  const inCategory = activeCat === "all" ? "" : ` בקטגוריה ״${activeCat}״`;
 
-  // Product preview dialog. Holds the product being previewed plus the card
-  // element that opened it, so closing can hand focus back to that card.
-  const [preview, setPreview] = useState<CatalogRow | null>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
-  const openPreview = useCallback<Preview>((p, opener) => {
-    openerRef.current = opener;
-    setPreview(p);
-  }, []);
-  const closePreview = useCallback(() => {
-    setPreview(null);
-    openerRef.current?.focus();
-    openerRef.current = null;
-  }, []);
+  const [preview, openPreview, closePreview] = usePreview<CatalogRow>();
+
+  // The names are here (from the build), and the prices did not come.
+  const noPrices = showPrices && c.offline && c.rows.some((r) => r.price === null);
+  const [asking, setAsking] = useState(false);
+  const tryAgain = () => { setAsking(true); void refreshCatalog(scope, true).finally(() => setAsking(false)); };
 
   return (
     <>
@@ -108,7 +112,7 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
               {showPrices ? "קטלוג ומחירון" : "קטלוג המוצרים"}
             </h1>
             <p className={ui.meta}>
-              {ready ? `${num(total)} מוצרים · ` : ""}לצפייה בלבד
+              {ready ? `${countLabel(total)}${inCategory} · ` : ""}לצפייה בלבד
               {showPrices && vatIncluded ? " · המחירים כוללים מע״מ" : ""}
             </p>
           </div>
@@ -155,16 +159,19 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
               placeholder="חיפוש מוצר…"
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              // The results follow every letter, so the search key only closes the keyboard.
+              enterKeyHint="search"
+              onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
               className={ui.search}
             />
           </div>
           {c.categories.length > 0 && (
-            <div role="group" aria-label="סינון לפי קטגוריה" className={ui.chips}>
+            <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={ui.chips}>
               {[{ category: "all", n: 0 }, ...c.categories].map((x, i) => (
                 <button
                   key={x.category}
                   type="button"
-                  onClick={() => setCategory(x.category)}
+                  onClick={() => choose(x.category)}
                   aria-pressed={activeCat === x.category}
                   className={ui.chip}
                   style={{ "--chip-bg": CHIP_PASTELS[i % CHIP_PASTELS.length] } as CSSProperties}
@@ -187,21 +194,30 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
         )}
 
         <div ref={results}>
-          <p role="status" className={ui.srOnly}>{ready ? `${num(total)} מוצרים` : ""}</p>
-          {c.offline && <p role="status" className={ui.offline}>אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.</p>}
+          {/* Between the title of the page (h1) and the names of the products (h3). */}
+          <h2 className={ui.srOnly}>המוצרים</h2>
+          <p role="status" className={ui.srOnly}>{ready ? `${countLabel(total)}${inCategory}` : ""}</p>
+          {noPrices ? (
+            <div className={ui.note}>
+              <p role="status" className={ui.noteText}>המחירים לא הגיעו. בדקו את החיבור ונסו שוב.</p>
+              <button type="button" onClick={tryAgain} disabled={asking} className={ui.ghostBtn}>{asking ? "רגע…" : "נסו שוב"}</button>
+            </div>
+          ) : c.offline && <p role="status" className={ui.offline}>אין חיבור כרגע. ייתכן שהקטלוג לא מעודכן לגמרי.</p>}
           {ready ? (
             total === 0 ? (
               <div className={ui.state}>
                 <div className={ui.stateIcon} aria-hidden="true">🔎</div>
                 <p className={ui.stateText}>
-                  לא נמצאו מוצרים{text ? ` עבור “${text}”` : ""}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
+                  לא נמצאו מוצרים{text ? ` עבור ״${text}״` : ""}{inCategory}. נסו לכתוב חלק מהשם — החיפוש יודע להשלים לבד.
                 </p>
+                {inCategory && <button type="button" onClick={() => choose("all")} className={`${ui.ghostBtn} ${ui.stateBtn}`}>חיפוש בכל הקטלוג</button>}
               </div>
             ) : (
               <>
                 {found.fuzzy && (
                   <div className={ui.note}>
-                    🔎 לא מצאנו התאמה מדויקת ל־“{text}” — אלה המוצרים הכי דומים:
+                    <p className={ui.noteText}>🔎 לא מצאנו התאמה מדויקת ל־״{text}״{inCategory} — אלה המוצרים הכי דומים:</p>
+                    {inCategory && <button type="button" onClick={() => choose("all")} className={ui.ghostBtn}>חיפוש בכל הקטלוג</button>}
                   </div>
                 )}
                 <Grid rows={found.rows} total={total} question={question} density={density} showPrices={showPrices} onPreview={openPreview} />
@@ -211,7 +227,7 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
             <div className={ui.state}>
               <div className={ui.stateIcon} aria-hidden="true">🧸</div>
               <p className={ui.errorText}>טעינת הקטלוג נכשלה. בדקו את החיבור ונסו שוב.</p>
-              <button type="button" onClick={() => void refreshCatalog(showPrices ? "prices" : "public", true)} className={ui.ghostBtn}>נסו שוב</button>
+              <button type="button" onClick={() => void refreshCatalog(scope, true)} className={ui.ghostBtn}>נסו שוב</button>
             </div>
           ) : (
             <div className={ui.state} role="status">
@@ -223,12 +239,18 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
       <SiteFooter />
 
       {preview && (
-        <ProductPreview
-          product={preview}
-          showPrice={showPrices}
-          vatLabel={vatIncluded}
-          onClose={closePreview}
-        />
+        <ProductPreview product={preview} onClose={closePreview}>
+          {showPrices && preview.price !== null && (
+            <p className={ui.dialogPrice}>
+              {ils(preview.price)}
+              {vatIncluded && (
+                <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.85rem", color: tokens.dim }}>
+                  {" "}· כולל מע״מ
+                </span>
+              )}
+            </p>
+          )}
+        </ProductPreview>
       )}
     </>
   );
@@ -242,6 +264,7 @@ const Grid = memo(function Grid({ rows, total, question, density, showPrices, on
   const { count, end } = usePages(question, rows.length, density);
   return (
     <>
+      <PaperNote shown={Math.min(count, rows.length)} total={total} />
       <div data-density={density} className={ui.grid} style={{ gridTemplateColumns: gridColumns(density) }}>
         {rows.slice(0, count).map((p, i) => <Card key={p.id} p={p} place={i} showPrice={showPrices} onPreview={onPreview} />)}
       </div>
@@ -268,7 +291,7 @@ const Card = memo(function Card({ p, place, showPrice, onPreview }: { p: Catalog
       className={`kt-card ${ui.card}${place >= FAR ? ` ${ui.far}` : ""}`}
       onClick={(e) => onPreview(p, e.currentTarget)}
       aria-haspopup="dialog"
-      aria-label={`תצוגה מקדימה: ${p.name}`}
+      aria-label={`תצוגה מקדימה: ${p.name}${showPrice && p.price !== null ? `, ${ils(p.price)}` : ""}`}
       // Inline on purpose: tokens.css lifts the card on hover by
       // re-declaring --kt-shadow-card, which this re-resolves.
       style={{ boxShadow: tokens.shadowCard }}
@@ -298,118 +321,3 @@ const Card = memo(function Card({ p, place, showPrice, onPreview }: { p: Catalog
     </button>
   );
 });
-
-// Accessible product-preview dialog for the public catalogs.
-// Shows ONLY what the public catalogue has (big image, name, category —
-// plus price on /prices): no SKU, no barcode, no stock counts.
-function ProductPreview({ product, showPrice, vatLabel, onClose }: {
-  product: CatalogRow;
-  showPrice: boolean;
-  vatLabel: boolean;
-  onClose: () => void;
-}) {
-  const panelRef = useRef<HTMLDivElement | null>(null);
-  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  // Tap/click the image (or its button) to toggle a larger view. On phones the
-  // "zoom" state simply lets the image use the full panel height and native
-  // pinch-zoom keeps working — nothing is hijacked.
-  const [zoomed, setZoomed] = useState(false);
-
-  useEffect(() => {
-    closeBtnRef.current?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-        return;
-      }
-      // Focus trap: Tab cycles among the dialog's controls only.
-      if (e.key === "Tab" && panelRef.current) {
-        const focusables = panelRef.current.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), a[href]'
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        const active = document.activeElement;
-        if (e.shiftKey && active === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && active === last) {
-          e.preventDefault();
-          first.focus();
-        } else if (!panelRef.current.contains(active)) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    // Scroll-lock the page behind the dialog.
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.removeEventListener("keydown", onKey);
-      document.body.style.overflow = prevOverflow;
-    };
-  }, [onClose]);
-
-  return (
-    <div onClick={onClose} className={ui.backdrop}>
-      <div
-        ref={panelRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={product.name}
-        onClick={(e) => e.stopPropagation()}
-        className={ui.panel}
-      >
-        <div className={ui.panelTop}>
-          <button
-            ref={closeBtnRef}
-            type="button"
-            onClick={onClose}
-            aria-label="סגירת התצוגה המקדימה"
-            className={ui.closeBtn}
-          >
-            ✕
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setZoomed((z) => !z)}
-          aria-pressed={zoomed}
-          aria-label={zoomed ? "הקטנת התמונה" : "הגדלת התמונה"}
-          className={ui.zoomBtn}
-          style={{ maxHeight: zoomed ? "70dvh" : 340 }}
-        >
-          {/* zoom = request the wider 960 variant for the dialog */}
-          <ProductImage pictureLink={product.picture_link} name={product.name} width={zoomed ? 960 : 480} rotation={product.rotation_override ?? 0} />
-        </button>
-        <p className={ui.hint}>
-          {zoomed ? "לחיצה נוספת מקטינה חזרה" : "אפשר ללחוץ על התמונה להגדלה"}
-        </p>
-
-        <h2 className={ui.dialogTitle}>
-          {product.name}
-        </h2>
-        {product.category && (
-          <p className={ui.dialogCat}>
-            קטגוריה: {product.category}
-          </p>
-        )}
-        {showPrice && product.price !== null && (
-          <p className={ui.dialogPrice}>
-            {ils(product.price)}
-            {vatLabel && (
-              <span style={{ fontFamily: tokens.assistant, fontWeight: 400, fontSize: "0.85rem", color: tokens.dim }}>
-                {" "}· כולל מע״מ
-              </span>
-            )}
-          </p>
-        )}
-      </div>
-    </div>
-  );
-}
-

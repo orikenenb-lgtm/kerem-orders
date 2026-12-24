@@ -10,10 +10,12 @@ import { featureFlags } from "../../lib/featureFlags";
 // category in the Rivhit group order — the page that leads Google (and anyone
 // browsing) to each /p/<id>/ page. Static HTML built at deploy, like them.
 
+const description = "כל הצעצועים בקטלוג הסיטונאות של כרם טויס, לפי קטגוריות — יבוא ושיווק צעצועים לחנויות ולעסקים, משלוח לכל הארץ.";
 export const metadata: Metadata = {
   title: "כל המוצרים",
-  description: "כל הצעצועים בקטלוג הסיטונאות של כרם טויס, לפי קטגוריות — יבוא ושיווק צעצועים לחנויות ולעסקים, משלוח לכל הארץ.",
+  description,
   alternates: { canonical: "p/" },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "כל המוצרים — כרם טויס", description, url: "p/" },
   // Flag off → the page is an empty shell pointing at /view: keep it out of Google.
   ...(featureFlags.ff_public_product_pages ? {} : { robots: { index: false, follow: true } }),
 };

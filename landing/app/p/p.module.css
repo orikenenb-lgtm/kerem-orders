@@ -4,7 +4,7 @@
  * motion. */
 
 .main {
-  max-width: 1160px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 4vw, 2.5rem) 4rem;
 }
@@ -163,6 +163,10 @@
   color: var(--kp-purple, var(--kt-accent, #8A3FFC));
   font-weight: 700;
   text-decoration: none;
+  /* 44 px to press, and the line stays as high as it is. */
+  display: inline-block;
+  padding: 10px 4px;
+  margin: -10px -4px;
 }
 .layout {
   display: grid;
@@ -281,9 +285,12 @@
 .moreLink {
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 0.95rem;
-  margin: 1rem 0 0;
+  margin: 0.4rem 0 0;
 }
 .moreLink a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   color: var(--kp-purple, var(--kt-accent, #8A3FFC));
   font-weight: 700;
 }
@@ -303,8 +310,14 @@
   padding: 0;
   margin: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(clamp(132px, 46%, 150px), 1fr));
   gap: clamp(0.7rem, 1.6vw, 1.1rem);
+}
+/* Eight products: two full rows. */
+@media (min-width: 900px) {
+  .relGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 .relCard {
   height: 100%;
@@ -345,6 +358,18 @@
   line-height: 1.3;
   color: var(--kt-text, #1A1730);
   overflow-wrap: anywhere;
+}
+
+/* High enough for a finger. */
+@media (pointer: coarse) {
+  .chip,
+  .catLink {
+    min-height: 44px;
+  }
+  .listLink {
+    min-height: 44px;
+    align-content: center;
+  }
 }
 
 @media (hover: hover) {

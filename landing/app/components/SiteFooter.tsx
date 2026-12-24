@@ -3,6 +3,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { num, tokens } from "../../lib/ui";
+import { useAuth } from "../../lib/auth";
 import { useShopSettings } from "../../lib/siteSettings";
 import { BUSINESS_TAGLINE } from "../../lib/config";
 import { CONTACT } from "./SiteHeader";
@@ -46,10 +47,13 @@ export default function SiteFooter() {
   // Same rule as the header strip: never hardcode the minimum — read the one
   // value the cart actually enforces.
   const { minOrder } = useShopSettings();
+  // The same ways as in the header: a guest gets the open catalogue, and only he is asked to sign in.
+  const { session, loading } = useAuth();
+  const forGuest = loading ? styles.forGuest : undefined; // until the code runs
 
-  // Link hit areas stay ≥24px tall (measured 91x17 before — under the WCAG 2.2
-  // AA 24x24 minimum). The footer phone number is how a wholesale buyer
-  // actually calls.
+  // Link hit areas stay ≥24px tall, and 44px for a finger (measured 91x17 before —
+  // under the WCAG 2.2 AA 24x24 minimum). The footer phone number is how a
+  // wholesale buyer actually calls.
   return (
     <footer className={styles.footer}>
       <div className={styles.inner}>
@@ -69,7 +73,7 @@ export default function SiteFooter() {
         <nav className={styles.col} aria-labelledby="kt-footer-nav">
           <h2 id="kt-footer-nav" className={styles.head}>ניווט מהיר</h2>
           <ul className={styles.list}>
-            <li><Link href="/catalog" className={styles.link}>הקטלוג</Link></li>
+            <li><Link href={session ? "/catalog" : "/view"} className={styles.link}>הקטלוג</Link></li>
             {/* A plain link to the public product index — how a crawler that
                 lands anywhere on the site reaches every product page. No look
                 ahead: it is a list of every product, 30 KB for nothing. */}
@@ -77,8 +81,12 @@ export default function SiteFooter() {
               <li><Link href="/p/" prefetch={false} className={styles.link}>כל המוצרים</Link></li>
             )}
             <li><Link href="/account" className={styles.link}>ההזמנות שלי</Link></li>
-            <li><Link href="/register" className={styles.link}>פתיחת חשבון סיטונאי</Link></li>
-            <li><Link href="/login" className={styles.link}>התחברות</Link></li>
+            {!session && (
+              <>
+                <li className={forGuest}><Link href="/register" className={styles.link}>פתיחת חשבון סיטונאי</Link></li>
+                <li className={forGuest}><Link href="/login" className={styles.link}>התחברות</Link></li>
+              </>
+            )}
           </ul>
         </nav>
 

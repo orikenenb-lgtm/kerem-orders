@@ -42,7 +42,7 @@ export type Catalog = {
   /** The server confirmed it since this page was loaded. */
   fresh: boolean;
   confirmedAt: number;
-  /** The last try failed, and what is shown is more than 10 minutes old. */
+  /** The last try failed, and what is shown is more than 10 minutes old, or it is the price list without its prices. */
   offline: boolean;
 };
 
@@ -118,6 +118,10 @@ const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 
 type News = { version: string | null; rows?: CatalogRow[]; categories?: Category[]; overrides?: PriceOverrideRow[]; uid?: string | null; discount?: number; confirmedAt: number; fresh: boolean };
 
+/** For `offline`. The names of the build come without prices: on the price list that is worth a word at once. */
+const stale = (slot: Slot, c: Catalog) =>
+  slot.failures > 0 && (Date.now() - c.confirmedAt > 10 * MINUTE || (slot.scope === "prices" && c.rows.some((r) => r.price === null)));
+
 /** Puts an answer, or the memory, on the screen. Does not ring. */
 function show(slot: Slot, news: News): void {
   const old = slot.now;
@@ -137,6 +141,7 @@ function show(slot: Slot, news: News): void {
     discount: news.discount ?? old.discount,
     fresh: news.fresh, confirmedAt: news.confirmedAt, offline: false,
   };
+  if (!news.fresh && stale(slot, slot.now)) slot.now.offline = true; // the file of the build may come after the bad news
   if (rows !== old.rows && slot.users > 0) warmSearch(rows);
 }
 
@@ -318,12 +323,12 @@ async function publicAnswer(slot: Slot, signal: AbortSignal, begun: () => void):
 function failed(slot: Slot): void {
   if (slot !== slots[slot.scope] || (slot.scope === "member" && !currentUid())) return;
   if (slot.scope === "member") noteFailure();
+  const wait = RETRY_MS[slot.failures++];
   const shown = slot.now.rows.length ? slot.now : slot.first;
-  const offline = !!shown && Date.now() - shown.confirmedAt > 10 * MINUTE;
+  const offline = !!shown && stale(slot, shown);
   if (!shown) slot.now = { ...EMPTY, status: "error" };
   else if (shown !== slot.now || shown.offline !== offline) slot.now = { ...shown, offline };
   ring();
-  const wait = RETRY_MS[slot.failures++];
   if (wait) slot.retry = setTimeout(() => { if (visible()) void ensure(slot, 0); }, wait);
 }
 

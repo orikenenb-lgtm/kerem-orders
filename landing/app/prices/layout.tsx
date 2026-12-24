@@ -15,9 +15,12 @@ import type { ReactNode } from "react";
 // would land at /kerem-orders/robots.txt, and crawlers only read the one at the
 // domain root — which lives in a different repository. The per-page meta tag is
 // the only control that actually applies.
+const description = "קטלוג הצעצועים של כרם טויס עם מחירים — לצפייה בלבד.";
 export const metadata: Metadata = {
   title: "קטלוג ומחירון",
-  description: "קטלוג הצעצועים של כרם טויס עם מחירים — לצפייה בלבד.",
+  description,
+  // What the link says in WhatsApp: it must not be taken for the one without prices.
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג ומחירון — כרם טויס", description, url: "prices/" },
   robots: { index: false, follow: false },
 };
 

@@ -11,6 +11,18 @@
   margin: 0 auto;
   padding: clamp(1rem, 3vw, 2rem) clamp(1rem, 4vw, 2.5rem) 6rem;
 }
+/* A short page (a list that is empty, a wrong link): no empty strip under the footer. 800 and 500: the header, the
+ * footer and the space before it, on a tablet and on a computer. */
+@media (min-width: 560px) {
+  .main {
+    min-height: calc(100vh - 800px);
+  }
+}
+@media (min-width: 960px) {
+  .main {
+    min-height: calc(100vh - 500px);
+  }
+}
 
 /* ---- banner -------------------------------------------------------------- */
 .banner {
@@ -100,7 +112,7 @@
 
 /* Guest call to action: the two existing ways in (register / log in). */
 .cta {
-  flex: 0 1 340px;
+  flex: 0 1 380px;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -178,11 +190,13 @@
   position: sticky;
   top: var(--kt-header-h, 96px);
   z-index: 40;
-  margin-top: 0.75rem;
-  padding: 0.85rem 0 0.55rem;
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(10px);
+  /* From edge to edge: narrower than the page, the products passed by at its two sides. */
+  margin: 0.75rem calc(-1 * clamp(1rem, 4vw, 2.5rem)) 0;
+  padding: 0.85rem clamp(1rem, 4vw, 2.5rem) 0.55rem;
+  background: rgba(251, 250, 255, 0.92);
+  /* In this order: of the other one the build keeps only the line with the prefix, and Chrome does not know that one. */
   -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
 }
 .searchWrap {
   position: relative;
@@ -233,9 +247,17 @@
   display: flex;
   gap: 0.5rem;
   overflow-x: auto;
-  margin-top: 0.75rem;
-  padding: 0.15rem 0.1rem 0.4rem;
+  /* From edge to edge, like the bar around it. The 6 px above: or the focus ring of a chip is cut off. */
+  margin: calc(0.9rem - 6px) calc(-1 * clamp(1rem, 4vw, 2.5rem)) 0;
+  padding: 6px clamp(1rem, 4vw, 2.5rem) 0.4rem;
   scrollbar-width: thin;
+}
+/* Wider than the page: the row ends where the search field ends. */
+@media (min-width: 1281px) {
+  .chips {
+    margin-inline: -6px;
+    padding-inline: 6px;
+  }
 }
 .chip {
   flex: 0 0 auto;
@@ -262,10 +284,19 @@
   background: var(--kp-purple, var(--kt-accent, #8A3FFC));
   color: #fff;
   border-color: transparent;
-  box-shadow: 0 6px 16px rgba(109, 40, 217, 0.28);
 }
 .chip:focus-visible {
   border-radius: var(--kp-radius-pill, 999px);
+}
+
+/* High enough for a finger, and the bar, which stays on the screen, not higher than before. */
+@media (pointer: coarse) {
+  .chip {
+    min-height: 44px;
+  }
+  .toolbar {
+    padding-block: 0.6rem 0.4rem;
+  }
 }
 
 .densityRow {
@@ -348,7 +379,14 @@
 .ghostBtn:focus-visible {
   border-radius: var(--kp-radius-pill, 999px);
 }
+.stateBtn {
+  margin-top: 1rem;
+}
 .note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 0.95rem;
   color: var(--kt-body, #4B4860);
@@ -356,6 +394,10 @@
   border-radius: var(--kp-radius-md, 18px);
   padding: 0.75rem 1.1rem;
   margin-top: 1rem;
+}
+.noteText {
+  flex: 1 1 15rem;
+  margin: 0;
 }
 .endNote {
   display: flex;
@@ -503,6 +545,13 @@
   font-size: 1.15rem;
   color: var(--kt-text, #1A1730);
   unicode-bidi: isolate;
+  white-space: nowrap;
+}
+/* Three in a row on a small phone: ₪150.00 has to fit in one line. */
+@media (max-width: 374px) {
+  .grid[data-density="3"] .price {
+    font-size: 0.92rem;
+  }
 }
 .priceRow {
   margin-top: auto;
@@ -579,6 +628,61 @@
   mix-blend-mode: multiply;
 }
 .zoomBtn:focus-visible {
+  border-radius: var(--kp-radius-md, 18px);
+}
+/* The photo of the window (ProductPreview.tsx; .zoomBtn above is of the old version): all of it, and after a press
+ * twice as big. A phone has no room for that, so there it is moved around inside its frame, and on a computer the
+ * window grows with it. */
+.photo {
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--kp-radius-md, 18px);
+  background: linear-gradient(160deg, #FFFFFF 0%, var(--kt-surface, #F7F7FB) 100%);
+}
+.photo img {
+  max-height: 320px;
+  mix-blend-mode: multiply;
+}
+.photoBtn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 220px;
+  padding: 10px;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+/* It takes the room that is left: the name and the price stay in sight, and only the photo is moved. */
+.photoBig {
+  flex: 0 1 auto;
+  min-height: 220px;
+  overflow: auto;
+}
+.photoBig .photoBtn {
+  width: 200%;
+  cursor: zoom-out;
+}
+.photoBig img {
+  max-height: 640px;
+}
+@media (min-width: 760px) {
+  .panelBig {
+    max-width: 1000px;
+  }
+  .photoBig .photoBtn {
+    width: 100%;
+  }
+  /* As big as the window has room for beside the name and the price (300 px). */
+  .photoBig img {
+    max-height: clamp(480px, 92dvh - 300px, 900px);
+  }
+}
+/* Inside, or the frame cuts it off. */
+.photoBtn:focus-visible {
+  outline-offset: -4px;
+  box-shadow: none;
   border-radius: var(--kp-radius-md, 18px);
 }
 .hint {
@@ -689,5 +793,13 @@
   .ctaGhost:hover,
   .card:hover .frame img {
     transform: none;
+  }
+}
+
+/* See SiteHeader.module.css. */
+@media (max-height: 520px) and (min-width: 560px), (max-height: 520px) and (pointer: fine), print {
+  .toolbar {
+    position: relative;
+    top: 0;
   }
 }
