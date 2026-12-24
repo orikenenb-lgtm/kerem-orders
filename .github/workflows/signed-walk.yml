@@ -1,0 +1,38 @@
+# Temporary, never merged (audit/signed.mjs).
+name: Signed-in walk
+on:
+  push:
+    branches: ["photo-check/signed-make"]
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - name: A password that stays on this machine; only its bcrypt text goes out
+        run: |
+          mkdir -p "$RUNNER_TEMP/b" && cd "$RUNNER_TEMP/b" && npm init -y >/dev/null && npm i --silent bcryptjs@2.4.3
+          node -e 'const fs=require("fs"),c=require("crypto"),b=require("bcryptjs");const p=c.randomBytes(30).toString("base64url");fs.writeFileSync(process.env.RUNNER_TEMP+"/pass",p,{mode:0o600});fs.writeFileSync(process.env.RUNNER_TEMP+"/hash",b.hashSync(p,10));'
+          cd "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          mkdir -p "$RUNNER_TEMP/h" && git --work-tree="$RUNNER_TEMP/h" checkout --orphan hash-only -q 2>/dev/null || git checkout -q --orphan hash-only
+          git reset -q && cp "$RUNNER_TEMP/hash" hash.txt && git add -f hash.txt && git commit -q -m "bcrypt text of a password for one hour (temporary)" && git push -q -f origin HEAD:refs/heads/photo-check/hash
+          git checkout -q -f "$GITHUB_SHA"
+      - run: npm ci
+        working-directory: landing
+      - run: node audit/signed.mjs
+      - if: always()
+        run: |
+          git checkout -q --orphan signed-only
+          git reset -q
+          git add -f audit/out
+          git commit -q -m "Signed-in walk: numbers only (temporary)"
+          git push -q -f origin HEAD:refs/heads/photo-check/signed

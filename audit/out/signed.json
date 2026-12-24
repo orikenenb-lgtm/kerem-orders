@@ -1,0 +1,72 @@
+{
+ "at": "2026-12-24T15:56:42.860Z",
+ "build": "5555555555555555555555555555555555555555",
+ "db": "https://mcdchalyzeqjkkgfeznd.supabase.co",
+ "checks": [
+  {
+   "what": "signed in as a customer, the products are there",
+   "ok": true,
+   "more": "48 cards"
+  },
+  {
+   "what": "all products are counted",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "cards have prices",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the first photos are there",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the search finds",
+   "ok": true,
+   "more": "6 cards"
+  },
+  {
+   "what": "a category shows its products",
+   "ok": true,
+   "more": "63"
+  },
+  {
+   "what": "the product opens with the same price as on its card",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the big photo is there",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a product goes into the cart",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the cart adds up",
+   "ok": true,
+   "more": "quantity 1"
+  },
+  {
+   "what": "the walk came to its end",
+   "ok": false,
+   "more": "TimeoutError: locator.waitFor: Timeout 9000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('#main-content').getByText(/אין|עדיין לא/).first() to be visible\u001b[22m\n"
+  }
+ ],
+ "times": {
+  "sign in, until the products stand there": 445,
+  "search": 101,
+  "category": 102,
+  "product": 199,
+  "big photo": 223
+ },
+ "bad": [],
+ "errors": [],
+ "badCount": 0
+}
