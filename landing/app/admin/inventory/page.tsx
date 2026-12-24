@@ -17,7 +17,7 @@
 // inventory table needs inv_can('view') and every write is an inv_can()-checked
 // RPC or the inventory-sync function.
 
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
@@ -25,8 +25,9 @@ import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
 import { countStatusLabel, formatWhen, rpcErrorText, type RpcError } from "../../../lib/inventory";
+import { FreshList } from "../components/freshList";
 import { startSyncRunner } from "./syncRunner";
-import { fetchCount, fetchLines, fetchSettings, invokeSync, type Count, type Line, type Settings, type SyncInfo } from "./components/api";
+import { fetchCount, fetchLines, fetchSettings, infoOf, infoStore, invokeSync, type Count, type Line, type Settings, type SyncInfo } from "./components/api";
 import StartView from "./components/StartView";
 import BackendMissing from "./components/BackendMissing";
 import CountView from "./components/CountView";
@@ -36,6 +37,7 @@ import HistoryView from "./components/HistoryView";
 import { msgStyle, note, pill, secondaryBtn, WARN } from "./components/styles";
 
 const ff = featureFlags.ff_inventory_count;
+const ffFast = featureFlags.ff_staff_fast;
 const NAV_EVT = "kt-inv-nav";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VIEWS = ["count", "items", "review", "history"] as const;
@@ -64,9 +66,14 @@ function navigate(p: { count?: string | null; view?: View | null; product?: stri
   window.scrollTo({ top: 0 });
 }
 
+/** The last answer of `status`: which mode the server is in changes once in months, not between two screens. */
+let status: { info: SyncInfo; at: number } | null = null;
+const STATUS_MS = 5 * 60_000;
+const knownStatus = () => (ffFast && status && performance.now() - status.at < STATUS_MS ? status.info : null);
+
 export default function InventoryPage() {
   const router = useRouter();
-  const { session, isManager, staff, loading } = useAuth();
+  const { session, isManager, staff, loading, confirmed } = useAuth();
   // Every staff level may open the screen (view); what each one may DO is
   // mirrored per button below. The database checks the same (inv_can()).
   const canView = !!staff?.view;
@@ -75,8 +82,9 @@ export default function InventoryPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!canView || !ff) router.replace(isManager ? "/admin" : "/catalog");
-  }, [loading, session, isManager, canView, router]);
+    // Whoever had no access on his last visit may have it now: he is sent away only by the server's answer.
+    else if ((!canView && confirmed) || !ff) router.replace(isManager ? "/admin" : "/catalog");
+  }, [loading, session, isManager, canView, confirmed, router]);
 
   const search = useSyncExternalStore(subscribe, getSearch, getServerSearch);
   const params = new URLSearchParams(search);
@@ -96,21 +104,24 @@ export default function InventoryPage() {
     return startSyncRunner();
   }, [canSyncInBackground]);
 
-  const [sync, setSync] = useState<SyncInfo | null>(null);
-  const [syncState, setSyncState] = useState<"loading" | "ok" | "unknown" | "missing">("loading");
+  const [sync, setSync] = useState<SyncInfo | null>(knownStatus);
+  const [syncState, setSyncState] = useState<"loading" | "ok" | "unknown" | "missing">(() => (knownStatus() ? "ok" : "loading"));
   useEffect(() => {
-    if (!allowed) return;
+    if (!allowed || knownStatus()) return;
     let live = true;
-    void invokeSync<SyncInfo>({ action: "status" }).then((r) => {
+    const ask = () => void invokeSync<SyncInfo>({ action: "status" }).then((r) => {
+      if (r.ok && r.data && Array.isArray(r.data.storages)) status = { info: r.data, at: performance.now() };
       if (!live) return;
       if (r.ok && r.data && Array.isArray(r.data.storages)) { setSync(r.data); setSyncState("ok"); }
       else setSyncState(!r.ok && r.err.kind === "missing_backend" ? "missing" : "unknown");
     });
-    return () => { live = false; };
+    // The list is asked for first: the first request of a page is the fastest one.
+    const t = ffFast ? setTimeout(ask, 0) : ask();
+    return () => { live = false; if (t) clearTimeout(t); };
   }, [allowed]);
 
-  if (!allowed || !staff) return null;
-  const access: Access = { count: staff.count, approve: staff.approve, manage: staff.manage, cost: staff.cost, report: staff.report };
+  if (!allowed && !(ffFast && ff)) return null;
+  const access: Access | null = allowed && staff ? { count: staff.count, approve: staff.approve, manage: staff.manage, cost: staff.cost, report: staff.report } : null;
 
   return (
     <>
@@ -131,17 +142,19 @@ export default function InventoryPage() {
         )}
         {syncState === "ok" && sync?.mode === "live" && (
           <p role="note" style={{ ...note, marginBottom: "0.9rem", color: tokens.body }}>
-            מצב אמת: אישור ספירה מעדכן את המלאי ברווחית — רק לפריטים שנספרו.
+            {LIVE_TEXT}
           </p>
         )}
+        {/* Its place is kept, so the list does not jump when the answer comes. */}
+        {ffFast && syncState === "loading" && <p aria-hidden="true" style={{ ...note, marginBottom: "0.9rem", visibility: "hidden" }}>{LIVE_TEXT}</p>}
 
-        {staff && !staff.count && (
+        {access && !access.count && (
           <p role="note" data-testid="inv-readonly" style={{ ...note, marginBottom: "0.9rem", color: tokens.body }}>
             צפייה בלבד: אפשר לראות ספירות, רשימות והיסטוריה — בלי לשנות כלום.
           </p>
         )}
 
-        {countId ? (
+        {!access ? <p role="status" style={note}>טוען…</p> : countId ? (
           <Workspace key={countId} countId={countId} view={view} productParam={productParam} scanParam={scanParam} access={access}
             simulationHint={syncState === "ok" ? sync?.mode === "simulation" : null} syncUnknown={syncState === "unknown" || syncState === "missing"} />
         ) : (
@@ -152,6 +165,8 @@ export default function InventoryPage() {
     </>
   );
 }
+
+const LIVE_TEXT = "מצב אמת: אישור ספירה מעדכן את המלאי ברווחית — רק לפריטים שנספרו.";
 
 /** What the signed-in staff member may do here (from my_staff_access). */
 type Access = { count: boolean; approve: boolean; manage: boolean; cost: boolean; report: boolean };
@@ -166,17 +181,24 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
   syncUnknown: boolean;
 }) {
   const [count, setCount] = useState<Count | null>(null);
-  const [lines, setLines] = useState<Line[]>([]);
+  const [rows, setRows] = useState<Line[]>([]);
   const [settings, setSettings] = useState<Settings>({ highlight_abs_diff: 20, rivhit_writes_enabled: false });
   const [state, setState] = useState<"loading" | "ok" | "missing" | "error" | "nobackend">("loading");
   const [err, setErr] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
   const mountedRef = useRef(true);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
+  const [list] = useState(() => new FreshList<Line>());
+
+  // The lines come first and their categories follow; what is not known yet stays undefined.
+  const infoNo = useSyncExternalStore(infoStore.subscribe, infoStore.no, infoStore.no);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- infoNo stands for what infoOf() answers
+  const lines = useMemo(() => (ffFast ? rows.map((l) => ({ ...l, products: infoOf(l.product_id) })) : rows), [rows, infoNo]);
 
   useEffect(() => {
     let live = true;
-    void Promise.all([fetchCount(countId), fetchLines(countId), fetchSettings()]).then(([c, l, s]) => {
+    const no = list.begin();
+    void Promise.all([fetchCount(countId), fetchLines(countId, false), fetchSettings()]).then(([c, l, s]) => {
       if (!live) return;
       setSettings(s);
       if (!c.ok || !l.ok) {
@@ -188,20 +210,30 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
       }
       if (!c.data) { setState("missing"); return; }
       setCount(c.data);
-      setLines(l.data);
+      setRows(list.take(no, l.data) ?? l.data);
       setState("ok");
     });
     return () => { live = false; };
-  }, [countId, reloadKey]);
+  }, [countId, reloadKey, list]);
 
   /** Refresh the count and its lines (or take lines just fetched). Returns the lines. */
-  const reload = useCallback(async (fresh?: Line[]): Promise<Line[] | null> => {
-    const [c, l] = await Promise.all([fetchCount(countId), fresh ? Promise.resolve({ ok: true as const, data: fresh }) : fetchLines(countId)]);
+  const reload = useCallback(async (fresh?: Line[], countFirst = false): Promise<Line[] | null> => {
+    const no = list.begin();
+    const version = fetchCount(countId);
+    // Before an approval the lines are asked for after the version: read side by side, or once more by the library, it can be newer than they are (R4).
+    if (countFirst) await version;
+    const [c, l] = await Promise.all([version, fresh ? Promise.resolve({ ok: true as const, data: fresh }) : fetchLines(countId)]);
     if (!mountedRef.current) return null;
-    if (c.ok && c.data) setCount(c.data);
-    if (l.ok) { setLines(l.data); return l.data; }
-    return null;
-  }, [countId]);
+    const data = !l.ok ? null : ffFast ? list.take(no, l.data) : l.data;
+    if (l.ok && !data) return null; // a later read is already on the screen
+    // The version that he approves belongs to the lines on the screen: without them it does not move (R4).
+    if (c.ok && c.data && l.ok) setCount(c.data);
+    if (data) setRows(data);
+    return data;
+  }, [countId, list]);
+  const reloadToApprove = useCallback(() => reload(undefined, true), [reload]);
+  /** The server confirmed this change of the lines: show it now, the whole list is read again behind. */
+  const confirm = useCallback((change: (all: Line[]) => Line[]) => { list.confirm(change); setRows(change); }, [list]);
 
   if (state === "loading") return <p role="status" style={note}>טוען את הספירה…</p>;
   if (state === "nobackend") return <BackendMissing />;
@@ -221,6 +253,7 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
     );
   }
 
+  const named = !ffFast || lines.every((l) => l.products !== undefined);
   const simulation = count.mode ? count.mode === "simulation" : !!simulationHint;
   const status = countStatusLabel(count.status, lines.some((l) => l.sync_status === "skipped"));
   const tabs: { v: View; label: string }[] = [
@@ -258,14 +291,16 @@ function Workspace({ countId, view, productParam, scanParam, simulationHint, syn
       </nav>
 
       {view === "count" && (
-        <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} initialProductId={productParam}
+        <CountView count={count} lines={lines} simulation={simulation} onLinesChanged={reload} onConfirmed={confirm} initialProductId={productParam}
           initialScan={scanParam} canApprove={access.approve}
           onNewCount={(id, scan) => navigate({ count: id, view: "count", scan })}
           canWrite={access.count} canManage={access.manage} showCost={access.cost} />
       )}
-      {view === "items" && <ItemsView count={count} lines={lines} onReload={reload} canWrite={access.count} canExport={access.report} />}
-      {view === "review" && (
-        <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reload}
+      {/* Both are in the order of the categories. */}
+      {(view === "items" || view === "review") && !named && <p role="status" style={note}>טוען את הספירה…</p>}
+      {view === "items" && named && <ItemsView count={count} lines={lines} onReload={reload} onConfirmed={confirm} canWrite={access.count} canExport={access.report} />}
+      {view === "review" && named && (
+        <ReviewView count={count} lines={lines} settings={settings} simulation={simulation} onReload={reloadToApprove}
           onRecount={(pid) => navigate({ count: countId, view: "count", product: pid })}
           onReopened={() => navigate({ count: countId, view: "count" })}
           onCancelled={() => navigate({})}

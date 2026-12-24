@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { item, PEOPLE, PRODUCTS, QuotesState, raiseAlert, type Who } from "./mockQuotes";
+import { item, PEOPLE, PRODUCTS, QuotesState, raiseAlert, ROCKET, type Who } from "./mockQuotes";
 import {
   btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, prepared, qty, QUOTE, scan, shot, still, submit, t, toReview, writeNote,
 } from "./quotesHarness";
@@ -28,7 +28,8 @@ test.describe("who may come in", () => {
         await x.page.goto(url);
         await expect(x.page).toHaveURL(/\/catalog\/?/);
       }
-      expect([...new Set(s.calls.map((c) => c.name))]).toEqual(["my_quote_access"]);
+      // Nothing but the question whether he may come in.
+      expect(s.calls.map((c) => c.name).filter((n) => n !== "my_quote_access")).toEqual([]);
       await expect(x.page.locator("header").getByRole("link", { name: "הצעות מחיר" })).toHaveCount(0);
       await x.done();
     });
@@ -59,21 +60,23 @@ test.describe("who may come in", () => {
     }
   });
 
-  test("the menu entry: a worker sees it from any page; a customer is asked about once per tab", async ({ browser, baseURL }) => {
+  test("the menu entry: a worker sees it from any page; a customer never", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     const link = (p: Page) => p.locator("header").getByRole("link", { name: "הצעות מחיר" });
     const w = await open(browser, baseURL, s, "worker", "desktop");
     await w.page.goto("accessibility/");
     await expect(link(w.page)).toBeVisible();
     await w.done();
+    // Everything about him comes in one answer; on a database without that function the old question is asked beside
+    // the others. Once per page either way, whatever the page is.
     const c = await open(browser, baseURL, s, "customer", "desktop");
-    const before = s.countOf("my_quote_access");
-    await c.page.goto("accessibility/");
-    await expect.poll(() => s.countOf("my_quote_access")).toBe(before + 1);
-    await c.page.goto("prices/");
-    await c.page.waitForTimeout(1500);
-    expect(s.countOf("my_quote_access")).toBe(before + 1);
-    await expect(link(c.page)).toHaveCount(0);
+    for (const url of ["accessibility/", "prices/"]) {
+      const before = s.countOf("my_quote_access");
+      await c.page.goto(url);
+      await c.page.waitForTimeout(1500);
+      expect(s.countOf("my_quote_access") - before, url).toBeLessThanOrEqual(ROCKET ? 0 : 1);
+      await expect(link(c.page)).toHaveCount(0);
+    }
     await c.done();
   });
 
@@ -103,10 +106,11 @@ test.describe("who may come in", () => {
 
   test("the way in from ניהול, and an access check that fails once", async ({ browser, baseURL }) => {
     const s = new QuotesState();
-    const x = await open(browser, baseURL, s, "manager", "desktop");
+    const x = await open(browser, baseURL, s, "manager", "desktop", false);
+    // It fails from the start: when the sign-in already knows the answer, this screen does not ask again.
+    x.net.fail.my_quote_access = { status: 503 };
     await x.page.goto("admin/");
     await btn(x.page, "קטלוג").click();
-    x.net.fail.my_quote_access = { status: 503 };
     await x.page.getByRole("link", { name: "פתיחת הצעות המחיר" }).click();
     await expect(x.page.getByRole("alert").filter({ hasText: "השרת לא ענה" })).toBeVisible();
     x.net.fail = {};

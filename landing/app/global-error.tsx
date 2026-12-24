@@ -8,8 +8,9 @@
 // server. Kept deliberately self-contained: no data fetch, no shared header
 // (SiteFooter/SiteHeader read live settings and could crash the fallback
 // itself), only static literal styles + the shop phone.
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { PHONE_DISPLAY } from "../lib/config";
+import { isGoneFile, reloadForGoneFile, reloadFresh } from "../lib/siteUpdate";
 
 // Literal premium palette (same values as html.kt-premium in app/tokens.css):
 // this boundary replaces the root layout, so neither the theme class nor the
@@ -34,14 +35,20 @@ export default function GlobalError({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  // As in error.tsx: a code file that a deploy removed. The page loads again.
+  const gone = isGoneFile(error);
+  const [stays, setStays] = useState(false);
+
   useEffect(() => {
     // Never sent to an external service. Visible in dev only, so a broken
     // render is debuggable locally without leaking anything in production.
     if (process.env.NODE_ENV === "development") {
       console.error(error);
     }
-  }, [error]);
+    if (gone) void reloadForGoneFile().then((reloading) => { if (!reloading) setStays(true); });
+  }, [error, gone]);
 
+  if (gone && !stays) return <html lang="he" dir="rtl"><body style={{ background: P.bg }} /></html>;
   return (
     <html lang="he" dir="rtl">
       <body style={{ margin: 0, background: P.bg }}>
@@ -115,7 +122,7 @@ export default function GlobalError({
             </p>
             <button
               type="button"
-              onClick={() => reset()}
+              onClick={() => (gone ? void reloadFresh() : reset())}
               style={{
                 minHeight: 52,
                 fontFamily: HEAD_FONT,

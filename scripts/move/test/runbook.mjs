@@ -48,7 +48,7 @@ const WANT = {
   "move.not_supported()": (a) => a === "", "move.guard()": (a) => a === "", "move.drain()": /^drained/, "move.freeze(": /^FROZEN/,
   "move.copy_schema(": /definitions copied/, "move.copy_data()": /\(all\)\|done/, "move.take_over()": /\nLIVE\|$/, "move.resume_sending()": /Quotes sending: t/,
   "move.check()": (a) => a.split("\n").every((l) => l.split("|")[1] === "t") && a.split("\n").length === 7, "move.probe_order()": /^ok: /,
-  "move.probe('": (a) => a.split("\n").length === 20 && a.split("\n").every((l) => l.split("|")[1] === "t"),
+  "move.probe('": (a) => a.split("\n").length === 22 && a.split("\n").every((l) => l.split("|")[1] === "t"),
 };
 let answers = {};
 for (const [name, side, text] of steps) {

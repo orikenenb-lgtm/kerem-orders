@@ -54,13 +54,24 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
+      testMatch: /\.offline\.spec\.ts$/,
       use: {
         ...devices["Desktop Chrome"],
         // The container ships a pinned Chromium; do NOT run `playwright install`.
         launchOptions: {
           executablePath: "/opt/pw-browsers/chromium",
+          // Offline means offline. What a spec does not mock (the preconnects of
+          // app/layout.tsx, a photo) went to the live project through the
+          // machine's proxy; now it goes nowhere.
+          args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", "--disable-component-update", "--disable-background-networking"],
         },
       },
+    },
+    {
+      // smoke.spec.ts alone talks to the staging project.
+      name: "staging",
+      testMatch: /smoke\.spec\.ts$/,
+      use: { ...devices["Desktop Chrome"], launchOptions: { executablePath: "/opt/pw-browsers/chromium" } },
     },
   ],
 

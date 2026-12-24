@@ -8,6 +8,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ils, tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
 import {
   correctionStatusLabel, openPairText, quoteErrorText, SENDING_OFF_TEXT,
@@ -21,6 +22,7 @@ import DiffTable, { CommentsDiff, ReviewWarnings } from "./DiffTable";
 import { CorrectionPill, ErrorBox, NOT_ALLOWED_TEXT, Notice, Pill } from "./StatusBits";
 import { bigBtn, card, field, h2, labelStyle, muted, row, smallBtn, stack, TONE } from "./styles";
 
+const ffFast = featureFlags.ff_staff_fast;
 const POLL_MS = 20_000;
 
 /** The engine's codes, for people. Text after the colon is Rivhit's or ours. */
@@ -92,9 +94,9 @@ function Pending({ access, navigate, sending, refreshSending, onPending }: ViewP
   useEffect(() => {
     let live = true;
     const load = () => {
-      // The red button depends on it, and someone else may turn the sending on at any moment.
-      void refreshSending();
       void fetchPending().then((r) => { if (!live) return; if (r.ok) { setData(r.data); onPending(r.data); setErr(null); } else setErr(r.err); });
+      // The red button depends on it, and someone else may turn the sending on at any moment. Second in line: until it is known the button is there.
+      setTimeout(() => void refreshSending(), 0);
     };
     load();
     const again = () => { if (document.visibilityState === "visible") load(); };
@@ -250,20 +252,22 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
   useEffect(() => { if (said || sendingNow) answer.current?.scrollIntoView({ block: "nearest" }); }, [said, sendingNow]);
 
   const load = useCallback(async (live: boolean) => {
-    void refreshSending();
+    setTimeout(() => void refreshSending(), 0); // second in line
     const r = await fetchCorrection(id);
     if (!alive.current) return;
     if (!r.ok) { setErr(r.err); return; }
     const c = r.data.correction;
     let fresh = r.data;
     if (live && c.source_number !== null && !["done", "cancelled"].includes(c.status)) {
+      // He reads it while Rivhit is being asked. The buttons appear only after the check: nothing moves under his finger.
+      if (ffFast) setG(r.data);
       const d = await fetchDetails(c.source_number);
       if (!alive.current) return;
-      setSrc(d.ok ? { live: d.data, err: null } : { live: null, err: d.err });
       // The answer above may have been given before the cache learned of a change.
       const again = await fetchCorrection(id);
       if (!alive.current) return;
       if (again.ok) fresh = again.data;
+      setSrc(d.ok ? { live: d.data, err: null } : { live: null, err: d.err });
     } else if (live) setSrc({ live: null, err: null });
     setErr(null);
     setG(fresh);
@@ -291,7 +295,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
   const hasDoc = ["unknown", "created", "needs_attention"].includes(c.status);
   const dead = src?.live && ["draft", "submitted", "failed", "rejected"].includes(c.status) ? deadSource(src.live) : null;
   /** The quote moved on, but the correction can still be brought up to date. */
-  const changed = g.source_changed && !dead;
+  const changed = !!src && g.source_changed && !dead;
 
   const act = async (what: Busy, fn: () => Promise<Said | null>) => {
     if (busy) return;
@@ -409,22 +413,23 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
         <ReviewWarnings customer={g.customer} duplicateOf={g.duplicate_of} lines={c.lines} canPrice onOpenDuplicate={g.duplicate_of ? () => navigate({ view: "approvals", c: g.duplicate_of }) : undefined} />
       )}
       <DiffTable kind={c.kind} base={g.base_lines ?? []} lines={c.lines} products={g.products} />
-      <CommentsDiff kind={c.kind} before={!isNew && !g.source_changed && src?.live ? String((src.live.quote.details as { comments?: unknown } | null)?.comments ?? src.live.quote.quote.comments ?? "") : null} after={c.comments} />
+      {src && <CommentsDiff kind={c.kind} before={!isNew && !g.source_changed && src.live ? String((src.live.quote.details as { comments?: unknown } | null)?.comments ?? src.live.quote.quote.comments ?? "") : null} after={c.comments} />}
 
       {/* Next to the buttons: after a long list of changes nobody sees the top of the page. */}
       <div ref={answer} style={{ ...stack("0.5rem"), scrollMargin: "110px 0 16px" }}>
         {said && <div role={said.tone === "bad" ? "alert" : "status"} data-testid="q-item-msg"><Notice tone={said.tone}>{saidText}</Notice></div>}
         {busy === "send" && <Notice tone="info">שולח לרווחית… זה יכול לקחת עד שתי דקות. אפשר לצאת מהמסך, השליחה תמשיך לבד.</Notice>}
       </div>
-      {c.status === "submitted" && !changed && !dead && missing && (
+      {!src && <p role="status" style={muted}>טוען ובודק מול רווחית…</p>}
+      {src && c.status === "submitted" && !changed && !dead && missing && (
         <button type="button" data-testid="q-set-price" disabled={!!busy} onClick={openEdit} style={bigBtn(!!busy)}>לקביעת המחיר החסר</button>
       )}
-      {c.status === "submitted" && !changed && !dead && !missing && (
-        <button type="button" data-testid="q-approve" disabled={!!busy || !src} onClick={() => void approve()} style={bigBtn(!!busy || !src)}>
-          {busy === "approve" ? "מאשר…" : busy === "send" ? "שולח…" : !src ? "בודק מול רווחית…" : off ? "אישור (יישלח כשהשליחה תודלק)" : "אישור ושליחה לרווחית"}
+      {src && c.status === "submitted" && !changed && !dead && !missing && (
+        <button type="button" data-testid="q-approve" disabled={!!busy} onClick={() => void approve()} style={bigBtn(!!busy)}>
+          {busy === "approve" ? "מאשר…" : busy === "send" ? "שולח…" : off ? "אישור (יישלח כשהשליחה תודלק)" : "אישור ושליחה לרווחית"}
         </button>
       )}
-      <div style={row}>
+      {src && <div style={row}>
         {c.status === "submitted" && (
           <>
             {!changed && !dead && !missing && <Act busy={busy} label="תיקון לפני האישור" onClick={openEdit} />}
@@ -454,7 +459,7 @@ function Item({ id, navigate, sending, refreshSending }: ViewProps & { id: strin
         {["draft", "submitted", "approved", "failed", "rejected"].includes(c.status) && (
           <Act busy={busy} what="cancel" label={isNew ? "ביטול ההצעה" : "ביטול התיקון"} testId="q-cancel" onClick={cancel} />
         )}
-      </div>
+      </div>}
       {panel === "reject" && c.status === "submitted" && <Reject busy={!!busy} onSend={(reason) => void simple("reject", () => rejectCorrection(c.id, reason, c.version), "הוחזר לעובד.")} />}
       {panel === "resolve" && hasDoc && (
         <Resolve c={c} busy={busy === "resolve"} askSearched={askSearched} onSend={(outcome, text, searched) => void act("resolve", async () => {

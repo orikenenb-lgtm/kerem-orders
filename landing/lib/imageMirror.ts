@@ -1,73 +1,96 @@
 // Static copies of product photos, served by GitHub Pages instead of being
 // resized again for every visitor.
 //
-// WHY: every card photo used to come from the rivhit-img edge function, which
-// downloads the ~3 MB Rivhit original, decodes and resizes it on EVERY request
-// (no shared cache in front of it). Measured on production (function logs,
-// 24 h): 5,713 requests for only 834 distinct photos; median 1.6 s per photo,
-// p95 6 s, and 27% died with 546 (worker resource limit) — which then cost the
-// browser a 1.2 s wait, a retry, and often the full 3 MB original.
+// WHY: a photo from the rivhit-img edge function is made from the ~3 MB Rivhit
+// original on EVERY request. Measured on production: the small one takes 1.6 s
+// (median) and dies in 27% of the requests (November), the big one 1-1.6 s and
+// 3-7 s in the slow 5% (December). A static file takes one short trip.
 //
-// WHAT: at deploy time scripts/mirror-images.mjs downloads, ONCE, the exact
-// bytes the proxy returns for each public product at w=480 (same EXIF fix,
-// same saved rotation — it is the proxy's own output) and ships them as plain
-// files under /pimg/480/. The list of photos that really exist in the build is
-// written to imageMirror.data.ts, so the browser never asks for a file that
-// is not there (no 404s).
+// WHAT: at deploy time scripts/mirror-images.mjs asks the proxy ONCE for each
+// public product and ships its picture as WebP (same EXIF fix, same saved
+// rotation: it starts from the proxy's own pixels):
+//   /pimg/480/<key>.webp   cards, grids, lists, the cart
+//   /pimg/960/<key>.webp   the big photo of a product
+//   /pimg/480/<key>.jpg    the proxy's own file, when no WebP could be made
+// What really exists in the build is written to imageMirror.data.ts, so the
+// browser never asks for a file that is not there.
 //
 // FALLBACK: a photo that is not in the list (a product added since the last
-// deploy, a changed rotation, a customer-only product, the 900/960 product
-// page sizes) — or a static file that fails to load — goes through the
-// existing chain unchanged: proxy → one retry → direct original → placeholder
-// (lib/imageFallback.ts). So the mirror can only add a faster first try; it can
-// never make a photo disappear.
+// deploy, a changed rotation), or a static file that fails to load, goes
+// through the chain of lib/imageFallback.ts. So a copy can only make a photo
+// faster, never lose it.
 //
-// Pure module (no React) — unit-tested in tests/imageMirror.test.mjs, which
-// also checks that scripts/mirror-images.mjs derives the same keys and the
-// same proxy URLs.
+// A copy can be older than the photo: a picture replaced in Rivhit under the
+// same id gets a new copy within about three weeks (the script's header).
+//
+// No React here. Unit-tested in tests/imageMirror.test.mjs, which also checks
+// that scripts/mirror-images.mjs derives the same keys and the same addresses.
 
 import { MIRRORED_480 } from "./imageMirror.data";
+import { isSitePhoto, normRot } from "./images";
 
-/** The only width that is mirrored: every card / grid / list photo. */
+/** Every card, grid and list photo; also what is shown under a big one while it loads. */
 export const MIRROR_WIDTH = 480;
+/** The big photo of one product. */
+export const MIRROR_BIG = 960;
 
 const RIVHIT_PREFIX = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/";
 
-/** Same normalisation as rivhitImg() in lib/images.ts. */
-function normRot(rot: number | null | undefined): number {
-  const deg = Number(rot);
-  return Number.isFinite(deg) ? ((Math.round(deg) % 360) + 360) % 360 : 0;
-}
-
 /** Stable, file-name-safe key for (photo, rotation), or "" when the link is
- *  not a plain Rivhit getItemPic URL. The key is built from the link's own
- *  path segments (account/picture id) — no hashing, so two different photos
- *  can never share a file. */
+ *  neither a plain Rivhit getItemPic URL nor a photo the manager uploaded. The
+ *  key is built from the link's own path segments (no hashing), so two
+ *  different photos can never share a file. */
 export function mirrorKey(pictureLink: string | null | undefined, rot: number | null | undefined = 0): string {
   const link = (pictureLink || "").trim();
-  if (!link.startsWith(RIVHIT_PREFIX)) return "";
-  const rest = link.slice(RIVHIT_PREFIX.length);
-  const m = /^([0-9]{1,20})\/([A-Za-z0-9]{1,64})$/.exec(rest);
+  if (!link.startsWith(RIVHIT_PREFIX)) {
+    // An uploaded photo is upright and served as is, so its rotation does not count (lib/images.ts).
+    const m = isSitePhoto(link) ? /([^/]+)\/([^/]+)\.jpg$/.exec(link) : null;
+    return m ? `site_${m[1]}_${m[2]}` : "";
+  }
+  const m = /^([0-9]{1,20})\/([A-Za-z0-9]{1,64})$/.exec(link.slice(RIVHIT_PREFIX.length));
   if (!m) return "";
   const r = normRot(rot);
   return `${m[1]}_${m[2]}${r ? `_r${r}` : ""}`;
 }
 
-let available: Set<string> | null = null;
-function has(key: string): boolean {
-  if (!available) available = new Set(MIRRORED_480 ? MIRRORED_480.split(",") : []);
-  return available.has(key);
+/** Key -> what this build has of the photo: "" both sizes, "-" only the small one, "*" only the small one, as JPEG. */
+let copies: Map<string, string> | null = null;
+function copyOf(key: string): string | undefined {
+  copies ??= new Map((MIRRORED_480 ? MIRRORED_480.split(",") : []).map((entry) => {
+    const name = entry.replace(/[-*]$/, "");
+    return [name, entry.slice(name.length)];
+  }));
+  return copies.get(key);
 }
 
-/** URL of the static copy, or "" when there is none for this photo/size. */
+/** URL of the static copy for a picture `w` pixels wide, or "" when this build has none. */
 export function mirrorSrc(
   pictureLink: string | null | undefined,
   w: number,
   rot: number | null | undefined = 0,
   basePath: string = process.env.NEXT_PUBLIC_BASE_PATH || "",
 ): string {
-  if (w !== MIRROR_WIDTH) return "";
+  if (w <= 0 || w > MIRROR_BIG) return ""; // 0 = the untouched original
   const key = mirrorKey(pictureLink, rot);
-  if (!key || !has(key)) return "";
-  return `${basePath}/pimg/${MIRROR_WIDTH}/${key}.jpg`;
+  const mark = key ? copyOf(key) : undefined;
+  if (mark === undefined) return "";
+  if (w <= MIRROR_WIDTH) return `${basePath}/pimg/${MIRROR_WIDTH}/${key}.${mark === "*" ? "jpg" : "webp"}`;
+  return mark ? "" : `${basePath}/pimg/${MIRROR_BIG}/${key}.webp`;
+}
+
+/** The last few, kept so that the browser keeps the pictures in memory. */
+const warmed: HTMLImageElement[] = [];
+
+/** The finger is on a card: fetch the big photo now, so it is there when the
+ *  product opens. Only a static copy, never the proxy: that would start a
+ *  3 MB resize for every touch. With the ordinary low priority: a finger that
+ *  only scrolls must not hold up the photos of the cards. */
+export function warmBigPhoto(pictureLink: string | null | undefined, rot: number | null | undefined): void {
+  if (typeof Image === "undefined") return;
+  const src = mirrorSrc(pictureLink, MIRROR_BIG, rot);
+  if (!src || warmed.some((img) => img.getAttribute("src") === src)) return;
+  const img = new Image();
+  img.src = src;
+  warmed.push(img);
+  if (warmed.length > 4) warmed.shift();
 }

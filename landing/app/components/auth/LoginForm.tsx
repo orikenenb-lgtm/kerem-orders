@@ -4,7 +4,7 @@
 // (see AuthShell). Renders the card's contents only; the page chrome belongs
 // to the shell.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PasswordInput from "../PasswordInput";
 import { supabase } from "../../../lib/supabaseClient";
@@ -29,6 +29,14 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
   useEffect(() => {
     if (session) router.replace("/catalog");
   }, [session, router]);
+
+  // What he typed before the code was here: the fields show it, and nobody knows of it yet.
+  const form = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    const [name, secret] = form.current?.querySelectorAll("input") ?? [];
+    if (name?.value) setEmail(name.value);
+    if (secret?.value) setPassword(secret.value);
+  }, []);
 
   // Email handed off from the register tab (account already existed etc.)
   useEffect(() => {
@@ -70,7 +78,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
         ברוכים השבים לכרם טויס.
       </p>
 
-      <form onSubmit={onSubmit} className={s.form}>
+      <form ref={form} onSubmit={onSubmit} className={s.form}>
         <label className={s.field}>
           <span className={s.label}>{PHONE_LOGIN ? "אימייל או טלפון" : "אימייל"}</span>
           <input

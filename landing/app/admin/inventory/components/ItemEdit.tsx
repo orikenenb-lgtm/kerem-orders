@@ -221,7 +221,7 @@ export default function ItemEdit({ product, simulation, onClose, initialBarcode,
           </div>
         </div>
       )}
-      <ItemPhoto productId={product.product_id} productName={product.name} />
+      <ItemPhoto productId={product.product_id} productName={product.name} rotation={product.rotation_override} />
       <button type="button" onClick={onClose} disabled={busy} style={secondaryBtn}>סגירה</button>
     </section>
   );

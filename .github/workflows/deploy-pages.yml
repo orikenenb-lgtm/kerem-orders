@@ -70,28 +70,46 @@ jobs:
             exit 1
           fi
           echo "Turnstile site key is configured (length only): ${#SITE_KEY} chars"
-      # Product photos as static files (see landing/lib/imageMirror.ts): each
-      # public product's card photo is fetched ONCE from the existing
-      # rivhit-img proxy — byte-for-byte its own output — and shipped under
-      # /pimg/480/, served by Pages instead of being re-resized for every
-      # visitor. The cache keeps them between deploys, so a normal deploy only
-      # asks for NEW photos (plus up to 40 of the oldest, so each copy is
-      # re-made about every 3 weeks).
-      # Never blocks a deploy: on any failure the site keeps using the proxy
-      # for every photo, exactly as before.
+      # Product photos as static files (see landing/lib/imageMirror.ts): the card
+      # photo and the big photo of each public product are fetched ONCE from the
+      # existing rivhit-img proxy, turned into WebP and shipped under /pimg/,
+      # served by Pages instead of being made again for every visitor. The cache
+      # keeps them between deploys, so a normal deploy only asks for NEW photos.
+      #
+      # Never blocks a deploy, and never holds it up for long. A push is somebody
+      # waiting for his change: at most 5 minutes for big photos and no second
+      # look at old copies. The nightly rebuild and a run by hand ("Run
+      # workflow") take up to 12 minutes and look at 40 old copies, so each one
+      # about every 3 weeks. Card photos that are missing get the 12 minutes in
+      # any case (it happens when GitHub dropped the cache). What is not done
+      # waits for the next deploy; the proxy serves it meanwhile.
+      # "[urgent]" in the commit message: no big photos in this push (docs/ROLLBACK.md).
       - name: Restore product-photo cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        continue-on-error: true
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: landing/.pimg-cache
           # "p2" = the proxy's output version (its URL carries v=2). If the
           # proxy's resize ever changes, bump it here and in the URL: every
           # copy is then made again from scratch.
-          key: pimg-p2-${{ github.run_id }}
+          key: pimg-p2-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: pimg-p2-
       - name: Product photos as static files
         timeout-minutes: 15
         continue-on-error: true
+        env:
+          MIRROR_BUDGET_SEC: "720"
+          MIRROR_BIG_SEC: ${{ github.event_name != 'push' && '720' || (contains(github.event.head_commit.message, '[urgent]') && '1' || '300') }}
+          MIRROR_REFRESH_MAX: ${{ github.event_name != 'push' && '40' || '0' }}
         run: node scripts/mirror-images.mjs
+      # Here and not at the end of the job: if the build fails below, the photos
+      # that were just fetched are still there for the next try.
+      - name: Save product-photo cache
+        continue-on-error: true
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: landing/.pimg-cache
+          key: pimg-p2-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Build (with public Turnstile site key baked in)
         env:
           NEXT_PUBLIC_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}

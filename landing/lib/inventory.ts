@@ -407,6 +407,9 @@ export function parseRpcError(err: ErrLike): RpcError {
   if (/INV_NO_CHANGE\b/.test(msg)) return { kind: "no_change" };
   if (msg.includes("להנהלה בלבד")) return { kind: "forbidden" };
   if (err?.code === "23505") return { kind: "unique" };
+  // Not one of the refusals above, and the server is not well or did not know him: that is no answer, never a final no.
+  const status = Number(err?.status ?? 0);
+  if (status >= 500 || [401, 408, 429].includes(status)) return { kind: "network" };
   return { kind: "other", message: msg };
 }
 
@@ -509,12 +512,44 @@ export function putPending(storage: StorageLike | null | undefined, entry: Pendi
   return writeAll(storage, all);
 }
 
-/** Forget a value once the server confirmed it (or the manager discarded it). */
-export function removePending(storage: StorageLike | null | undefined, countId: string, productId: string): boolean {
+/** Forget a value once the server confirmed it (or the manager discarded it).
+ *  `at` = only the entry that was typed then: a newer number of the same product stays. */
+export function removePending(storage: StorageLike | null | undefined, countId: string, productId: string, at?: number): boolean {
   const all = readAll(storage);
-  const next = all.filter((e) => !(e.countId === countId && e.productId === productId));
+  const next = all.filter((e) => !(e.countId === countId && e.productId === productId && (at === undefined || e.at === at)));
   if (next.length === all.length) return true;
   return writeAll(storage, next);
+}
+
+// ------------------------------------------------- the list after a save ----
+
+type CountedLine = {
+  id: string; count_id: string; product_id: string; rivhit_id: number; product_name: string; code_scanned: string | null;
+  counted_qty: number; baseline_qty: number; baseline_at: string | null; counted_by: string; counted_at: string; version: number; sync_status: string;
+  rivhit_before_qty: number | null; delta: number | null; rivhit_doc_type: number | null; rivhit_doc_number: string | null; rivhit_after_qty: number | null;
+  attempts: number; last_error: string | null; synced_at: string | null; rivhit_baseline_qty?: number | null; rivhit_baseline_at?: string | null;
+};
+
+/** The lines with a save that inv_save_line has just confirmed: its id, version and quantities are the server's answer.
+ *  The rest is what that function writes: the line waits for the approval, and Rivhit's quantity is not known yet. */
+export function withSavedLine<L extends CountedLine>(
+  lines: readonly L[], e: Pick<PendingEntry, "countId" | "productId" | "name" | "code">,
+  saved: { line_id: string; version: number; counted_qty: number; baseline_qty: number; counted_at: string }, rivhitId = 0,
+): L[] {
+  const old = lines.find((l) => l.product_id === e.productId);
+  if (old && old.version >= saved.version) return [...lines];
+  const line: CountedLine = {
+    synced_at: null, attempts: 0, counted_by: "", rivhit_id: rivhitId, product_name: e.name, ...old,
+    id: saved.line_id, count_id: e.countId, product_id: e.productId, code_scanned: e.code ?? old?.code_scanned ?? null,
+    counted_qty: saved.counted_qty, baseline_qty: saved.baseline_qty, counted_at: saved.counted_at, version: saved.version, sync_status: "pending", baseline_at: null,
+    rivhit_before_qty: null, delta: null, rivhit_doc_type: null, rivhit_doc_number: null, rivhit_after_qty: null, last_error: null, rivhit_baseline_qty: null, rivhit_baseline_at: null,
+  };
+  return [line as L, ...lines.filter((l) => l !== old)];
+}
+
+/** Rivhit's quantity for one version of a line. A line that was counted again meanwhile waits for its own. */
+export function withBaseline<L extends CountedLine>(lines: readonly L[], lineId: string, version: number, qty: number, at: string | null): L[] {
+  return lines.map((l) => (l.id === lineId && l.version === version ? { ...l, rivhit_baseline_qty: qty, rivhit_baseline_at: at } : l));
 }
 
 // ---------------------------------------------------------------- misc ----

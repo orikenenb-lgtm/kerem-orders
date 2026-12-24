@@ -13,6 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
+import AdminFrame from "../components/AdminFrame";
 import SiteFooter from "../../components/SiteFooter";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
@@ -38,15 +39,16 @@ const CHOICES: StaffChoice[] = [...STAFF_LEVELS, "none"];
 
 export default function TeamPage() {
   const router = useRouter();
-  const { session, isManager, staff, loading } = useAuth();
+  const { session, isManager, staff, loading, confirmed } = useAuth();
   const isOwner = !!staff?.owner;
   const allowed = !loading && !!session && isOwner;
 
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isOwner) router.replace(isManager ? "/admin" : "/catalog");
-  }, [loading, session, isOwner, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isOwner && confirmed) router.replace(isManager ? "/admin" : "/catalog");
+  }, [loading, session, isOwner, isManager, confirmed, router]);
 
   const [rows, setRows] = useState<Member[] | null>(null);
   const [err, setErr] = useState("");
@@ -101,7 +103,7 @@ export default function TeamPage() {
   }, []);
   const onQuotesEnded = useCallback(() => setQuotesNo((n) => n + 1), []);
 
-  if (!allowed) return null;
+  if (!allowed) return <AdminFrame title="ניהול הרשאות" crumb="ניהול הרשאות" width={1000} />;
 
   const staffCount = (rows ?? []).filter((r) => r.level || quotes[r.user_id]).length;
 

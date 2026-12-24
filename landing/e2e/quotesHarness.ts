@@ -1,5 +1,5 @@
 import { expect, devices, type Browser, type Locator, type Page } from "@playwright/test";
-import { mockQuotes, newNet, QuotesState, type Net, type Who } from "./mockQuotes";
+import { mockQuotes, newNet, QuotesState, ROCKET, type Net, type Who } from "./mockQuotes";
 
 // What the price-quote specs share: a signed-in phone or desktop, taps, scans, and a prepared correction.
 
@@ -13,10 +13,10 @@ export const DEVICES: Device[] = ["phone", "desktop"];
 const IGNORED = [/favicon/i, /manifest/i, /font/i, /Failed to load resource/i];
 
 export type Session = { page: Page; net: Net; dialogs: { answer: boolean; seen: string[] }; device: Device; done: () => Promise<void> };
-export async function open(browser: Browser, baseURL: string | undefined, s: QuotesState, who: Who | null, device: Device = "phone"): Promise<Session> {
+export async function open(browser: Browser, baseURL: string | undefined, s: QuotesState, who: Who | null, device: Device = "phone", rocket = ROCKET): Promise<Session> {
   const context = await browser.newContext({ ...(device === "phone" ? IPHONE_13 : { viewport: { width: 1280, height: 900 } }), locale: "he-IL", baseURL });
   const net = newNet();
-  await mockQuotes(context, s, who, net);
+  await mockQuotes(context, s, who, net, rocket);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("console", (m) => { if (m.type() === "error" && !IGNORED.some((re) => re.test(m.text()))) errors.push(m.text()); });

@@ -1,3 +1,132 @@
+# Repeat visits, updates and weight — December 2026
+
+The whole "rocket" round (one call instead of seven, the catalogue on the phone, staff screens,
+photos) is described in `ROCKET.md`: goals, flags, who owns which file. This page is about the part
+that every page shares: the service worker, how a new version arrives, how heavy the pages are, the
+fonts. The November round is further down and still valid, except where a line says otherwise.
+
+## A. The service worker (`app/sw.js/worker.js`, flag `ff_service_worker`)
+
+A visit after the first one starts from the phone, also when the site is slow or cannot be reached.
+It is one file without a library, published as `/kerem-orders/sw.js`.
+
+| Request | What it does |
+|---|---|
+| a page | Asks the network, and the browser starts that request while the worker is still waking up. No answer after 400 ms → the kept copy; the late answer is kept for the next visit. An error of GitHub (5xx) → the kept copy. A page that is gone (404) is shown as gone. |
+| `/_next/static/` (code, styles, fonts) | The kept copy. The name comes from the content, so it is right for ever. |
+| `/pimg/`, `/icons/` | The kept copy. One older than 7 days is checked again behind it: a photo can be replaced in Rivhit under the same name. |
+| all the rest | Not touched, as if there were no worker: Supabase, anything that is not GET, `build-id.json`, `sw.js`, `.json`, `.txt`, video, `?_v=`. What goes to another address does not even wake the worker (`addRoutes`, Chrome 123 and later): on a phone with a quarter of a core a sleeping worker cost each first question to Supabase 10-20 ms, sometimes 60. |
+
+What must stay true when somebody changes it:
+
+1. **A page is kept only together with every file it names.** So a kept page always starts: without a
+   network, and also after a deploy that removed its files from GitHub.
+2. **Only a page that has run is kept.** The page itself says so (`kt-warm`), when it is loaded and
+   quiet. A broken page never gets in, and a first visit does not pay for the next one.
+3. **All kept pages belong to one build.** The first page of a new build throws the others away
+   (`noteBuild()`; the build is remembered as `kt_build` in localStorage).
+4. **Broken or full storage = no worker.** No wait is longer than 2 seconds. When the phone is full,
+   the photos go first.
+5. Nothing personal is in there: the HTML is the same for every visitor and has no price and no name.
+6. The address belongs to all of the owner's Pages sites. Only `kt-static-*`, `kt-photo-*`,
+   `kt-html-*` and our own registration may be deleted.
+
+At most 250 code files, 1,200 photos and 40 pages; the oldest go, but never a file that a kept page
+needs. **To switch it off on every phone:** `docs/ROLLBACK.md`. A `git revert` alone does not: `sw.js` is
+gone from the site then, and the worker stays on the phones.
+
+## B. A new version, and files that are gone (`lib/siteUpdate.ts`, `lib/headGuard.ts`)
+
+GitHub Pages holds only the files of the newest build, and HTML stays in caches for 10 minutes. So a
+page of the old build can ask for a script that is not there any more.
+
+* **`AutoUpdate`** asks for `build-id.json` when a page starts, every minute, and when somebody comes
+  back to the tab. Another build → forget the kept pages, load again. It waits while a field holds
+  typed text, while something is being saved, and for 30 seconds after the last touch: whoever reads what
+  he has just looked for must not lose his place. When the reload still brings the old build (GitHub's
+  servers do not change at the same moment): again after 1, 2, 5, 10 minutes.
+* A field whose value is stored anyway says `data-autoupdate="ignore"` (the quantities of the cart).
+  Before that, one product in the cart switched the updates off. In the open cart the name and phone
+  that the profile filled in hold the update up, as before, until an order was refused: then the new
+  build may be what helps.
+* Whatever is in the middle of something that is not a request that saves says `data-autoupdate="wait"`.
+  Sending an order begins with three questions, and on a bad line they take longer than half a minute.
+  The page with the number of the order that was just sent says it too.
+* **A script fails while the page is used** → `error.tsx` / `global-error.tsx` load the page again,
+  once; if that does not help they show the message.
+* **A script fails before React runs** → `lib/headGuard.ts`, a few lines in `<head>`. Without it Next
+  waits for that script for ever: a page that looks fine, answers no tap and shows no error. In a test
+  that was 21 of 32 loads; with it 0 of 48. (The live site had this hole before December, too.) It is an
+  asynchronous module script, so that it does not wait for the styles, and the page not for it: as an
+  ordinary script it made a first visit 0.1 to 0.4 s slower on a slow line.
+* **Never put the build id into code.** `process.env.NEXT_PUBLIC_BUILD_ID` gives the file it stands in
+  a new name in every deploy, and every phone downloads it again: 12.6 KB for one such line in a
+  shared file. It stands in the HTML; read it with `buildId()`.
+
+## C. Weight
+
+Scripts of each page, KB gzip, real build output (test build with 432 products):
+
+| | home | view | catalog | product | login | account | admin | quotes | inventory |
+|---|---|---|---|---|---|---|---|---|---|
+| before | 220 | 220 | 228 | 218 | 222 | 215 | 244 | 277 | 245 |
+| after, with all of December's new code | 200 | 201 | 210 | 201 | 201 | 196 | 226 | 256 | 230 |
+
+* **supabase-js without realtime and storage** (`ff_slim_client`): 27.7 KB less on every page. Nobody
+  uses realtime. One screen uploads photos: it calls `storageFrom()` of `lib/storage.ts`, which loads
+  the real code at that moment. `supabase.storage` throws an error that says so.
+* **Bigger chunks for shared code** (`turbopackChunking.minChunkSize` in `next.config.ts`; the option
+  is still called experimental by Next): a customer's visit −20 KB, a worker's −42 KB, because the
+  pages share more. A single page is −4 to +1.4 KB and has 1-4 more files.
+* **Fonts** are in the repo (`app/fonts/`, Google's own files). A first visit loads 4 instead of 6
+  (−30 KB): ₪ is in the Hebrew files, the two others were loaded only for it. The build no longer
+  needs Google.
+
+The biggest parts of `/catalog` before: react-dom 52, auth-js 21, the router of Next about 29,
+realtime 15, react 9, the page itself 8, a Buffer polyfill 6 (only for storage), storage-js 5.
+
+**Measured and left out:** one CSS file per page (17.5 → 5-14 KB, but all CSS costs 2-4 ms on a phone
+and the order of the rules could change); a file of its own for the accessibility widget (0.7 KB for 3
+more files); parts of auth-js (about 5 KB, but only by reaching deep into the library).
+
+**Numbers and dates** (`ils`, `num`, `day` in `lib/ui.ts`) are written by hand: the first use of `Intl` costs
+30-40 ms on a slow phone, before anything can be drawn. The same text, character for character, also for a third
+decimal (`tests/ui.test.mjs` compares); anything out of the ordinary still goes to `Intl`.
+
+**`useAuth()` reads a store, not a React context** (`lib/auth.tsx`). Who is signed in becomes known right after the
+first render, while Next still has parts of the page that are not hydrated. A changed context value goes over all of
+them, and then React throws the drawing away and begins again: every page of a signed-in user was drawn twice.
+
+## D. What was measured (this machine, Chromium, CPU 4 times slower, not a real phone)
+
+| Repeat visit | without the worker | with it |
+|---|---|---|
+| requests before the page runs | 19 | 1-2 |
+| `/catalog` with his prices, a good line (speed lab, twice, a busy machine) | 830 and 927 ms | 715 and 842 ms |
+| React runs, server at 340 ms | 952 ms | 892 ms |
+| React runs, server at 900 ms | 1,744 ms | 918 ms |
+| `/catalog` with his prices, the site 3 seconds late | waits | about 0.8 s |
+| `/catalog` with his prices, the site gone | error page | about 0.35 s |
+
+A first visit is not slower (636 and 633 ms). The 400 ms before the kept copy steps in are the
+contract's number (`PATIENCE` in `worker.js`). With 100 ms the lines of 340 and 900 ms are 659 and
+456 ms, a good line gains little. The price: after a deploy more people see the old page for a moment,
+and then one reload.
+
+Not tested: Safari and the iPhone, Firefox, a real phone.
+
+## E. How to check it
+
+* `npm test`: `tests/{sw,siteUpdate,storage,supabaseUrl}.test.mjs`.
+* `npx playwright test e2e/platform.offline.spec.ts`: 33 tests against a server that behaves like
+  GitHub Pages (`scripts/serve-out.mjs`): slow, gone, 503, 404, a deploy in the middle of a visit,
+  files that are gone, a visit cut off half way, full storage, the kill file.
+* Two traps. Playwright's `route()` switches the HTTP cache off, so use the server instead. And Chrome
+  does not replace a worker while a debugger is attached, and Playwright always attaches one: stop the
+  workers in the test (`ServiceWorker.stopAllWorkers`).
+
+---
+
 # Performance pass — November 2026
 
 Branch `feat/kerem-performance-20261116`, base `bec8169` (= the live site with
@@ -23,9 +152,8 @@ order submission was changed.
 Already fine (measured, left alone): data requests on home, `/catalog` and
 `/product` start in parallel; the stale-response guards are correct; Reveal is
 cheap; framer-motion and exceljs are not on any first-paint path; the
-font-swap shift is ≤ 0.006; card shadows cost nothing measurable. Supabase-js
-Realtime and storage (~32 KB gz) are unused but would need new direct
-dependencies to drop. Not done; noted for later.
+font-swap shift is ≤ 0.006; card shadows cost nothing measurable. (Supabase-js
+Realtime and storage, noted here as unused, were dropped in December: part C above.)
 
 ## 2. What changed
 
@@ -72,7 +200,8 @@ dependencies to drop. Not done; noted for later.
 * The hero float runs twice on arrival and then rests, ending in the same position.
 * Placeholder for the home highlights row while loading.
 * A second `preconnect` with `crossorigin` for data requests.
-* The `latin-ext` font subset, which carries ₪, is preloaded with the rest.
+* The `latin-ext` font subset, which carries ₪, is preloaded with the rest. (Until December: ₪ is in the
+  Hebrew files as well.)
 
 ## 3. Measurements (lab, this machine; not field data)
 
@@ -130,6 +259,7 @@ Static files get 80 ms.
   show). Nothing private, and no prices.
 * GitHub Pages serves every file with `max-age=600`. Repeat visits after 10 minutes
   revalidate with a cheap 304 from the CDN. This header cannot be changed on Pages.
+  (Since December the service worker answers instead: part A above.)
 * The return-to-place state lives in `sessionStorage` (one tab), holds no data
   rows, is tied to the user id, and expires after 30 minutes.
 
@@ -144,6 +274,7 @@ Static files get 80 ms.
 ## 7. Rollback
 
 * **Full:** `git revert -m 1 <merge commit>` through a PR. Merging it redeploys.
-  The static photos simply stop being produced and used.
+  The static photos simply stop being produced and used. Since December not by itself:
+  the service worker would stay on the phones (`docs/ROLLBACK.md`, section 1).
 * **Photos only:** remove the two "photo" steps from `deploy-pages.yml`. The data
   file stays empty, so every photo uses the proxy as before.

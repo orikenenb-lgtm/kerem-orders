@@ -12,7 +12,7 @@
 // 2026-07-23: ALL flags turned ON with the owner's explicit approval
 // ("תדליק את כל הדגלים"). Rollback per flag: docs/ROLLBACK.md.
 
-export const featureFlags = {
+const FLAGS = {
   /** Wave 1: new clean login/landing screen (replaces the frame-scrub hero). */
   ff_new_landing: true,
   /** Wave 2: EXIF-orientation fix + WebP in the rivhit-img proxy pipeline. */
@@ -196,6 +196,54 @@ export const featureFlags = {
    *  (quote_settings.writes_enabled, off until the owner turns it on).
    *  Rollback = false: the entries disappear and the route redirects away. */
   ff_quotes: true,
+
+  // ---- Rocket, December 2026: docs/performance/ROCKET.md, section 11 ----
+  // Each one is speed only. Off = the path from before it, which is still here.
+  /** The screen opens from the last known profile and rights of the signed-in
+   *  user, and the server's answer corrects it. Off = lib/authLegacy.tsx: every
+   *  page waits for the profile first. */
+  ff_cached_identity: true,
+  /** One request (app_bootstrap / catalog_public_snapshot) instead of seven.
+   *  Off = the new functions are never called. When they are missing in the
+   *  database the site finds out by itself, but on a first visit a signed-in
+   *  user waits for that answer too, about a second. So: first
+   *  supabase/2026-12-rocket.sql, then the site. Or publish with this off. */
+  ff_one_call: true,
+  /** The whole catalogue lives in the browser, so browsing and searching ask
+   *  nobody. Off = the three pages from before. */
+  ff_local_catalog: true,
+  /** A product opens inside the catalogue page. Off = a page of its own. */
+  ff_product_in_page: true,
+  /** The first products are already in the HTML of /, /view and /prices, and
+   *  the list in /public-catalog.json. Never a price. Off = exported empty. */
+  ff_products_in_html: true,
+  /** Static WebP copies, also for the big product photo. Off = only the small
+   *  JPEG copies; big photos through the proxy. */
+  ff_fast_photos: true,
+  /** Pages and files kept by a service worker for the next visit. Off = the
+   *  build publishes a worker that removes itself (docs/ROLLBACK.md). */
+  ff_service_worker: true,
+  /** supabase-js without its two unused parts. Read by next.config.ts. */
+  ff_slim_client: true,
+  /** Staff screens: the last list at once, requests side by side. */
+  ff_staff_fast: true,
 } as const;
 
-export type FeatureFlag = keyof typeof featureFlags;
+export type FeatureFlag = keyof typeof FLAGS;
+
+/** Some flags are built on another one. With that one off they count as off,
+ *  so turning a single line off never leaves half a mechanism running. */
+const NEEDS: readonly (readonly [FeatureFlag, FeatureFlag])[] = [
+  ["ff_local_catalog", "ff_cached_identity"],
+  ["ff_product_in_page", "ff_local_catalog"],
+  ["ff_products_in_html", "ff_local_catalog"],
+  // The same reading in the build: with the product pages off a deploy needs no database (docs/ROLLBACK.md).
+  ["ff_products_in_html", "ff_public_product_pages"],
+  ["ff_staff_fast", "ff_cached_identity"],
+];
+
+export const featureFlags: Readonly<Record<FeatureFlag, boolean>> = (() => {
+  const on: Record<FeatureFlag, boolean> = { ...FLAGS };
+  for (const [flag, need] of NEEDS) if (!on[need]) on[flag] = false;
+  return on;
+})();

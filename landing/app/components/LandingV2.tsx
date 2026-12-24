@@ -1,6 +1,5 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
 import SiteHeader from "./SiteHeader";
 import SiteFooter from "./SiteFooter";
@@ -8,13 +7,14 @@ import ProductImage from "./ProductImage";
 import Reveal from "./premium/Reveal";
 import HeroArt from "./home/HeroArt";
 import { categoryEmoji, NEW_STOCK_CATEGORY, SALE_CATEGORY } from "./home/categoryEmoji";
+import { useHomeCatalog } from "./home/useHomeCatalog";
 import styles from "./LandingV2.module.css";
-import { getMinOrderTotal } from "../../lib/siteSettings";
-import { supabase } from "../../lib/supabaseClient";
+import { useShopSettings } from "../../lib/siteSettings";
 import { useAuth } from "../../lib/auth";
+import type { FirstScreen } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
+import { num } from "../../lib/ui";
 import {
-  MIN_ORDER_FALLBACK,
   PHONE_DISPLAY,
   PHONE_TEL,
   BUSINESS_NAME,
@@ -25,73 +25,24 @@ import {
 // with a locally drawn toy scene, the REAL categories as pastel tiles, a small
 // taste of real products, and the true ordering facts (minimum order from the
 // DB, prices incl. VAT, phone). Every data block hides itself on error/empty —
-// no placeholder data is ever shown as if it were real.
-
-type Category = { category: string; n: number };
-type Product = {
-  id: string;
-  name: string;
-  picture_link: string | null;
-  rotation_override: number | null;
-  category: string | null;
-};
+// no placeholder data is ever shown as if it were real. Categories and products
+// are already in the HTML of the last deploy (`first`) and correct themselves.
 
 // Pastel tile fills, rotated in order. Light fills always carry ink text.
 const TILE_TONES = [styles.toneLav, styles.toneMint, styles.toneSky, styles.tonePeach, styles.tonePink, styles.toneSun];
 
-const SHOWCASE_SIZE = 8;
+const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מוצרים`);
 
-const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${n.toLocaleString("he-IL")} מוצרים`);
-
-export default function LandingV2() {
-  const { session } = useAuth();
+export default function LandingV2({ first }: { first: FirstScreen }) {
+  const { session, loading } = useAuth();
   const signedIn = !!session;
+  // In the HTML nobody knows yet: both are there, and SignedInMark.tsx says which one is seen.
+  const unknown = loading && !session;
+  const forGuest = unknown ? styles.forGuest : "", forHim = unknown ? styles.forHim : "";
 
-  // Display-only: the enforced value lives in the DB and is read again in the
-  // cart. Anon RLS exposes exactly this key; on any failure show the fallback.
-  const [minOrder, setMinOrder] = useState(MIN_ORDER_FALLBACK);
-  // null = loading, "error" = hide the section, [] = nothing to show (hidden).
-  const [categories, setCategories] = useState<Category[] | null | "error">(null);
-  const [products, setProducts] = useState<Product[] | null | "error">(null);
-
-  useEffect(() => {
-    getMinOrderTotal().then(setMinOrder);
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    supabase.rpc("catalog_public_categories").then(
-      ({ data, error }) => {
-        if (!alive) return;
-        if (error || !Array.isArray(data)) {
-          setCategories("error");
-          return;
-        }
-        setCategories(
-          (data as Category[]).filter((c) => typeof c?.category === "string" && c.category.trim() !== "" && Number(c.n) > 0),
-        );
-      },
-      () => {
-        if (alive) setCategories("error");
-      },
-    );
-    supabase.rpc("catalog_public", { q: null, cat: "all", lim: SHOWCASE_SIZE, off: 0 }).then(
-      ({ data, error }) => {
-        if (!alive) return;
-        if (error || !Array.isArray(data)) {
-          setProducts("error");
-          return;
-        }
-        setProducts((data as Product[]).filter((p) => p?.id && p?.name).slice(0, SHOWCASE_SIZE));
-      },
-      () => {
-        if (alive) setProducts("error");
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, []);
+  // Display-only: the enforced value lives in the DB and is read again in the cart.
+  const { minOrder } = useShopSettings();
+  const { categories, products } = useHomeCatalog(first);
 
   // Guests browse the public catalogue (no prices); customers their own.
   const catalogBase = signedIn ? "/catalog/" : "/view/";
@@ -105,7 +56,7 @@ export default function LandingV2() {
   const newStock = catList.find((c) => c.category === NEW_STOCK_CATEGORY);
   const sale = catList.find((c) => c.category === SALE_CATEGORY);
   const minOrderText = (
-    <span className={styles.num}>{minOrder.toLocaleString("he-IL")} ₪</span>
+    <span className={styles.num}>{num(minOrder)} ₪</span>
   );
 
   return (
@@ -127,16 +78,17 @@ export default function LandingV2() {
             </p>
 
             <div className={styles.actions}>
-              {signedIn ? (
-                <Link href="/catalog" className={`${styles.btn} ${styles.btnPrimary}`}>
+              {(signedIn || unknown) && (
+                <Link href="/catalog" className={`${styles.btn} ${styles.btnPrimary} ${forHim}`}>
                   לקטלוג
                 </Link>
-              ) : (
+              )}
+              {!signedIn && (
                 <>
-                  <Link href="/login" className={`${styles.btn} ${styles.btnPrimary}`}>
+                  <Link href="/login" className={`${styles.btn} ${styles.btnPrimary} ${forGuest}`}>
                     כניסה לחשבון
                   </Link>
-                  <Link href="/register" className={`${styles.btn} ${styles.btnGhost}`}>
+                  <Link href="/register" className={`${styles.btn} ${styles.btnGhost} ${forGuest}`}>
                     פתיחת חשבון לקוח
                   </Link>
                 </>
@@ -146,7 +98,7 @@ export default function LandingV2() {
             <div className={styles.heroLinks}>
               {!signedIn && featureFlags.ff_rivhit_express && (
                 // The door for existing Rivhit customers (ExpressForm).
-                <Link href="/login/?tab=express" className={styles.heroLink}>
+                <Link href="/login/?tab=express" className={`${styles.heroLink} ${forGuest}`}>
                   כבר קונים אצלנו? כניסה מהירה עם ח״פ או טלפון ←
                 </Link>
               )}
@@ -329,7 +281,8 @@ export default function LandingV2() {
               {featureFlags.ff_public_product_pages && (
                 <>
                   <span aria-hidden="true"> · </span>
-                  <Link href="/p/" className={styles.quietLink}>
+                  {/* No look ahead: that page is a list of every product. */}
+                  <Link href="/p/" prefetch={false} className={styles.quietLink}>
                     כל המוצרים
                   </Link>
                 </>

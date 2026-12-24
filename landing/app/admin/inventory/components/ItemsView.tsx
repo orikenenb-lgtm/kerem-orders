@@ -5,20 +5,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
-import { formatWhen, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText } from "../../../../lib/inventory";
+import { featureFlags } from "../../../../lib/featureFlags";
+import { formatWhen, groupByCategory, IMPLAUSIBLE_CONFIRM, isImplausibleCount, lineCategory, lineStatusLabel, NOT_VERIFIED_TEXT, nowMs, VERIFIED_TEXT, parseCount, putPending, removePending, rpcErrorText, withSavedLine, type PendingEntry } from "../../../../lib/inventory";
 import { deleteLine, saveLine, type Count, type Line } from "./api";
 import { card, field, msgStyle, note, pill, secondaryBtn, ERR } from "./styles";
 import ExportButton from "./ExportButton";
 import { CategoryTag } from "./ItemCard";
 
+const ffFast = featureFlags.ff_staff_fast;
 const store = (): Storage | null => {
   try { return window.localStorage; } catch { return null; }
 };
 
-export default function ItemsView({ count, lines, onReload, canWrite = true, canExport = true }: {
+export default function ItemsView({ count, lines, onReload, onConfirmed, canWrite = true, canExport = true }: {
   count: Count;
   lines: Line[];
   onReload: () => Promise<unknown>;
+  /** The server confirmed this change of the lines (it is shown before the list is read again). */
+  onConfirmed: (change: (all: Line[]) => Line[]) => void;
   /** staff.count — change / delete lines. Without it the list is read-only. */
   canWrite?: boolean;
   /** staff.report — Excel export of this count. */
@@ -29,7 +33,8 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
   // A reopened count holds lines already sent to Rivhit: those cannot be changed or deleted.
   const lineEditable = (l: Line) => ["pending", "changed", "failed", "done", "no_change", "skipped"].includes(l.sync_status);
   const lineDeletable = (l: Line) => ["pending", "changed", "failed"].includes(l.sync_status);
-  const [editing, setEditing] = useState<string | null>(null);
+  /** The line as he saw it when he pressed "שינוי": he replaces that one, not a newer one that the list brought meanwhile. */
+  const [editing, setEditing] = useState<Line | null>(null);
   const [val, setVal] = useState("");
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
@@ -38,22 +43,28 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
 
   const saveEdit = async (l: Line) => {
-    if (busyRef.current) return; // Enter pressed twice: one save only
+    // Enter pressed twice: one save only. `busy` is of the last drawing: after the answer the field is on the screen for one more moment.
+    if (busy || busyRef.current) return;
     const p = parseCount(val);
     if (!p.ok) { setMsg({ ok: false, text: p.error }); return; }
     if (isImplausibleCount(p.value, l.baseline_qty)
       && !window.confirm(`${IMPLAUSIBLE_CONFIRM}\n${p.value.toLocaleString("he-IL")} יח׳ — ברווחית רשומות ${l.baseline_qty.toLocaleString("he-IL")}.`)) return;
     busyRef.current = true; setBusy(true); setMsg(null);
-    putPending(store(), { countId: count.id, productId: l.product_id, name: l.product_name, qty: p.value, expectedVersion: l.version, code: null, at: nowMs() });
+    const entry: PendingEntry = { countId: count.id, productId: l.product_id, name: l.product_name, qty: p.value, expectedVersion: l.version, code: null, at: nowMs() };
+    putPending(store(), entry);
     const r = await saveLine(count.id, l.product_id, p.value, l.version, null);
+    if (r.ok || r.err.kind !== "network") removePending(store(), count.id, l.product_id, entry.at);
+    if (r.ok && ffFast) onConfirmed((all) => withSavedLine(all, entry, r.data));
     if (!mountedRef.current) return;
-    if (r.ok || r.err.kind !== "network") removePending(store(), count.id, l.product_id);
-    await onReload();
+    if (r.ok && ffFast) void onReload();
+    else await onReload();
     if (!mountedRef.current) return;
     busyRef.current = false; setBusy(false);
-    if (r.ok) {
+    // The same quantity, one version later: our own earlier try, only its answer was lost (like in the count screen).
+    const ours = !r.ok && r.err.kind === "conflict" && r.err.qty === p.value && r.err.version === l.version + 1;
+    if (r.ok || ours) {
       setEditing(null);
-      setMsg({ ok: true, text: `נשמר: ${l.product_name} — ${r.data.counted_qty.toLocaleString("he-IL")} יח׳.` });
+      setMsg({ ok: true, text: `נשמר: ${l.product_name} — ${p.value.toLocaleString("he-IL")} יח׳.` });
     } else if (r.err.kind === "network") {
       setMsg({ ok: false, text: "השמירה נכשלה — הערך נשמר במכשיר. אפשר לנסות שוב כאן או במסך הספירה." });
     } else if (r.err.kind === "conflict") {
@@ -68,7 +79,8 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
     if (!window.confirm(`למחוק את ״${l.product_name}״ מהספירה? הפריט לא יעודכן ברווחית.`)) return;
     setBusy(true); setMsg(null);
     const r = await deleteLine(count.id, l.product_id, l.version);
-    await onReload();
+    if (r.ok && ffFast) { onConfirmed((all) => all.filter((x) => x.id !== l.id || x.version > l.version)); void onReload(); }
+    else await onReload();
     if (!mountedRef.current) return;
     setBusy(false);
     setMsg(r.ok ? { ok: true, text: `״${l.product_name}״ נמחק מהספירה.` } : { ok: false, text: rpcErrorText(r.err) });
@@ -103,20 +115,20 @@ export default function ItemsView({ count, lines, onReload, canWrite = true, can
                 </span>
               )}
             </div>
-            {editable && lineEditable(l) && editing === l.id ? (
+            {editable && lineEditable(l) && editing?.id === l.id ? (
               <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
                 <label style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, flex: "1 1 160px", display: "grid", gap: "0.25rem" }}>
-                  כמות חדשה (מחליפה את {l.counted_qty.toLocaleString("he-IL")})
+                  כמות חדשה (מחליפה את {editing.counted_qty.toLocaleString("he-IL")})
                   <input value={val} onChange={(e) => setVal(e.target.value)} inputMode="numeric" pattern="[0-9]*" dir="ltr" autoComplete="off" autoFocus
-                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveEdit(l); } }}
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void saveEdit(editing); } }}
                     style={{ ...field, textAlign: "center", fontWeight: 700 }} />
                 </label>
-                <button type="button" onClick={() => void saveEdit(l)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
+                <button type="button" onClick={() => void saveEdit(editing)} disabled={busy} style={{ ...secondaryBtn, alignSelf: "end" }}>שמירה</button>
                 <button type="button" onClick={() => setEditing(null)} disabled={busy} style={{ ...secondaryBtn, color: tokens.body, alignSelf: "end" }}>ביטול</button>
               </div>
             ) : editable && lineEditable(l) ? (
               <div style={{ display: "flex", gap: "0.5rem" }}>
-                <button type="button" onClick={() => { setEditing(l.id); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
+                <button type="button" onClick={() => { setEditing(l); setVal(String(l.counted_qty)); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }} aria-label={`שינוי הכמות של ${l.product_name}`}>שינוי</button>
                 {lineDeletable(l) && <button type="button" onClick={() => void remove(l)} disabled={busy} style={{ ...secondaryBtn, minHeight: 44, color: ERR }} aria-label={`מחיקת ${l.product_name} מהספירה`}>מחיקה</button>}
               </div>
             ) : null}

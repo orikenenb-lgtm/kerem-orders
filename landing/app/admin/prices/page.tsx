@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import AdminProductBrowser, { type BrowserProduct } from "../components/AdminProductBrowser";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
@@ -39,7 +40,7 @@ type CustomerRow = {
 
 export default function PricesAdminPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   // ── prices ──
   // product_id → { global?: OverrideRow; customers: OverrideRow[] }
@@ -59,8 +60,9 @@ export default function PricesAdminPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
   // categories + customers, once
   useEffect(() => {
@@ -99,7 +101,7 @@ export default function PricesAdminPage() {
     return c?.business_name || c?.full_name || "לקוח";
   }, [customers]);
 
-  if (loading || !isManager) return null;
+  if (loading || !isManager) return <AdminFrame title="שינוי מחירים" crumb="מחירים" width={1280} />;
 
   const pricedCount = ovMap.size;
 

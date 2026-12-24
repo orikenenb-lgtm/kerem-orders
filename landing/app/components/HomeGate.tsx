@@ -2,6 +2,7 @@
 
 import dynamic from "next/dynamic";
 import LandingV2 from "./LandingV2";
+import type { FirstScreen } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
 
 // Client-side gate for the landing page.
@@ -20,9 +21,9 @@ const LegacyLanding = dynamic(() => import("./LegacyLanding"), {
   loading: () => null,
 });
 
-export default function HomeGate() {
+export default function HomeGate({ first }: { first: FirstScreen }) {
   if (featureFlags.ff_new_landing) {
-    return <LandingV2 />;
+    return <LandingV2 first={first} />;
   }
   return <LegacyLanding />;
 }

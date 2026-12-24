@@ -27,6 +27,26 @@ export const SCAN_MISSED = "הסריקה לא נקלטה. סרקו שוב.";
 /** When the key was pressed, not when this page got round to it. */
 const keyTime = (e: { timeStamp: number }) => (e.timeStamp > 0 ? e.timeStamp : performance.now());
 
+let lastKey = -Infinity;
+/** The same without what ends a code: some scanners send two of them. */
+let lastTyped = -Infinity;
+if (typeof document !== "undefined") document.addEventListener("keydown", (e) => {
+  lastKey = keyTime(e);
+  if (!e.ctrlKey && e.key !== "Enter" && e.key !== "Tab") lastTyped = lastKey;
+}, true);
+/** Waits (1.5 s at most) until no scanner is in the middle of a code. Closing the quantity field then would cut the
+ *  code in two, and its end could be the code of another product. `gap` = so long without a key. */
+export async function scannerQuiet(gap = WEDGE_MAX_GAP_MS): Promise<void> {
+  const end = performance.now() + 1_500;
+  while (performance.now() < end && performance.now() - lastKey < gap) await new Promise((ok) => setTimeout(ok, 20));
+}
+/** Called at a scan. The answer waits while keys go on arriving after it: a second read of the scanner, or a person who
+ *  types before the item is open. Opened in the middle of that, the item would take only the end of it as its quantity. */
+export function keysAfterNow(): () => Promise<void> {
+  const mark = lastTyped;
+  return async () => { if (lastTyped > mark) await scannerQuiet(500); };
+}
+
 function isEditable(el: Element | null): boolean {
   if (!el) return false;
   const tag = el.tagName;
@@ -161,6 +181,8 @@ export function useQtyBurstGuard(opts: {
 }) {
   const keys = useRef<string[]>([]);
   const times = useRef<number[]>([]);
+  /** The field as it was before the first of these keys. */
+  const before = useRef("");
   const optsRef = useRef(opts);
   useEffect(() => { optsRef.current = opts; });
 
@@ -174,7 +196,8 @@ export function useQtyBurstGuard(opts: {
       if (burst) {
         e.preventDefault();
         const v = optsRef.current.getValue();
-        const rest = v.endsWith(text) ? v.slice(0, v.length - text.length) : v;
+        // It may have taken only the end of the code (it takes nothing while a save is running): then it gets back what it held.
+        const rest = v.endsWith(text) ? v.slice(0, v.length - text.length) : before.current;
         optsRef.current.setValue(rest);
         optsRef.current.onBurst(text, rest);
         return;
@@ -185,6 +208,7 @@ export function useQtyBurstGuard(opts: {
     if (e.key.length !== 1) { keys.current = []; times.current = []; return; }
     const t = times.current;
     if (t.length && now - t[t.length - 1] > WEDGE_MAX_GAP_MS) { keys.current = []; times.current = []; }
+    if (!keys.current.length) before.current = optsRef.current.getValue();
     keys.current.push(e.key);
     times.current.push(now);
   };

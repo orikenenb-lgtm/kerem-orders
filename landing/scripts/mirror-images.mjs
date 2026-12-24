@@ -1,78 +1,100 @@
-// Deploy-time product-photo mirror. See lib/imageMirror.ts for the why.
+// Deploy-time copies of the product photos. See lib/imageMirror.ts for the why.
 //
 //   node scripts/mirror-images.mjs
 //
-// 1. Reads the PUBLIC product list (catalog_public — the same anon RPC the
+// 1. Reads the PUBLIC product list (catalog_public: the same anon RPC the
 //    public /view catalogue and the /p/ pages already use; nothing private).
-// 2. For each photo, keeps the cached copy in .pimg-cache/ (restored between
-//    deploys by actions/cache) or downloads it ONCE from the existing
-//    rivhit-img proxy — the exact URL the browser would use — so the static
-//    file is byte-for-byte the proxy's own output (EXIF fix and saved rotation
-//    included). Nothing is re-encoded here.
-// 3. Copies the photos of the current products to public/pimg/480/ and writes
-//    their keys to lib/imageMirror.data.ts.
+// 2. .pimg-cache/ (kept between deploys by actions/cache) holds what earlier
+//    runs fetched:
+//      480/<key>.jpg    the proxy's own small picture, byte for byte
+//      480/<key>.webp   the same picture, made here; about half the bytes
+//      960/<key>.webp   made here from the proxy's big picture
+//      480/index.json   when each one was fetched, and what failed
+//    Only what is missing is asked for: new small photos first, then missing
+//    big ones, then a second look at a few old ones.
+// 3. Publishes to public/pimg/ and writes the list lib/imageMirror.data.ts:
+//    once before the first download, so a run that is cut off still ships
+//    everything it had, and once at the end.
 //
-// Gentle on the proxy: 2 requests at a time, bounded retries on 5xx/546, a
-// total time budget, and only NEW photos (plus a small batch of the oldest
-// copies, refreshed after REFRESH_DAYS) are requested on a normal deploy.
+// The pictures come from the PROXY and not from Rivhit's originals: the proxy
+// turns phone photos the wrong way and the saved rotations make up for exactly
+// that (supabase/functions/detect-orientation/lib.ts). Its pixels are the ones
+// people see on the site today.
 //
-// NEVER fails the deploy: on any problem it logs a warning and writes the list
-// of whatever photos it does have (possibly none) — every photo without a
-// static copy keeps using the proxy exactly as before.
+// Photos the manager uploaded (Supabase Storage) are fetched once, as they are.
+//
+// Gentle on the proxy, which serves customers at the same time: 2 requests at
+// a time, at most 3 tries per photo, a total time budget, and it stops asking
+// when the proxy itself is in trouble. A photo that failed rests for a day,
+// then two, up to a week, so a dead link does not cost time in every deploy.
+//
+// NEVER fails the deploy: whatever goes wrong, it publishes the photos it has.
+// Every photo without a static copy keeps using the proxy exactly as before.
 //
 // Env (all optional):
-//   MIRROR_BUDGET_SEC   total download time budget          (default 600)
-//   MIRROR_CONCURRENCY  parallel downloads                   (default 2)
-//   MIRROR_REFRESH_DAYS refresh copies older than this       (default 14)
-//   MIRROR_REFRESH_MAX  at most this many refreshes per run  (default 40)
-//     → with the daily rebuild every copy is re-fetched about every 3 weeks
-//       (≈ 830 photos / 40 per day), so a photo Rivhit replaced under the
-//       same id is current again within ~3 weeks at most.
-//   MIRROR_SAMPLE=N     only the first N products, write nothing (CI smoke test)
+//   MIRROR_BUDGET_SEC   everything stops after this              (default 720)
+//   MIRROR_BIG_SEC      big photos and second looks stop after this, missing
+//                       small ones go on         (default MIRROR_BUDGET_SEC)
+//   MIRROR_CONCURRENCY  requests at the same time                  (default 2)
+//   MIRROR_REFRESH_DAYS copies older than this are looked at again (default 14)
+//   MIRROR_REFRESH_MAX  at most this many of them per run         (default 40)
+//     → with the daily rebuild every copy is compared with Rivhit about every
+//       3 weeks, so a photo replaced there under the same id is current again
+//       within that time.
+//   MIRROR_MAX_MB       no big photos past this total size       (default 250)
+//   MIRROR_SAMPLE=N     only the first N products, writes nothing (CI smoke test)
 //   KEREM_PUBLIC_PRODUCTS_FIXTURE  read products from a JSON file (local tests)
-//   MIRROR_PROXY_BASE   override the proxy origin (local tests only)
+//   MIRROR_ROOT, MIRROR_PROXY_BASE, MIRROR_RETRY_MS  local tests only
+//
+// The Pages limit is 1 GB for the whole site.
 
-import { mkdirSync, readFileSync, writeFileSync, existsSync, copyFileSync, readdirSync, unlinkSync, statSync, renameSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-// Node reads this file as it is (it drops the types).
+// Node reads these two as they are (it drops the types).
+import { featureFlags } from "../lib/featureFlags.ts";
 import { SUPABASE_KEY, SUPABASE_URL } from "../lib/supabaseUrl.ts";
 
-// MIRROR_ROOT: tests only — run against a temp copy instead of landing/.
+// MIRROR_ROOT: run against a temp copy instead of landing/.
 const ROOT = process.env.MIRROR_ROOT || join(dirname(fileURLToPath(import.meta.url)), "..");
-const WIDTH = 480;
+const SMALL = 480;
+const BIG = 960;
+const QUALITY = { [SMALL]: 75, [BIG]: 78 };
+const MAX_BYTES = 12 * 1024 * 1024; // the proxy refuses originals over 10 MB
 const RIVHIT_PREFIX = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/";
+const SITE_PHOTO = /^\/storage\/v1\/object\/public\/product-photos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9]{10,16})\.jpg$/;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- keys and URLs: must match lib/imageMirror.ts and lib/images.ts --------
-// (tests/imageMirror.test.mjs asserts both on a table of links)
+// (tests/imageMirror.test.mjs asserts all of them on a table of links)
 export function normRot(rot) {
   const deg = Number(rot);
   return Number.isFinite(deg) ? ((Math.round(deg) % 360) + 360) % 360 : 0;
 }
+/** [product id, time] of a photo in this project's own bucket, else null. */
+function sitePhoto(link) {
+  let u;
+  try { u = new URL(link); } catch { return null; }
+  return u.origin === new URL(SUPABASE_URL).origin && !u.username && !u.password && !u.search && !u.hash ? SITE_PHOTO.exec(u.pathname)?.slice(1) ?? null : null;
+}
 export function mirrorKeyFor(pictureLink, rot = 0) {
   const link = (pictureLink || "").trim();
+  const site = sitePhoto(link);
+  if (site) return `site_${site[0]}_${site[1]}`;
   if (!link.startsWith(RIVHIT_PREFIX)) return "";
   const m = /^([0-9]{1,20})\/([A-Za-z0-9]{1,64})$/.exec(link.slice(RIVHIT_PREFIX.length));
   if (!m) return "";
   const r = normRot(rot);
   return `${m[1]}_${m[2]}${r ? `_r${r}` : ""}`;
 }
-export function proxyUrlFor(pictureLink, rot = 0, base = SUPABASE_URL) {
+export function proxyUrlFor(pictureLink, rot = 0, base = SUPABASE_URL, width = SMALL) {
   const r = normRot(rot);
-  return `${base}/functions/v1/rivhit-img?u=${encodeURIComponent(pictureLink)}&w=${WIDTH}&v=2${r ? `&rot=${r}` : ""}`;
-}
-/** A downloaded body is accepted only if it really is a JPEG of a sane size. */
-export function isGoodJpeg(buf, contentType) {
-  return (
-    /^image\/jpeg\b/i.test(contentType || "") &&
-    buf.length >= 2_000 &&
-    buf.length <= 900_000 &&
-    buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
-  );
+  return `${base}/functions/v1/rivhit-img?u=${encodeURIComponent(pictureLink)}&w=${width}&v=2${r ? `&rot=${r}` : ""}`;
 }
 
-// ---- product list ------------------------------------------------------------
-async function rpc(name, body) {
+// ---- the product list --------------------------------------------------------
+async function rpc(name, body, stop) {
   let last;
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
@@ -80,25 +102,26 @@ async function rpc(name, body) {
         method: "POST",
         headers: { apikey: SUPABASE_KEY, "Content-Type": "application/json" },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(20_000),
+        signal: AbortSignal.any([AbortSignal.timeout(20_000), stop]),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       return await r.json();
     } catch (e) {
       last = e;
+      if (stop.aborted) break;
       if (attempt < 3) await sleep(2000 * attempt);
     }
   }
-  throw new Error(`${name} failed 3 times (${last?.message ?? last})`);
+  throw new Error(`${name} failed (${last?.message ?? last})`);
 }
-async function publicProducts() {
+async function publicProducts(stop) {
   const fixture = process.env.KEREM_PUBLIC_PRODUCTS_FIXTURE;
   if (fixture) return JSON.parse(readFileSync(fixture, "utf8")).products;
   const byId = new Map();
   let total = 0;
   for (let pass = 1; pass <= 3; pass++) {
     for (let off = 0; ; off += 60) {
-      const rows = await rpc("catalog_public", { q: null, cat: "all", lim: 60, off });
+      const rows = await rpc("catalog_public", { q: null, cat: "all", lim: 60, off }, stop);
       for (const r of rows) {
         total = Math.max(total, Number(r.total) || 0);
         byId.set(r.id, { id: r.id, picture_link: r.picture_link, rotation_override: r.rotation_override ?? null });
@@ -110,155 +133,343 @@ async function publicProducts() {
   return [...byId.values()];
 }
 
-// ---- download ----------------------------------------------------------------
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
-async function download(url, deadline) {
-  let lastErr = "";
-  for (let attempt = 1; attempt <= 3; attempt++) {
-    if (Date.now() > deadline) return { ok: false, err: "budget" };
-    const t0 = Date.now();
-    try {
-      const r = await fetch(url, { signal: AbortSignal.timeout(25_000) });
-      const buf = Buffer.from(await r.arrayBuffer());
-      if (r.ok && isGoodJpeg(buf, r.headers.get("content-type"))) return { ok: true, buf, ms: Date.now() - t0 };
-      lastErr = r.ok ? "not-a-jpeg" : `http-${r.status}`;
-      // A 200 that is not a JPEG, or a 4xx other than 429, will not get better
-      // by retrying — only 5xx/546/429 and network errors are retried.
-      if (r.ok || (r.status >= 400 && r.status < 500 && r.status !== 429)) break;
-    } catch (e) {
-      lastErr = e?.name === "TimeoutError" ? "timeout" : "network";
+// ---- one request -------------------------------------------------------------
+/** Why there is no picture. `again`: another try in this run can help. */
+class Miss extends Error {
+  constructor(why, again = false) { super(why); this.again = again; }
+}
+async function ask(url, stop) {
+  let r;
+  try {
+    r = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(25_000), stop]) });
+    // 546 is how a proxy worker dies of its memory limit: worth another try.
+    if (!r.ok) throw new Miss(`http-${r.status}`, r.status >= 500 || r.status === 429);
+    const parts = [];
+    let size = 0;
+    for await (const part of r.body) {
+      size += part.length;
+      if (size > MAX_BYTES) throw new Miss("too-big");
+      parts.push(part);
     }
-    if (attempt < 3) await sleep(3000 * attempt);
+    return { buf: Buffer.concat(parts), type: r.headers.get("content-type") || "" };
+  } catch (e) {
+    void r?.body?.cancel().catch(() => {});
+    if (e instanceof Miss) throw e;
+    if (stop.aborted) throw new Miss("budget");
+    throw new Miss(e?.name === "TimeoutError" ? "timeout" : "network", true);
   }
-  return { ok: false, err: lastErr };
 }
 
-async function pool(items, n, fn) {
+// ---- pictures ----------------------------------------------------------------
+/** The encoder that Next brings along (an optional package of it), or null. */
+async function loadSharp() {
+  try {
+    const { default: sharp } = await import("sharp");
+    // A broken installation must not look like 700 broken photos.
+    await sharp({ create: { width: 8, height: 8, channels: 3, background: "#fff" } }).webp().toBuffer();
+    return sharp;
+  } catch (e) {
+    console.warn(`::warning::sharp is not usable (${e?.message ?? e}): small photos stay JPEG, big ones use the proxy`);
+    return null;
+  }
+}
+/** Without an encoder: is this a JPEG of a sane size? */
+export function isGoodJpeg(buf, contentType) {
+  return (
+    /^image\/jpeg\b/i.test(contentType || "") &&
+    buf.length >= 2_000 &&
+    buf.length <= 900_000 &&
+    buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff
+  );
+}
+/** What a browser would show for these bytes, at most `width` pixels wide.
+ *  Decodes every pixel, so a damaged file ends here and not on the site. */
+function toWebp(sharp, buf, width) {
+  // "error" refuses a file that is cut off. "warning" would refuse harmless oddities as well, in all photos at once if the proxy's encoder has one.
+  return sharp(buf, { failOn: "error", limitInputPixels: 50_000_000 })
+    .autoOrient()
+    .resize({ width, withoutEnlargement: true })
+    // WebP keeps half the colour resolution. smartSubsample: without it yellow
+    // print on a blue box turns pale.
+    .webp({ quality: QUALITY[width], effort: 6, smartSubsample: true })
+    .toBuffer();
+}
+/** Do two pictures show the same thing, whatever their sizes? As 24 x 24 greys
+ *  the small and the big copy of one photo differ by 1-2 of 255; a tilt, a
+ *  crop, other light or another toy by 9 and more. */
+export async function alike(sharp, a, b) {
+  const [x, y] = await Promise.all([a, b].map(async (buf) => {
+    const { autoOrient: { width, height } } = await sharp(buf).metadata();
+    return { ratio: width / height, tiny: await sharp(buf, { failOn: "error" }).autoOrient().greyscale().resize(24, 24, { fit: "fill", fastShrinkOnLoad: false }).raw().toBuffer() };
+  }));
+  const off = x.tiny.reduce((sum, v, i) => sum + Math.abs(v - y.tiny[i]), 0) / x.tiny.length;
+  return Math.abs(x.ratio / y.ratio - 1) < 0.02 && off < 5;
+}
+
+// ---- main ----------------------------------------------------------------------
+export async function main() {
+  const budgetSec = Number(process.env.MIRROR_BUDGET_SEC || 720);
+  const bigSec = Math.min(budgetSec, Number(process.env.MIRROR_BIG_SEC || budgetSec));
+  const workers = Math.max(1, Number(process.env.MIRROR_CONCURRENCY || 2));
+  const refreshDays = Number(process.env.MIRROR_REFRESH_DAYS || 14);
+  const refreshMax = Number(process.env.MIRROR_REFRESH_MAX || 40);
+  const maxBytes = Number(process.env.MIRROR_MAX_MB || 250) * 1024 * 1024;
+  const retryMs = Number(process.env.MIRROR_RETRY_MS || 3000);
+  // Any non-empty MIRROR_SAMPLE means "smoke test, write nothing": even a
+  // malformed value can never fall through to a full run that writes files.
+  const sampleRaw = (process.env.MIRROR_SAMPLE || "").trim();
+  const sample = sampleRaw ? Math.max(1, Math.floor(Number(sampleRaw)) || 12) : 0;
+  const base = process.env.MIRROR_PROXY_BASE || SUPABASE_URL;
+  const stop = AbortSignal.timeout(budgetSec * 1000);
+  const now = Date.now();
+
+  const sharp = featureFlags.ff_fast_photos ? await loadSharp() : null;
+  let products = [], why = "it is empty";
+  try { products = await publicProducts(stop); } catch (e) { if (sample) throw e; why = e?.message ?? String(e); }
+  if (sample) products = products.slice(0, sample);
+
+  /** key → where it comes from. In the order of the site's lists, so the first screens get their big photos first. */
+  const wanted = new Map();
+  let notMirrorable = 0;
+  for (const p of products) {
+    const key = mirrorKeyFor(p.picture_link, p.rotation_override);
+    const site = key.startsWith("site_");
+    if (!key || (site && !sharp)) { notMirrorable++; continue; } // an upload is up to 1200 px and has no small version
+    wanted.set(key, { link: p.picture_link.trim(), rot: normRot(p.rotation_override), site });
+  }
+
+  // ---- what earlier runs left
+  const cache = sample ? mkdtempSync(join(tmpdir(), "mirror-sample-")) : join(ROOT, ".pimg-cache");
+  const file = (width, key, ext = "webp") => join(cache, String(width), `${key}.${ext}`);
+  for (const width of [SMALL, BIG]) mkdirSync(join(cache, String(width)), { recursive: true });
+  const indexFile = join(cache, String(SMALL), "index.json");
+  /** key → { at, bytes } of the last good fetch; { misses, missedAt } while it keeps failing. */
+  let index = {};
+  try { index = JSON.parse(readFileSync(indexFile, "utf8")) || {}; } catch { /* the first run, or a broken file */ }
+  /** Write, then rename: a run killed in the middle never leaves half a file. */
+  const save = (path, content) => { writeFileSync(`${path}.tmp`, content); renameSync(`${path}.tmp`, path); };
+  const drop = (path) => rmSync(path, { force: true });
+  const hasSmall = (key) => !!index[key]?.at && (existsSync(file(SMALL, key)) || existsSync(file(SMALL, key, "jpg")));
+  const hasBig = (key) => existsSync(file(BIG, key));
+
+  const stats = {
+    products: products.length, mirrorable: wanted.size, notMirrorable, alreadyCached: [...wanted.keys()].filter(hasSmall).length,
+    converted: 0, downloaded: 0, big: 0, refreshed: 0, replaced: 0, failed: {}, downloadMs: {}, downloadedKB: 0,
+  };
+  const times = [];
+
+  // ---- one photo
+  /** The proxy's picture of this photo, or the uploaded file itself. */
+  async function take(key, width) {
+    const { link, rot, site } = wanted.get(key);
+    const t0 = Date.now();
+    const { buf, type } = await ask(site ? link.replace(new URL(SUPABASE_URL).origin, base) : proxyUrlFor(link, rot, base, width), stop);
+    times.push(Date.now() - t0);
+    stats.downloadedKB += Math.round(buf.length / 1024);
+    if (!sharp) {
+      if (!isGoodJpeg(buf, type)) throw new Miss("not-a-photo");
+      return { buf, own: true };
+    }
+    const m = await sharp(buf).metadata().catch(() => null);
+    if (!m || !["jpeg", "png", "webp", "gif"].includes(m.format) || (m.pages ?? 1) > 1) throw new Miss("not-a-photo");
+    // When the proxy cannot read a photo it passes the original through: not
+    // resized, or with its EXIF tag, and WITHOUT the saved rotation. Browsers
+    // show it the same way, so a copy is right only if nothing had to be turned.
+    const own = !site && m.format === "jpeg" && !m.exif && m.width <= width;
+    // (Nor if the photo has a tag that lays it down: the proxy obeys that one the wrong way round, the browser does not.)
+    if (!own && !site && (rot || m.orientation >= 5)) throw new Miss("not-turned");
+    return { buf, own };
+  }
+  const encode = (buf, width) => toWebp(sharp, buf, width).catch(() => { throw new Miss("damaged", true); });
+
+  /** A new small copy, or a second look at an old one. */
+  async function getSmall(key) {
+    const { buf, own } = await take(key, SMALL);
+    const small = sharp ? await encode(buf, SMALL) : null;
+    const big = sharp && wanted.get(key).site ? await encode(buf, BIG) : null;
+    const [path, content] = own ? [file(SMALL, key, "jpg"), buf] : [file(SMALL, key), small];
+    // Other bytes than before = replaced in Rivhit under the same id. The big
+    // copy shows the old photo then, and must go together with the small one.
+    const replaced = hasSmall(key) && !(existsSync(path) && readFileSync(path).equals(content));
+    if (replaced) { stats.replaced++; drop(file(BIG, key)); }
+    if (own) save(file(SMALL, key, "jpg"), buf); else drop(file(SMALL, key, "jpg"));
+    if (small) save(file(SMALL, key), small); else drop(file(SMALL, key));
+    if (big) save(file(BIG, key), big);
+    index[key] = { at: new Date().toISOString(), bytes: buf.length };
+  }
+  const smallCopy = (key) => readFileSync(existsSync(file(SMALL, key)) ? file(SMALL, key) : file(SMALL, key, "jpg"));
+  async function getBig(key) {
+    const { buf } = await take(key, BIG);
+    const big = await encode(buf, BIG);
+    // The small copy may be weeks old. If the photo was replaced since then,
+    // the card would show one toy and the product page another.
+    if (!(await alike(sharp, buf, smallCopy(key)))) {
+      await getSmall(key);
+      if (!(await alike(sharp, buf, smallCopy(key)))) throw new Miss("not-the-same-photo");
+    }
+    save(file(BIG, key), big);
+    delete index[key].misses;
+    delete index[key].missedAt;
+  }
+
+  // ---- publishing
+  function publish() {
+    const out = (width) => join(ROOT, "public", "pimg", String(width));
+    const kept = { [SMALL]: new Set(), [BIG]: new Set() };
+    let total = 0;
+    const put = (width, name) => {
+      const from = join(cache, String(width), name);
+      const size = statSync(from).size;
+      if (width === BIG && total + size > maxBytes) return false;
+      copyFileSync(from, join(out(width), name));
+      kept[width].add(name);
+      total += size;
+      return true;
+    };
+    for (const width of [SMALL, BIG]) mkdirSync(out(width), { recursive: true });
+    const mark = new Map();
+    for (const key of [...wanted.keys()].filter(hasSmall).sort()) {
+      const webp = sharp && existsSync(file(SMALL, key));
+      if (!webp && !existsSync(file(SMALL, key, "jpg"))) continue;
+      put(SMALL, `${key}.${webp ? "webp" : "jpg"}`);
+      // For a week after the first deploy, then away with it (about 30 MB): pages of the site before it are still open and ask for this name.
+      if (webp && existsSync(file(SMALL, key, "jpg"))) put(SMALL, `${key}.jpg`);
+      mark.set(key, webp ? "-" : "*");
+    }
+    let left = 0;
+    for (const key of wanted.keys()) if (mark.get(key) === "-" && hasBig(key)) { if (put(BIG, `${key}.webp`)) mark.set(key, ""); else left++; }
+    if (left) console.warn(`::warning::the photos reached ${Math.round(maxBytes / 1024 / 1024)} MB: ${left} big ones stay on the proxy`);
+    // The list first and the clean-up last: at no moment does it name a file that is not there.
+    writeDataFile(join(ROOT, "lib", "imageMirror.data.ts"), [...mark].map(([key, m]) => key + m));
+    for (const width of [SMALL, BIG]) for (const f of readdirSync(out(width))) if (!kept[width].has(f)) drop(join(out(width), f));
+    return { published: mark.size, publishedBig: kept[BIG].size, publishedMB: Math.round((total / 1024 / 1024) * 10) / 10 };
+  }
+
+  // ---- the work
+  /** A photo that failed in the last runs: a day after the first time, up to a week (four hours less, the nightly build is not on the minute).
+   *  A card photo that is still missing: half an hour the first time, because often the proxy was ill and not the photo. */
+  const resting = (key) => index[key]?.misses > 0 && now - Date.parse(index[key].missedAt) < (index[key].misses === 1 && !hasSmall(key) ? 0.5 : Math.min(index[key].misses, 7) * 24 - 4) * 3_600_000;
+
+  // No list, or an empty one (the build stops then): publish what is here, ask for nothing, forget nothing.
+  if (!products.length && !sample) {
+    for (const key of Object.keys(index)) wanted.set(key, {});
+    Object.assign(stats, publish());
+    console.warn(`::warning::no product list (${why}): the ${stats.published} photos of the last deploy are published again`);
+    return stats;
+  }
+
+  try {
+    if (sharp) {
+      // Small photos that an earlier version of this script left as JPEG only.
+      const old = [...wanted.keys()].filter((key) => hasSmall(key) && !existsSync(file(SMALL, key)));
+      await inParallel(old, availableParallelism(), async (key) => {
+        if (stop.aborted) return;
+        try {
+          const jpg = readFileSync(file(SMALL, key, "jpg"));
+          save(file(SMALL, key), await toWebp(sharp, jpg, SMALL));
+          stats.converted++;
+        } catch {
+          delete index[key]; // not a whole picture: fetch it again
+        }
+      });
+    }
+    if (!sample) publish();
+
+    const keys = [...wanted.keys()].filter((key) => !resting(key));
+    const age = (key) => now - Date.parse(index[key].at);
+    // In this order: a new product must not wait for 600 big photos.
+    const NEW = { rank: 0, get: getSmall, count: "downloaded" }, LARGE = { rank: 1, get: getBig, count: "big" }, OLD = { rank: 2, get: getSmall, count: "refreshed" };
+    const jobs = [
+      ...keys.filter((key) => !hasSmall(key)).map((key) => ({ ...NEW, key })),
+      ...(sharp ? keys.filter((key) => hasSmall(key) && !hasBig(key)).map((key) => ({ ...LARGE, key })) : []),
+      // Oldest first. An uploaded photo never changes: a new one gets a new name.
+      ...keys.filter((key) => hasSmall(key) && !wanted.get(key).site && age(key) > refreshDays * 86_400_000)
+        .sort((a, b) => age(b) - age(a)).slice(0, refreshMax).map((key) => ({ ...OLD, key })),
+    ];
+    /** To the front of its own kind: what was begun is finished first. */
+    const add = (job) => { const at = jobs.findIndex((j) => j.rank >= job.rank); jobs.splice(at < 0 ? jobs.length : at, 0, job); };
+    if (!sample) console.log(`mirror-images: ${wanted.size} photos, ${stats.alreadyCached} small and ${[...wanted.keys()].filter(hasBig).length} big ones from earlier; ${jobs.length} to fetch, at most ${bigSec} s (${budgetSec} s for missing small ones)`);
+
+    let done = 0;
+    /** Photos that failed since the last good answer. 20 of them: it is the proxy and not a photo. */
+    const sick = new Set();
+    /** Photos that used up their tries. */
+    const missed = new Set();
+    await Promise.all(Array.from({ length: workers }, async () => {
+      while (!stop.aborted && sick.size < 20) {
+        const allowed = Date.now() < now + bigSec * 1000 ? jobs : jobs.filter((j) => j.rank === 0);
+        if (!allowed.length) return;
+        const job = allowed.find((j) => !(j.after > Date.now()));
+        if (!job) { await sleep(Math.min(200, retryMs)); continue; }
+        jobs.splice(jobs.indexOf(job), 1);
+        const { key } = job;
+        try {
+          await job.get(key);
+          sick.clear();
+          stats[job.count]++;
+          // A new photo, or a replaced one, still needs its big copy.
+          if (sharp && job.get === getSmall && !hasBig(key)) add({ ...LARGE, key });
+          if (++done % 25 === 0) save(indexFile, JSON.stringify(index));
+        } catch (e) {
+          const why = e instanceof Miss ? e.message : `error: ${e?.message ?? e}`;
+          if (why === "budget") { add(job); return; }
+          stats.failed[why] = (stats.failed[why] || 0) + 1;
+          if (e.again) sick.add(key); else sick.clear();
+          const failures = (job.failures ?? 0) + 1;
+          if (e.again && failures < 3) add({ ...job, failures, after: Date.now() + retryMs * failures });
+          else missed.add(key);
+        }
+      }
+    }));
+    if (sick.size >= 20) {
+      console.warn("::warning::the photo proxy failed for 20 photos in a row: no more photos in this run");
+      // They rest as well: if it was 20 dead links and not the proxy, the next run gets past them.
+      for (const key of sick) missed.add(key);
+    }
+    for (const key of missed) index[key] = { ...index[key], misses: (index[key]?.misses || 0) + 1, missedAt: new Date().toISOString() };
+
+    times.sort((a, b) => a - b);
+    const pct = (p) => times[Math.min(times.length - 1, Math.floor((p / 100) * times.length))] ?? 0;
+    stats.downloadMs = { p50: pct(50), p95: pct(95), max: pct(100) };
+    stats.leftForNextTime = jobs.length;
+
+    if (sample) {
+      const kb = (width, ext) => { const f = readdirSync(join(cache, String(width))).filter((n) => n.endsWith(ext)); return Math.round(f.reduce((s, n) => s + statSync(join(cache, String(width), n)).size, 0) / 1024 / Math.max(1, f.length)); };
+      stats.averageKB = { smallJpeg: kb(SMALL, ".jpg"), small: kb(SMALL, ".webp"), big: kb(BIG, ".webp") };
+      console.log(`mirror-images (sample ${sample}, nothing written): ${JSON.stringify(stats)}`);
+      return stats;
+    }
+
+    // Forget the photos of products that are gone.
+    for (const key of Object.keys(index)) if (!wanted.has(key)) delete index[key];
+    save(indexFile, JSON.stringify(index));
+    for (const width of [SMALL, BIG]) for (const f of readdirSync(join(cache, String(width)))) if (f !== "index.json" && !wanted.has(f.replace(/\.(webp|jpg)$/, ""))) drop(join(cache, String(width), f));
+
+    Object.assign(stats, publish());
+    console.log(`mirror-images: ${stats.published} of ${wanted.size} photos published as static files, ${stats.publishedBig} of them also big, ${stats.publishedMB} MB. ${JSON.stringify(stats)}`);
+    return stats;
+  } finally {
+    if (sample) rmSync(cache, { recursive: true, force: true });
+  }
+}
+
+async function inParallel(items, n, fn) {
   let i = 0;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
     while (i < items.length) await fn(items[i++]);
   }));
 }
 
-function pct(arr, p) {
-  if (!arr.length) return 0;
-  const s = [...arr].sort((a, b) => a - b);
-  return s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))];
-}
-
-// ---- main ----------------------------------------------------------------------
-export async function main() {
-  const budgetSec = Number(process.env.MIRROR_BUDGET_SEC || 600);
-  const conc = Math.max(1, Number(process.env.MIRROR_CONCURRENCY || 2));
-  const refreshDays = Number(process.env.MIRROR_REFRESH_DAYS || 14);
-  const refreshMax = Number(process.env.MIRROR_REFRESH_MAX || 40);
-  // Any non-empty MIRROR_SAMPLE means "smoke test, write nothing" — even a
-  // malformed value can never fall through to a full run that writes files.
-  const sampleRaw = (process.env.MIRROR_SAMPLE || "").trim();
-  const sample = sampleRaw ? Math.max(1, Math.floor(Number(sampleRaw)) || 12) : 0;
-  const proxyBase = process.env.MIRROR_PROXY_BASE || SUPABASE_URL;
-  const cacheDir = join(ROOT, ".pimg-cache", String(WIDTH));
-  const outDir = join(ROOT, "public", "pimg", String(WIDTH));
-  const dataFile = join(ROOT, "lib", "imageMirror.data.ts");
-  const deadline = Date.now() + budgetSec * 1000;
-
-  let products = await publicProducts();
-  if (sample) products = products.slice(0, sample);
-
-  // key → { link, rot } for every public product whose photo can be mirrored
-  const wanted = new Map();
-  let notMirrorable = 0;
-  for (const p of products) {
-    const key = mirrorKeyFor(p.picture_link, p.rotation_override);
-    if (!key) { notMirrorable++; continue; }
-    wanted.set(key, { link: p.picture_link.trim(), rot: p.rotation_override });
-  }
-
-  if (!sample) mkdirSync(cacheDir, { recursive: true });
-  const indexFile = join(cacheDir, "index.json");
-  let index = {};
-  if (!sample) { try { index = JSON.parse(readFileSync(indexFile, "utf8")); } catch { index = {}; } }
-  const now = Date.now();
-  const cached = (k) => !sample && index[k] && existsSync(join(cacheDir, `${k}.jpg`));
-
-  const fresh = [...wanted.keys()].filter((k) => !cached(k));
-  const stale = [...wanted.keys()]
-    .filter((k) => cached(k) && now - Date.parse(index[k].at) > refreshDays * 86_400_000)
-    .sort((a, b) => Date.parse(index[a].at) - Date.parse(index[b].at))
-    .slice(0, refreshMax);
-
-  const times = [];
-  const errors = {};
-  let got = 0, refreshed = 0, bytes = 0;
-  await pool([...fresh, ...stale], conc, async (key) => {
-    const { link, rot } = wanted.get(key);
-    const res = await download(proxyUrlFor(link, rot, proxyBase), deadline);
-    if (!res.ok) { errors[res.err] = (errors[res.err] || 0) + 1; return; }
-    times.push(res.ms);
-    bytes += res.buf.length;
-    if (sample) { got++; return; }
-    // Write-then-rename: a run killed mid-write never leaves a half photo.
-    const dest = join(cacheDir, `${key}.jpg`);
-    writeFileSync(`${dest}.tmp`, res.buf);
-    renameSync(`${dest}.tmp`, dest);
-    if (index[key]) refreshed++; else got++;
-    index[key] = { at: new Date().toISOString(), bytes: res.buf.length };
-  });
-
-  const stats = {
-    products: products.length,
-    mirrorable: wanted.size,
-    notMirrorable,
-    alreadyCached: wanted.size - fresh.length,
-    downloaded: got,
-    refreshed,
-    failed: errors,
-    downloadMs: { p50: pct(times, 50), p95: pct(times, 95), max: pct(times, 100) },
-    downloadedKB: Math.round(bytes / 1024),
-  };
-
-  if (sample) {
-    console.log(`mirror-images (sample ${sample}, nothing written): ${JSON.stringify(stats)}`);
-    return stats;
-  }
-
-  // Forget cache entries for products that are gone; keep the rest.
-  for (const k of Object.keys(index)) {
-    if (!wanted.has(k)) {
-      delete index[k];
-      try { unlinkSync(join(cacheDir, `${k}.jpg`)); } catch { /* already gone */ }
-    }
-  }
-  writeFileSync(`${indexFile}.tmp`, JSON.stringify(index));
-  renameSync(`${indexFile}.tmp`, indexFile);
-  // Leftovers of an interrupted earlier run.
-  for (const f of readdirSync(cacheDir)) if (f.endsWith(".tmp")) { try { unlinkSync(join(cacheDir, f)); } catch { /* gone */ } }
-
-  // Publish exactly the photos we hold for current products.
-  mkdirSync(outDir, { recursive: true });
-  for (const f of readdirSync(outDir)) unlinkSync(join(outDir, f));
-  const published = [];
-  for (const k of [...wanted.keys()].sort()) {
-    const src = join(cacheDir, `${k}.jpg`);
-    if (index[k] && existsSync(src) && statSync(src).size > 0) {
-      copyFileSync(src, join(outDir, `${k}.jpg`));
-      published.push(k);
-    }
-  }
-  writeDataFile(dataFile, published);
-  console.log(`mirror-images: ${published.length} of ${wanted.size} photos published as static files. ${JSON.stringify(stats)}`);
-  return { ...stats, published: published.length };
-}
-
-export function writeDataFile(dataFile, keys) {
+/** entries: "<key>" both sizes, "<key>-" only the small WebP, "<key>*" only the small JPEG. */
+export function writeDataFile(dataFile, entries) {
   const head = readFileSync(dataFile, "utf8").split("\n").filter((l) => l.startsWith("//")).join("\n");
-  writeFileSync(dataFile, `${head}\nexport const MIRRORED_480: string = ${JSON.stringify(keys.join(","))};\n`);
+  writeFileSync(`${dataFile}.tmp`, `${head}\nexport const MIRRORED_480: string = ${JSON.stringify(entries.join(","))};\n`);
+  renameSync(`${dataFile}.tmp`, dataFile);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {
   main().catch((e) => {
     // Never block a deploy: the site simply keeps using the proxy for photos.
-    console.warn(`::warning::mirror-images skipped (${e?.message ?? e}) — photos keep loading through the proxy`);
+    console.warn(`::warning::mirror-images skipped (${e?.message ?? e}): photos keep loading through the proxy`);
   });
 }

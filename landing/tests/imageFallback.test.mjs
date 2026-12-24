@@ -22,10 +22,10 @@ const transpile = (name) => {
 transpile("supabaseUrl");
 transpile("images");
 transpile("imageFallback");
-const { rivhitImg, isSitePhoto } = await import(pathToFileURL(join(tmp, "images.mjs")).href);
+const { rivhitImg, isSitePhoto, normRot } = await import(pathToFileURL(join(tmp, "images.mjs")).href);
 const {
   ATTEMPT_PROXY, ATTEMPT_PROXY_RETRY, ATTEMPT_DIRECT, ATTEMPT_EXHAUSTED,
-  isDirectFallbackAllowed, srcForAttempt, nextAttempt, stageOf, reduceError,
+  isDirectFallbackAllowed, srcForAttempt, nextAttempt, stageOf, reduceError, directTurn,
 } = await import(pathToFileURL(join(tmp, "imageFallback.mjs")).href);
 
 const LINK = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/512481045/photo.jpg";
@@ -212,6 +212,21 @@ t("rotation rides every proxy attempt but the direct fallback ships the RAW link
   assert.equal(p0, p1);
   // Direct = the untouched original; rotation is re-applied in CSS instead.
   assert.equal(srcForAttempt(LINK, ATTEMPT_DIRECT, 480, 90), LINK);
+});
+t("the untouched original is turned to look like the proxy's picture, for every phone tag", () => {
+  // Clockwise degrees the picture ends up turned, from the pixels as stored.
+  const tag = { none: 0, "EXIF 3": 180, "EXIF 6": 90, "EXIF 8": 270 };
+  const proxy = (exif, rot) => normRot(-(tag[exif] + rot)); // turns counter-clockwise, the tag too (deployed v11)
+  const direct = (exif, rot) => normRot(tag[exif] + directTurn(rot)); // the browser obeys the tag, then the CSS
+  // Upright phone photos carry a saved 180 (detect-orientation, 223 by hand).
+  assert.equal(direct("EXIF 6", 180), proxy("EXIF 6", 180));
+  assert.equal(direct("EXIF 8", 180), proxy("EXIF 8", 180));
+  assert.equal(directTurn(180), 0, "today's rotate(180deg) showed these upside down");
+  // The same, straightened by a few degrees on top.
+  for (const tilt of [-7, 3, 12]) assert.equal(direct("EXIF 6", 180 + tilt), proxy("EXIF 6", 180 + tilt), `tilt ${tilt}`);
+  // Photos without a tag, or with the harmless one.
+  for (const exif of ["none", "EXIF 3"]) for (const rot of [0, 3, 90, 270, 357]) assert.equal(direct(exif, rot), proxy(exif, rot), `${exif}, saved ${rot}`);
+  assert.equal(directTurn(null), 0);
 });
 t("w=0 requests the untouched original through the proxy (no w, no v)", () => {
   const src = srcForAttempt(LINK, ATTEMPT_PROXY, 0, 0);

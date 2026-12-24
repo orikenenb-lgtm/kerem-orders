@@ -23,6 +23,13 @@ const VIEWPORTS = [
   { label: "desktop", width: 1440, height: 900 },
 ];
 
+// The site and the two new functions of the database (supabase/2026-12-rocket.sql)
+// may be published in any order, so everything here holds with and without them.
+const DATABASES = [
+  { db: "one call", rocket: true },
+  { db: "the old calls", rocket: false },
+];
+
 // A few console messages are environment noise, not defects: the mocked auth
 // token is not a real JWT, and fonts/service files can 404 offline.
 const IGNORED = [/favicon/i, /manifest/i, /font/i, /Failed to load resource/i];
@@ -37,12 +44,13 @@ async function openShop(
   browser: import("@playwright/test").Browser,
   baseURL: string | undefined,
   viewport: { width: number; height: number },
+  rocket: boolean,
   cart?: unknown,
 ) {
   // A context built by hand does NOT inherit the project's baseURL, so pass it
   // through explicitly — otherwise every relative goto() lands nowhere.
   const context = await browser.newContext({ viewport, locale: "he-IL", baseURL });
-  await mockSupabase(context);
+  await mockSupabase(context, { rocket });
   await seedSession(context, cart);
   const page = await context.newPage();
   return { context, page };
@@ -60,11 +68,11 @@ function watchErrors(page: import("@playwright/test").Page): string[] {
 const overflowOf = (page: import("@playwright/test").Page) =>
   page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
-for (const vp of VIEWPORTS) {
-  test.describe(`${vp.label} (${vp.width}px)`, () => {
+for (const vp of VIEWPORTS) for (const { db, rocket } of DATABASES) {
+  test.describe(`${vp.label} (${vp.width}px), ${db}`, () => {
 
     test("catalogue renders products, no errors, no sideways scroll", async ({ browser, baseURL }) => {
-      const { context, page } = await openShop(browser, baseURL, vp);
+      const { context, page } = await openShop(browser, baseURL, vp, rocket);
       const errors = watchErrors(page);
 
       await page.goto("catalog/", { waitUntil: "domcontentloaded" });
@@ -83,7 +91,7 @@ for (const vp of VIEWPORTS) {
     });
 
     test("cart drawer opens and its total matches the lines", async ({ browser, baseURL }) => {
-      const { context, page } = await openShop(browser, baseURL, vp);
+      const { context, page } = await openShop(browser, baseURL, vp, rocket);
       const errors = watchErrors(page);
 
       await page.goto("catalog/", { waitUntil: "domcontentloaded" });
@@ -110,7 +118,7 @@ for (const vp of VIEWPORTS) {
     });
 
     test("order history renders a past order", async ({ browser, baseURL }) => {
-      const { context, page } = await openShop(browser, baseURL, vp);
+      const { context, page } = await openShop(browser, baseURL, vp, rocket);
       const errors = watchErrors(page);
 
       await page.goto("account/", { waitUntil: "domcontentloaded" });
@@ -124,10 +132,10 @@ for (const vp of VIEWPORTS) {
   });
 }
 
-test.describe("flag-gated behaviour (asserted only when the flag is on)", () => {
+for (const { db, rocket } of DATABASES) test.describe(`flag-gated behaviour (asserted only when the flag is on), ${db}`, () => {
 
   test("price buckets, when present, really narrow the grid", async ({ browser, baseURL }) => {
-    const { context, page } = await openShop(browser, baseURL, { width: 1440, height: 900 });
+    const { context, page } = await openShop(browser, baseURL, { width: 1440, height: 900 }, rocket);
     await page.goto("catalog/", { waitUntil: "domcontentloaded" });
     await expect(page.locator(".kt-card").first()).toBeVisible({ timeout: 30_000 });
 
@@ -143,7 +151,7 @@ test.describe("flag-gated behaviour (asserted only when the flag is on)", () => 
   });
 
   test("the category toggle, when present, reveals every category", async ({ browser, baseURL }) => {
-    const { context, page } = await openShop(browser, baseURL, { width: 1440, height: 900 });
+    const { context, page } = await openShop(browser, baseURL, { width: 1440, height: 900 }, rocket);
     await page.goto("catalog/", { waitUntil: "domcontentloaded" });
     await expect(page.locator(".kt-card").first()).toBeVisible({ timeout: 30_000 });
 

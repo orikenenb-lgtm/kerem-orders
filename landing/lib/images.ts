@@ -1,6 +1,12 @@
 // Build the Rivhit product image URL through our caching proxy edge function.
 import { SUPABASE_URL } from "./supabaseUrl";
 
+/** products.rotation_override as whole degrees from 0 to 359. */
+export function normRot(rot: number | null | undefined): number {
+  const deg = Number(rot);
+  return Number.isFinite(deg) ? ((Math.round(deg) % 360) + 360) % 360 : 0;
+}
+
 // w: resize width applied on the edge (Rivhit originals are ~3MB; at 480px a
 // card image is ~30-60KB). All call sites share w=480 so the CDN caches ONE
 // variant per product. Pass w=0 for the untouched original.
@@ -30,8 +36,7 @@ export function rivhitImg(pictureLink: string, w = 480, rot = 0): string {
   // whose allowlist accepts Rivhit only.
   if (isSitePhoto(pictureLink)) return pictureLink.trim();
   const size = w > 0 ? `&w=${w}&v=2` : "";
-  const deg = Number(rot);
-  const norm = Number.isFinite(deg) ? ((Math.round(deg) % 360) + 360) % 360 : 0;
+  const norm = normRot(rot);
   const r = norm ? `&rot=${norm}` : "";
   return `${SUPABASE_URL}/functions/v1/rivhit-img?u=${encodeURIComponent(pictureLink)}${size}${r}`;
 }

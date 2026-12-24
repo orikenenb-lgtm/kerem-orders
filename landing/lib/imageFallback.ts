@@ -14,7 +14,7 @@
 // Kept free of React so it can be unit-tested with plain node (tests/
 // imageFallback.test.mjs) exactly like lib/quantity.ts.
 
-import { isSitePhoto, rivhitImg } from "./images";
+import { isSitePhoto, normRot, rivhitImg } from "./images";
 
 export const ATTEMPT_PROXY = 0;
 export const ATTEMPT_PROXY_RETRY = 1;
@@ -84,6 +84,18 @@ export function srcForAttempt(pictureLink: string, attempt: number, w = 480, rot
   if (attempt <= ATTEMPT_PROXY_RETRY) return rivhitImg(pictureLink, w, rot);
   if (attempt === ATTEMPT_DIRECT) return pictureLink;
   return "";
+}
+
+/** Clockwise degrees (CSS) that give the untouched original the look the proxy
+ *  gives it. The proxy bakes the saved rotation into the pixels, COUNTER-
+ *  clockwise, and it applies a phone's EXIF tag the wrong way round: every
+ *  upright phone photo therefore carries a saved 180
+ *  (supabase/functions/detect-orientation/lib.ts). The browser applies the tag
+ *  the right way, so around 180 only the rest is left to turn. (A photo without
+ *  a tag that really needs 180 cannot be told apart here; those are rare.) */
+export function directTurn(rot: number): number {
+  const saved = normRot(rot);
+  return normRot(saved > 90 && saved < 270 ? 180 - saved : -saved);
 }
 
 /** Next step after `attempt` failed, or null when the chain is done.

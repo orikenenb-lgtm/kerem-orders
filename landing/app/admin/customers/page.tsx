@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens, ils } from "../../../lib/ui";
@@ -65,6 +66,7 @@ type CustomerOrder = {
   order_items: OrderLine[] | null;
 };
 
+const ffFast = featureFlags.ff_staff_fast;
 const ffAdminOrders = featureFlags.ff_admin_customer_orders;
 const ffAgentDiscounts = featureFlags.ff_agent_discounts;
 const ffAgentCustomers = featureFlags.ff_agent_customers;
@@ -146,7 +148,7 @@ function dateHe(iso: string | null): string {
 
 export default function CustomersAdminPage() {
   const router = useRouter();
-  const { session, profile, isManager, isAgent, loading } = useAuth();
+  const { session, profile, isManager, isAgent, loading, confirmed } = useAuth();
   // An agent may open this screen, but sees a strictly smaller version of it:
   // no order history, no contact panel, just the customers and the one dial
   // they are allowed to turn. RLS backs this up — profiles_select only exposes
@@ -164,6 +166,8 @@ export default function CustomersAdminPage() {
   // failed", and it showed the first for both — which is a lie about the
   // business, on the screen the owner would use to decide who to call.
   const [statsFailed, setStatsFailed] = useState(false);
+  /** False = nobody answered yet, so nothing is said about who has ordered. */
+  const [statsKnown, setStatsKnown] = useState(false);
   const [busy, setBusy] = useState(true);
   const [err, setErr] = useState("");
   const [input, setInput] = useState("");
@@ -230,8 +234,9 @@ export default function CustomersAdminPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager && !(ffAgentDiscounts && isAgent)) router.replace("/catalog");
-  }, [loading, session, isManager, isAgent, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && !(ffAgentDiscounts && isAgent) && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, isAgent, confirmed, router]);
 
   // Debounced so typing does not re-filter on every keystroke once the list is
   // long — same 350ms the catalogue uses.
@@ -240,37 +245,39 @@ export default function CustomersAdminPage() {
     return () => clearTimeout(t);
   }, [input]);
 
-  const load = useCallback(async () => {
-    if (!isManager && !isAgent) return;
-    setBusy(true);
+  const loadPeople = useCallback(async (): Promise<boolean> => {
     const { data, error } = await supabase
       .from("profiles")
       .select(COLS)
       .order("business_name", { nullsFirst: false });
-    if (!mountedRef.current) return;
-    if (error) { setErr("טעינת הלקוחות נכשלה. בדקו את החיבור ונסו שוב."); setBusy(false); return; }
+    if (!mountedRef.current) return false;
+    if (error) { setErr("טעינת הלקוחות נכשלה. בדקו את החיבור ונסו שוב."); setBusy(false); return false; }
     setErr("");
     setPeople((data as unknown as Person[]) ?? []);
+    if (ffFast) setBusy(false);
+    return true;
+  }, []);
 
-    if (ffAgentCustomers && isManager) {
-      const { data: cards } = await supabase.from("customers").select("rivhit_id,agent_id");
-      if (!mountedRef.current) return;
-      setCardAgent(new Map(((cards ?? []) as { rivhit_id: number; agent_id: number | null }[]).map((c) => [c.rivhit_id, c.agent_id])));
-    }
+  const loadCards = useCallback(async () => {
+    const { data: cards } = await supabase.from("customers").select("rivhit_id,agent_id");
+    if (!mountedRef.current) return;
+    setCardAgent(new Map(((cards ?? []) as { rivhit_id: number; agent_id: number | null }[]).map((c) => [c.rivhit_id, c.agent_id])));
+  }, []);
 
-    // Order history per person. The manager can already read every order on
-    // /admin, so this adds no access — it just saves him from cross-checking
-    // two screens to answer "did this customer ever order?".
+  // Order history per person. The manager can already read every order on
+  // /admin, so this adds no access — it just saves him from cross-checking
+  // two screens to answer "did this customer ever order?".
+  const loadStats = useCallback(async () => {
     const { data: orders, error: ordersErr } = await supabase
       .from("orders")
       .select("user_id,total,created_at,status");
     if (!mountedRef.current) return;
+    setStatsKnown(true);
     if (ordersErr) {
       // The customer list itself loaded, so keep showing it — just stop
       // claiming anything about who has ordered.
       setStatsFailed(true);
       setStats(new Map());
-      setBusy(false);
       return;
     }
     setStatsFailed(false);
@@ -287,8 +294,17 @@ export default function CustomersAdminPage() {
       });
     }
     setStats(m);
-    setBusy(false);
-  }, [isManager, isAgent]);
+  }, []);
+
+  const load = useCallback(async () => {
+    if (!isManager && !isAgent) return;
+    setBusy(true);
+    const cards = ffAgentCustomers && isManager;
+    // None of the three depends on another. Each one is shown when it comes.
+    if (ffFast) await Promise.all([loadPeople(), cards && loadCards(), loadStats()]);
+    else if (await loadPeople()) { if (cards) await loadCards(); await loadStats(); }
+    if (mountedRef.current) setBusy(false);
+  }, [isManager, isAgent, loadPeople, loadCards, loadStats]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -412,7 +428,7 @@ export default function CustomersAdminPage() {
     ? people.filter((p) => p.role === "customer").length
     : people.filter((p) => p.role !== "manager").length;
 
-  if (loading || !(isManager || (ffAgentDiscounts && isAgent))) return null;
+  if (loading || !(isManager || (ffAgentDiscounts && isAgent))) return <AdminFrame title="לקוחות" crumb="לקוחות" width={1100} />;
 
   return (
     <>
@@ -542,7 +558,9 @@ export default function CustomersAdminPage() {
                     </span>
                   )}
                   <span style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim, whiteSpace: "nowrap" }}>
-                    {statsFailed
+                    {!statsKnown
+                      ? "…"
+                      : statsFailed
                       ? "היסטוריית ההזמנות לא נטענה"
                       : st
                         ? `${st.orders.toLocaleString("he-IL")} הזמנות · ${ils(st.total)}`

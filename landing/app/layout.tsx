@@ -1,28 +1,14 @@
 import type { Metadata } from "next";
-import { Rubik, Assistant } from "next/font/google";
+import { fontVariables } from "./fonts";
 import "./globals.css";
 import "./tokens.css";
 import Providers from "./providers";
 import A11yWidget from "./components/A11yWidget";
 import AutoUpdate from "./components/AutoUpdate";
+import ServiceWorker from "./components/ServiceWorker";
 import { featureFlags } from "../lib/featureFlags";
+import { HEAD_GUARD } from "../lib/headGuard";
 import { SUPABASE_URL } from "../lib/supabaseUrl";
-
-const rubik = Rubik({
-  // latin-ext carries "₪" (U+20AA): every page with a price downloaded that
-  // file anyway, late and without a preload — now it is preloaded with the rest.
-  subsets: ["hebrew", "latin", "latin-ext"],
-  weight: ["400", "500", "600", "700", "800", "900"],
-  variable: "--font-rubik",
-  display: "swap",
-});
-
-const assistant = Assistant({
-  subsets: ["hebrew", "latin", "latin-ext"],
-  weight: ["300", "400", "500", "600"],
-  variable: "--font-assistant",
-  display: "swap",
-});
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
@@ -70,15 +56,22 @@ export default function RootLayout({
     <html
       lang="he"
       dir="rtl"
+      // Which build this HTML belongs to: read by buildId() of lib/siteUpdate.ts.
+      data-build={process.env.NEXT_PUBLIC_BUILD_ID}
       // Wave 7 (ff_new_theme): the kt-theme-new class switches the CSS
       // variables in tokens.css to the warm skin. Flag off → class absent →
       // :root values (identical to the old literals) apply everywhere.
       // 2026-11 (ff_premium_theme): kt-premium switches the same variables
       // to the purple/pastel skin; it is declared after kt-theme-new in
       // tokens.css, so with both classes present the premium values win.
-      className={`${rubik.variable} ${assistant.variable}${featureFlags.ff_new_theme ? " kt-theme-new" : ""}${featureFlags.ff_premium_theme ? " kt-premium" : ""}`}
+      // Small scripts in the pages set marks on this element before React starts (DeepLink, SignedInMark).
+      suppressHydrationWarning
+      className={`${fontVariables}${featureFlags.ff_new_theme ? " kt-theme-new" : ""}${featureFlags.ff_premium_theme ? " kt-premium" : ""}`}
     >
       <head>
+        {/* A page whose script files are gone since a deploy loads itself again. "module" and "async": an ordinary
+            script waits for the styles above it, and all of the page waits with it (0.1-0.4 s on a slow line). */}
+        <script type="module" async dangerouslySetInnerHTML={{ __html: HEAD_GUARD }} />
         {/* Every page talks to Supabase (data + product images) — open the
             connection during HTML parse instead of on first fetch. */}
         <link rel="preconnect" href={SUPABASE_URL} />
@@ -94,6 +87,7 @@ export default function RootLayout({
         </a>
         <Providers>{children}</Providers>
         <AutoUpdate />
+        <ServiceWorker />
         {featureFlags.ff_a11y_widget && <A11yWidget />}
       </body>
     </html>

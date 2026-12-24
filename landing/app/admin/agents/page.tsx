@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
@@ -52,7 +53,7 @@ async function fetchAgents() {
 
 export default function AgentsAdminPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   const [agents, setAgents] = useState<Agent[]>([]);
   const [counts, setCounts] = useState<Map<string, number>>(new Map());
@@ -78,8 +79,9 @@ export default function AgentsAdminPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager || !ffAgentCustomers) router.replace("/admin");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if ((!isManager && confirmed) || !ffAgentCustomers) router.replace("/admin");
+  }, [loading, session, isManager, confirmed, router]);
 
   // Loaded in a .then() so no state is set synchronously inside the effect;
   // "יצירת סוכן" bumps reloadKey to refresh the list (which stays on screen).
@@ -160,7 +162,8 @@ export default function AgentsAdminPage() {
     setReloadKey((n) => n + 1);
   };
 
-  if (loading || !isManager || !ffAgentCustomers) return null;
+  if (!ffAgentCustomers) return null;
+  if (loading || !isManager) return <AdminFrame title="סוכנים" crumb="סוכנים" width={900} />;
 
   const field: React.CSSProperties = { width: "100%", minHeight: 44, fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.55rem 0.8rem", borderRadius: 10, border: `1px solid ${tokens.border}`, background: "#fff", color: tokens.text };
   const label: React.CSSProperties = { display: "grid", gap: "0.3rem", fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body };
@@ -220,6 +223,7 @@ export default function AgentsAdminPage() {
           <h2 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.15rem", color: tokens.text, margin: "0 0 0.6rem" }}>
             הסוכנים {busy ? "" : `(${agents.length.toLocaleString("he-IL")})`}
           </h2>
+          {busy && <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>}
           {loadErr && <p role="alert" style={{ fontFamily: tokens.assistant, color: "#C0143C" }}>{loadErr}</p>}
           {!busy && !loadErr && agents.length === 0 && (
             <p style={{ fontFamily: tokens.assistant, color: tokens.dim }}>עוד אין סוכנים. יוצרים אחד למעלה.</p>

@@ -18,6 +18,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens, ils } from "../../../lib/ui";
@@ -29,7 +30,7 @@ type Group = { group_id: number; name: string; products: number; active: number;
 
 export default function HiddenAdminPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   const [cats, setCats] = useState<Cat[]>([]);
   const [hidden, setHidden] = useState<Row[]>([]);
@@ -51,8 +52,9 @@ export default function HiddenAdminPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(input), 350);
@@ -171,7 +173,7 @@ export default function HiddenAdminPage() {
   // state keeps a stale list from flashing while a new search is in flight.
   const visibleFound = query.trim().length >= 2 ? found : [];
 
-  if (loading || !isManager) return null;
+  if (loading || !isManager) return <AdminFrame title="הסתרה מהאתר" crumb="הסתרה מהאתר" width={1000} />;
 
   return (
     <>

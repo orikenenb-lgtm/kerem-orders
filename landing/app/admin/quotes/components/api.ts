@@ -120,6 +120,9 @@ export const searchQuotes = (p: SearchParams) => rpc<QuoteRow[]>("quotes_search"
 export const fetchQuote = (number: number) => rpc<QuoteGet>("quote_get", { p_number: number }, (d) => !!(d as QuoteGet | null)?.quote);
 export const fetchCorrection = (id: string) => rpc<CorrectionGet>("quote_correction_get", { p_id: id }, (d) => !!(d as CorrectionGet | null)?.correction);
 export const fetchMine = (limit = 50) => rpc<Correction[]>("quotes_mine", { p_limit: limit }, isList);
+let mineAsked: ReturnType<typeof fetchMine> | null = null;
+/** For the badge and the list when "התיקונים שלי" opens: both need the same answer at the same moment. */
+export const openMine = () => (mineAsked ??= fetchMine().finally(() => { mineAsked = null; }));
 export const fetchPending = () => rpc<PendingList>("quotes_pending", {}, (d) => isList((d as { corrections?: unknown } | null)?.corrections));
 export const searchCustomers = (q: string) => rpc<QuoteCustomer[]>("quotes_customers", { p_q: q.trim().slice(0, 64) }, isList);
 export const searchProducts = (q: string) => rpc<ProductInfo[]>("quotes_products", { p_q: q.trim().slice(0, 64) }, isList);

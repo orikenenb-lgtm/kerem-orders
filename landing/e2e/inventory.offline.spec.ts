@@ -494,6 +494,7 @@ test.describe("manager on an iPhone 13", () => {
     const { context, page } = await open(browser, baseURL, s);
     await page.goto(`admin/inventory/?count=${id}&view=review`, { waitUntil: "domcontentloaded" });
     await expect(page.getByTestId("inv-review-table").locator("tbody tr")).toHaveCount(1);
+    await page.waitForLoadState("networkidle"); // the screen reads the list once more when it opens
     // Another manager saves a line meanwhile → the count version moves on.
     const p = BY_SKU("6924050751115");
     s.lines.push({ ...s.lines[0], id: "3333dddd-0000-4000-8000-999999999999", product_id: p.id, product_name: p.name, counted_qty: 9, baseline_qty: 10 });

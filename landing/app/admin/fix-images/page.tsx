@@ -14,10 +14,13 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
+import AdminFrame from "../components/AdminFrame";
 import ProductImage, { type ProductImageStatus } from "../../components/ProductImage";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
+import { featureFlags } from "../../../lib/featureFlags";
 import { isDirectFallbackAllowed } from "../../../lib/imageFallback";
+import { normRot } from "../../../lib/images";
 import { tokens } from "../../../lib/ui";
 import { sanitizeQuery } from "../../../lib/searchRank";
 
@@ -33,7 +36,7 @@ const BATCH = 12;
 
 export default function FixImagesPage() {
   const router = useRouter();
-  const { session, isManager, loading } = useAuth();
+  const { session, isManager, loading, confirmed } = useAuth();
 
   const [rows, setRows] = useState<Row[]>([]);
   const [busy, setBusy] = useState(true);
@@ -71,8 +74,9 @@ export default function FixImagesPage() {
   useEffect(() => {
     if (loading) return;
     if (!session) router.replace("/login");
-    else if (!isManager) router.replace("/catalog");
-  }, [loading, session, isManager, router]);
+    // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
+    else if (!isManager && confirmed) router.replace("/catalog");
+  }, [loading, session, isManager, confirmed, router]);
 
   useEffect(() => {
     const t = setTimeout(() => setQuery(search), 350);
@@ -82,7 +86,7 @@ export default function FixImagesPage() {
   const loadProgress = useCallback(async () => {
     const base = () =>
       supabase.from("products").select("id", { count: "exact", head: true })
-        .eq("is_active", true).neq("picture_link", "");
+        .eq("is_active", true).neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // an uploaded photo is upright and never turned (lib/images.ts)
     const [{ count: all }, { count: reviewed }] = await Promise.all([
       base(),
       base().eq("orient_human_ok", true),
@@ -113,7 +117,7 @@ export default function FixImagesPage() {
       .from("products")
       .select("id,name,picture_link,rotation_override,orient_human_ok")
       .eq("is_active", true)
-      .neq("picture_link", "");
+      .neq("picture_link", "").not("picture_link", "like", "%/product-photos/%"); // as in loadProgress
     if (onlyTodo) q = q.eq("orient_human_ok", false);
     const s = sanitizeQuery(query);
     if (s) q = q.ilike("name", `%${s}%`);
@@ -157,7 +161,9 @@ export default function FixImagesPage() {
     return () => obs.disconnect();
   }, [fetchPage, hasMore]);
 
-  const onImgStatus = useCallback((id: string, s: ProductImageStatus) => {
+  const onImgStatus = useCallback((id: string, now: ProductImageStatus) => {
+    // The untouched original is not turned like the photo in the shop, so nobody can judge it here.
+    const s: ProductImageStatus = now.phase === "loaded" && now.stage === "direct" ? { ...now, phase: "failed" } : now;
     setImgStatus((prev) => {
       const cur = prev[id];
       if (cur && cur.phase === s.phase && cur.stage === s.stage) return prev;
@@ -194,6 +200,7 @@ export default function FixImagesPage() {
   const onSave = useCallback((id: string, deg: number) => { saveRef.current(id, deg); }, []);
 
   if (loading || !session || !isManager) {
+    if (featureFlags.ff_staff_fast) return <AdminFrame title="תיקון תמונות" crumb="תיקון תמונות" width={1200} />;
     return (
       <>
         <SiteHeader />
@@ -328,13 +335,14 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
   onStatus: (id: string, s: ProductImageStatus) => void;
   onSave: (id: string, deg: number) => void;
 }) {
-  const saved = row.rotation_override ?? 0;
+  // The preview turns clockwise (CSS), the proxy turns the saved number counter-clockwise (lib/images.ts): the sign changes on the way in and out.
+  const saved = normRot(-(row.rotation_override ?? 0));
   const [angle, setAngle] = useState(saved);
   // Bumping restarts the fallback chain from the proxy ("נסה שוב").
   const [retryKey, setRetryKey] = useState(0);
   const [copied, setCopied] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => { setAngle(row.rotation_override ?? 0); }, [row.rotation_override]);
+  useEffect(() => { setAngle(saved); }, [saved]);
   useEffect(() => () => { if (copiedTimer.current) clearTimeout(copiedTimer.current); }, []);
 
   const dirty = angle !== saved;
@@ -455,12 +463,12 @@ const FixCard = memo(function FixCard({ row, saving, status, onStatus, onSave }:
       </div>
 
       {dirty ? (
-        <button onClick={() => onSave(row.id, angle)} disabled={controlsDisabled}
+        <button onClick={() => onSave(row.id, normRot(-angle))} disabled={controlsDisabled}
           style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: "#fff", background: tokens.rainbow, border: "none", padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled ? "default" : "pointer", opacity: controlsDisabled ? 0.6 : 1 }}>
           {saving ? "שומר…" : `שמירה (${angle}°)`}
         </button>
       ) : (
-        <button onClick={() => onSave(row.id, angle)} disabled={controlsDisabled || reviewed}
+        <button onClick={() => onSave(row.id, normRot(-angle))} disabled={controlsDisabled || reviewed}
           style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.9rem", color: reviewed ? "#1A7A4D" : "#fff", background: reviewed ? "rgba(37,199,126,0.14)" : "#1A7A4D", border: "none", padding: "0.7rem", borderRadius: 999, cursor: controlsDisabled || reviewed ? "default" : "pointer", opacity: saving || (!loaded && !reviewed) ? 0.6 : 1 }}>
           {reviewed ? "✓ נבדק" : "✓ תקין — סמן כנבדק"}
         </button>

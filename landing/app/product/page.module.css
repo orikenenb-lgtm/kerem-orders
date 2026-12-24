@@ -333,6 +333,40 @@
   unicode-bidi: isolate;
 }
 
+/* ---- the empty place of a product that is not known yet ---- */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.skelPill,
+.skelTitle,
+.skelPrice,
+.skelBuy {
+  display: block;
+  background: var(--kt-surface, #F7F7FB);
+  border-radius: var(--kp-radius-pill, 999px);
+}
+.skelPill {
+  width: 6rem;
+  height: 1.6rem;
+}
+.skelTitle {
+  width: 85%;
+  height: 1.8rem;
+}
+.skelPrice {
+  height: 4.6rem;
+  border-radius: var(--kp-radius-md, 18px);
+}
+.skelBuy {
+  height: 54px;
+  background: var(--kp-lav, #EEE5FF);
+}
+
 /* ---- loading / not found ---- */
 .loading {
   min-height: 60vh;
@@ -372,7 +406,14 @@
   color: var(--kt-text, #1A1730);
   margin: 0 0 1.1rem;
 }
+.failed {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  color: var(--kt-body, #4B4860);
+  margin: 0 0 1.1rem;
+}
 .primaryLink {
+  border: 0;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;

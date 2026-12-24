@@ -171,8 +171,8 @@ t
 13"
 sql new "$(cat $T/web-answers.sql)" >/dev/null
 probe() { sql new "select count(*), string_agg(what || ' -> ' || answer, '; ') filter (where not ok) from move.probe('$KEY', '$KEY')"; }
-ok "every request gets the right answer" "$(probe)" "20|"
-ok "the site's key and the secrets are in the requests" "$(sql new "select count(*) from extensions.http_calls where head like '%$KEY%' or head like '%' || public._get_inventory_cron_secret() || '%' or head like '%' || (select value from public.secret_store where key = 'orient_run_token') || '%' or head like '%JWT-OF-THE-CUSTOMER%'")" "22"
+ok "every request gets the right answer" "$(probe)" "22|"
+ok "the site's key and the secrets are in the requests" "$(sql new "select count(*) from extensions.http_calls where head like '%$KEY%' or head like '%' || public._get_inventory_cron_secret() || '%' or head like '%' || (select value from public.secret_store where key = 'orient_run_token') || '%' or head like '%JWT-OF-THE-CUSTOMER%'")" "24"
 ok "and in no answer" "$(sql new "select * from move.probe('$KEY', '$KEY')" | grep -c -F -e JWT- -f <(secrets new))" "0"
 sql new "update extensions.http_answers set status = 401, answer = 'Invalid JWT' where path = '%/quotes' and head like '%JWT-OF%'; delete from extensions.http_answers where path = '%/rivhit-express'" >/dev/null
 has "a gateway that turns signed-in people away is seen" "$(probe)" "quotes, for a customer -> 401 Invalid JWT"; has "a function that was forgotten too" "$(probe)" "quick sign-up without the captcha is refused -> 0 Failed to connect"

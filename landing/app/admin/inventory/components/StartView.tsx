@@ -7,11 +7,23 @@
 
 import { useEffect, useRef, useState } from "react";
 import { tokens } from "../../../../lib/ui";
+import { featureFlags } from "../../../../lib/featureFlags";
+import { readLast, saveLast } from "../../../../lib/lastAnswer";
 import { BACKEND_MISSING_TEXT, countStatusLabel, formatWhen, isActiveCount, rpcErrorText, shortId } from "../../../../lib/inventory";
+import { parseStaffAccess } from "../../../../lib/staffAccess";
+import { askSoon, lastSoon, openedAt } from "../../components/headStart";
 import BackendMissing from "./BackendMissing";
 import ExportButton from "./ExportButton";
 import { fetchCounts, openCount, type Count, type SyncInfo } from "./api";
 import { bigBtn, card, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, selStyle } from "./styles";
+
+const ffFast = featureFlags.ff_staff_fast;
+const LAST = "inventory-counts";
+const soon = lastSoon<Count[]>(LAST);
+/** On the first visit too, while the phone still asks who he is: the database gives the list only to the staff. */
+const opening = askSoon(
+  (who) => (who.phase === "new" || !!parseStaffAccess(who.staff, who.profile?.role === "manager")?.view) && openedAt("/admin/inventory", /[?&]count=/),
+  fetchCounts);
 
 export default function StartView({ sync, syncState, onOpen, canOpen = true, canExport = true }: {
   sync: SyncInfo | null;
@@ -22,7 +34,9 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
   /** staff.report — Excel exports. */
   canExport?: boolean;
 }) {
-  const [counts, setCounts] = useState<Count[] | null>(null);
+  const [counts, setCounts] = useState<Count[] | null>(soon.list);
+  /** The list is from the last visit: to go on with a count. A new one waits for the server's answer. */
+  const [old, setOld] = useState(() => !!soon.list());
   const [loadErr, setLoadErr] = useState("");
   const [noBackend, setNoBackend] = useState(false);
   const [reload, setReload] = useState(0);
@@ -35,13 +49,21 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
 
   useEffect(() => {
     let live = true;
-    void fetchCounts().then((r) => {
+    let answered = false;
+    void (ffFast && reload === 0 ? opening.take() : fetchCounts()).then((r) => {
       if (!live) return;
+      answered = r.ok;
       if (!r.ok && r.err.kind === "missing_backend") { setNoBackend(true); setCounts([]); return; }
-      if (!r.ok) { setLoadErr(rpcErrorText(r.err)); setCounts([]); return; }
+      if (!r.ok) { setLoadErr(rpcErrorText(r.err)); setCounts((now) => (ffFast && now) || []); return; }
       setLoadErr("");
+      setOld(false);
       setCounts(r.data);
+      soon.over();
+      saveLast(LAST, r.data.map((c) => ({ ...c, version: 0 })));
     });
+    if (ffFast && reload === 0 && !soon.list()) {
+      void readLast<Count[]>(LAST).then((x) => { if (live && !answered && x) { setCounts(x.data); setOld(true); } });
+    }
     return () => { live = false; };
   }, [reload]);
 
@@ -72,11 +94,15 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
   };
 
   if (noBackend) return <BackendMissing />;
+  // Everything here moves down when an open count appears above it: so nothing is drawn before the list.
+  if (ffFast && counts === null) return <p role="status" style={note}>טוען…</p>;
+  const waiting = counts === null || (old && !loadErr);
+  const dim = old ? { opacity: 0.6 } : null;
 
   return (
     <div style={{ display: "grid", gap: "1.1rem" }}>
       {active.length > 0 && (
-        <section aria-label="ספירות פתוחות" style={{ display: "grid", gap: "0.6rem" }}>
+        <section aria-label="ספירות פתוחות" style={{ display: "grid", gap: "0.6rem", ...dim }}>
           {active.map((c) => (
             <div key={c.id} style={{ ...card, borderColor: "rgba(138,63,252,0.35)", display: "grid", gap: "0.5rem" }}>
               <div style={{ display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
@@ -118,7 +144,7 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
             <label style={labelStyle}>הערה (לא חובה)
               <input value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={500} autoComplete="off" placeholder="למשל: מדפים 1–4" style={field} />
             </label>
-            <button type="button" onClick={() => void start()} disabled={busy || counts === null || (multi && !chosen)} style={bigBtn(busy || counts === null || (multi && !chosen))}>
+            <button type="button" onClick={() => void start()} disabled={busy || waiting || (multi && !chosen)} style={bigBtn(busy || waiting || (multi && !chosen))}>
               {busy ? "פותח…" : "ספירה חדשה"}
             </button>
           </>
@@ -152,7 +178,7 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
       )}
 
       <section aria-label="ספירות קודמות" style={{ display: "grid", gap: "0.5rem" }}>
-        <h2 style={h2}>ספירות קודמות</h2>
+        <h2 style={h2}>ספירות קודמות{old && waiting && <span role="status" style={{ ...note, fontWeight: 400 }}> טוען…</span>}</h2>
         {loadErr && (
           <div role="alert" style={{ ...msgStyle(false), display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
             <span style={{ flex: 1 }}>טעינת הספירות נכשלה. {loadErr}</span>
@@ -163,7 +189,7 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
         {counts && past.length === 0 && !loadErr && <p style={note}>אין עדיין ספירות קודמות.</p>}
         {past.map((c) => (
           <button key={c.id} type="button" onClick={() => onOpen(c.id)}
-            style={{ ...card, padding: "0.7rem 0.9rem", minHeight: 56, display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", cursor: "pointer", textAlign: "right", width: "100%" }}>
+            style={{ ...card, padding: "0.7rem 0.9rem", minHeight: 56, display: "flex", gap: "0.6rem", alignItems: "center", flexWrap: "wrap", cursor: "pointer", textAlign: "right", width: "100%", ...dim }}>
             <span style={{ flex: 1, minWidth: 150, fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text }}>
               {formatWhen(c.created_at)}{c.storage_name ? ` · ${c.storage_name}` : ""} <span style={{ color: tokens.dim }} dir="ltr">#{shortId(c.id)}</span>
             </span>
