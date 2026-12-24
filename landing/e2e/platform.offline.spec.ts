@@ -259,13 +259,14 @@ test("a tab that was open during the deploy: new at the first look at it, once",
 });
 
 test("the servers disagree for a while: tries again after 1, 2, 5 and 10 minutes, never a loop", async () => {
+  test.slow(); // 69 made-up minutes, and every half of one waits for real requests
   await world(async (w) => {
     await w.context.clock.install();
     await visit(w, "accessibility/");
     // Says that B is there, and still sends the pages of A.
     w.site.dir = mixed(A, B, (f) => f.endsWith("build-id.json"));
     // Real time for the requests, made-up time for the waiting.
-    const minutes = async (n: number) => { for (let i = 0; i < n * 2; i++) { await w.page.clock.runFor(30_000); await w.page.waitForTimeout(400); } };
+    const minutes = async (n: number) => { for (let i = 0; i < n * 2; i++) { await w.page.clock.runFor(30_000); await w.page.waitForTimeout(250); } };
     await minutes(45);
     const at = (await diary(w.page)).map((d) => d.at);
     const waits = at.slice(1).map((t, i) => (t - at[i]) / 60_000);
