@@ -123,7 +123,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     // same, and at the next sign-in his real number did not exist.
     const phone = phoneToSignInWith(seen.phone);
     setPhone(phone || seen.phone);
-    if (!phone) { setError("הקלידו מספר טלפון מלא, למשל 050-1234567 — איתו תתחברו."); return; }
+    if (!phone) { setError("הקלידו מספר טלפון מלא, למשל 0501234567 — איתו תתחברו."); return; }
     if (password.length < 6) { setError("הסיסמה צריכה להיות באורך 6 תווים לפחות."); return; }
     setBusy(true);
     const r = await callExpress({
