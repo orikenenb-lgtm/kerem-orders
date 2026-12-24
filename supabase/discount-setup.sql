@@ -89,6 +89,8 @@ end $$;
 
 revoke execute on function public.propagate_customer_discount() from public, anon, authenticated;
 
+-- (2026-12-discount-stays.sql החליף את הטריגר הזה, כדי שהנחה שנקבעה ביד לא תימחק בכל לילה.
+--  אם מריצים את הקובץ הזה שוב, להריץ אחריו גם אותו.)
 drop trigger if exists trg_propagate_customer_discount on public.customers;
 create trigger trg_propagate_customer_discount
   after insert or update of discount_percent on public.customers

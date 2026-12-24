@@ -139,11 +139,11 @@ update public.profiles set rivhit_customer_id = 301, agent_user_id = pg_temp.who
 select pg_temp.ok('nothing to go back to: the same agent is answered', public.release_customer_agent(pg_temp.who(3)) = pg_temp.who(2));
 select pg_temp.ok('and called "pulled" from now on', (select agent_source = 'pulled' from public.profiles where id = pg_temp.who(3)));
 
--- NOT changed here, the owner decides (finding owner-main-8): every write of the cards, also when nothing changed in
--- Rivhit, puts the discount of the card over the one that was set by hand.
+-- NOT changed here but in 2026-12-discount-stays.sql (finding owner-main-8), with a test of its own: every write of the
+-- cards, also when nothing changed in Rivhit, put the discount of the card over the one that was set by hand.
 select public.set_customer_discount(pg_temp.who(3), 20);
 insert into public.customers (rivhit_id, name, discount_percent) values (301, 'Card A', 12) on conflict (rivhit_id) do update set name = excluded.name, discount_percent = excluded.discount_percent;
-select pg_temp.ok('AS IT IS: 20% by hand are 12% again after the next update of the customers', (select discount_percent = 12 from public.profiles where id = pg_temp.who(3)));
+select pg_temp.ok('20% by hand after the next update of the customers: 12% again, or with the later file still 20%', (select discount_percent = case when exists (select 1 from pg_trigger where tgname = 'trg_propagate_new_card_discount') then 20 else 12 end from public.profiles where id = pg_temp.who(3)));
 
 \echo ALL WALK-OWNER TESTS PASSED
 rollback;
