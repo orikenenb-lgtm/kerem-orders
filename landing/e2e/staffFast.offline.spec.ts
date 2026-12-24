@@ -1180,7 +1180,7 @@ test.describe("admin", () => {
     });
     const status = (n: number) => x.page.getByLabel(`סטטוס הזמנה ${String(n).padStart(8, "0")}`);
     await x.page.goto("admin/");
-    await expect(x.page.getByText("3 הזמנות · 3 חדשות")).toBeVisible();
+    await expect(x.page.getByText("3 הזמנות · 3 התקבלו")).toBeVisible();
     await expect(status(3)).toBeEnabled();
     await kept(x.page, "admin-orders");
 
@@ -1191,10 +1191,10 @@ test.describe("admin", () => {
     await expect(x.page.getByText("עסק 3")).toBeVisible();
     await expect(x.page.getByText("טוען הזמנות…")).toBeVisible();
     await expect(status(3)).toBeDisabled();
-    await expect(btn(x.page, "שלח לרווחית ↗").first()).toBeDisabled();
+    await expect(btn(x.page, "שליחה לרווחית ↗").first()).toBeDisabled();
     await expect(x.page.getByText("עסק 4")).toHaveCount(0);
     d.open();
-    await expect(x.page.getByText("4 הזמנות · 3 חדשות")).toBeVisible();
+    await expect(x.page.getByText("4 הזמנות · 3 התקבלו")).toBeVisible();
     await expect(x.page.getByText("עסק 4")).toBeVisible();
     await expect(status(3)).toHaveValue("done");
     await status(3).selectOption("processing");
@@ -1242,7 +1242,7 @@ test.describe("admin", () => {
       await c.route(/\/rest\/v1\/orders/, async (r) => { await late; return json(r, orders); });
     });
     await x.page.goto("admin/");
-    await expect(x.page.getByText("20 הזמנות · 20 חדשות")).toBeVisible();
+    await expect(x.page.getByText("20 הזמנות · 20 התקבלו")).toBeVisible();
     await kept(x.page, "admin-orders");
     late = new Promise(() => undefined);
     await x.page.goto("admin/");

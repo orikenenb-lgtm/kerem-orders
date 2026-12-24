@@ -202,7 +202,7 @@ test("owner: cost on the item card; team page lists, changes a level, last owner
   await expect(rows).toHaveCount(3);
   await page.getByLabel("הרשאה של מנהלת בדיקה").selectOption("none");
   await rows.nth(0).getByRole("button", { name: "שמירה" }).click();
-  await expect(rows.nth(0).getByRole("alert")).toHaveText("אי אפשר להסיר את הבעלים האחרון");
+  await expect(rows.nth(0).getByRole("alert")).toHaveText("אי אפשר להסיר את הבעלים האחרון.");
   expect(dialogs.seen).toHaveLength(1);
   expect(callsOf(s, "set_staff_level").at(-1)!.args).toEqual({ p_user_id: OWNER_ID, p_level: "none" });
   await expect(rows.nth(0).getByTestId("team-level")).toHaveText("בעלים");
