@@ -18,7 +18,7 @@ import { signInName } from "../../lib/phoneLogin";
 import s from "../components/auth/auth.module.css";
 import { showAnswer, shown, toSight, toTitle } from "../components/auth/shown";
 
-type Phase = "checking" | "ready" | "invalid" | "done";
+type Phase = "checking" | "ready" | "invalid" | "no-line" | "done";
 
 export default function ResetPage() {
   const router = useRouter();
@@ -29,6 +29,14 @@ export default function ResetPage() {
   const [name, setName] = useState("");
 
   const establish = useCallback(async () => {
+    // The link was not accepted. Or nobody answered: then it is as good as before, it
+    // still stands in the address, and he only has to try again. He was sent for another.
+    const refuse = (e: { name: string; message: string }) => {
+      const why = authErrorHe(e.message);
+      if (!/Retryable|Unknown/.test(e.name) || why.includes("קישור חדש")) { setPhase("invalid"); return; }
+      setError(why);
+      setPhase("no-line");
+    };
     try {
       const hash = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
       const hp = new URLSearchParams(hash);
@@ -47,7 +55,7 @@ export default function ResetPage() {
 
       if (access_token && refresh_token) {
         const { data, error: e } = await supabase.auth.setSession({ access_token, refresh_token });
-        if (e) { setPhase("invalid"); return; }
+        if (e) { refuse(e); return; }
         setName(signInName(data.user?.email));
         // Strip the tokens from the address bar.
         window.history.replaceState({}, "", window.location.pathname);
@@ -57,7 +65,7 @@ export default function ResetPage() {
 
       if (code) {
         const { data, error: e } = await supabase.auth.exchangeCodeForSession(code);
-        if (e) { setPhase("invalid"); return; }
+        if (e) { refuse(e); return; }
         setName(signInName(data.user?.email));
         window.history.replaceState({}, "", window.location.pathname);
         setPhase("ready");
@@ -124,6 +132,17 @@ export default function ResetPage() {
               <Link href="/forgot" className={`${s.linkBtn} ${s.backLink}`}>
                 שליחת קישור חדש ←
               </Link>
+            </>
+          )}
+
+          {phase === "no-line" && (
+            <>
+              <p role="alert" className={s.alert} style={{ margin: "0.4rem 0 1.1rem" }}>
+                {error}
+              </p>
+              <button type="button" onClick={() => { setPhase("checking"); setError(""); void establish(); }} className={`${s.linkBtn} ${s.backLink}`}>
+                נסו שוב
+              </button>
             </>
           )}
 

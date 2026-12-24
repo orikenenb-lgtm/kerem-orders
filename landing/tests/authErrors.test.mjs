@@ -19,6 +19,10 @@ t("a password the server refuses: choose another one, waiting does not help", ()
 t("an old link, a used one, and a sign-in that ended meanwhile", () => {
   for (const m of ["Email link is invalid or has expired", "Token has expired or is invalid", "invalid claim: missing sub claim", "Auth session missing!", "Session from session_id claim in JWT does not exist"]) assert.equal(authErrorHe(m), LINK, m);
 });
+t("the page of a filter or of some WiFi answered in our place: no word of a link to one who signs in", () => {
+  // As Chrome, an old Chrome, Safari and Firefox say it, and an empty answer.
+  for (const m of [`Unexpected token '<', "<!doctype "... is not valid JSON`, "Unexpected token < in JSON at position 0", "JSON Parse error: Unrecognized token '<'", "JSON.parse: unexpected character at line 1 column 1 of the JSON data", "Unexpected end of JSON input"]) assert.equal(authErrorHe(m), NET, m);
+});
 t("no network, as every browser says it", () => {
   for (const m of ["Failed to fetch", "NetworkError when attempting to fetch resource.", "Load failed", "fetch failed"]) assert.equal(authErrorHe(m), NET, m);
 });

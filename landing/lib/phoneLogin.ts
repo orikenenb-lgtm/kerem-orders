@@ -22,11 +22,13 @@ export function loginEmailForPhone(raw: unknown): string {
 }
 
 /** What he means, without what a copied text or a keyboard adds to it: invisible
- *  direction marks, spaces at the ends, and the digits of an Arabic keyboard. */
+ *  direction marks, spaces at the ends, and the digits of an Arabic keyboard. And
+ *  00972 is +972: canonPhone, here and in the function, knows only the second. */
 export const cleanInput = (raw: string): string => raw
   .replace(/[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
   .replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) & 15))
-  .trim();
+  .trim()
+  .replace(/^00(?=[\s-]*972[^@]*$)/, "+");
 
 /** What the login form sends to Supabase: an email as typed (lowercased), or
  *  the phone account's address when the field holds a phone and no "@". */
