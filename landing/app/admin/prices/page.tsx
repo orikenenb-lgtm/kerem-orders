@@ -15,6 +15,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
+import { usePreview } from "../../components/usePreview";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame from "../components/AdminFrame";
 import AdminProductBrowser, { type BrowserProduct } from "../components/AdminProductBrowser";
@@ -77,11 +78,10 @@ export default function PricesAdminPage() {
   const [ovState, setOvState] = useState<"loading" | "ok" | "failed">("loading");
   /** null = on their way. */
   const [customers, setCustomers] = useState<CustomerRow[] | "failed" | null>(null);
-  const [editing, setEditing] = useState<ProductRow | null>(null);
+  /** The phone's back button closes the window too. The same functions every time: with a new one the dialog put the cursor on its ✕ again whenever an answer came, in the middle of the price. */
+  const [editing, openEditor, closeEditor] = usePreview<ProductRow>();
   const [total, setTotal] = useState<number | null>(null);
   const [answer, setAnswer] = useState<Said | null>(null);
-  // The same function every time: with a new one the dialog put the cursor on its ✕ again whenever an answer came, in the middle of the price.
-  const closeEditor = useCallback(() => setEditing(null), []);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -196,7 +196,7 @@ export default function PricesAdminPage() {
                   </div>
                 )}
                 <button
-                  onClick={() => { setEditing(p); setAnswer(null); }}
+                  onClick={(e) => { openEditor(p, e.currentTarget); setAnswer(null); }}
                   style={{ marginTop: "auto", minHeight: 44, fontFamily: tokens.rubik, fontWeight: 700, fontSize: "0.85rem", color: "#fff", background: tokens.accent, border: "none", padding: "0.55rem 0.9rem", borderRadius: 12, cursor: "pointer", width: "100%" }}
                 >
                   שינוי מחיר

@@ -8,7 +8,8 @@
 // products take their places in it.
 
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { PAGE, useFromTheStart, usePages, useUrlCategory } from "../components/usePages";
+import PaperNote from "../components/PaperNote";
+import { PAGE, useFromTheStart, useLinkToHere, usePages, useUrlCategory } from "../components/usePages";
 import { runQuery, type Query } from "../../lib/catalogQuery";
 import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
 import { cartSum, useCart } from "../../lib/cartStore";
@@ -68,6 +69,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   useUrlCategory(setCategory, !!restored);
   /** Also in the address: after a reload he is still in the category he chose. */
   const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
+  useLinkToHere(() => { setInput(""); setBucketKey("all"); choose("all"); });
   // Products per row — the customer's own choice, remembered per browser.
   const [density, setDensity] = useGridDensity();
 
@@ -377,6 +379,7 @@ const Grid = memo(function Grid({ rows, priceMap, discount, question, density, r
   useLayoutEffect(() => (restored && productInAddress() === null ? hold(restored) : undefined), [restored]);
   return (
     <>
+      <PaperNote shown={Math.min(count, rows.length)} total={rows.length} />
       <div data-density={density} className={css.grid} style={{ display: "grid", gridTemplateColumns: gridColumns(density) }}>
         {rows.slice(0, count).map((p, i) => (
           <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} />
