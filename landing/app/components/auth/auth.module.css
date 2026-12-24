@@ -29,9 +29,14 @@
   gap: 0.9rem;
 }
 
+/* The background runs on to the footer: its margin was a strip without it. */
+.main + :global(footer) {
+  margin-top: 0;
+}
+
 @media (min-width: 900px) {
+  /* At the top, not in the middle: the tabs jumped up and down with the height of each form. */
   .main {
-    align-items: center;
     padding-inline: 1.5rem;
   }
   .layout {
@@ -143,6 +148,11 @@
 }
 
 .panelLink {
+  /* 44px for the finger; the chip around it stays as low as it was. */
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -14px;
   color: #FFFFFF;
   font-weight: 700;
   text-decoration: underline;
@@ -445,6 +455,7 @@ textarea.input {
 /* ---------- messages ---------- */
 
 .alert {
+  scroll-margin-block: 0.75rem;
   font-family: var(--font-assistant), system-ui, sans-serif;
   font-size: 0.93rem;
   font-weight: 600;
@@ -471,6 +482,8 @@ textarea.input {
   display: grid;
   gap: 0.9rem;
   outline: none;
+  /* It gets the focus, and the page scrolls to it: with the title above it, whole. */
+  scroll-margin-top: 2.4rem;
 }
 .statusPanel:focus-visible {
   outline: 2px solid var(--kp-purple, #6D28D9);
@@ -516,6 +529,7 @@ textarea.input {
 .inlineLink {
   color: var(--kp-purple, #6D28D9);
   font-weight: 700;
+  white-space: nowrap; /* a phone number, in one piece */
   text-underline-offset: 3px;
   unicode-bidi: isolate;
 }
@@ -597,6 +611,11 @@ textarea.input {
   color: var(--kp-purple, #6D28D9);
   background: none;
   border: none;
+  /* 44px for the finger, in a line of text that stays as low as it was. */
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-block: -9px;
   padding: 0.15rem 0.1rem;
   cursor: pointer;
   text-decoration: underline;

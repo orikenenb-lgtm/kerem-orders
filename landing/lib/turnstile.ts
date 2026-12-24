@@ -111,8 +111,13 @@ export function turnstileStatusMessage(status: TurnstileStatus): string {
     case "solved":
       return "אימות האבטחה הושלם.";
     case "expired":
-      return "אימות האבטחה פג תוקף — אנא אמתו שוב.";
+      return "תוקף אימות האבטחה פג — אנא אמתו שוב.";
     case "error":
-      return "אימות האבטחה נכשל — אנא נסו שוב.";
+      // It is tried again by itself (Turnstile.tsx): there is nothing to press.
+      return "אימות האבטחה לא הצליח — מנסים שוב. אם זה נמשך, בדקו את החיבור או התקשרו אלינו.";
   }
 }
+
+/** How long to wait before the file of the widget is asked for again, after the n-th
+ *  time (from 0) that it did not come: 4, 8 and then every 15 seconds. */
+export const retryDelay = (n: number): number => Math.min(4000 * 2 ** n, 15_000);

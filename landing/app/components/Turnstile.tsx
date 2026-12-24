@@ -15,6 +15,7 @@ import {
   isTurnstileConfigured,
   initialTurnstileState,
   reduceTurnstile,
+  retryDelay,
   turnstileStatusMessage,
   type TurnstileState,
   type TurnstileEvent,
@@ -36,6 +37,7 @@ type TurnstileAPI = {
       "timeout-callback"?: () => void;
       "response-field"?: boolean;
       retry?: "auto" | "never";
+      size?: "normal" | "compact";
     },
   ) => string;
   reset: (id?: string) => void;
@@ -53,25 +55,28 @@ declare global {
 let scriptPromise: Promise<void> | null = null;
 
 /** Load the Turnstile script exactly once per page (idempotent across mounts
- *  and Strict Mode's double-invoke). Resolves when window.turnstile exists. */
+ *  and Strict Mode's double-invoke). Resolves when window.turnstile exists.
+ *  A failure is forgotten, tag and all, so that the next call asks again: it used
+ *  to be kept, and after one hole in the line nobody could register any more. */
 function loadScript(): Promise<void> {
   if (typeof window === "undefined") return Promise.resolve();
   if (window.turnstile) return Promise.resolve();
   if (scriptPromise) return scriptPromise;
   scriptPromise = new Promise<void>((resolve, reject) => {
     const existing = document.querySelector<HTMLScriptElement>(`script[src="${SCRIPT_SRC}"]`);
-    if (existing) {
-      if (window.turnstile) return resolve();
-      existing.addEventListener("load", () => resolve());
-      existing.addEventListener("error", () => reject(new Error("turnstile script failed")));
-      return;
-    }
-    const s = document.createElement("script");
+    const s = existing ?? document.createElement("script");
+    const failed = () => {
+      s.remove();
+      scriptPromise = null;
+      reject(new Error("turnstile script failed"));
+    };
+    // Loaded, and still nothing there: something else answered in its place.
+    s.addEventListener("load", () => (window.turnstile ? resolve() : failed()));
+    s.addEventListener("error", failed);
+    if (existing) return;
     s.src = SCRIPT_SRC;
     s.async = true;
     s.defer = true;
-    s.addEventListener("load", () => resolve());
-    s.addEventListener("error", () => reject(new Error("turnstile script failed")));
     document.head.appendChild(s);
   });
   return scriptPromise;
@@ -94,6 +99,8 @@ export default function Turnstile({
   // Strict Mode invokes effects twice in dev; this guard makes the render
   // idempotent so we never create two widgets in one container.
   const renderedRef = useRef(false);
+  /** How many times the script did not come. A new number starts the effect again. */
+  const [failures, setFailures] = useState(0);
 
   // Keep the latest onToken without making it an effect dependency (a new
   // closure each render must not re-run the widget setup).
@@ -124,6 +131,7 @@ export default function Turnstile({
     // initialTurnstileState), so we don't dispatch here — that would be a
     // synchronous setState in effect setup.
     let cancelled = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
     loadScript()
       .then(() => {
         if (cancelled || !mountedRef.current) return;
@@ -135,6 +143,9 @@ export default function Turnstile({
           action,
           retry: "never",
           "response-field": false,
+          // The usual widget is 300px wide. On a phone of 320 that made the whole form
+          // wider than the screen; the compact one is 150.
+          size: (el.parentElement?.clientWidth ?? 300) < 300 ? "compact" : "normal",
           callback: (token: string) => {
             if (!mountedRef.current) return;
             dispatch({ type: "success", token });
@@ -162,11 +173,15 @@ export default function Turnstile({
         dispatch({ type: "rendered" });
       })
       .catch(() => {
-        if (mountedRef.current) { dispatch({ type: "error" }); onTokenRef.current(null); }
+        if (cancelled || !mountedRef.current) return;
+        dispatch({ type: "error" });
+        onTokenRef.current(null);
+        again = setTimeout(() => setFailures((n) => n + 1), retryDelay(failures));
       });
 
     return () => {
       cancelled = true;
+      clearTimeout(again);
       mountedRef.current = false;
       // Remove the widget and its listeners so navigating away leaves nothing
       // behind (and a remount re-renders cleanly).
@@ -178,7 +193,7 @@ export default function Turnstile({
       widgetIdRef.current = null;
       renderedRef.current = false;
     };
-  }, [configured, siteKey, action]);
+  }, [configured, siteKey, action, failures]);
 
   return (
     <div className={css.wrap}>

@@ -4,7 +4,7 @@
 // screen (see AuthShell). It renders only the card's contents; the page
 // chrome (header, card, tab bar, footer) belongs to the shell.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import PasswordInput from "../PasswordInput";
 import Turnstile from "../Turnstile";
@@ -13,8 +13,10 @@ import { SUPABASE_KEY, SUPABASE_URL } from "../../../lib/supabaseUrl";
 import { useAuth } from "../../../lib/auth";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
+import { digits, isVatNumber, phoneToKeep, SIGNUP_FAILED, signupRefusal } from "../../../lib/signupForm";
 import s from "./auth.module.css";
 import type { AuthTab } from "./AuthShell";
+import { showAnswer, shown, toSight } from "./shown";
 import { isTurnstileConfigured, canSubmitSignup } from "../../../lib/turnstile";
 
 // Wave 4: address fields in the registration form. With the flag OFF the page
@@ -110,12 +112,14 @@ const CITY_LIST = [
   "פרדס חנה-כרכור",
 ];
 
-const PHONE_ERROR = "מספר טלפון לא תקין — צריך 10 ספרות";
-const HOUSE_ERROR = "צריך למלא מספר בית";
 const PASSWORD_MATCH_ERROR = "הסיסמאות אינן תואמות — בדקו את שני השדות";
 
-// 10 digits starting with 0; spaces and dashes are fine ("050-123 4567").
-const isValidPhone = (v: string) => /^0\d{9}$/.test(v.replace(/[\s-]/g, ""));
+// What is wrong with a field: the same rules when he leaves it and when he sends.
+const CHECKS = {
+  phone: (v: string) => (phoneToKeep(v) ? undefined : "מספר טלפון לא תקין — כתבו מספר מלא, למשל 050-1234567"),
+  vat_number: (v: string) => (isVatNumber(v) ? undefined : "מספר לא תקין — צריך 9 ספרות"),
+  house_number: (v: string) => (v.trim() ? undefined : "צריך למלא מספר בית"),
+};
 
 export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => void }) {
   const router = useRouter();
@@ -149,7 +153,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
   // lose their place when the form (and the focused submit button) unmounts.
   const successRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (submittedEmail) successRef.current?.focus();
+    if (submittedEmail) showAnswer(successRef.current);
   }, [submittedEmail]);
   // Single source of truth for whether the form may submit (mirrors the pure
   // canSubmitSignup rule: configured + solved non-empty token + not busy).
@@ -162,12 +166,21 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
   // Confirm-password lives outside `form`: it is never sent anywhere, never
   // drafted to localStorage — it exists only to catch typos before submit.
   const [password2, setPassword2] = useState("");
-  // Per-field messages shown under the phone / house-number inputs (flag-on).
+  // Per-field messages shown under the inputs (all but password2: flag-on).
   const [fieldErrors, setFieldErrors] = useState<{
     phone?: string;
+    vat_number?: string;
     house_number?: string;
     password2?: string;
   }>({});
+
+  // What he typed before the code was here (see shown.ts).
+  const formRef = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    const { password2: again, ...seen } = shown(formRef.current);
+    if (Object.values(seen).some(Boolean)) setForm((f) => ({ ...f, ...seen }));
+    if (again) setPassword2(again);
+  }, []);
 
   // Already signed in → go to catalog.
   useEffect(() => {
@@ -184,7 +197,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       setForm((f) => {
         const next = { ...f };
         (Object.keys(next) as (keyof typeof next)[]).forEach((k) => {
-          if (k !== "password" && typeof draft[k] === "string") {
+          if (k !== "password" && !next[k] && typeof draft[k] === "string") {
             next[k] = draft[k] as string;
           }
         });
@@ -196,9 +209,13 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
   }, []);
 
   // Save a draft ~400ms after the customer stops typing (flag-on only).
+  // Not once the account is there: a draft that was still on its way would come back
+  // after it was deleted, and the next person on this phone would find it in the form.
+  const opened = useRef(false);
   useEffect(() => {
     if (!ADDR) return;
     const t = setTimeout(() => {
+      if (opened.current) return;
       try {
         localStorage.setItem(
           DRAFT_KEY,
@@ -227,70 +244,47 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       setForm((f) => ({ ...f, [k]: e.target.value }));
 
-  // Checks run when leaving a field (blur) — not on every keystroke.
-  const onPhoneBlur = () =>
-    setFieldErrors((p) => ({
-      ...p,
-      phone:
-        form.phone.trim() !== "" && !isValidPhone(form.phone)
-          ? PHONE_ERROR
-          : undefined,
-    }));
-  const onHouseBlur = () =>
-    setFieldErrors((p) => ({
-      ...p,
-      house_number: form.house_number.trim() === "" ? HOUSE_ERROR : undefined,
-    }));
+  // Checks run when leaving a field (blur) — not on every keystroke. The text is
+  // taken from the field: when Chrome fills in the whole form it also leaves every
+  // field, before `form` has the new text. An empty field is not wrong yet.
+  const onLeave = (k: keyof typeof CHECKS) => (e: React.FocusEvent<HTMLInputElement>) => {
+    const v = e.target.value;
+    setFieldErrors((p) => ({ ...p, [k]: k !== "house_number" && v.trim() === "" ? undefined : CHECKS[k](v) }));
+  };
 
   // What gets sent to the signup function. Flag off: exactly the same six
   // keys as before. Flag on: the address fields ride along in the same object
-  // (the function stores the columns it knows and ignores anything else). The
-  // Turnstile token is always attached — the hardened signup requires it.
-  const signupBody = () => ({
+  // (the function stores the columns it knows and ignores anything else), and
+  // phone and ח״פ go as plain digits: the shop finds and dials them like that.
+  // The Turnstile token is always attached — the hardened signup requires it.
+  const signupBody = (f: typeof form) => ({
     ...(ADDR
-      ? { ...form }
+      ? { ...f, phone: phoneToKeep(f.phone), vat_number: digits(f.vat_number) }
       : {
-          business_name: form.business_name,
-          full_name: form.full_name,
-          vat_number: form.vat_number,
-          phone: form.phone,
-          email: form.email,
-          password: form.password,
+          business_name: f.business_name,
+          full_name: f.full_name,
+          vat_number: f.vat_number,
+          phone: f.phone,
+          email: f.email,
+          password: f.password,
         }),
     turnstileToken,
   });
 
-  // The signup function replies with { ok, message }: ok:true is the generic
-  // "check your email" success (shown identically for new vs existing accounts
-  // — no enumeration); ok:false carries a user-facing rejection message
-  // (captcha/rate-limit/invalid). Normalize BOTH shapes to { ok?, error? } so a
-  // non-2xx rejection is never mistaken for success on the SDK path.
-  const normalizeSignupResult = (raw: unknown): { ok?: boolean; error?: string } => {
-    if (!raw || typeof raw !== "object") return {};
-    const r = raw as { ok?: boolean; error?: string; message?: string };
-    if (typeof r.error === "string") return { error: r.error };
-    if (r.ok === false) {
-      return { error: (typeof r.message === "string" && r.message) || "ההרשמה נכשלה. נסו שוב בעוד רגע." };
-    }
-    if (r.ok === true) return { ok: true };
-    return {};
-  };
-
   // Call the signup function; if the SDK path fails for any reason, fall back
   // to a plain fetch so a client-side SDK hiccup can never block registration.
-  const callSignup = async (): Promise<{ ok?: boolean; error?: string }> => {
-    const body = signupBody();
+  // "" = there is an account; otherwise what he reads (signupRefusal).
+  const callSignup = async (body: ReturnType<typeof signupBody>): Promise<string> => {
     try {
       const { data, error: fnErr } = await supabase.functions.invoke("signup", {
         body,
       });
-      if (!fnErr) return normalizeSignupResult(data);
+      if (!fnErr) return signupRefusal(data);
       const ctx = (fnErr as { context?: Response }).context;
       if (ctx && typeof ctx.json === "function") {
         try {
-          // A non-2xx rejection ({ ok:false, message }) is surfaced as an error,
-          // not silently treated as success.
-          return normalizeSignupResult(await ctx.json());
+          // Not a 2xx: whatever it says, it is not an account.
+          return signupRefusal(await ctx.json()) || SIGNUP_FAILED;
         } catch {
           /* fall through to direct fetch */
         }
@@ -309,17 +303,8 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       },
       body: JSON.stringify(body),
     });
-    let resBody: { ok?: boolean; error?: string } = {};
-    try {
-      resBody = normalizeSignupResult(await res.json());
-    } catch {
-      /* non-JSON response */
-    }
-    // Never treat a failed HTTP response without an explicit error as success.
-    if (!res.ok && !resBody?.error) {
-      return { error: "ההרשמה נכשלה. נסו שוב בעוד רגע." };
-    }
-    return resBody;
+    const answer: unknown = await res.json().catch(() => null); // null: not JSON
+    return signupRefusal(answer) || (res.ok ? "" : SIGNUP_FAILED);
   };
 
   // Force a NEW captcha token: clear the used one and remount the widget.
@@ -329,32 +314,33 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     setTurnstileResetKey((k) => k + 1);
   };
 
-  const onSubmit = async (e: React.FormEvent) => {
+  const onSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
-    // The two passwords must match before anything is sent — checked in every
-    // flag state (the confirm field renders in both branches of the form).
-    if (form.password !== password2) {
-      setFieldErrors((p) => ({ ...p, password2: PASSWORD_MATCH_ERROR }));
+    // What the fields show is what he sends.
+    const { password2: again = "", ...seen } = shown(e.currentTarget);
+    const f = { ...form, ...seen };
+    if (JSON.stringify(f) !== JSON.stringify(form)) setForm(f);
+    setPassword2(again);
+    // One last look before sending. The two passwords must match in every flag
+    // state (the confirm field renders in both branches of the form).
+    const errs = {
+      ...(ADDR
+        ? { phone: CHECKS.phone(f.phone), vat_number: CHECKS.vat_number(f.vat_number), house_number: CHECKS.house_number(f.house_number) }
+        : {}),
+      password2: f.password === again ? undefined : PASSWORD_MATCH_ERROR,
+    };
+    setFieldErrors(errs);
+    if (Object.values(errs).some(Boolean)) {
+      // The button is at the end of a long form and the field may be far above it,
+      // out of sight: he pressed again and again, and nothing happened. Go there.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('#auth-panel [aria-invalid="true"]')?.focus());
       return;
     }
-    setFieldErrors((p) => ({ ...p, password2: undefined }));
     // Reserved for phone accounts ("לקוח קיים"); the signup function refuses it too.
-    if (isPhoneLoginEmail(form.email.trim())) {
+    if (isPhoneLoginEmail(f.email.trim())) {
       setError("כתובת האימייל אינה תקינה");
       return;
-    }
-    if (ADDR) {
-      // Same rules as the on-blur checks — one last look before sending.
-      const errs = {
-        phone: !isValidPhone(form.phone) ? PHONE_ERROR : undefined,
-        house_number:
-          form.house_number.trim() === "" ? HOUSE_ERROR : undefined,
-      };
-      if (errs.phone || errs.house_number) {
-        setFieldErrors((p) => ({ ...p, ...errs }));
-        return;
-      }
     }
     // Fail closed: never send without a fresh captcha token.
     if (!turnstileConfigured || !turnstileToken) {
@@ -367,15 +353,16 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     }
     setBusy(true);
     try {
-      const result = await callSignup();
-      if (result?.error) {
-        setError(result.error);
+      const refusal = await callSignup(signupBody(f));
+      if (refusal) {
+        setError(refusal);
         setBusy(false);
         resetTurnstile(); // token is spent — a retry needs a new one
         return;
       }
       if (ADDR) {
         // Signup succeeded — the draft is no longer needed.
+        opened.current = true;
         try {
           localStorage.removeItem(DRAFT_KEY);
         } catch {
@@ -388,20 +375,22 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       // to the catalogue. If the sign-in does not work for any reason (network,
       // rate limit), fall back to the "account opened, go to login" screen —
       // the account exists either way.
-      const email = form.email.trim().toLowerCase();
+      const email = f.email.trim().toLowerCase();
       try {
-        localStorage.setItem("kt_last_email", email); // prefill login only
-      } catch {
-        /* ignore */
-      }
-      try {
-        const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: form.password });
+        const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: f.password });
         if (!signInErr) {
           router.replace("/catalog");
           return; // stay "busy" until the redirect lands
         }
       } catch {
         /* fall through to the manual login screen */
+      }
+      // Only now, for the login tab: written before the sign-in it stayed on the
+      // phone, and the next person there found his address in the field.
+      try {
+        localStorage.setItem("kt_last_email", email);
+      } catch {
+        /* ignore */
       }
       setBusy(false);
       setSubmittedEmail(email);
@@ -412,13 +401,24 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     }
   };
 
-  const phoneHint = (
+  // It used to promise that the site recognises him by the phone. It does not: a new
+  // account is connected to his card by hand, on purpose (supabase/2026-10-agent-customers.sql).
+  // The phone we know helps us find the card, and "לקוח קיים" is the way that is immediate.
+  const phoneHint = featureFlags.ff_rivhit_express && (
     // Body colour, not dim: axe measured dim at 3.45:1 on white for this
     // small text — below the 4.5:1 minimum (see .hint).
     <p className={s.hint}>
-      💡 כבר לקוחות של כרם טויס? הזינו את הטלפון המעודכן אצלנו — והמערכת תזהה אתכם אוטומטית.
+      💡 כבר קונים אצלנו? כתבו את הטלפון שרשום אצלנו. כדי לראות מיד את המחירים שלכם, היכנסו בלשונית ״לקוח קיים״.
     </p>
   );
+
+  // The name that belongs to the password, for the password manager. Chrome takes the
+  // text field before the password: here the postal code or the street, and that is
+  // what it filled in at the next sign-in. This field is never drawn, and is not a
+  // text that somebody types (AutoUpdate.tsx).
+  const usernameForBrowser = <input type="text" autoComplete="username" value={form.email} readOnly hidden data-autoupdate="ignore" />;
+  // The red line goes as soon as they are the same, not at the next press.
+  const passwordsMatch = form.password === password2;
 
   return (
     <>
@@ -461,17 +461,18 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
             </p>
           )}
 
-          <form onSubmit={onSubmit} className={s.form}>
+          <form ref={formRef} onSubmit={onSubmit} className={s.form}>
             {ADDR ? (
               <>
-                <Field label="שם העסק / החנות" mark="req" value={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
-                <Field label="שם איש קשר" mark="req" value={form.full_name} onChange={set("full_name")} autoComplete="name" required />
+                <Field label="שם העסק / החנות" mark="req" data-k="business_name" defaultValue={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
+                <Field label="שם איש קשר" mark="req" data-k="full_name" defaultValue={form.full_name} onChange={set("full_name")} autoComplete="name" required />
                 <Field
                   label="טלפון"
                   mark="req"
-                  value={form.phone}
+                  data-k="phone"
+                  defaultValue={form.phone}
                   onChange={set("phone")}
-                  onBlur={onPhoneBlur}
+                  onBlur={onLeave("phone")}
                   error={fieldErrors.phone}
                   type="tel"
                   inputMode="tel"
@@ -480,60 +481,76 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
                   required
                 />
                 {phoneHint}
-                <Field label="אימייל" mark="req" value={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
+                <Field label="אימייל" mark="req" data-k="email" defaultValue={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
                 {/* No autocomplete token exists for a VAT number — leave it off
                     rather than teach the browser a wrong mapping. */}
-                <Field label="עוסק מורשה / ח.פ" mark="req" value={form.vat_number} onChange={set("vat_number")} inputMode="numeric" autoComplete="off" dir="ltr" required />
-                <Field label="עיר" mark="req" value={form.city} onChange={set("city")} list="kt-city-list" autoComplete="address-level2" required />
+                <Field
+                  label="ח״פ / עוסק מורשה"
+                  mark="req"
+                  data-k="vat_number"
+                  defaultValue={form.vat_number}
+                  onChange={set("vat_number")}
+                  onBlur={onLeave("vat_number")}
+                  error={fieldErrors.vat_number}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  dir="ltr"
+                  required
+                />
+                <Field label="עיר" mark="req" data-k="city" defaultValue={form.city} onChange={set("city")} list="kt-city-list" autoComplete="address-level2" required />
                 <datalist id="kt-city-list">
                   {CITY_LIST.map((c) => (
                     <option key={c} value={c} />
                   ))}
                 </datalist>
-                <Field label="רחוב" mark="req" value={form.street} onChange={set("street")} autoComplete="address-line1" required />
+                <Field label="רחוב" mark="req" data-k="street" defaultValue={form.street} onChange={set("street")} autoComplete="address-line1" required />
                 <Field
                   label="מספר בית"
                   mark="req"
-                  value={form.house_number}
+                  data-k="house_number"
+                  defaultValue={form.house_number}
                   onChange={set("house_number")}
-                  onBlur={onHouseBlur}
+                  onBlur={onLeave("house_number")}
                   error={fieldErrors.house_number}
                   autoComplete="address-line2"
                   required
                 />
-                <Field label="מיקוד" mark="opt" value={form.zip_code} onChange={set("zip_code")} inputMode="numeric" autoComplete="postal-code" dir="ltr" />
+                <Field label="מיקוד" mark="opt" data-k="zip_code" defaultValue={form.zip_code} onChange={set("zip_code")} inputMode="numeric" autoComplete="postal-code" dir="ltr" />
                 <AreaField
                   label="הערות למשלוח"
                   mark="opt"
-                  value={form.delivery_notes}
+                  data-k="delivery_notes"
+                  defaultValue={form.delivery_notes}
                   onChange={set("delivery_notes")}
                   placeholder="לדוגמה: להשאיר במחסן, לתאם טלפונית לפני הגעה…"
                 />
-                <PasswordField label="סיסמה (לפחות 6 תווים)" mark="req" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={6} required />
+                {usernameForBrowser}
+                <PasswordField label="סיסמה (לפחות 6 תווים)" mark="req" data-k="password" onChange={set("password")} autoComplete="new-password" minLength={6} required />
                 <PasswordField
                   label="אימות סיסמה"
                   mark="req"
-                  value={password2}
+                  data-k="password2"
                   onChange={(e) => setPassword2(e.target.value)}
-                  error={fieldErrors.password2}
+                  error={passwordsMatch ? undefined : fieldErrors.password2}
                   autoComplete="new-password"
                   required
                 />
               </>
             ) : (
               <>
-                <Field label="שם העסק / החנות" value={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
-                <Field label="שם איש קשר" value={form.full_name} onChange={set("full_name")} autoComplete="name" required />
-                <Field label="עוסק מורשה / ח.פ" value={form.vat_number} onChange={set("vat_number")} inputMode="numeric" autoComplete="off" dir="ltr" required />
-                <Field label="טלפון" value={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" dir="ltr" />
+                <Field label="שם העסק / החנות" data-k="business_name" defaultValue={form.business_name} onChange={set("business_name")} autoComplete="organization" required />
+                <Field label="שם איש קשר" data-k="full_name" defaultValue={form.full_name} onChange={set("full_name")} autoComplete="name" required />
+                <Field label="ח״פ / עוסק מורשה" data-k="vat_number" defaultValue={form.vat_number} onChange={set("vat_number")} inputMode="numeric" autoComplete="off" dir="ltr" required />
+                <Field label="טלפון" data-k="phone" defaultValue={form.phone} onChange={set("phone")} type="tel" inputMode="tel" autoComplete="tel" dir="ltr" />
                 {phoneHint}
-                <Field label="אימייל" value={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
-                <PasswordField label="סיסמה (לפחות 6 תווים)" value={form.password} onChange={set("password")} autoComplete="new-password" minLength={6} required />
+                <Field label="אימייל" data-k="email" defaultValue={form.email} onChange={set("email")} type="email" inputMode="email" autoComplete="email" dir="ltr" required />
+                {usernameForBrowser}
+                <PasswordField label="סיסמה (לפחות 6 תווים)" data-k="password" onChange={set("password")} autoComplete="new-password" minLength={6} required />
                 <PasswordField
                   label="אימות סיסמה"
-                  value={password2}
+                  data-k="password2"
                   onChange={(e) => setPassword2(e.target.value)}
-                  error={fieldErrors.password2}
+                  error={passwordsMatch ? undefined : fieldErrors.password2}
                   autoComplete="new-password"
                   required
                 />
@@ -541,7 +558,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
             )}
 
             {error && (
-              <div role="alert" className={s.alert}>
+              <div ref={toSight} role="alert" className={s.alert}>
                 {error}
               </div>
             )}
@@ -560,7 +577,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
               disabled={!submitAllowed}
               className={s.primary}
             >
-              {busy ? (ADDR ? "שולח..." : "רגע…") : "פתחו חשבון"}
+              {busy ? (ADDR ? "שולח…" : "רגע…") : "פתחו חשבון"}
             </button>
           </form>
 
