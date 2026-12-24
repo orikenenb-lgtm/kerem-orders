@@ -874,5 +874,15 @@ test("team: whoever signs in with his phone is not shown by the inner address of
   await expect(x.page.locator("main")).not.toContainText("phone.kerem-toys");
   await x.page.getByRole("searchbox").fill("kerem-toys");
   await expect(x.page.getByText("לא נמצא אף אחד.")).toBeVisible();
+  // The answer to a save comes into the window, also when the row stood at its edge.
+  await x.page.getByRole("searchbox").fill("");
+  db.odd.set_staff_level = () => [400, { code: "P0001", message: "STAFF_LAST_OWNER" }];
+  const row = x.page.getByTestId("team-row").last();
+  await row.getByRole("combobox").selectOption("viewer");
+  const save = btn(row, "שמירה");
+  await save.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().bottom + window.scrollY - window.innerHeight + 10));
+  await save.press("Enter");
+  await expect(row.getByRole("alert")).toHaveText("אי אפשר להסיר את הבעלים האחרון.");
+  await seen(row.getByRole("alert"));
   await x.done();
 });
