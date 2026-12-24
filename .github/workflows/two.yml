@@ -1,0 +1,26 @@
+# Temporary, never merged: fetches a few product photos so that they can be looked at.
+name: Two photos
+on:
+  push:
+    branches: ["photo-check/two-make"]
+permissions:
+  contents: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          mkdir -p out
+          for k in $(cat keys.txt); do
+            curl -sS -m 60 -o "out/$k.jpg" -w "$k %{http_code} %{size_download}\n" "https://api.rivhit.co.il/online/FileService.svc/getItemPic/512481045/$k" | tee -a out/log.txt || echo "$k failed" >> out/log.txt
+            curl -sS -m 60 -o "out/$k.p.webp" -w "$k proxy %{http_code} %{size_download}\n" "https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/rivhit-img?u=https%3A%2F%2Fapi.rivhit.co.il%2Fonline%2FFileService.svc%2FgetItemPic%2F512481045%2F$k&w=480&v=2" | tee -a out/log.txt || echo "$k proxy failed" >> out/log.txt
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan sheets-only
+          git reset -q
+          git add -f out
+          git commit -q -m "Photos to look at (temporary)"
+          git push -f origin HEAD:refs/heads/photo-check/two
