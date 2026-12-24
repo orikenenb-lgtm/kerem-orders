@@ -98,7 +98,7 @@ export function gridColumns(d: GridDensity): string {
 }
 
 const OPTIONS: { value: GridDensity; label: string; title: string }[] = [
-  { value: "auto", label: "אוטו", title: "פריסה אוטומטית לפי רוחב המסך" },
+  { value: "auto", label: "רגיל", title: "לפי רוחב המסך" },
   { value: "2", label: "2", title: "שני מוצרים בשורה" },
   { value: "3", label: "3", title: "שלושה מוצרים בשורה" },
   { value: "4", label: "4", title: "ארבעה מוצרים בשורה" },
@@ -114,7 +114,7 @@ export function GridDensityPicker({ value, onChange }: { value: GridDensity; onC
   return (
     <div role="group" aria-label="כמה מוצרים בשורה" style={{ display: "inline-flex", alignItems: "center", gap: "0.35rem" }}>
       <span aria-hidden="true" style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, whiteSpace: "nowrap" }}>בשורה:</span>
-      <div style={{ display: "inline-flex", border: `1px solid ${tokens.border}`, borderRadius: 999, background: "#fff", overflow: "hidden" }}>
+      <div style={{ display: "inline-flex", border: `1px solid ${tokens.border}`, borderRadius: 999, background: "#fff" }}>
         {options.map((o) => {
           const active = o.value === value;
           return (
@@ -127,7 +127,7 @@ export function GridDensityPicker({ value, onChange }: { value: GridDensity; onC
               style={{
                 minWidth: 44, minHeight: 44, padding: "0 0.7rem",
                 fontFamily: tokens.rubik, fontWeight: 800, fontSize: "0.82rem",
-                border: "none", cursor: "pointer",
+                border: "none", borderRadius: 999, cursor: "pointer",
                 background: active ? tokens.accent : "transparent",
                 color: active ? "#fff" : tokens.body,
               }}

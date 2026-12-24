@@ -41,8 +41,9 @@ body {
 /* --- accessibility (Wave 6) --- */
 .skip-link {
   position: absolute;
-  inset-inline-start: -9999px;
-  top: 0;
+  inset-inline-start: 12px;
+  /* Hidden above the page. Beside it, it made the page 9,999 px wider, and printing shrank everything to fit that in. */
+  top: -100px;
   z-index: 200;
   background: #1a1730;
   color: #fff;
@@ -52,7 +53,7 @@ body {
   text-decoration: none;
 }
 .skip-link:focus {
-  inset-inline-start: 12px;
+  top: 0;
 }
 
 /* --- product card lift on hover (storefront polish) --- */
@@ -101,6 +102,11 @@ body {
   box-shadow: 0 0 0 2px #fff;
   border-radius: 4px;
 }
+/* The page itself only takes the focus (a new screen, "דלגו לתוכן הראשי"): no frame around everything. */
+main:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
 
 /* 3B wave 5 (ff_micro_motion): a barely-there press on the product card.
    CSS only — framer-motion stays out of the catalogue. The class is added by
@@ -133,14 +139,14 @@ body {
 
    !important is used only where the card sets the same property inline
    (padding, gap, the name's font-size); CSS cannot beat an inline style
-   otherwise. Nothing here changes what is shown — only how tightly.
+   otherwise. Nothing here changes what is shown — only how tightly, and the
+   small sizes only on a narrow screen: on a wide one 3 or 4 in a row make the
+   cards BIGGER than usual, and the text in them must not become smaller.
    --------------------------------------------------------------------------- */
 [data-density="3"] .kt-card,
 [data-density="4"] .kt-card {
   min-width: 0;
   overflow: hidden;
-  padding: 0.6rem !important;
-  gap: 0.35rem !important;
 }
 [data-density="3"] .kt-card > *,
 [data-density="4"] .kt-card > * {
@@ -151,9 +157,21 @@ body {
 [data-density="4"] .kt-card * {
   overflow-wrap: anywhere;
 }
-[data-density="3"] .kt-card h3,
-[data-density="4"] .kt-card h3 {
-  font-size: 0.82rem !important;
+/* ... but never the word on a button: "הוספה" came out letter under letter. The buttons stand one under the other instead. */
+[data-density="3"] .kt-card button,
+[data-density="4"] .kt-card button {
+  overflow-wrap: normal;
+}
+@media (max-width: 767px) {
+  [data-density="3"] .kt-card,
+  [data-density="4"] .kt-card {
+    padding: 0.6rem !important;
+    gap: 0.35rem !important;
+  }
+  [data-density="3"] .kt-card h3,
+  [data-density="4"] .kt-card h3 {
+    font-size: 0.82rem !important;
+  }
 }
 
 /* ---------------------------------------------------------------------------
@@ -186,4 +204,22 @@ html.kp-js .kp-reveal.kp-in {
    element. --kt-header-h is published by SiteHeader. */
 html.kt-premium {
   scroll-padding-top: calc(var(--kt-header-h, 96px) + 12px);
+}
+/* Something to say only on paper (components/PaperNote.tsx). */
+.kt-paper {
+  display: none;
+}
+@media print {
+  .kt-paper {
+    display: block;
+    margin: 0 0 0.8rem;
+    font-weight: 700;
+  }
+}
+/* In a low window and on paper the header does not stick (SiteHeader.module.css), so what sticks under it goes up to the
+   edge. !important: the height itself is written on the element. */
+@media (max-height: 520px) and (min-width: 560px), (max-height: 520px) and (pointer: fine), print {
+  html {
+    --kt-header-h: 0px !important;
+  }
 }

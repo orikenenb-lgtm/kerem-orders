@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import SiteFooter from "./components/SiteFooter";
 import { BUSINESS_NAME } from "../lib/config";
@@ -9,6 +10,8 @@ import s from "./status-page.module.css";
 //
 // Server component on purpose: no hooks, no data fetch — a 404 must render
 // even when everything else is broken. Styling is a static CSS module.
+export const metadata: Metadata = { title: "העמוד לא נמצא" };
+
 export default function NotFound() {
   return (
     <>
@@ -28,7 +31,7 @@ export default function NotFound() {
               לדף הבית
             </Link>
             <Link href="/view" className={s.secondary}>
-              לקטלוג הציבורי
+              לקטלוג
             </Link>
           </div>
           <p className={s.foot}>{BUSINESS_NAME}</p>
