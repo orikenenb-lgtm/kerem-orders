@@ -50,9 +50,10 @@ export function cardsFor<C extends { name: string; phone: string | null }>(cards
 /**
  * A percent as it was typed: "15", "7,5", "15%". null = this is no number from 0 to `max`, so there is nothing to save.
  * Never made into another number: 150 was saved as 99, "-15" as 15 and "7,5" as 75 (the same rule as D-014 in docs/DECISIONS.md).
+ * "1 5" is none either: it may be 15 or 1.5.
  */
 export function percentOf(typed: string, max: number): number | null {
-  const s = typed.replace(UNSEEN, "").replace(/[\s%]/g, "").replace(",", ".");
+  const s = typed.replace(UNSEEN, "").replace(/^[\s%]+|[\s%]+$/g, "").replace(",", ".");
   if (!/^(\d+\.?\d*|\.\d+)$/.test(s)) return null;
   const n = Number(s);
   return n <= max ? n : null;

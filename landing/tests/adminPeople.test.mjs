@@ -76,8 +76,8 @@ t("a phone, or a part of it, finds its card; one that nobody has finds none", ()
 
 // ------------------------------------------------------------- a percent ---
 t("a discount is taken as it was typed, and what is none is not made into one", () => {
-  for (const [typed, is] of [["0", 0], ["5", 5], ["15", 15], ["015", 15], ["99", 99], ["7.5", 7.5], ["7,5", 7.5], [",5", 0.5], ["12.", 12], [" 15 ", 15], ["15%", 15], ["%15", 15], ["\u200e15", 15]]) assert.equal(percentOf(typed, 99), is, typed);
-  for (const no of ["", " ", "%", ".", ",", "-", "-5", "−5", "15-", "+5", "7..5", "7,5,", "1.2.3", "1,5.2", "99.9", "100", "150", "015000", "1e1", "0x10", "Infinity", "NaN", "חמש", "15 אחוז", "٥"]) assert.equal(percentOf(no, 99), null, JSON.stringify(no));
+  for (const [typed, is] of [["0", 0], ["5", 5], ["15", 15], ["015", 15], ["99", 99], ["7.5", 7.5], ["7,5", 7.5], [",5", 0.5], ["12.", 12], [" 15 ", 15], ["15%", 15], ["15 % ", 15], ["%15", 15], ["\u200e15", 15]]) assert.equal(percentOf(typed, 99), is, typed);
+  for (const no of ["", " ", "%", ".", ",", "-", "-5", "−5", "15-", "+5", "7..5", "7,5,", "1.2.3", "1,5.2", "1 5", "1 %5", "7, 5", "99.9", "100", "150", "015000", "1e1", "0x10", "Infinity", "NaN", "חמש", "15 אחוז", "٥"]) assert.equal(percentOf(no, 99), null, JSON.stringify(no));
 });
 t("the ceiling of an agent goes up to 100", () => {
   assert.equal(percentOf("100", 100), 100);

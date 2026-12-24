@@ -7,11 +7,12 @@ import { tokens } from "../../../lib/ui";
  * The answer to a press, where he is looking: it stays in the window however far the list was scrolled, until he closes
  * it or presses something else. (Above a long list nobody read it: the button jumped back, and nothing was said.)
  * Put it straight into the long column: it goes as far as its parent. Without `onClose` it stays until it is not true
- * any more: a list that could not be loaded.
+ * any more: a list that could not be loaded. `onlyHere` = it says something that is written nowhere else, so the page
+ * does not load itself again over it (components/AutoUpdate.tsx).
  */
-export default function StickyAnswer({ text, ok = false, onClose, children }: { text: string; ok?: boolean; onClose?: () => void; children?: ReactNode }) {
+export default function StickyAnswer({ text, ok = false, onlyHere, onClose, children }: { text: string; ok?: boolean; onlyHere?: boolean; onClose?: () => void; children?: ReactNode }) {
   return (
-    <div role={ok ? "status" : "alert"} style={{
+    <div role={ok ? "status" : "alert"} data-autoupdate={onlyHere ? "wait" : undefined} style={{
       // Below the header, and clear of the bottom edge, where a button may float over the page.
       position: "sticky", top: "calc(var(--kt-header-h, 96px) + 8px)", bottom: 72, zIndex: 30,
       display: "flex", alignItems: "center", flexWrap: "wrap", minHeight: 46, marginBottom: "1rem", paddingInline: onClose ? "0.9rem 0" : "0.9rem", borderRadius: 12,

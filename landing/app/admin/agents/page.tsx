@@ -39,7 +39,7 @@ type Agent = {
 };
 
 /** His e-mail, for a reader. Whoever signs in with his phone has only an inner address of the system. */
-const mailOf = (a: Agent) => (isPhoneLoginEmail(a.email) ? null : a.email);
+const mailOf = (a: Pick<Agent, "email">) => (isPhoneLoginEmail(a.email) ? null : a.email);
 
 async function fetchAgents() {
   const [a, c, k] = await Promise.all([
@@ -74,6 +74,9 @@ export default function AgentsAdminPage() {
   const [num, setNum] = useState("");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // Under the button, which on a phone is often the last thing in the window: the answer comes into it.
+  const answer = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { answer.current?.scrollIntoView({ block: "nearest" }); }, [msg]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -132,7 +135,7 @@ export default function AgentsAdminPage() {
       const holder = (t.data as { full_name: string | null; email: string | null }[] | null)?.[0];
       if (holder) {
         setSaving(false);
-        setMsg({ ok: false, text: `מספר סוכן ${numN} כבר משויך ל${holder.full_name || holder.email || "משתמש אחר"}. לא נוצר כלום.` });
+        setMsg({ ok: false, text: `מספר סוכן ${numN} כבר משויך ל${holder.full_name || mailOf(holder) || "משתמש אחר"}. לא נוצר כלום.` });
         return;
       }
     }
@@ -220,12 +223,12 @@ export default function AgentsAdminPage() {
               <span style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim }}>חסר: {problems.join(" · ")}</span>
             )}
           </div>
+          {msg && (
+            <p ref={answer} role={msg.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: msg.ok ? "#1A7A4D" : "#C0143C", margin: "0.7rem 0 0", overflowWrap: "anywhere", scrollMarginBottom: 72 }}>{msg.text}</p>
+          )}
           <p style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim, margin: "0.6rem 0 0" }}>
             החשבון נפתח מאושר — הסוכן מתחבר מיד עם האימייל והסיסמה. מספר הסוכן ברווחית משייך אליו אוטומטית כל לקוח באתר שבכרטיס שלו ברווחית רשום המספר הזה.
           </p>
-          {msg && (
-            <p role={msg.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: msg.ok ? "#1A7A4D" : "#C0143C", margin: "0.7rem 0 0" }}>{msg.text}</p>
-          )}
         </section>
 
         <section aria-label="רשימת הסוכנים" style={{ marginTop: "1.6rem" }}>
