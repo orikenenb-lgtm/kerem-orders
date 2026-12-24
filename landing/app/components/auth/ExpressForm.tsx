@@ -6,7 +6,7 @@
 // form. Someone who is already a customer in Rivhit types his ח״פ or phone and
 // his name; if the site finds his card he picks a password and is in — his
 // account is opened already linked to his Rivhit card, with his prices. If the
-// card is not found he is told "לא קיים ברווחית" and sent to the normal
+// card is not found he is told so (without the name of the program: customers do not know it) and sent to the normal
 // registration. From then on the phone keeps him signed in; on a new phone he
 // signs in with phone + password (lib/phoneLogin.ts).
 //
@@ -173,11 +173,11 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   if (step.kind === "not_found") {
     return (
       <div ref={panelRef} tabIndex={-1} role="status" className={s.statusPanel}>
-        <p className={`${s.statusTitle} ${s.statusBad}`}>לא קיים ברווחית</p>
+        <p className={`${s.statusTitle} ${s.statusBad}`}>לא מצאנו אתכם ברשימת הלקוחות</p>
         <p className={s.body}>
           לא מצאנו כרטיס לקוח עם הח״פ או הטלפון <span dir="ltr" className={s.strong}>{ident.trim()}</span>. אפשר לפתוח חשבון רגיל — זה לוקח דקה.
         </p>
-        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>להרשמה</button>
+        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>פתיחת חשבון</button>
         <p className={s.center} style={{ margin: 0 }}>
           <button type="button" onClick={again} className={s.linkBtn}>לנסות מספר אחר</button>
         </p>
@@ -204,7 +204,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
         <p className={s.body}>
           לכרטיס הזה לא ניתן להיכנס בדרך המהירה. התקשרו אלינו ונסדר לכם חשבון: {callUs}
         </p>
-        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>להרשמה רגילה</button>
+        <button type="button" onClick={() => onSwitch("register")} className={s.primary}>פתיחת חשבון</button>
       </div>
     );
   }
@@ -229,7 +229,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     return (
       <div ref={panelRef} tabIndex={-1} className={s.statusPanel} style={{ gap: 0 }}>
         <p role="status" className={`${s.statusTitle} ${s.statusOk}`} style={{ marginBottom: "0.6rem" }}>
-          ✓ מצאנו אתכם ברווחית
+          ✓ מצאנו אתכם
         </p>
         <p className={s.body} style={{ marginBottom: "1.2rem" }}>
           עוד צעד אחד: מספר טלפון וסיסמה. מעכשיו האתר יזכור אתכם במכשיר הזה.
@@ -271,7 +271,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   return (
     <>
       <p className={s.intro}>
-        כבר קונים אצלנו? אין צורך בהרשמה מלאה — הקלידו ח״פ או טלפון ושם, ונמצא אתכם ברווחית.
+        כבר קונים אצלנו? אין צורך בהרשמה מלאה — הקלידו ח״פ או טלפון ושם, ונמצא אתכם אצלנו.
       </p>
       <form onSubmit={onSearch} className={s.form}>
         <label className={s.field}>
@@ -290,11 +290,11 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
         </div>
         <Turnstile key={tsKey} onToken={setToken} action="express" />
         {errorBox}
-        <button type="submit" disabled={!token || busy} className={s.primary}>{busy ? "מחפש…" : "חיפוש ברווחית"}</button>
+        <button type="submit" disabled={!token || busy} className={s.primary}>{busy ? "מחפש…" : "חיפוש"}</button>
       </form>
       <p className={s.center}>
         לקוחות חדשים?{" "}
-        <button type="button" onClick={() => onSwitch("register")} className={s.linkBtn}>פתיחת חשבון לקוח</button>
+        <button type="button" onClick={() => onSwitch("register")} className={s.linkBtn}>פתיחת חשבון</button>
       </p>
     </>
   );

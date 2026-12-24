@@ -83,7 +83,7 @@ export default function SiteFooter() {
             <li><Link href="/account" className={styles.link}>ההזמנות שלי</Link></li>
             {!session && (
               <>
-                <li className={forGuest}><Link href="/register" className={styles.link}>פתיחת חשבון סיטונאי</Link></li>
+                <li className={forGuest}><Link href="/register" className={styles.link}>פתיחת חשבון</Link></li>
                 <li className={forGuest}><Link href="/login" className={styles.link}>התחברות</Link></li>
               </>
             )}

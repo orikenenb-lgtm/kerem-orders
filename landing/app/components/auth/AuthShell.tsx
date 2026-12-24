@@ -36,7 +36,7 @@ export type AuthTab = "login" | "express" | "register" | "forgot";
 const TABS: { id: AuthTab; label: string; title: string }[] = [
   { id: "login", label: "התחברות", title: "התחברות" },
   ...(featureFlags.ff_rivhit_express ? [{ id: "express" as const, label: "לקוח קיים", title: "כניסה ללקוחות קיימים" }] : []),
-  { id: "register", label: "הרשמה", title: "פתיחת חשבון לקוח" },
+  { id: "register", label: "פתיחת חשבון", title: "פתיחת חשבון" },
   { id: "forgot", label: "שכחתי סיסמה", title: "איפוס סיסמה" },
 ];
 
@@ -114,7 +114,7 @@ export default function AuthShell({ initial = "login" }: { initial?: AuthTab }) 
           <div className={s.card}>
             <div
               role="tablist"
-              aria-label="כניסה לחשבון"
+              aria-label="התחברות ופתיחת חשבון"
               className={`${s.tabs}${TABS.length > 3 ? ` ${s.tabsDense}` : ""}`}
               style={{ gridTemplateColumns: `repeat(${TABS.length}, 1fr)` }}
             >

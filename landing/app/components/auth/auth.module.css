@@ -377,7 +377,7 @@
   line-height: 1.4;
   padding: 0.75rem 1rem;
   border-radius: 14px;
-  border: 1.5px solid transparent;
+  border: 1.5px solid #8F82AE; /* 3.5:1 on white: without it nobody saw where a field begins */
   background: var(--kt-surface, #F4F0FF);
   color: var(--kt-text, #27163F);
   outline: 2px solid transparent;
@@ -392,7 +392,7 @@
   opacity: 1;
 }
 .input:hover {
-  border-color: rgba(109, 40, 217, 0.22);
+  border-color: var(--kt-body, #4A3D63);
 }
 .input:focus,
 .input:focus-visible {

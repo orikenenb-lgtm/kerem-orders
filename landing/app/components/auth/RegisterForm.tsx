@@ -578,7 +578,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
               disabled={!submitAllowed}
               className={s.primary}
             >
-              {busy ? (ADDR ? "שולח…" : "רגע…") : "פתחו חשבון"}
+              {busy ? (ADDR ? "שולח…" : "רגע…") : "פתיחת חשבון"}
             </button>
           </form>
 

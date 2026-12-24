@@ -87,10 +87,10 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
               {!signedIn && (
                 <>
                   <Link href="/login" className={`${styles.btn} ${styles.btnPrimary} ${forGuest}`}>
-                    כניסה לחשבון
+                    התחברות
                   </Link>
                   <Link href="/register" className={`${styles.btn} ${styles.btnGhost} ${forGuest}`}>
-                    פתיחת חשבון לקוח
+                    פתיחת חשבון
                   </Link>
                 </>
               )}
@@ -240,7 +240,7 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
             <ol className={styles.steps}>
               <li className={`${styles.step} ${styles.toneLav}`}>
                 <span className={styles.stepNum} aria-hidden="true">1</span>
-                <span className={styles.stepTitle}>פותחים חשבון לקוח</span>
+                <span className={styles.stepTitle}>פותחים חשבון</span>
                 <span className={styles.stepText}>נרשמים באתר כלקוח עסקי — ואז רואים את הקטלוג עם המחירים.</span>
               </li>
               <li className={`${styles.step} ${styles.toneMint}`}>

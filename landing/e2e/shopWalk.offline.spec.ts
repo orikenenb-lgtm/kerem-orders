@@ -468,7 +468,7 @@ test("his sign-in ended: the sign-in page is told so. Whoever signs out by himse
       if (at === "catalog/") await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "תפריט" }).tap();
       await page.getByRole("button", { name: "התנתקות" }).tap();
-      await expect(page.getByRole("link", { name: "כניסה לחשבון" })).toBeVisible();
+      await expect(page.locator("main").getByRole("link", { name: "התחברות" })).toBeVisible();
       await page.waitForTimeout(500);
       expect(page.url(), at).not.toContain("ended");
     } else {

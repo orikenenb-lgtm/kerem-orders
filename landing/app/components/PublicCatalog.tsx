@@ -138,8 +138,8 @@ export default function PublicCatalog({ showPrices, first }: { showPrices: boole
                   {showPrices ? "להזמנה אונליין — ללקוחות עסקיים רשומים" : "המחירים מוצגים ללקוחות עסקיים רשומים"}
                 </p>
                 <div className={ui.ctaRow}>
-                  <Link href="/register" className={ui.ctaPrimary}>פתיחת חשבון סיטונאי</Link>
-                  <Link href="/login" className={ui.ctaGhost}>התחברות ללקוחות</Link>
+                  <Link href="/register" className={ui.ctaPrimary}>פתיחת חשבון</Link>
+                  <Link href="/login" className={ui.ctaGhost}>התחברות</Link>
                 </div>
               </>
             )}

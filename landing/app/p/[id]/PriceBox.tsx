@@ -21,11 +21,11 @@ export default function PriceBox({ id }: { id: string }) {
         <>
           <p className={ui.ctaTitle}>המחירים מוצגים ללקוחות עסקיים רשומים</p>
           <p className={ui.ctaText}>
-            פותחים חשבון סיטונאי בחינם, ורואים את המחירים ומזמינים אונליין מכל הקטלוג.
+            פותחים חשבון בחינם, ורואים את המחירים ומזמינים אונליין מכל הקטלוג.
           </p>
           <div className={ui.ctaRow}>
-            <Link href="/register" className={ui.btnPrimary}>פתיחת חשבון סיטונאי</Link>
-            <Link href="/login" className={ui.btnGhost}>התחברות ללקוחות</Link>
+            <Link href="/register" className={ui.btnPrimary}>פתיחת חשבון</Link>
+            <Link href="/login" className={ui.btnGhost}>התחברות</Link>
           </div>
         </>
       )}

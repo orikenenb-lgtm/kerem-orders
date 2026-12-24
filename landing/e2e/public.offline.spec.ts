@@ -430,7 +430,7 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   const guest = await visit(browser, baseURL, PHONE), foot = (p: Page) => p.locator("footer");
   await guest.page.goto("");
   await expect(foot(guest.page).getByRole("link", { name: "הקטלוג", exact: true })).toHaveAttribute("href", /\/view\/?$/);
-  await expect(foot(guest.page).getByRole("link", { name: "פתיחת חשבון סיטונאי" })).toBeVisible();
+  await expect(foot(guest.page).getByRole("link", { name: "פתיחת חשבון" })).toBeVisible();
   await expect(guest.page.getByRole("link", { name: /בלי צורך בחשבון/ })).toBeVisible();
   await expect(guest.page.locator("main")).toContainText("₪3,500"); // like everywhere else, not "3,500 ₪"
   await expect(guest.page.locator("main")).not.toContainText("3,500 ₪");
@@ -442,7 +442,7 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   const customer = await visit(browser, baseURL, PHONE, { signedIn: true });
   await customer.page.goto("");
   await expect(foot(customer.page).getByRole("link", { name: "הקטלוג", exact: true })).toHaveAttribute("href", /\/catalog\/?$/);
-  for (const name of ["פתיחת חשבון סיטונאי", "התחברות"]) await expect(foot(customer.page).getByRole("link", { name })).toHaveCount(0);
+  for (const name of ["פתיחת חשבון", "התחברות"]) await expect(foot(customer.page).getByRole("link", { name })).toHaveCount(0);
   await expect(customer.page.getByRole("link", { name: /בלי צורך בחשבון/ })).toHaveCount(0);
   // A product on the home page opens the product, where he sees his price.
   const product = customer.page.locator('main a[href*="/product/?id="]');
@@ -576,7 +576,7 @@ test("a product of the home page and its public page: a guest learns how to get 
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await page.goto(`p/${id}/`);
     const box = page.getByRole("region", { name: "מחירים והזמנה" }).getByRole("link");
-    await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון סיטונאי", "התחברות ללקוחות"]);
+    await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון", "התחברות"]);
     if (signedIn) await expect(box).toHaveAttribute("href", `/kerem-orders/product/?id=${id}`);
     await expect(page.getByRole("link", { name: /^לקטלוג המלא/ })).toHaveAttribute("href", signedIn ? /\/catalog\/?$/ : /\/view\/?$/);
     await x.done();

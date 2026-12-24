@@ -13,7 +13,7 @@ import { SUPABASE_URL } from "../lib/supabaseUrl";
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 
 const SITE_DESCRIPTION =
-  "אלפי צעצועים צבעוניים, מותגים מובילים ומחירי סיטונאות — הכול במקום אחד.";
+  "צעצועים צבעוניים, מותגים מובילים ומחירי סיטונאות — הכול במקום אחד.";
 
 export const metadata: Metadata = {
   // Absolute base for canonical/OG URL resolution on GitHub Pages.
