@@ -14,6 +14,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
+import { intoView } from "../components/StickyAnswer";
 import SiteFooter from "../../components/SiteFooter";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
@@ -251,7 +252,7 @@ function MemberRow({ m, quotes, onSaved, onQuotesEnded }: {
           <button type="button" onClick={() => void endQuotes()} disabled={busy} style={{ ...secondaryBtn, minHeight: 44 }}>הסרת הגישה להצעות</button>
         </div>
       )}
-      {msg && <p role={msg.ok ? "status" : "alert"} style={msgStyle(msg.ok)}>{msg.text}</p>}
+      {msg && <p ref={intoView} role={msg.ok ? "status" : "alert"} style={{ ...msgStyle(msg.ok), scrollMarginBottom: 72 }}>{msg.text}</p>}
     </div>
   );
 }

@@ -3,6 +3,9 @@
 import type { ReactNode } from "react";
 import { tokens } from "../../../lib/ui";
 
+/** For the `ref` of an answer that stands under its button: when that was at the edge of the window, the answer comes into it. */
+export const intoView = (line: HTMLElement | null) => { line?.scrollIntoView({ block: "nearest" }); };
+
 /**
  * The answer to a press, where he is looking: it stays in the window however far the list was scrolled, until he closes
  * it or presses something else. (Above a long list nobody read it: the button jumped back, and nothing was said.)

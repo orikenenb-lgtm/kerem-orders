@@ -20,6 +20,7 @@ import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import { howMany, inHebrew, percentOf } from "../components/people";
+import { intoView } from "../components/StickyAnswer";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
@@ -74,9 +75,6 @@ export default function AgentsAdminPage() {
   const [num, setNum] = useState("");
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  // Under the button, which on a phone is often the last thing in the window: the answer comes into it.
-  const answer = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { answer.current?.scrollIntoView({ block: "nearest" }); }, [msg]);
 
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -224,7 +222,7 @@ export default function AgentsAdminPage() {
             )}
           </div>
           {msg && (
-            <p ref={answer} role={msg.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: msg.ok ? "#1A7A4D" : "#C0143C", margin: "0.7rem 0 0", overflowWrap: "anywhere", scrollMarginBottom: 72 }}>{msg.text}</p>
+            <p ref={intoView} role={msg.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: msg.ok ? "#1A7A4D" : "#C0143C", margin: "0.7rem 0 0", overflowWrap: "anywhere", scrollMarginBottom: 72 }}>{msg.text}</p>
           )}
           <p style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim, margin: "0.6rem 0 0" }}>
             החשבון נפתח מאושר — הסוכן מתחבר מיד עם האימייל והסיסמה. מספר הסוכן ברווחית משייך אליו אוטומטית כל לקוח באתר שבכרטיס שלו ברווחית רשום המספר הזה.

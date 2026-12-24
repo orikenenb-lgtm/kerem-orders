@@ -19,6 +19,7 @@ import SiteFooter from "../../components/SiteFooter";
 import { StatusBadge } from "../../components/StatusBadge";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import { finder, howMany, inHebrew, percentOf, sureOfDiscount } from "../components/people";
+import { intoView } from "../components/StickyAnswer";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens, ils, num } from "../../../lib/ui";
@@ -767,11 +768,9 @@ function CapField({ value, onChange }: { value: string; onChange: (v: string) =>
   );
 }
 
-/** The answer to a save, right under what was pressed. When that was at the edge of the window, it comes into it. */
+/** The answer to a save, right under what was pressed. */
 function SaidLine({ said }: { said: Said }) {
-  const line = useRef<HTMLParagraphElement>(null);
-  useEffect(() => { line.current?.scrollIntoView({ block: "nearest" }); }, [said]);
-  return <p ref={line} role={said.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", fontWeight: 700, color: said.ok ? "#1A7A4D" : "#C0143C", margin: "0.4rem 0 0", scrollMarginBottom: 72 }}>{said.text}</p>;
+  return <p ref={intoView} role={said.ok ? "status" : "alert"} style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", fontWeight: 700, color: said.ok ? "#1A7A4D" : "#C0143C", margin: "0.4rem 0 0", scrollMarginBottom: 72 }}>{said.text}</p>;
 }
 
 /** A customer's order history: what they bought, how much of it, and for how
