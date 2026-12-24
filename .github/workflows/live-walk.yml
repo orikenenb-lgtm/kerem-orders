@@ -1,0 +1,29 @@
+# Temporary, never merged (audit/sheets.mjs).
+name: Live walk
+on:
+  push:
+    branches: ["photo-check/live-make"]
+permissions:
+  contents: write
+jobs:
+  walk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - run: npm ci --ignore-scripts=false
+        working-directory: landing
+      - run: node audit/walk.mjs
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan sheets-only
+          git reset -q
+          git add -f audit/out
+          git commit -q -m "Pictures of the public pages (temporary)"
+          git push -f origin HEAD:refs/heads/photo-check/live
