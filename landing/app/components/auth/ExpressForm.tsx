@@ -158,7 +158,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   };
 
   const errorBox = error && (
-    <div ref={toSight} role="alert" className={s.alert}>
+    <div key={error} ref={toSight} role="alert" className={s.alert}>
       {error}
     </div>
   );

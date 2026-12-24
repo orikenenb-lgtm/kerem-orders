@@ -559,7 +559,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
             )}
 
             {error && (
-              <div ref={toSight} role="alert" className={s.alert}>
+              <div key={error} ref={toSight} role="alert" className={s.alert}>
                 {error}
               </div>
             )}

@@ -16,7 +16,8 @@ export function shown(form: HTMLFormElement | null): Record<string, string> {
 }
 
 /** As the ref of a refusal: it appears above the button he pressed, and on a small phone
- *  its last line, our phone number, was below the screen. Moves only if it has to. */
+ *  its last line, our phone number, was below the screen. Moves only if it has to.
+ *  With key={error}: another refusal in the same place can be longer, and React keeps the element. */
 export function toSight(refusal: HTMLElement | null): void {
   refusal?.scrollIntoView({ block: "nearest" });
 }

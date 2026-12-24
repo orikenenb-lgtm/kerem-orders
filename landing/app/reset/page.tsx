@@ -148,7 +148,7 @@ export default function ResetPage() {
                 </div>
 
                 {error && (
-                  <div ref={toSight} role="alert" className={s.alert}>
+                  <div key={error} ref={toSight} role="alert" className={s.alert}>
                     {error}
                   </div>
                 )}
