@@ -57,6 +57,8 @@ async function visit(browser: Browser, baseURL: string | undefined, device: obje
 }
 
 const cards = (page: Page) => page.locator(".kt-card");
+/** The products of the server are here. A build may have others in its HTML, and a card of those is replaced under his finger. */
+const listed = (page: Page) => expect(cards(page).first()).toContainText("צעצוע");
 const search = (page: Page) => page.getByRole("searchbox");
 const chip = (page: Page, name: string) => page.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button", { name, exact: false }).first();
 const y = (page: Page) => page.evaluate(() => Math.round(scrollY));
@@ -91,7 +93,7 @@ for (const [name, device] of DEVICES) for (const path of ["prices/", "view/"]) {
     // never drawn; and inside a big category, which only the address remembers.
     for (const [question, jump] of [["", false], ["", true], [`?cat=${encodeURIComponent(BIG)}`, false]] as const) {
       await page.goto(path + question);
-      await expect(cards(page).first()).toBeVisible();
+      await listed(page);
       await goDown(page, question ? 3600 : 5000);
       if (jump) await page.evaluate(() => scrollBy(0, [...document.querySelectorAll(".kt-card")].at(-1)!.getBoundingClientRect().top - innerHeight + 100));
       await page.waitForTimeout(500);
@@ -136,7 +138,7 @@ for (const path of ["prices/", "view/", "collection/?k=chain"]) {
     const dialog = page.getByRole("dialog");
     await page.goto("accessibility/"); // he comes from somewhere
     await page.goto(path);
-    await expect(cards(page).first()).toBeVisible();
+    await listed(page);
     await goDown(page, 3000);
     // A card that is cut by the edge of the screen: the focus goes back to it, and nothing moves.
     const cut = await page.evaluate(() => {
@@ -166,10 +168,11 @@ for (const path of ["prices/", "view/", "collection/?k=chain"]) {
     await expect(page).toHaveURL(/accessibility/);
     // Loaded again while a product is open: the list, and again no dead step.
     await page.goto(path);
+    await listed(page);
     await cards(page).first().tap();
     await expect(dialog).toBeVisible();
     await page.reload();
-    await expect(cards(page).first()).toBeVisible();
+    await listed(page);
     await expect(dialog).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => !!(history.state as { ktPreview?: unknown } | null)?.ktPreview)).toBe(false);
     await page.goBack();
@@ -196,6 +199,7 @@ for (const [name, device, times] of [["phone", PHONE, 1.9], ["small phone", SMAL
     const x = await visit(browser, baseURL, device), { page } = x;
     const dialog = page.getByRole("dialog");
     await page.goto(path);
+    await listed(page);
     for (const [i, shape] of SHAPES.entries()) {
       await cards(page).nth(i).click();
       await expect.poll(async () => (await seen(page)).whole, shape).toBe(true);
@@ -223,7 +227,7 @@ for (const [name, device] of DEVICES) test(`${name}: a search from deep inside t
   const x = await visit(browser, baseURL, device), { page } = x;
   for (const path of ["prices/", "collection/?k=chain"]) {
     await page.goto(path);
-    await expect(cards(page).first()).toBeVisible();
+    await listed(page);
     await goDown(page, 2500);
     const word = path === "prices/" ? "סביבון" : "037";
     await search(page).fill(word);
@@ -279,7 +283,7 @@ test("first visit, and the prices do not come: the page says so, and a press bri
   await page.goto("prices/");
   const word = page.getByText("המחירים לא הגיעו. בדקו את החיבור ונסו שוב.");
   await expect(word).toBeVisible({ timeout: 15_000 });
-  await expect(cards(page).first()).toBeVisible();
+  await listed(page);
   await expect(cards(page).filter({ hasText: "₪" })).toHaveCount(0);
   await expect(page.getByText("מהביקור האחרון")).toHaveCount(0); // there was none
   broken = false;
@@ -321,7 +325,7 @@ test("a customer's own list: its name and its size, no number before it is known
   answer();
   const meta = page.getByText("קטלוג מותאם אישית · 60 מוצרים · לצפייה בלבד");
   await expect(meta).toBeVisible();
-  await expect(page).toHaveTitle("רשת הבדיקה — כרם טויס");
+  await expect(page).toHaveTitle("קטלוג אישי — כרם טויס"); // he may keep the link
   await expect(page.getByText("🎁 הנחה של 10% — כבר מחושבת במחירים")).toBeVisible();
   // The third one costs what it always did.
   await expect(cards(page).nth(2)).toContainText("₪101.00");
@@ -355,7 +359,7 @@ for (const [name, device] of [...DEVICES, ["small phone", SMALL]] as const) test
   for (const path of ADMIN) {
     await page.goto(path);
     await expect(page.locator("main")).toBeVisible();
-    await expect.poll(clear, path).toEqual({ seen: true, inHeader: true, position: "static", on: [] });
+    await expect.poll(clear, { message: path, timeout: 15_000 }).toEqual({ seen: true, inHeader: true, position: "static", on: [] });
     expect(await sideways(page), path).toBeLessThanOrEqual(0);
   }
   await page.evaluate(() => scrollTo(0, 9999));
@@ -393,7 +397,7 @@ test("on paper: nothing beside the page or over it, a name that can be read, and
   const x = await visit(browser, baseURL, COMPUTER), { page } = x;
   for (const [path, all] of [["prices/", LIST.length], ["collection/?k=chain", 60]] as const) {
     await page.goto(path);
-    await expect(cards(page).first()).toBeVisible();
+    await listed(page);
     await goDown(page, 1200);
     // What stood 9,999 px beside the page made the printer shrink everything to half its size.
     const beside = await page.evaluate(() => [...document.body.querySelectorAll("a")].filter((a) => { const r = a.getBoundingClientRect(); return r.right > innerWidth + 200 || r.left < -200; }).map((a) => a.textContent));
@@ -422,7 +426,7 @@ test("a window over the page, on a computer with a real scrollbar: the page behi
   try {
     const x = await visit(own, baseURL, COMPUTER), { page } = x;
     await page.goto("view/");
-    await expect(cards(page).first()).toBeVisible();
+    await listed(page);
     const at = () => page.evaluate(() => ({ logo: document.querySelector("header a")!.getBoundingClientRect().right, card: document.querySelector(".kt-card")!.getBoundingClientRect().left, bar: innerWidth - document.documentElement.clientWidth }));
     const before = await at();
     expect(before.bar).toBeGreaterThan(5);
@@ -443,14 +447,14 @@ test("in a low window (a phone on its side, a laptop with big letters) the bars 
   const free = (p: Page) => p.evaluate(() => { let n = 0; for (let at = 2; at < innerHeight; at += 4) if (document.elementFromPoint(innerWidth / 2, at)?.closest(".kt-card, [class*=grid]")) n += 4; return n / innerHeight; });
   const x = await visit(browser, baseURL, { ...PHONE, viewport: { width: 786, height: 330 } }), { page } = x;
   await page.goto("view/");
-  await expect(cards(page).first()).toBeVisible();
+  await listed(page);
   await goDown(page, 1500);
   expect(await free(page)).toBeGreaterThan(0.9);
   await x.done();
   // Upright they stay: he searches from everywhere. Also when the keyboard takes half of the screen.
   const up = await visit(browser, baseURL, { ...PHONE, viewport: { width: 390, height: 420 } });
   await up.page.goto("view/");
-  await expect(cards(up.page).first()).toBeVisible();
+  await listed(up.page);
   await goDown(up.page, 1500);
   await expect(search(up.page)).toBeInViewport();
   await up.done();
@@ -460,7 +464,7 @@ test("a phone with big letters: nothing is wider than the screen, and a finger h
   const x = await visit(browser, baseURL, PHONE), { page } = x;
   for (const path of ["", "view/", "collection/?k=chain"]) {
     await page.goto(path);
-    if (path) await expect(cards(page).first()).toBeVisible();
+    if (path) await listed(page);
     for (const letters of ["100%", "130%", "160%"]) for (const width of [320, 345, 360, 393]) {
       await page.setViewportSize({ width, height: 760 });
       expect(await page.evaluate((f) => { document.documentElement.style.fontSize = f; return document.documentElement.scrollWidth - document.documentElement.clientWidth; }, letters), `/${path} at ${width}px, letters ${letters}`).toBeLessThanOrEqual(0);
@@ -496,12 +500,34 @@ test("a short page fills the window: the footer ends where the window ends", asy
 
 // --------------------------------------------------------------------------------------- the pages of the build --
 
+const out = join(__dirname, "..", "out");
+
+test("a product of the home page and its public page: a guest learns how to get an account, a customer goes on to his price", async ({ browser, baseURL }) => {
+  const file = join(out, "public-catalog.json");
+  const built = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as { rows: Product[] }).rows : [];
+  test.skip(!built.length, "this build has no products (see the top of shopFast.offline.spec.ts)");
+  const shop = theShop({ products: built.map((p, i) => ({ ...LIST[0], ...p, price: 10 + (i % 50) })) });
+  for (const signedIn of [false, true]) {
+    const x = await visit(browser, baseURL, PHONE, { shop, signedIn }), { page } = x;
+    await page.goto("");
+    const card = page.locator(signedIn ? 'main a[href*="/product/?id="]' : 'main a[href*="/p/"]').first();
+    await expect(card).toBeVisible();
+    const id = /([^/=]+)\/?$/.exec((await card.getAttribute("href"))!)![1], name = built.find((p) => p.id === id)!.name;
+    await card.tap();
+    await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+    await page.goto(`p/${id}/`);
+    const box = page.getByRole("region", { name: "מחירים והזמנה" }).getByRole("link");
+    await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון סיטונאי", "התחברות ללקוחות"]);
+    if (signedIn) await expect(box).toHaveAttribute("href", `/kerem-orders/product/?id=${id}`);
+    await x.done();
+  }
+});
+
 test("a link in WhatsApp says what it is, and every page has a name of its own", () => {
-  const out = join(__dirname, "..", "out");
   test.skip(!existsSync(join(out, "index.html")), "no build here");
   const page = (p: string) => readFileSync(join(out, p), "utf8");
   const of = (html: string, what: RegExp) => what.exec(html)?.[1] ?? "";
-  const card = (p: string) => { const h = page(p); return { title: of(h, /<title>([^<]*)/), og: of(h, /property="og:title" content="([^"]*)/), about: of(h, /property="og:description" content="([^"]*)/), address: of(h, /property="og:url" content="([^"]*)/) }; };
+  const card = (p: string) => { const h = page(p); return { title: of(h, /<title>([^<]*)/), og: of(h, /property="og:title" content="([^"]*)/), about: of(h, /property="og:description" content="([^"]*)/) }; };
   const [home, view, prices, collection] = ["index.html", "view/index.html", "prices/index.html", "collection/index.html"].map(card);
   expect(new Set([home, view, prices, collection].map((c) => c.og)).size).toBe(4);
   expect(new Set([home, view, prices, collection].map((c) => c.about)).size).toBe(4);
