@@ -247,8 +247,10 @@ function rpc(s: InvState, route: Route, name: string, a: Record<string, unknown>
       const plain = (t: string) => t.replace(/['"`´׳״‘’“”„]/g, "").toLowerCase();
       const words = plain(String(a.p_q ?? "")).replace(/[,()%_\\]/g, " ").replace(/\s+/g, " ").trim().slice(0, 64).trim().split(" ").filter(Boolean);
       if (!words.length) return json(route, []);
+      const asTyped = (p: InvProduct) => plain(`${p.name} ${p.sku} ${p.barcode}`).replace(/[,()%_\\\s]+/g, " ").includes(words.join(" "));
       const rows = INV_PRODUCTS.filter((p) => words.every((w) => plain(p.name).includes(w)
-        || ((words.length === 1 || w.length >= 4) && `${p.sku} ${p.barcode}`.toLowerCase().includes(w))));
+        || ((words.length === 1 || w.length >= 4) && `${p.sku} ${p.barcode}`.toLowerCase().includes(w))))
+        .sort((a, b) => Number(asTyped(b)) - Number(asTyped(a))); // what he typed as it stands comes first
       return json(route, rows.slice(0, 30).map(productRow));
     }
     case "inv_open_count": {

@@ -15,7 +15,7 @@ import { askSoon, lastSoon, openedAt } from "../../components/headStart";
 import BackendMissing from "./BackendMissing";
 import ExportButton from "./ExportButton";
 import Said from "./Said";
-import { SCAN_MISSED, useWedge } from "./WedgeInput";
+import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "./WedgeInput";
 import { COUNTS_MAX, fetchCounts, openCount, type Count, type SyncInfo } from "./api";
 import { bigBtn, card, field, h2, labelStyle, msgStyle, note, pill, secondaryBtn, selStyle, summaryRow } from "./styles";
 
@@ -50,9 +50,11 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   // A scan here never presses the button that he tapped last.
   const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
-  useWedge(
-    () => setScanned({ ok: false, text: canOpen ? "כדי לסרוק פתחו קודם ספירה: ״המשך ספירה״ או ״ספירה חדשה״." : "אין לכם הרשאה לספור." }),
-    () => setScanned({ ok: false, text: SCAN_MISSED }));
+  const openFirst = () => setScanned({ ok: false, text: canOpen ? "כדי לסרוק פתחו קודם ספירה: ״המשך ספירה״ או ״ספירה חדשה״." : "אין לכם הרשאה לספור." });
+  useWedge(openFirst, () => setScanned({ ok: false, text: SCAN_MISSED }));
+  const noteRef = useRef<HTMLInputElement | null>(null);
+  // Nor does it become a part of the note.
+  const onNoteKey = useQtyBurstGuard({ getValue: () => noteRef.current?.value ?? noteText, setValue: setNoteText, onBurst: openFirst, onMissed: openFirst, onEnter: () => undefined });
 
   useEffect(() => {
     let live = true;
@@ -152,7 +154,7 @@ export default function StartView({ sync, syncState, onOpen, canOpen = true, can
         ) : (
           <>
             <label style={labelStyle}>הערה (לא חובה)
-              <input value={noteText} onChange={(e) => setNoteText(e.target.value)} maxLength={500} autoComplete="off" placeholder="למשל: מדפים 1–4" style={field} />
+              <input ref={noteRef} value={noteText} onChange={(e) => setNoteText(e.target.value)} onKeyDown={onNoteKey} maxLength={500} autoComplete="off" placeholder="למשל: מדפים 1–4" style={field} />
             </label>
             <button type="button" onClick={() => void start()} disabled={busy || waiting || (multi && !chosen)} style={bigBtn(busy || waiting || (multi && !chosen))}>
               {busy ? "פותח…" : "ספירה חדשה"}
