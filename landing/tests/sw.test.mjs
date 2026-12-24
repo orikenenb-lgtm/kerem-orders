@@ -94,8 +94,8 @@ await test("what it answers, and what it does not touch at all", () => {
   const p = phone();
   const yes = [["catalog/", { mode: "navigate" }], ["product/?id=1&from=x", { mode: "navigate" }], ["", { mode: "navigate" }], ["_next/static/chunks/a.js"], ["_next/static/media/a.woff2", { mode: "cors" }], ["_next/static/chunks/a.css"], ["pimg/480/1_a.jpg"], ["pimg/960/1_a.webp"], ["icons/icon-192.png"]];
   const no = [
-    ["https://mcdchalyzeqjkkgfeznd.supabase.co/rest/v1/rpc/app_bootstrap", { method: "POST" }], ["https://mcdchalyzeqjkkgfeznd.supabase.co/rest/v1/products?select=*"], ["https://mcdchalyzeqjkkgfeznd.supabase.co/functions/v1/rivhit-img?u=x"],
-    ["https://mcdchalyzeqjkkgfeznd.supabase.co/kerem-orders/_next/static/a.js"], ["https://fonts.gstatic.com/x.woff2"],
+    ["https://vpfyrbkczmdkbzezwwpb.supabase.co/rest/v1/rpc/app_bootstrap", { method: "POST" }], ["https://vpfyrbkczmdkbzezwwpb.supabase.co/rest/v1/products?select=*"], ["https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/rivhit-img?u=x"],
+    ["https://vpfyrbkczmdkbzezwwpb.supabase.co/kerem-orders/_next/static/a.js"], ["https://fonts.gstatic.com/x.woff2"],
     ["build-id.json"], ["build-id.json?t=1"], ["sw.js"], ["manifest.json"], ["public-catalog.json?b=1"], ["sitemap.xml"], ["catalog/index.txt?_rsc=1"], ["catalog/__next.catalog.txt"], ["frames/frame_0001.jpg"], ["hero.mp4"], ["zxing/zxing_reader.wasm"],
     ["catalog/", { mode: "cors" }], ["build-id.json", { mode: "navigate" }], ["catalog", { mode: "navigate" }], ["catalog/?_v=123", { mode: "navigate" }], ["admin/quotes/?q=7&_v=1", { mode: "navigate" }],
     ["login/", { method: "POST", mode: "navigate" }], ["_next/static/chunks/a.js", { method: "HEAD" }], ["pimg/480/a.jpg", { method: "PUT" }], ["icons/icon-192.png", { method: "DELETE" }], ["pimg/480/a.jpg", { headers: { range: "bytes=0-1" } }],

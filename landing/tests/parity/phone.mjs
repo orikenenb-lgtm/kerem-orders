@@ -285,4 +285,4 @@ export function newPhone(server) {
   phone.everything = () => JSON.stringify([{ ...phone.localStorage }, [...phone.kv], phone.tabs.map((t) => ({ ...t.session }))]);
   return phone;
 }
-export const KEY = "sb-mcdchalyzeqjkkgfeznd-auth-token";
+export const KEY = "sb-vpfyrbkczmdkbzezwwpb-auth-token";

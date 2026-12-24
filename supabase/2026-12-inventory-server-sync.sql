@@ -43,12 +43,12 @@ begin
                   where l.count_id = c.id and l.sync_status in ('pending', 'sent', 'in_progress'))
   loop
     perform net.http_post(
-      url := 'https://mcdchalyzeqjkkgfeznd.supabase.co/functions/v1/inventory-sync',
+      url := 'https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/inventory-sync',
       body := jsonb_build_object('action', 'sync_count', 'count_id', v_id),
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
         -- public anon key: only to pass the gateway's JWT check; the secret is what authorizes
-        'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1jZGNoYWx5emVxamtrZ2Zlem5kIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODAxMTg4NDMsImV4cCI6MjA5NTY5NDg0M30.nvmCWN5UrD0Uq0jAtsfLIScZQm95RY5z5IZwAn0Oars',
+        'Authorization', 'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZwZnlyYmtjem1ka2J6ZXp3d3BiIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTgwNDE0ODMsImV4cCI6MjExMzYxNzQ4M30.PEcPl6yoVv0MSjWOkSAVkQAJvzQLzXCebqUn03_lrR8',
         'x-inventory-cron', v_secret),
       timeout_milliseconds := 150000);
     n := n + 1;

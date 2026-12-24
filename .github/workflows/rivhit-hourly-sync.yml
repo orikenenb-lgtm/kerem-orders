@@ -8,7 +8,7 @@ name: Hourly Rivhit sync
 # Supabase; nothing is ever written back to Rivhit.
 #
 # One-time setup (GitHub → repo Settings → Secrets and variables → Actions):
-#   SUPABASE_URL               = https://mcdchalyzeqjkkgfeznd.supabase.co
+#   SUPABASE_URL               = https://vpfyrbkczmdkbzezwwpb.supabase.co
 #   SUPABASE_SERVICE_ROLE_KEY  = <Service role key from Supabase → Settings → API>
 # The rivhit-sync function must accept a service-role call (server-to-server).
 #

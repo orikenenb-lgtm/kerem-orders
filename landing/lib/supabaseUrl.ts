@@ -10,19 +10,19 @@
 
 import type { FunctionRegion } from "@supabase/supabase-js";
 
-export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://mcdchalyzeqjkkgfeznd.supabase.co";
+export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || "https://vpfyrbkczmdkbzezwwpb.supabase.co";
 
 /** The publishable key is made to be shipped to the browser; all access is
  *  enforced in the database by Row Level Security. Safe to commit. */
-export const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_ie1SyncNyRabOTCWTxt8pw_AsESY6F9";
+export const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || "sb_publishable_Xvy7f6A84vziPUG_1QoQ-g_5CA72q_h";
 
 /** Where the database is. An edge function that asks it many times must run
  *  next to it: left alone it starts near the phone and travels for every query. */
-export const SUPABASE_REGION = "ap-southeast-2" as FunctionRegion;
+export const SUPABASE_REGION = "eu-central-1" as FunctionRegion;
 
 /** The project the site used before. Whoever was signed in there stays signed
  *  in: his session is taken over once (adoptFormerSession). null = none. */
-export const FORMER_REF: string | null = null;
+export const FORMER_REF: string | null = "mcdchalyzeqjkkgfeznd";
 
 const sessionKey = (ref: string) => `sb-${ref}-auth-token`;
 

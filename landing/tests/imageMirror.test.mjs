@@ -32,7 +32,7 @@ async function browserModules(list) {
 const ACCOUNT = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/512481045/";
 const LINK = `${ACCOUNT}jom4r4xl`;
 const UPLOAD_ID = "11111111-2222-4333-8444-555555555555";
-const UPLOAD = `https://mcdchalyzeqjkkgfeznd.supabase.co/storage/v1/object/public/product-photos/${UPLOAD_ID}/1795700000000.jpg`;
+const UPLOAD = `https://vpfyrbkczmdkbzezwwpb.supabase.co/storage/v1/object/public/product-photos/${UPLOAD_ID}/1795700000000.jpg`;
 
 const { rivhitImg, mirrorKey, mirrorSrc, warmBigPhoto, MIRROR_WIDTH, MIRROR_BIG } =
   await browserModules(`512481045_jom4r4xl,512481045_jom4r4xl_r180-,512481045_old*,site_${UPLOAD_ID}_1795700000000`);
@@ -45,7 +45,7 @@ const GOOD = [[LINK, 0], [LINK, 180], [LINK, -90], [LINK, 360], [LINK, 90.4], [L
 const BAD = [
   LINK.replace("https", "http"), LINK.replace("api.rivhit.co.il", "evil.example"), LINK.replace("co.il", "co.il@evil.com"),
   `${ACCOUNT}../x`, `${LINK}?x=1`, `${ACCOUNT}a/b`, "", null, undefined, "not a link", "javascript:alert(1)",
-  UPLOAD.replace("https", "http"), UPLOAD.replace("mcdchalyzeqjkkgfeznd", "evil"), `${UPLOAD}?x=1`, UPLOAD.replace(".jpg", ".svg"), UPLOAD.replace("product-photos", "other"), UPLOAD.replace(UPLOAD_ID, ".."),
+  UPLOAD.replace("https", "http"), UPLOAD.replace("vpfyrbkczmdkbzezwwpb", "evil"), `${UPLOAD}?x=1`, UPLOAD.replace(".jpg", ".svg"), UPLOAD.replace("product-photos", "other"), UPLOAD.replace(UPLOAD_ID, ".."),
 ];
 
 await test("keys: plain ids only, rotation normalised like the proxy URL", () => {

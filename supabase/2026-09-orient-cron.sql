@@ -25,7 +25,7 @@ select cron.schedule(
   '5,20,35,50 * * * *',
   $job$
   select net.http_post(
-    'https://mcdchalyzeqjkkgfeznd.supabase.co/functions/v1/detect-orientation',
+    'https://vpfyrbkczmdkbzezwwpb.supabase.co/functions/v1/detect-orientation',
     body := '{"mode":"scan","limit":40}'::jsonb,
     headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer ' || (select value from public.secret_store where key='orient_run_token')),
     timeout_milliseconds := 170000);
