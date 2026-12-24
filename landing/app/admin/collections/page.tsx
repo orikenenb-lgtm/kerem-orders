@@ -252,12 +252,12 @@ export default function CollectionsAdminPage() {
       return;
     }
     const d = Math.round(pct * 100) / 100;
-    if (d > 50 && !confirm(`הנחה של ${d}% על כל המוצרים בקטלוג ״${c.name}״ — זו הנחה גדולה מאוד. להמשיך?`)) return;
+    if (d > 50 && !confirm(`הנחה של ${d}% על הקטלוג ״${c.name}״ — זו הנחה גדולה מאוד. להמשיך?`)) return;
     setErr("");
     const { error } = await supabase.from("collections").update({ discount_percent: d }).eq("id", c.id);
     if (error) { setErr("שמירת ההנחה נכשלה. בדקו את החיבור ונסו שוב."); return; }
     setNotice(d > 0
-      ? `הנחה של ${d}% הוחלה על כל המוצרים בקטלוג ״${c.name}״.`
+      ? `הנחה של ${d}% הוחלה על הקטלוג ״${c.name}״. מוצר שיש לו מחיר מותאם נשאר במחיר שלו.`
       : `ההנחה בקטלוג ״${c.name}״ בוטלה.`);
     loadCollections();
   };
@@ -1194,7 +1194,7 @@ export default function CollectionsAdminPage() {
         )}
 
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={crumbLink}>ניהול</Link> · קטלוגים ללקוחות
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · קטלוגים ללקוחות
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
           קטלוגים מותאמים ללקוחות
@@ -1255,7 +1255,7 @@ export default function CollectionsAdminPage() {
                     </div>
                     <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: tokens.dim }}>
                       {countHe(c.n ?? 0, "מוצר אחד", "מוצרים")} · {c.show_prices ? "עם מחירים" : "בלי מחירים"}
-                      {Number(c.discount_percent) > 0 ? ` · הנחה ${Number(c.discount_percent)}% על הכל` : ""}
+                      {Number(c.discount_percent) > 0 ? ` · הנחה ${Number(c.discount_percent)}%` : ""}
                     </div>
                   </div>
                   {/* Both texts have their place, one of them is seen: the buttons beside it do not move. */}

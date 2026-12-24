@@ -199,7 +199,7 @@ export default function ImagesReviewPage() {
         checked += d.checked ?? 0; flipped += d.flipped ?? 0;
         setAiMsg(`נסרקו ${num(checked)} · סובבו ${num(flipped)} · נותרו ${num(d.remaining ?? 0)}`);
         loadFixedCount();
-        if (!d.remaining || d.remaining <= 0) { setAiMsg(checked === 0 ? "✓ הסריקה הושלמה — אין תמונות חדשות לבדוק." : `✓ הסריקה הושלמה — ${flipped === 1 ? "סובבה תמונה אחת" : `סובבו ${num(flipped)} תמונות`} מתוך ${num(checked)} שנבדקו.`); break; }
+        if (!d.remaining || d.remaining <= 0) { setAiMsg(checked === 0 ? "✓ הסריקה הושלמה — אין תמונות חדשות לבדוק." : `✓ הסריקה הושלמה — ${flipped === 1 ? "סובבה תמונה אחת" : `סובבו ${num(flipped)} תמונות`} מתוך ${checked === 1 ? "אחת שנבדקה" : `${num(checked)} שנבדקו`}.`); break; }
         if ((d.checked ?? 0) === 0) { setAiMsg("נעצר: לא ניתן היה לקרוא את התמונות כרגע. נסו שוב בעוד כמה דקות."); break; }
       }
     } catch {
@@ -235,7 +235,7 @@ export default function ImagesReviewPage() {
           <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.6rem,4vw,2.4rem)", color: tokens.text }}>
             יישור תמונות
           </h1>
-          <Link href="/admin" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
+          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
         </div>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7, maxWidth: 720 }}>

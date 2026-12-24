@@ -143,7 +143,7 @@ export default function HiddenAdminPage() {
 
   /** One touch while scrolling took 145 products off the shop. Bringing back harms nobody and does not ask. */
   const mayHide = (what: string, n: number) =>
-    window.confirm(`להסתיר מהאתר את ${what} (${countHe(n, "מוצר אחד", "מוצרים")})? הלקוחות יפסיקו לראות אותם מיד. אפשר להחזיר בכל רגע.`);
+    window.confirm(`להסתיר מהאתר את ${what} (${countHe(n, "מוצר אחד", "מוצרים")})? הלקוחות יפסיקו לראות ${n === 1 ? "אותו" : "אותם"} מיד. אפשר להחזיר בכל רגע.`);
 
   // The permanent switch: a Rivhit GROUP the owner no longer sells. Hiding by
   // group survives every sync AND catches products that arrive into the group
@@ -242,7 +242,7 @@ export default function HiddenAdminPage() {
           </p>
           {groups.some((g) => g.hidden && g.products > 0 && g.group_id !== 999 && g.group_id !== 9999) && (
             <p style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: "#B45309", margin: "0.6rem 0 0", lineHeight: 1.6 }}>
-              <strong>שימו לב:</strong> קבוצה בלי וי כאן לא תופיע גם אם מסמנים אותה ברווחית ולוחצים ״עדכן עכשיו״ —
+              <strong>שימו לב:</strong> קבוצה בלי וי כאן לא תופיע גם אם מסמנים אותה ברווחית ולוחצים ״עדכון עכשיו״ —
               הסימון ברווחית לא מגיע לאתר. כרגע בלי וי:{" "}
               {groups.filter((g) => g.hidden && g.products > 0 && g.group_id !== 999 && g.group_id !== 9999).map((g) => `${g.name} (${num(g.products)})`).join(", ")}.
             </p>
@@ -359,7 +359,7 @@ export default function HiddenAdminPage() {
       <SiteHeader />
       <main id="main-content" tabIndex={-1} onClickCapture={guard.onClickCapture} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={crumbLink}>ניהול</Link> · הסתרה מהאתר
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · הסתרה מהאתר
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
           הסתרה מהאתר

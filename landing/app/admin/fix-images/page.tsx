@@ -224,7 +224,7 @@ export default function FixImagesPage() {
           <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
             תיקון תמונות
           </h1>
-          <Link href="/admin" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
+          <Link href="/admin/?tab=products" style={{ fontFamily: tokens.assistant, color: tokens.accent, fontWeight: 600, display: "inline-block", padding: "0.8rem 0", margin: "-0.8rem 0" }}>→ חזרה לניהול</Link>
         </div>
 
         <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.5rem", lineHeight: 1.7 }}>

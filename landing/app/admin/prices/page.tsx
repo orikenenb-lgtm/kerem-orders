@@ -154,7 +154,7 @@ export default function PricesAdminPage() {
       <SiteHeader />
       <main id="main-content" tabIndex={-1} style={{ maxWidth: 1280, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
-          <Link href="/admin" style={crumbLink}>ניהול</Link> · מחירים
+          <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · מחירים
         </div>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text }}>
           שינוי מחירים
@@ -407,7 +407,8 @@ function PriceEditor({ product, existing, known, customers, customerName, onClos
             value={newPrice}
             // Another number: what was said about the last one, and a yes to ₪0, are not about it.
             onChange={(e) => { setNewPrice(priceAsTyped(e.target.value)); setLocalErr(""); setConfirmFree(false); }}
-            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); save(); } }}
+            // On to the next question, "for whom". Not a save: the dialog opens with "all customers", and on a phone this is the key that puts the keyboard away.
+            onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); panelRef.current?.querySelector<HTMLElement>("[name=scope]:checked")?.focus(); } }}
             dir="ltr"
             inputMode="decimal"
             placeholder="לדוגמה: 12.50"

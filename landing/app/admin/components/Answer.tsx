@@ -32,7 +32,8 @@ export default function Answer({ said, say, inBar = false }: {
       role={said.bad ? "alert" : "status"}
       style={{ ...place, display: "flex", alignItems: "center", gap: "0.4rem", fontFamily: tokens.assistant, fontSize: "0.9rem", lineHeight: 1.4, color: said.bad ? "#C0143C" : "#1A7A4D", background: "#fff", border: "1px solid currentColor", borderRadius: 12, paddingInlineStart: "0.9rem" }}
     >
-      <span style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", padding: "0.5rem 0" }}>{said.text}</span>
+      {/* Eight long names of products are half of a small phone. */}
+      <span style={{ flex: 1, minWidth: 0, maxHeight: "30vh", overflowY: "auto", overflowWrap: "anywhere", padding: "0.5rem 0" }}>{said.text}</span>
       <button onClick={() => say(null)} aria-label="סגירת ההודעה" style={{ width: 44, height: 44, flexShrink: 0, border: "none", background: "none", color: tokens.body, fontSize: "1rem", cursor: "pointer" }}>✕</button>
     </div>
   );

@@ -33,15 +33,16 @@ const product = (n: number, name: string, price: number, category: string) => ({
 const GUN = product(1, "אקדח גל'י  בקופסה קרטון 192 יח", 12, "רובים");
 const BALL = product(2, "כדור גומי ברצלונה איכותי 1/12 קרטון 300", 6, "כדורים");
 const LONG = product(3, "כדורי ג'לי 7-8 זוהר בחושך 7000 חי 1/16 בדיספלאי 192 ק עם אורות וצלילים", 30, "כדורים");
-const FAR = 130;
+const DOLL = product(4, "בובת בד", 20, "הפתעות"), SCOOTER = product(5, "קורקינט", 30, "הפתעות");
+const MANY = 130, ALL = MANY + 5;
 
 class Db {
   /** set_price_override() of today deletes the prices of all other customers; the new one is supabase/2026-12-walk-lists.sql. */
   fn: "today" | "new" = "today";
-  products = [GUN, BALL, LONG, product(4, "בובת בד", 20, "הפתעות"), ...Array.from({ length: FAR }, (_, i) => product(i + 10, `צעצוע ${String(i + 1).padStart(3, "0")}`, 10, i % 10 ? "הפתעות" : "כדורים"))].map((p) => ({ ...p }));
+  products = [GUN, BALL, LONG, DOLL, SCOOTER, ...Array.from({ length: MANY }, (_, i) => product(i + 10, `צעצוע ${String(i + 1).padStart(3, "0")}`, 10, i % 10 ? "הפתעות" : "כדורים"))].map((p) => ({ ...p }));
   customers = [["north", "צעצועי הצפון"], ["world", "עולם הילד"], ["new", "חנות חדשה"]].map(([id, business_name]) => ({ id, business_name, full_name: null, discount_percent: 0, role: "customer" }));
   collections = [["A", "רשימה לצעצועי הצפון"], ["B", "מבצע חנוכה"]].map(([id, name], i) => ({ id, slug: `slug${id}`, name, show_prices: true, discount_percent: 0, is_active: true, created_at: `2026-12-0${9 - i}T00:00:00Z` }));
-  members = [["A", "p001"], ["A", "p003"], ["A", "p004"], ["B", "p003"], ["B", "p004"]].map(([collection_id, product_id], sort_order) => ({ collection_id, product_id, sort_order, price_override: null as number | null, added_at: "2026-12-01T00:00:00Z" }));
+  members = [["A", GUN.id], ["A", SCOOTER.id], ["A", DOLL.id], ["B", SCOOTER.id], ["B", DOLL.id]].map(([collection_id, product_id], sort_order) => ({ collection_id, product_id, sort_order, price_override: null as number | null, added_at: "2026-12-01T00:00:00Z" }));
   overrides: { id: string; product_id: string; user_id: string | null; price: number }[] = [];
   hiddenGroups = new Set<number>();
   calls: Call[] = [];
@@ -140,7 +141,7 @@ async function open(browser: Browser, baseURL: string | undefined, url: string, 
   p.on("console", (m) => { if (m.type() === "error" && !IGNORED.some((re) => re.test(m.text()))) errors.push(m.text()); });
   p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
   p.on("dialog", (d) => { dialogs.seen.push(`${d.type()}: ${d.message()}`); void (dialogs.answer ? d.accept() : d.dismiss()); });
-  await p.goto("admin/"); // so that there is something to go back to
+  await p.goto("admin/hidden/"); // so that there is something to go back to
   await p.goto(url);
   return { p, db, dialogs, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
@@ -182,7 +183,7 @@ test.describe("price lists for customers", () => {
     await fields(p).nth(0).fill("27");
     await tap(btn(bar(p), "שמירת מחיר אחד"));
     await expect(bar(p)).toContainText("מחיר אחד נשמר בקטלוג.");
-    expect([db.list("A"), db.list("B")]).toEqual([{ p001: null, p003: null, p004: null }, { p003: 27, p004: null }]);
+    expect([db.list("A"), db.list("B")]).toEqual([{ [GUN.id]: null, [SCOOTER.id]: null, [DOLL.id]: null }, { [SCOOTER.id]: 27, [DOLL.id]: null }]);
     await done();
   });
 
@@ -232,7 +233,7 @@ test.describe("price lists for customers", () => {
     await expect(fields(p)).toHaveCount(0);
     await expect(p).toHaveURL(/\/admin\/collections\/$/);
     await p.goBack();
-    await expect(p).toHaveURL(/\/admin\/$/);
+    await expect(p).toHaveURL(/\/admin\/hidden\/$/);
     expect(db.writes()).toEqual([]);
     await done();
   });
@@ -259,11 +260,11 @@ test.describe("price lists for customers", () => {
     db.members.push(...db.products.slice(10, 40).map((x, i) => ({ collection_id: "A", product_id: x.id, sort_order: 10 + i, price_override: null, added_at: "2026-11-01T00:00:00Z" })));
     await openList(p, "A");
     dialogs.answer = false;
-    await tap(btn(card(p, LONG.name), "₪ שינוי מחיר"));
-    await p.keyboard.type("3"); // of 30
+    await tap(btn(card(p, DOLL.name), "₪ שינוי מחיר"));
+    await p.keyboard.type("2"); // of 20
     await p.keyboard.press("Enter");
     await expect.poll(() => dialogs.seen.length).toBe(1);
-    expect(dialogs.seen[0]).toContain("₪3.00, הוא עשירית מהמחיר הרגיל (₪30.00) או פחות");
+    expect(dialogs.seen[0]).toContain("₪2.00, הוא עשירית מהמחיר הרגיל (₪20.00) או פחות");
     await p.keyboard.press("Escape");
     await toPrices(p);
     for (let i = 3; i < 33; i++) await fields(p).nth(i).fill("1"); // of 10
@@ -281,7 +282,7 @@ test.describe("price lists for customers", () => {
     let n = 0;
     db.fails = (c) => c.method === "POST" && c.path === "collection_products" && ++n === 2;
     await btn(p, "הוספת כל המוצרים המוצגים לקטלוג").click();
-    const said = p.getByText(`נוספו 100 מתוך ${FAR + 1} ואז ההוספה נכשלה.`, { exact: false });
+    const said = p.getByText(`נוספו 100 מתוך ${ALL - 3} ואז ההוספה נכשלה.`, { exact: false });
     await expect(said).toBeVisible();
     await expect(bar(p)).toContainText("103 מוצרים בקטלוג"); // the lists were read again
     await p.waitForTimeout(300);
@@ -292,7 +293,7 @@ test.describe("price lists for customers", () => {
     await expect(undo).toBeInViewport();
     await undo.click();
     await expect(bar(p)).toContainText("הוסרו 100 מוצרים");
-    expect(Object.keys(db.list("A"))).toEqual(["p001", "p003", "p004"]);
+    expect(Object.keys(db.list("A"))).toEqual([GUN.id, SCOOTER.id, DOLL.id]);
     expect(dialogs.seen).toHaveLength(2);
     await done();
   });
@@ -308,7 +309,7 @@ test.describe("price lists for customers", () => {
       o.observe(c, { childList: true, subtree: true });
     });
     await btn(it, "+ הוספה לקטלוג").click();
-    await expect(btn(it, "מוסיף…")).toBeDisabled();
+    await expect.soft(btn(it, "מוסיף…")).toBeDisabled();
     d.open();
     await expect(btn(it, /^הסרת /)).toBeVisible();
     await p.waitForTimeout(500);
@@ -330,7 +331,9 @@ test.describe("price lists for customers", () => {
   });
 
   test("on the phone the price field stays inside its card, and a long name inside the screen", async ({ browser, baseURL }) => {
-    const { p, done } = await open(browser, baseURL, "admin/collections/");
+    const db = new Db();
+    db.members[0].product_id = LONG.id;
+    const { p, done } = await open(browser, baseURL, "admin/collections/", db);
     await openList(p, "A");
     const it = card(p, LONG.name);
     await tap(btn(it, "₪ שינוי מחיר"));
@@ -358,7 +361,25 @@ test.describe("price lists for customers", () => {
     await done();
   });
 
-  test("a number typed over one that is being saved is the next change, not lost; a wrong one is said where he is", async ({ browser, baseURL }) => {
+  test("a number typed over one that is being saved is the next change, and is not lost", async ({ browser, baseURL }) => {
+    const { p, db, done } = await open(browser, baseURL, "admin/collections/");
+    await openList(p, "A");
+    await toPrices(p);
+    const save = btn(bar(p), /^שמירת/), d = door();
+    db.late = (c) => (c.method === "POST" && c.path === "collection_products" ? d.shut : undefined);
+    await fields(p).nth(2).fill("18");
+    await tap(save);
+    await expect.poll(() => db.list("A")[DOLL.id]).toBe(18);
+    await fields(p).nth(2).fill("17");
+    d.open();
+    await expect(btn(bar(p), "שומר…")).toHaveCount(0);
+    await expect(fields(p).nth(2)).toHaveValue("17");
+    await tap(save);
+    await expect.poll(() => db.list("A")[DOLL.id]).toBe(17);
+    await done();
+  });
+
+  test("what came of the saving stands in the bar he pressed, and only the newest answer", async ({ browser, baseURL }) => {
     const { p, db, done } = await open(browser, baseURL, "admin/collections/");
     await openList(p, "A");
     await toPrices(p);
@@ -366,27 +387,25 @@ test.describe("price lists for customers", () => {
     await fields(p).nth(2).fill("18");
     await tap(btn(bar(p), "שמירת 2 מחירים"));
     await expect(bar(p).getByRole("alert")).toContainText("לא נשמר אף מחיר");
-    await expect(bar(p)).toBeInViewport();
+    await expect(bar(p).getByRole("alert")).toBeInViewport();
+    await expect(fields(p).nth(1)).toHaveAttribute("aria-invalid", "true");
     expect(db.writes()).toEqual([]);
     await fields(p).nth(1).fill("");
-    const d = door();
-    db.late = (c) => (c.method === "POST" && c.path === "collection_products" ? d.shut : undefined);
+    db.fails = (c) => c.method === "POST" && c.path === "collection_products";
     await tap(btn(bar(p), "שמירת מחיר אחד"));
-    await expect.poll(() => db.list("A").p004).toBe(18);
-    await fields(p).nth(2).fill("17");
-    d.open();
-    await expect(bar(p)).toContainText("מחיר אחד נשמר בקטלוג.");
-    await expect(fields(p).nth(2)).toHaveValue("17");
-    await expect(bar(p).getByRole("alert")).toHaveCount(0); // one answer, the newest
+    await expect(bar(p).getByRole("alert")).toContainText(`המחיר לא נשמר: ${DOLL.name}. המחירים הקודמים נשארו, והשדות עדיין מלאים כדי לשמור שוב.`);
+    db.fails = () => false;
     await tap(btn(bar(p), "שמירת מחיר אחד"));
-    await expect.poll(() => db.list("A").p004).toBe(17);
+    await expect(bar(p).getByRole("status")).toContainText("מחיר אחד נשמר בקטלוג.");
+    await expect(bar(p).getByRole("alert")).toHaveCount(0);
+    expect(db.list("A")[DOLL.id]).toBe(18);
     await done();
   });
 
   test("what the customer will not see is said: a link that is off, products that are gone, and \"could not be read\" is not \"empty\"", async ({ browser, baseURL }) => {
     const db = new Db();
     db.collections[1].is_active = false;
-    db.products[3].is_active = false;
+    db.products[3].is_active = false; // the doll
     const { p, done } = await open(browser, baseURL, "admin/collections/", db);
     await btn(p.locator("#col-B"), "📋 העתקת קישור").click();
     await expect(p.getByRole("alert").filter({ hasText: "אבל הוא כבוי: הלקוח לא יראה כלום" })).toBeInViewport();
@@ -404,19 +423,35 @@ test.describe("price lists for customers", () => {
     await done();
   });
 
+  test("the Excel of a list without prices has them, and that is said before the file goes on to the chain", async ({ browser, baseURL }) => {
+    const db = new Db();
+    db.collections[0].show_prices = false;
+    db.products[3].is_active = false; // the doll
+    const { p, done } = await open(browser, baseURL, "admin/collections/", db);
+    await openList(p, "A");
+    const file = p.waitForEvent("download");
+    await tap(btn(bar(p), /ייצוא לאקסל/));
+    expect((await file).suggestedFilename()).toMatch(/^(קטלוג-רשימה לצעצועי הצפון\.xlsx|download)$/); // this Chromium drops a Hebrew name
+    await expect(bar(p)).toContainText("ירד — 2 מוצרים");
+    await expect(bar(p)).toContainText("מוצר אחד לא נכלל כי הוא לא מופיע ללקוח. שימו לב: בקובץ יש מחירים, למרות שהקישור מוגדר בלי מחירים.");
+    await done();
+  });
+
   test("another discount is in force when its button was pressed, and the field shows what is in force", async ({ browser, baseURL }) => {
     const { p, db, done } = await open(browser, baseURL, "admin/collections/");
     const a = p.locator("#col-A"), field = p.getByLabel("אחוז הנחה מותאם לקטלוג רשימה לצעצועי הצפון"), now = () => db.collections[0].discount_percent;
     await field.fill("15");
+    await tap(btn(a, "20%"));
+    await expect.poll(now).toBe(20);
+    await expect(field).toHaveValue("20"); // not 15, which is in force nowhere
+    await field.fill("15");
     await btn(a, "החלה").click();
     await expect.poll(now).toBe(15);
     await expect(btn(a, "החלה")).toBeDisabled();
-    await tap(btn(a, "20%"));
-    await expect(field).toHaveValue("20");
     await field.fill("-15");
     await field.press("Enter");
     await expect(p.getByRole("alert").filter({ hasText: "אחוז ההנחה חייב להיות בין 0 ל־99.99." })).toBeInViewport();
-    expect(now()).toBe(20);
+    expect(now()).toBe(15);
     await done();
   });
 });
@@ -438,16 +473,18 @@ test.describe("prices", () => {
       const { p, done } = await open(browser, baseURL, "admin/prices/", db);
       await edit(p, LONG.name);
       await dialog(p).getByText("על לקוחות מסוימים").click();
-      await expect(dialog(p).getByRole("checkbox", { checked: true })).toHaveCount(0); // whoever is ticked gets the new price
-      await expect(dialog(p).getByRole("checkbox").first()).toHaveAccessibleName(/צעצועי הצפון · היום ₪24\.00/);
+      await expect.soft(dialog(p).getByRole("checkbox", { checked: true }), "whoever is ticked gets the new price").toHaveCount(0);
+      await dialog(p).getByLabel(/צעצועי הצפון/).uncheck();
       await dialog(p).getByLabel(/עולם הילד/).check();
       await price(p).fill("20");
-      await price(p).press("Enter");
-      await expect(p.getByRole("status").filter({ hasText: "₪20.00 ללקוח עולם הילד." })).toBeInViewport();
+      await btn(dialog(p), "שמירת המחיר").click();
+      await expect(dialog(p)).toHaveCount(0);
       expect(db.prices(LONG.id)).toEqual({ "": 29, north: 24, world: 20 });
+      await expect(p.getByRole("status").filter({ hasText: "₪20.00 ללקוח עולם הילד." })).toBeInViewport();
       // Two at once: one who has a price, and one who has none.
       await edit(p, LONG.name);
       await dialog(p).getByText("על לקוחות מסוימים").click();
+      await expect(dialog(p).getByRole("checkbox").first()).toHaveAccessibleName(/צעצועי הצפון · היום ₪24\.00/); // who has a price of his own stands first
       for (const name of [/צעצועי הצפון/, /חנות חדשה/]) await dialog(p).getByLabel(name).check();
       await price(p).pressSequentially("22,50"); // a comma is a point, not a hundred times as much
       await expect(price(p)).toHaveValue("22.50");
@@ -491,13 +528,16 @@ test.describe("prices", () => {
     await btn(dialog(p), "שמירת המחיר").click();
     await expect(dialog(p).getByRole("alert")).toContainText("מחיר 0 יהפוך את המוצר לחינם");
     await price(p).fill("1.2"); // of 12
-    await expect(dialog(p).getByRole("alert")).toHaveCount(0);
-    await expect(dialog(p)).toContainText("⚠ המחיר הוא עשירית מהמחיר ברווחית (₪12.00) או פחות.");
+    await expect.soft(dialog(p).getByRole("alert")).toHaveCount(0);
+    await expect.soft(dialog(p)).toContainText("⚠ המחיר הוא עשירית מהמחיר ברווחית (₪12.00) או פחות.");
     dialogs.answer = false;
     await btn(dialog(p), "שמירת המחיר").click();
     expect(dialogs.seen).toEqual(["confirm: ₪1.20 הוא עשירית מהמחיר ברווחית (₪12.00) או פחות. לשמור את המחיר בכל זאת?"]);
     expect(db.writes()).toEqual([]);
     await price(p).fill("11");
+    await price(p).press("Enter"); // the key that puts the keyboard of the phone away: it goes on to "for whom", and saves nothing for everybody
+    await expect(dialog(p).getByLabel("על כל הלקוחות")).toBeFocused();
+    expect(db.writes()).toEqual([]);
     await btn(dialog(p), "שמירת המחיר").click();
     await expect.poll(() => db.prices(GUN.id)).toEqual({ "": 11 });
     await done();
@@ -509,9 +549,9 @@ test.describe("prices", () => {
     const isSave = (c: Call) => c.path === "rpc/set_price_override";
     db.late = (c) => (isSave(c) ? d.shut : undefined);
     const slow = async (name: string) => { await edit(p, name); await price(p).fill("9"); await btn(dialog(p), "שמירת המחיר").click(); await btn(dialog(p), "סגירה").click(); await edit(p, LONG.name); await price(p).fill("28"); };
-    await slow("בובת בד");
+    await slow(DOLL.name);
     d.open();
-    await expect(p.getByText("בובת בד: ₪9.00 לכל הלקוחות.")).toBeVisible();
+    await expect(p.getByText(`${DOLL.name}: ₪9.00 לכל הלקוחות.`)).toBeVisible();
     await expect(price(p)).toHaveValue("28");
     await btn(dialog(p), "סגירה").click();
     d = door();
@@ -520,7 +560,7 @@ test.describe("prices", () => {
     d.open();
     await expect(p.getByRole("alert").filter({ hasText: "צעצוע 001: השמירה נכשלה" })).toBeVisible();
     await expect(price(p)).toHaveValue("28");
-    expect(db.overrides.map((o) => [o.product_id, o.price])).toEqual([["p004", 9]]);
+    expect(db.overrides.map((o) => [o.product_id, o.price])).toEqual([[DOLL.id, 9]]);
     await done();
   });
 
@@ -551,12 +591,13 @@ test.describe("search", () => {
     test(`${url}: a product is found by its name as the screen shows it, and by words that are not side by side`, async ({ browser, baseURL }) => {
       const { p, db, done } = await open(browser, baseURL, url);
       if (url.includes("collections")) await p.locator("#col-toggle-A").click();
-      const main = p.locator("#main-content"), field = search(p);
+      // Among the cards of the shop: the list of the customer has the name as well.
+      const shown = p.locator(url.includes("collections") ? ".kt-card" : "#main-content"), field = search(p);
       for (const [typed, name] of [[GUN.name.replace(/ +/g, " "), GUN.name], ["ברצלונה כדור", BALL.name], ["גל׳י", GUN.name]]) {
         db.calls = [];
         await field.fill(typed);
-        await expect(main.getByText(name).first(), typed).toBeVisible();
-        await expect(main.getByText("צעצוע 001"), typed).toHaveCount(0);
+        await expect(shown.getByText("צעצוע 001"), typed).toHaveCount(0); // the list of before is gone
+        await expect(shown.getByText(name, { exact: true }), typed).toBeVisible(); // exact: "nothing was found for …" has the name in it as well
         const q = db.asked().at(-1)!.q; // one condition for every word: they are joined by AND
         expect(q.getAll("or").length + q.getAll("name").length, typed).toBe(typed.split(" ").length);
       }
@@ -568,7 +609,7 @@ test.describe("search", () => {
     const { p, db, done } = await open(browser, baseURL, "admin/collections/");
     await p.locator("#col-toggle-A").click();
     const field = search(p), all = btn(p, "הוספת כל המוצרים המוצגים לקטלוג");
-    await expect(all).toContainText(`כל ${FAR + 4} המוצרים`);
+    await expect(all).toContainText(`כל ${ALL} המוצרים`);
     const d = door();
     db.late = (c) => (c.q.get("or")?.includes("%כד%") ? d.shut : undefined);
     await field.fill("כד");
@@ -604,7 +645,7 @@ test.describe("hiding", () => {
     Object.assign(db.products[3], { hidden_manually: true, is_active: false });
     const { p, done } = await open(browser, baseURL, "admin/hidden/", db);
     const answers = async (typed: string, answer: string) => { await search(p).fill(typed); await expect(p.getByText(answer)).toBeInViewport(); };
-    await answers("צעצוע", `נמצאו: ${FAR} מוצרים באתר`);
+    await answers("צעצוע", `נמצאו: ${MANY} מוצרים באתר`);
     await expect(p.getByText("מוצגים 30 הראשונים.", { exact: false })).toBeVisible();
     await answers("בובת", "נמצאו: מוצר מוסתר אחד");
     await answers("הפתעות", "נמצאו: מוצר מוסתר אחד · קבוצה אחת · קטגוריה אחת");
@@ -624,12 +665,13 @@ test.describe("hiding", () => {
     await expect(hide).toHaveCount(1);
     db.fails = (c) => c.path === "rpc/set_product_hidden";
     await tap(hide);
-    await expect(p.getByRole("alert").filter({ hasText: "הפעולה נכשלה. בדקו את החיבור ונסו שוב." })).toBeInViewport();
+    await expect.soft(p.getByRole("alert").filter({ hasText: "הפעולה נכשלה. בדקו את החיבור ונסו שוב." })).toBeInViewport();
     await expect(hide).toHaveCount(1);
     db.fails = () => false;
     await tap(hide);
-    await expect(p.getByRole("status").filter({ hasText: `״${BALL.name}״ הוסתר מהאתר.` })).toBeInViewport();
+    await expect.poll(() => db.products[1].is_active).toBe(false);
     await expect(hide).toHaveCount(0);
+    await expect(p.getByRole("status").filter({ hasText: `״${BALL.name}״ הוסתר מהאתר.` })).toBeInViewport();
     await expect(p.getByText("נמצאו: מוצר מוסתר אחד")).toBeVisible();
     await tap(back); // found by the same words, without looking for it at the bottom
     await expect(p.getByText("נמצאו: מוצר אחד באתר")).toBeVisible();
@@ -682,7 +724,7 @@ test.describe("photos", () => {
     await expect(p.getByText("צעצוע 001")).toBeVisible();
     await expect(p.getByText("הכול נבדק", { exact: false })).toHaveCount(0);
     d.open();
-    const line = p.getByText(`נבדקו 1 מתוך ${FAR + 4}`);
+    const line = p.getByText(`נבדקו 1 מתוך ${ALL}`);
     await expect(line).toBeVisible();
     await p.mouse.move(200, 500);
     await p.evaluate(() => window.scrollTo(0, 1500));
