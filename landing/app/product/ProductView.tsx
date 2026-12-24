@@ -113,6 +113,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
   const [frame, big, press] = useBigPhoto();
+  const [missing, setMissing] = useState(false);
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
   const { pays, list, special } = priceOf(p, c);
   const { discount } = c;
@@ -132,7 +133,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   const related = useDeferredValue(similar, onBack ? NONE : similar);
 
   const photo = (
-    <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0}
+    <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0} onMissing={setMissing}
       imgStyle={big ? undefined : { maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
       placeholderStyle={{ fontSize: "4rem", background: "none" }} />
   );
@@ -149,9 +150,9 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
             details below don't jump when it arrives. */}
         <div ref={frame} className={big ? `${ui.imageFrame} ${ui.imageBig}` : ui.imageFrame} onPointerMove={big ? follow : undefined}>
           {p.picture_link ? (
-            <button type="button" onClick={press} aria-pressed={big} aria-label={big ? "הקטנת התמונה" : "הגדלת התמונה"} className={ui.photoBtn}>
+            <button type="button" onClick={press} disabled={missing && !big} aria-pressed={big} aria-label={big ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
               {photo}
-              {!big && <span aria-hidden="true" className={ui.photoHint}>🔍 להגדלה</span>}
+              {!big && !missing && <span aria-hidden="true" className={ui.photoHint}>🔍 להגדלה</span>}
             </button>
           ) : photo}
         </div>

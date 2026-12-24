@@ -70,6 +70,7 @@ export default function ProductImage({
   imgStyle,
   placeholderStyle,
   onStatus,
+  onMissing,
   retryKey = 0,
   priority = false,
 }: {
@@ -86,6 +87,8 @@ export default function ProductImage({
   placeholderStyle?: React.CSSProperties;
   /** Manager screens subscribe here to disable controls / show the failure stage. */
   onStatus?: (s: ProductImageStatus) => void;
+  /** Does "אין תמונה" stand in the place of the photo? (Told on every change; the copies are used as always.) */
+  onMissing?: (missing: boolean) => void;
   /** Bump to restart the whole chain (the admin "נסה שוב" button). */
   retryKey?: number;
   /** One of the first cards of a grid — on screen (or just below it) the
@@ -168,7 +171,10 @@ export default function ProductImage({
   }, [phase, id]);
 
   // Keep the parent informed without making the callback a render dependency.
-  const tell = useEffectEvent(() => onStatus?.({ phase: failed ? "failed" : phase, stage: stageOf(attempt, link) }));
+  const tell = useEffectEvent(() => {
+    onStatus?.({ phase: failed ? "failed" : phase, stage: stageOf(attempt, link) });
+    onMissing?.(failed);
+  });
   useEffect(() => { tell(); }, [failed, phase, attempt, link]);
 
   if (failed) {

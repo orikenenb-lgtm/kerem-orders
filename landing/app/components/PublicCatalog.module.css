@@ -680,6 +680,9 @@
     max-height: clamp(480px, 92dvh - 300px, 900px);
   }
 }
+.photoBtn:disabled {
+  cursor: default; /* there is no photo */
+}
 /* Inside, or the frame cuts it off. */
 .photoBtn:focus-visible {
   outline-offset: -4px;

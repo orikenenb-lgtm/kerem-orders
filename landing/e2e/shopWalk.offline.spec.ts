@@ -668,3 +668,68 @@ test("on a computer: two full rows of similar products, nothing smaller with thr
   expect(await page.locator("footer").evaluate((f) => f.getBoundingClientRect().bottom), "of 1080").toBeGreaterThan(1075);
   await x.done();
 });
+
+test("the photo of a product: a press makes it twice as big in its frame, and nothing beside it moves", async ({ browser, baseURL }) => {
+  const WITH = make("with", "מוצר עם תמונה", 10, { picture_link: "https://api.rivhit.co.il/online/FileService.svc/getItemPic/1/1" }), WITHOUT = make("without", "מוצר בלי תמונה", 10);
+  for (const device of [undefined, COMPUTER]) {
+    const x = await phone(browser, baseURL, new Db([WITH, WITHOUT]), {}, device ? { device } : {}), { page } = x;
+    await page.goto("catalog/");
+    await card(page, WITH).getByRole("link", { name: `פרטים על ${WITH.name}` }).click();
+    const enlarge = page.getByRole("button", { name: "הגדלת התמונה" }), img = page.locator("#main-content img").first(), title = page.locator("main:visible h1");
+    await expect(enlarge).toBeVisible();
+    await expect(img).toHaveJSProperty("complete", true);
+    const sizes = async () => [(await img.boundingBox())!.width, (await title.boundingBox())!.y, await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)];
+    const [small, at] = await sizes();
+    await enlarge.click();
+    const smaller = page.getByRole("button", { name: "הקטנת התמונה" });
+    await expect(smaller).toHaveAttribute("aria-pressed", "true");
+    const [big, stays, wide] = await sizes();
+    expect(big / small, "twice as big").toBeGreaterThan(1.9);
+    expect([stays, wide]).toEqual([at, 0]);
+    // It begins in the middle, and all of it can be reached.
+    const frame = smaller.locator(".."), scrolled = () => frame.evaluate((f) => [Math.abs(f.scrollLeft) / (f.scrollWidth - f.clientWidth), f.scrollTop / (f.scrollHeight - f.clientHeight)]);
+    for (const part of await scrolled()) expect(part).toBeCloseTo(0.5, 1);
+    if (device) {
+      const b = (await frame.boundingBox())!;
+      await page.mouse.move(b.x + b.width * 0.1, b.y + b.height * 0.9);
+      await expect.poll(async () => (await scrolled()).map((n) => Math.round(n * 10) / 10), "it follows the mouse").toEqual([0.9, 0.9]);
+    }
+    await smaller.click();
+    await expect(enlarge).toBeVisible();
+    expect((await sizes()).slice(0, 2)).toEqual([small, at]);
+    // Where the photo cannot be loaded there is nothing to enlarge.
+    await page.goBack();
+    await card(page, WITHOUT).getByRole("link", { name: `פרטים על ${WITHOUT.name}` }).click();
+    await expect(title).toHaveText(WITHOUT.name);
+    await expect(page.locator("#main-content").getByText("אין תמונה").first()).toBeVisible();
+    await expect(enlarge).toHaveCount(0);
+    await expect(page.getByText("🔍 להגדלה")).toHaveCount(0);
+    await x.done();
+  }
+});
+
+test("what stays at the top of a phone leaves most of the screen to the products, and all categories are one press away", async ({ browser, baseURL }) => {
+  const kinds = ["דספלאים מותגים", "50 אחוז הנחה", "הפתעות", "מוצרי בנים", "מוצרי טליה", "מותגים", "לגו מותגים", "סקוויזי וסקוצי", "חדש 1", "רובים"];
+  const goods = Array.from({ length: 40 }, (_, i) => make(`k${i}`, `מוצר ${i}`, 10, { category: kinds[i % 10] }));
+  for (const [width, height] of [[393, 786], [360, 740], [320, 640]]) {
+    const x = await phone(browser, baseURL, new Db(goods), {}, { device: { viewport: { width, height }, hasTouch: true, isMobile: true } }), { page } = x;
+    await page.goto("catalog/");
+    await expect(page.locator("[data-pid]").first()).toBeVisible();
+    await page.evaluate(() => scrollTo(0, 1200));
+    const more = page.getByRole("button", { name: "עוד 4 קטגוריות" });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const { bottom } = await page.locator('[class*="sticky"]').first().evaluate((e) => e.getBoundingClientRect());
+    expect(bottom / height, `${width}: the part that stays`).toBeLessThan(0.4);
+    // The button does not scroll away with the row, and does not lie on it.
+    const row = page.getByRole("group", { name: "סינון לפי קטגוריה" });
+    await row.evaluate((r) => { r.scrollLeft = -r.scrollWidth; });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const [a, b] = [(await more.boundingBox())!, (await row.boundingBox())!];
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1);
+    await more.tap();
+    await expect(row.getByRole("button")).toHaveCount(11);
+    await page.getByRole("button", { name: "✕ סגירת הקטגוריות" }).tap();
+    await expect(more).toBeVisible();
+    await x.done();
+  }
+});

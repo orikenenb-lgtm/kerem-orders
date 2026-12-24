@@ -81,6 +81,9 @@
   background: none;
   cursor: zoom-in;
 }
+.photoBtn:disabled {
+  cursor: default; /* there is no photo */
+}
 /* Inside, or the frame cuts it off. */
 .photoBtn:focus-visible {
   outline-offset: -4px;
