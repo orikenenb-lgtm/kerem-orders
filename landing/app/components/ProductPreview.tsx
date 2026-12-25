@@ -4,8 +4,9 @@
 // one customer (/collection). It shows ONLY what those lists have: the photo, the
 // name, the category and what the page says about the price. No code, no stock.
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import ProductImage from "./ProductImage";
+import { useBigPhoto } from "./useBigPhoto";
 import { holdPage } from "../../lib/ui";
 import ui from "./PublicCatalog.module.css";
 
@@ -17,17 +18,8 @@ export default function ProductPreview({ product, children, onClose }: {
 }) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
-  // A press on the photo makes it twice as big (the styles say how), to be moved
-  // around in its frame. The phone's own pinch keeps working: nothing is hijacked.
-  const [zoomed, setZoomed] = useState(false);
-  const frame = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const f = frame.current;
-    if (!zoomed || !f) return;
-    // From the middle, where the toy is.
-    const [all, seen] = [f.children[0], f].map((e) => e.getBoundingClientRect());
-    f.scrollBy({ left: all.left + all.width / 2 - seen.left - seen.width / 2, top: (all.height - seen.height) / 2, behavior: "instant" });
-  }, [zoomed]);
+  const [frame, zoomed, press] = useBigPhoto();
+  const [missing, setMissing] = useState(false);
 
   useEffect(() => {
     closeBtnRef.current?.focus();
@@ -67,7 +59,7 @@ export default function ProductPreview({ product, children, onClose }: {
 
   // zoom = request the wider 960 variant
   const photo = (
-    <ProductImage pictureLink={product.picture_link} name={product.name} width={zoomed ? 960 : 480} rotation={product.rotation_override ?? 0} placeholderStyle={{ minHeight: 220 }} />
+    <ProductImage pictureLink={product.picture_link} name={product.name} width={zoomed ? 960 : 480} rotation={product.rotation_override ?? 0} onMissing={setMissing} placeholderStyle={{ minHeight: 220 }} />
   );
   return (
     <div onClick={onClose} className={ui.backdrop}>
@@ -93,12 +85,12 @@ export default function ProductPreview({ product, children, onClose }: {
 
         <div ref={frame} className={zoomed ? `${ui.photo} ${ui.photoBig}` : ui.photo}>
           {product.picture_link ? (
-            <button type="button" onClick={() => setZoomed((z) => !z)} aria-pressed={zoomed} aria-label={zoomed ? "הקטנת התמונה" : "הגדלת התמונה"} className={ui.photoBtn}>
+            <button type="button" onClick={press} disabled={missing && !zoomed} aria-label={zoomed ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
               {photo}
             </button>
           ) : photo}
         </div>
-        {product.picture_link && (
+        {product.picture_link && (zoomed || !missing) && (
           <p className={ui.hint}>
             {zoomed ? "לחיצה נוספת מקטינה חזרה" : "אפשר ללחוץ על התמונה להגדלה"}
           </p>

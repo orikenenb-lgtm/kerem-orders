@@ -943,7 +943,7 @@ test("two customers on one phone: nobody sees prices, orders or the cart of the 
 
   await x.page.getByRole("button", { name: "תפריט" }).tap();
   await x.page.getByRole("button", { name: "התנתקות" }).tap();
-  await expect(x.page.getByRole("link", { name: "כניסה לחשבון" })).toBeVisible();
+  await expect(x.page.locator("main").getByRole("link", { name: "התחברות" })).toBeVisible();
   await x.page.goBack().catch(() => null);
   await expect(x.page).toHaveURL(/\/login\/$/);
   await x.page.evaluate(() => { (window as unknown as { film: Set<string> }).film.clear(); });
@@ -1235,7 +1235,7 @@ test("the home page has the right buttons from the first paint: a customer's, or
     const check = async (when: string) => {
       await expect(x.page.getByRole("heading", { level: 1 }), when).toBeVisible();
       await expect(button(/^לקטלוג$/), when).toHaveCount(who ? 1 : 0);
-      for (const name of ["כניסה לחשבון", "פתיחת חשבון לקוח", /כניסה מהירה עם ח״פ/]) await expect(button(name), when).toHaveCount(who ? 0 : 1);
+      for (const name of ["התחברות", "פתיחת חשבון", /כניסה מהירה עם ח״פ/]) await expect(button(name), when).toHaveCount(who ? 0 : 1);
     };
     await check("before any code");
     const top = () => x.page.locator("#home-cats").evaluate((e) => e.getBoundingClientRect().top);

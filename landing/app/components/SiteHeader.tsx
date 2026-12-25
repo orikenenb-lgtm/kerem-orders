@@ -116,7 +116,9 @@ export default function SiteHeader() {
     const el = headerRef.current;
     if (!el) return;
     const publish = () => {
-      const h = Math.round(el.getBoundingClientRect().height);
+      // The bars begin just under its lower edge: exactly at the edge, a phone whose pixels are not whole ones
+      // (2.625 to a unit) shows a thin line of the passing cards between the two.
+      const h = Math.ceil(el.getBoundingClientRect().height) - 1;
       if (h > 0) document.documentElement.style.setProperty("--kt-header-h", `${h}px`);
     };
     if (typeof ResizeObserver === "undefined") {

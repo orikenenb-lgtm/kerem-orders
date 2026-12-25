@@ -56,6 +56,21 @@
   color: rgba(255, 255, 255, 0.92);
   margin: 0.45rem 0 0;
 }
+.password {
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.9rem;
+  color: rgba(255, 255, 255, 0.92);
+  margin: 0.3rem 0 -0.6rem;
+}
+.passwordLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: #FFFFFF;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 
 /* ---------- states ---------- */
 
@@ -136,9 +151,10 @@
 .noticeCta {
   margin-top: 0.75rem;
 }
-/* The answer to "order again", under its button. */
+/* The answer to "order again", under its button. It is brought into sight, and not to the last pixel of the screen. */
 .card > .notice {
   margin-top: 0.75rem;
+  scroll-margin-block: 0.5rem;
 }
 
 .card {

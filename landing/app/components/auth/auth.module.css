@@ -377,7 +377,7 @@
   line-height: 1.4;
   padding: 0.75rem 1rem;
   border-radius: 14px;
-  border: 1.5px solid transparent;
+  border: 1.5px solid #8F82AE; /* 3.5:1 on white: without it nobody saw where a field begins */
   background: var(--kt-surface, #F4F0FF);
   color: var(--kt-text, #27163F);
   outline: 2px solid transparent;
@@ -391,8 +391,11 @@
   color: var(--kt-dim, #6B6185);
   opacity: 1;
 }
-.input:hover {
-  border-color: rgba(109, 40, 217, 0.22);
+/* Only where there is a mouse: on a phone the field he touched before would keep this line, and look like the marked one. */
+@media (hover: hover) {
+  .input:hover {
+    border-color: var(--kt-body, #4A3D63);
+  }
 }
 .input:focus,
 .input:focus-visible {
@@ -410,6 +413,9 @@
 .input:-webkit-autofill {
   -webkit-text-fill-color: var(--kt-text, #27163F);
   box-shadow: 0 0 0 1000px var(--kt-surface, #F4F0FF) inset;
+}
+.input:-webkit-autofill:focus {
+  box-shadow: 0 0 0 4px rgba(109, 40, 217, 0.18), 0 0 0 1000px var(--kp-white, #FFFFFF) inset;
 }
 textarea.input {
   resize: vertical;
@@ -510,7 +516,7 @@ textarea.input {
   justify-self: start;
   color: #B4123A;
   background: var(--kp-pink, #FFE3F1);
-  border-radius: var(--kp-radius-pill, 999px);
+  border-radius: 14px; /* two lines on a small phone */
   padding: 0.35rem 0.9rem;
 }
 

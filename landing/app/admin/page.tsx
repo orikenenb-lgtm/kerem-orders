@@ -1599,12 +1599,11 @@ function CustomersTab() {
       const changed = had !== has && `ההנחה הקבועה שלו היא עכשיו ${has}%, ולפני הקישור הייתה ${had}%.`;
       const stayed = [
         changed || (has > 0 && `ההנחה הקבועה שלו, ${has}%, נשארה.`),
-        // Not said of a linked account: the next update of the customers puts the discount of the card there again.
         (changed || has > 0) && "אפשר לשנות אותה כאן.",
         agent && `הסוכן שבא עם הכרטיס, ${nameOf(agent)}, נשאר. אפשר לשנות אותו ברשימת הלקוחות.`,
       ].filter(Boolean);
       const text = rivhitId === null ? stayed.length && [`״${nameOf(p)}״ נותק מהכרטיס.`, ...stayed].join(" ")
-        : had > 0 && changed && `״${nameOf(p)}״ קושר לכרטיס. ${changed}`;
+        : had > 0 && changed && `״${nameOf(p)}״ קושר לכרטיס. ${changed} אפשר לשנות אותה כאן.`;
       if (text) setMsg({ ok: true, onlyHere: !!changed, text });
     }
     setSavingId(null);

@@ -103,7 +103,7 @@ export function canSubmitSignup(args: {
 export function turnstileStatusMessage(status: TurnstileStatus): string {
   switch (status) {
     case "unconfigured":
-      return "אימות האבטחה אינו זמין כרגע. לא ניתן להשלים הרשמה — נסו שוב מאוחר יותר.";
+      return "אימות האבטחה אינו זמין כרגע. אי אפשר לפתוח חשבון — נסו שוב מאוחר יותר.";
     case "loading":
       return "טוען אימות אבטחה…";
     case "ready":

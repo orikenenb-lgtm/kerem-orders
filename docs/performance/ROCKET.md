@@ -127,7 +127,7 @@ useShopSettings(): { minOrder: number; vatIncluded: boolean };  getMinOrderTotal
 - Another user: wipe the first one's data, then `cached` or `new`. `useSyncExternalStore` with a constant server snapshot; React renders the change right after hydration.
 - `new` and the server does not answer: stay `loading` and keep trying. Today a failed profile read makes a manager a customer without a discount.
 - Role, staff level or quote access got smaller: delete `last:<uid>:*`. The guards of the pages do the rest, as today. The server remains the only judge.
-- **Sign-out**: wipe the caches and show `guest` FIRST, then `supabase.auth.signOut()` as today. With an expired token and no network the library tries for many seconds and then LEAVES the session stored (tested), so the
+- **Sign-out**: wipe the caches and show `guest` FIRST, then end the session on the server, `logout?scope=local`: this device only (since 24.12.2026; before that all sessions of the user ended). With an expired token and no network the library tries for many seconds and then LEAVES the session stored (tested), so the
   next person on a shared phone would be him: after 3 s, or an error, remove `SESSION_KEY` ourselves, and sign out again a token that arrives late. `SIGNED_OUT` from another tab does the same wipe.
 - Missing profile row (`profile: null` in a good answer, never after an error): today's self-heal, then ask again. Never await a Supabase call inside `onAuthStateChange`: the sign-in waits for that callback.
 

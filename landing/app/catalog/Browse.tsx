@@ -165,17 +165,17 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   );
 
   // The expand/collapse control. Its POSITION depends on state, which is the
-  // whole point: collapsed it sits below the one-line chip strip, where "עוד N
-  // קטגוריות" reads as "there is more past the edge". Expanded it moves ABOVE
-  // the list — the owner opened the categories on a phone and could not get
-  // out, because a below-the-list control sits under ~12 rows of wrapped chips
-  // and off the bottom of the screen. Exactly one copy renders at a time.
+  // whole point: collapsed it stands at the end of the one-line chip strip and
+  // does not scroll away with it, where "עוד N" reads as "there is more past the
+  // edge". (On a line of its own it took 42 px of every screen, all the time.)
+  // Expanded it moves ABOVE the list — the owner opened the categories on a
+  // phone and could not get out, because a below-the-list control sits under ~12
+  // rows of wrapped chips and off the bottom of the screen. Exactly one copy
+  // renders at a time.
   const catToggle = ffCatSheet && !searching && (hiddenCats > 0 || catsExpanded) ? (
-    <div style={{ marginTop: "0.35rem" }}>
-      <button onClick={() => setCatsExpanded((v) => !v)} aria-expanded={catsExpanded} className={cx(css.catToggle, catsExpanded && css.catToggleOpen)}>
-        {catsExpanded ? "✕ סגירת הקטגוריות" : `עוד ${hiddenCats} קטגוריות ↓`}
-      </button>
-    </div>
+    <button onClick={() => setCatsExpanded((v) => !v)} aria-expanded={catsExpanded} aria-label={catsExpanded ? undefined : `עוד ${hiddenCats} קטגוריות`} className={cx(css.catToggle, catsExpanded && css.catToggleOpen)}>
+      {catsExpanded ? "✕ סגירת הקטגוריות" : <span>עוד {hiddenCats}<span className={css.wideOnly}> קטגוריות</span> ↓</span>}
+    </button>
   ) : null;
   const wrapped = ffCatSheet && catsExpanded;
 
@@ -233,38 +233,39 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             chips took three rows at 390px. Expanded, the row wraps so all 24 are
             laid out at once — but CAPPED at 38vh and scrolled internally, which
             keeps products visible and the close button on screen. */}
-        {catsExpanded && catToggle}
+        {catsExpanded && catToggle && <div style={{ marginTop: "0.35rem" }}>{catToggle}</div>}
         {!searching && (c.categories.length > 0 ? (
-          <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined, marginTop: "0.55rem" }}>
-            {[{ category: "all", n: 0 }, ...visibleCats].map((x, i) => {
-              const active = activeCat === x.category;
-              const isAll = x.category === "all";
-              return (
-                <button
-                  key={x.category}
-                  // Picking a category IS the other way out of the expanded
-                  // list: the choice is made, so collapse back to the one-line strip.
-                  onClick={() => { choose(x.category); setCatsExpanded(false); }}
-                  aria-pressed={active}
-                  // Pastel tint rotates per chip; "הכל" is the white reset
-                  // chip; the active one is solid purple with white text.
-                  className={cx(css.chip, isAll ? css.chipAll : CHIP_TINTS[(i - 1) % CHIP_TINTS.length], active && css.chipActive)}
-                >
-                  {isAll ? "הכל" : <>{x.category} <span className={css.chipCount}>({x.n})</span></>}
-                </button>
-              );
-            })}
+          <div className={css.catLine}>
+            <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined }}>
+              {[{ category: "all", n: 0 }, ...visibleCats].map((x, i) => {
+                const active = activeCat === x.category;
+                const isAll = x.category === "all";
+                return (
+                  <button
+                    key={x.category}
+                    // Picking a category IS the other way out of the expanded
+                    // list: the choice is made, so collapse back to the one-line strip.
+                    onClick={() => { choose(x.category); setCatsExpanded(false); }}
+                    aria-pressed={active}
+                    // Pastel tint rotates per chip; "הכל" is the white reset
+                    // chip; the active one is solid purple with white text.
+                    className={cx(css.chip, isAll ? css.chipAll : CHIP_TINTS[(i - 1) % CHIP_TINTS.length], active && css.chipActive)}
+                  >
+                    {isAll ? "הכל" : <>{x.category} <span className={css.chipCount}>({x.n})</span></>}
+                  </button>
+                );
+              })}
+            </div>
+            {!catsExpanded && catToggle}
           </div>
         ) : c.status !== "ready" && c.status !== "error" ? (
           // Their place, so that nothing jumps when they come.
-          <div aria-hidden="true" className="kt-skel">
-            <div className={css.catRow} style={{ display: "flex", gap: "0.45rem", overflow: "hidden", marginTop: "0.55rem" }}>
+          <div aria-hidden="true" className={`${css.catLine} kt-skel`}>
+            <div className={css.catRow} style={{ display: "flex", gap: "0.45rem", overflow: "hidden" }}>
               {CHIP_TINTS.map((tint) => <span key={tint} className={cx(css.chip, tint, css.skelChip)} />)}
             </div>
-            {ffCatSheet && <div className={css.skelToggle} />}
           </div>
         ) : null)}
-        {!catsExpanded && catToggle}
         {!ffLeanSticky && <div className={css.tools}>{belowBar}</div>}
       </div>
       {ffLeanSticky && <div className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}

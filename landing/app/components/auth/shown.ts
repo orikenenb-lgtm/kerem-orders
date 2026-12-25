@@ -38,14 +38,17 @@ export function toSight(refusal: HTMLElement | null): void {
   refusal?.scrollIntoView({ block: "nearest" });
 }
 
-/** Something new stands under the title: up to it, when it is out of sight above. The
- *  bar at the top is measured: its height is not in the CSS yet when a press from
- *  before the code of the page is answered (AutoUpdate.tsx). */
+/** Something new stands under the title: up to it, when it is out of sight above, and up to
+ *  the tabs over it, when the bar at the top would cut them in two. The bar is measured: its
+ *  height is not in the CSS yet when a press from before the code of the page is answered
+ *  (AutoUpdate.tsx). */
 export function toTitle(): void {
-  const title = document.querySelector("main h1"), bar = document.querySelector("header");
+  const title = document.querySelector("main h1"), edge = Math.max(document.querySelector("header")?.getBoundingClientRect().bottom ?? 0, 0);
   if (!title) return;
-  const hidden = title.getBoundingClientRect().top - Math.max(bar?.getBoundingClientRect().bottom ?? 0, 0) - 12;
+  const hidden = title.getBoundingClientRect().top - edge - 12;
   if (hidden < 0) window.scrollBy(0, hidden);
+  const tabs = document.querySelector("main [role=tablist]")?.getBoundingClientRect();
+  if (tabs && tabs.top < edge && tabs.bottom > edge) window.scrollBy(0, tabs.top - edge - 12);
 }
 
 /**

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: "התחברות",
   description,
   // What WhatsApp shows under the link. The whole object: Next does not mix it with the one of app/layout.tsx.
-  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "כניסה ללקוחות — כרם טויס", description },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "התחברות — כרם טויס", description },
 };
 
 export default function LoginLayout({ children }: { children: ReactNode }) {

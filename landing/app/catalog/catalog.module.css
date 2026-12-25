@@ -331,12 +331,28 @@
   border-radius: var(--kp-radius-pill, 999px);
 }
 
+/* The chips scroll, and what opens all of them stays at the end of the line. */
+.catLine {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.55rem;
+}
 .catRow {
+  flex: 0 1 auto;
+  min-width: 0;
   /* the flex/wrap/overflow/max-height values stay inline (expand/collapse logic) */
   padding: 5px 5px 6px; /* or the focus frame of a chip is cut off */
   margin-inline: -5px;
   scrollbar-width: thin;
   scrollbar-color: rgba(109, 40, 217, 0.3) transparent;
+}
+/* It ends softly where that button begins: a chip that is cut off there looked like a part of it. */
+.catRow:not(:only-child) {
+  padding-inline-end: 12px;
+  scrollbar-width: none; /* the button opens all of them, and a bar under the row made the list jump */
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 12px);
+  mask-image: linear-gradient(to right, transparent, #000 12px);
 }
 .chip {
   position: relative;
@@ -414,6 +430,7 @@
 .catToggle {
   position: relative;
   display: inline-flex;
+  flex: none;
   align-items: center;
   min-height: 36px;
   white-space: nowrap;
@@ -426,6 +443,11 @@
   border-radius: var(--kp-radius-pill, 999px);
   padding: 0.3rem 0.95rem;
   cursor: pointer;
+}
+@media (max-width: 639px) {
+  .wideOnly {
+    display: none;
+  }
 }
 .catToggle:hover {
   background: var(--kp-lav, #EEE5FF);
@@ -873,13 +895,6 @@
 /* ---------- states ---------- */
 .skelChip {
   width: 6.5rem;
-}
-.skelToggle {
-  width: 9rem;
-  height: 36px;
-  margin-top: 0.35rem;
-  border-radius: var(--kp-radius-pill, 999px);
-  background: var(--kt-surface, #F4F0FF);
 }
 .offline {
   font-family: var(--font-assistant), system-ui, sans-serif;

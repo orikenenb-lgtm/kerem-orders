@@ -16,7 +16,7 @@ test.describe.configure({ timeout: 120_000 });
 const PHONE = { viewport: { width: 393, height: 786 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, locale: "he-IL" };
 const SMALL = { ...PHONE, viewport: { width: 320, height: 640 } };
 const COMPUTER = { viewport: { width: 1440, height: 900 }, locale: "he-IL" };
-const FAILED = "ההרשמה נכשלה. נסו שוב בעוד רגע.";
+const FAILED = "פתיחת החשבון נכשלה. נסו שוב בעוד רגע.";
 
 type Answer = { status?: number; json?: unknown; text?: string } | "no network";
 type World = {
@@ -193,7 +193,7 @@ test.describe("registration", () => {
     for (const k of ["zip_code", "delivery_notes"]) await field(page, k).fill("");
     await expect.poll(() => storage(page, "kt_reg_draft")).toContain('"zip_code":"","delivery_notes":""');
     await page.getByRole("tab", { name: "התחברות" }).click();
-    await page.getByRole("tab", { name: "הרשמה" }).click();
+    await page.getByRole("tab", { name: "פתיחת חשבון" }).click();
     await expect(field(page, "city")).toHaveValue("עכו");
     for (const k of ["zip_code", "delivery_notes"]) await expect(field(page, k), k).toHaveValue("");
     await w.context.close();
@@ -258,7 +258,7 @@ test.describe("registration", () => {
     expect(w.captcha.asked).toBe(2);
     // Another tab and back: the file is here, nobody asks for it once more.
     await page.getByRole("tab", { name: "התחברות" }).click();
-    await page.getByRole("tab", { name: "הרשמה" }).click();
+    await page.getByRole("tab", { name: "פתיחת חשבון" }).click();
     await expect(send(page)).toBeEnabled();
     expect(w.captcha.asked).toBe(2);
     await w.context.close();
@@ -424,7 +424,7 @@ test.describe("signing in", () => {
     for (const screen of [PHONE, SMALL]) {
       // Without the key: a press before the code is there is kept for its button (AutoUpdate.tsx), if the button stays.
       const w = await world(browser, baseURL, { screen, captcha: false }), { page } = w;
-      for (const [from, link, title] of [["register/", "להתחברות", "התחברות"], ["login/", "פתיחת חשבון לקוח", "פתיחת חשבון לקוח"], ["login/?tab=express", "פתיחת חשבון לקוח", "פתיחת חשבון לקוח"], ["login/", "שכחתם סיסמה?", "איפוס סיסמה"], ["forgot/", "להתחברות", "התחברות"]]) {
+      for (const [from, link, title] of [["register/", "להתחברות", "התחברות"], ["login/", "פתיחת חשבון", "פתיחת חשבון"], ["login/?tab=express", "פתיחת חשבון", "פתיחת חשבון"], ["login/", "שכחתם סיסמה?", "איפוס סיסמה"], ["forgot/", "להתחברות", "התחברות"]]) {
         await page.goto(from);
         await page.locator("#auth-panel").getByRole("button", { name: link, exact: true }).click();
         await expect.poll(() => seen(page.getByRole("heading", { name: title, exact: true })), { message: `${screen.viewport.width}: ${from} -> ${link}` }).toBe(true);
@@ -438,7 +438,7 @@ test.describe("signing in", () => {
       const w = await world(browser, baseURL, { screen: { ...COMPUTER, viewport } }), { page } = w;
       await page.goto("login/");
       const at: number[] = [];
-      for (const name of ["התחברות", "לקוח קיים", "הרשמה", "שכחתי סיסמה"]) {
+      for (const name of ["התחברות", "לקוח קיים", "פתיחת חשבון", "שכחתי סיסמה"]) {
         await page.getByRole("tab", { name }).click();
         await page.evaluate(() => scrollTo(0, 0));
         await page.waitForTimeout(450); // the card rises when it comes

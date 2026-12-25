@@ -388,6 +388,45 @@ test.describe("money and quantities: what is on the screen is what is sent", () 
 });
 
 test.describe("scans", () => {
+  test("a code with a hole in it, into the number field of a line: whole it counts, in part it marks nothing, and the bar says which", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.goto(QUOTE);
+    await btn(line(page, 5), "חלקי").click();
+    const said = t(page, "q-scan-msg"), later = () => page.waitForTimeout(1_100);
+    // A piece is lost on the way: neither its beginning is a quantity, nor its end another product. What stood there stays.
+    for (const held of ["", "7"]) {
+      await t(page, "q-qty").click();
+      if (held) { await page.keyboard.type(held); await later(); }
+      for (const code of ["69026|0202012", "69|0026020201"]) {
+        await keys(page, code);
+        await expect(said).toHaveText("הסריקה לא נקלטה. בדקו את הכמות וסרקו שוב.");
+        await expect(t(page, "q-qty")).toHaveValue(held);
+        await later();
+      }
+    }
+    expect(s.marks).toEqual([]);
+    // Nothing is lost, there is only a pause in it: it counts, wherever the pause is, and the bar says that instead.
+    await t(page, "q-qty").fill("");
+    let n = 0;
+    for (const code of ["69434|84452030", "6943484452|030"]) {
+      await t(page, "q-qty").click();
+      await later();
+      await keys(page, code);
+      await expect(said).toContainText(`${++n} מתוך 12`);
+      await expect(t(page, "q-qty")).toHaveValue("");
+    }
+    // 14 digits, as some scanners make them of 13: the 0 is not a number that he typed.
+    await later();
+    await t(page, "q-qty").click();
+    await keys(page, "06943484452030");
+    await expect(said).toContainText("3 מתוך 12");
+    await expect(t(page, "q-qty")).toHaveValue("");
+    await expect.poll(() => marksOf(s)).toEqual([[5, "partial", 3]]);
+    await x.done();
+  });
+
   for (const [width, height] of [[390, 664], [360, 640], [320, 568]] as const) {
     test(`${width}×${height}: typing or scanning into the bar leaves the list where it is`, async ({ browser, baseURL }) => {
       const s = new QuotesState();

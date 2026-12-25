@@ -541,8 +541,8 @@ test("the wrong card: the discount that it took away and the agent that it broug
   await box.getByLabel("חיפוש לקוח רווחית לפי שם או טלפון").fill("סניף 2");
   await btn(box, /עולם הילד סניף 2/).click();
   await expect(box.getByLabel(FIELD)).toHaveValue("0");
-  await expect(said).toContainText("״חנות חדשה״ קושר לכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%.");
-  await expect(said).not.toContainText("אפשר לשנות"); // the card decides, also tomorrow
+  // What he types there now stays: only a change of the card in Rivhit replaces it (supabase/2026-12-discount-stays.sql).
+  await expect(said).toContainText("״חנות חדשה״ קושר לכרטיס. ההנחה הקבועה שלו היא עכשיו 0%, ולפני הקישור הייתה 12%. אפשר לשנות אותה כאן.");
   await seen(said);
   // The old number stands nowhere else: no new version of the site loads itself over it.
   await expect(said).toHaveAttribute("data-autoupdate", "wait");

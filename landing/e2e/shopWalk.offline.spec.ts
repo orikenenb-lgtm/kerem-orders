@@ -1,5 +1,5 @@
 import { expect, test, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
-import { bootstrapAnswer, KNOWN_REFS, newShop, PRODUCTS, PROFILE, projectRef, SESSION, USER, type Shop } from "./mockSupabase";
+import { bootstrapAnswer, KNOWN_REFS, newShop, PRODUCTS, PROFILE, projectRef, publicSnapshotAnswer, SESSION, USER, type Shop } from "./mockSupabase";
 
 // What a walk over the shop found (December 2026), one test for each thing that was broken or was about money: typed
 // quantities, sums, cartons, the cart and its back button, sending, "order again", ranges by price. OFFLINE, on a phone.
@@ -468,7 +468,7 @@ test("his sign-in ended: the sign-in page is told so. Whoever signs out by himse
       if (at === "catalog/") await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "תפריט" }).tap();
       await page.getByRole("button", { name: "התנתקות" }).tap();
-      await expect(page.getByRole("link", { name: "כניסה לחשבון" })).toBeVisible();
+      await expect(page.locator("main").getByRole("link", { name: "התחברות" })).toBeVisible();
       await page.waitForTimeout(500);
       expect(page.url(), at).not.toContain("ended");
     } else {
@@ -666,5 +666,135 @@ test("on a computer: two full rows of similar products, nothing smaller with thr
   await page.goto("product/?id=00000000-0000-4000-8000-000000000000");
   await expect(page.getByRole("heading", { name: "המוצר לא נמצא" })).toBeVisible();
   expect(await page.locator("footer").evaluate((f) => f.getBoundingClientRect().bottom), "of 1080").toBeGreaterThan(1075);
+  await x.done();
+});
+
+test("the photo of a product: a press makes it twice as big in its frame, and nothing beside it moves", async ({ browser, baseURL }) => {
+  const WITH = make("with", "מוצר עם תמונה", 10, { picture_link: "https://api.rivhit.co.il/online/FileService.svc/getItemPic/1/1" }), WITHOUT = make("without", "מוצר בלי תמונה", 10);
+  for (const device of [undefined, COMPUTER]) {
+    const x = await phone(browser, baseURL, new Db([WITH, WITHOUT]), {}, device ? { device } : {}), { page } = x;
+    await page.goto("catalog/");
+    await card(page, WITH).getByRole("link", { name: `פרטים על ${WITH.name}` }).click();
+    const enlarge = page.getByRole("button", { name: "הגדלת התמונה" }), img = page.locator("#main-content img").first(), title = page.locator("main:visible h1");
+    await expect(enlarge).toBeVisible();
+    await expect(img).toHaveJSProperty("complete", true);
+    const sizes = async () => [(await img.boundingBox())!.width, (await title.boundingBox())!.y, await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)];
+    const [small, at] = await sizes();
+    await page.waitForTimeout(450); // so soon after opening it is the second of two taps on the card
+    await enlarge.click();
+    const smaller = page.getByRole("button", { name: "הקטנת התמונה" });
+    await expect(smaller).toBeVisible();
+    const [big, stays, wide] = await sizes();
+    expect(big / small, "twice as big").toBeGreaterThan(1.9);
+    expect([stays, wide]).toEqual([at, 0]);
+    // It begins in the middle, and all of it can be reached.
+    const frame = smaller.locator(".."), scrolled = () => frame.evaluate((f) => [Math.abs(f.scrollLeft) / (f.scrollWidth - f.clientWidth), f.scrollTop / (f.scrollHeight - f.clientHeight)]);
+    for (const part of await scrolled()) expect(part).toBeCloseTo(0.5, 1);
+    if (device) {
+      const b = (await frame.boundingBox())!;
+      await page.mouse.move(b.x + b.width * 0.1, b.y + b.height * 0.9);
+      await expect.poll(async () => (await scrolled()).map((n) => Math.round(n * 10) / 10), "it follows the mouse").toEqual([0.9, 0.9]);
+      // The wheel is the page's, also over the big photo.
+      await page.mouse.wheel(0, 120);
+      await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(60);
+      await page.mouse.wheel(0, -500);
+      await expect.poll(() => page.evaluate(() => scrollY)).toBe(0);
+      // Pressed in a corner it begins with that corner: no leap when the mouse moves by a hair.
+      await page.mouse.click(b.x + b.width * 0.8, b.y + b.height * 0.2);
+      await expect(enlarge).toBeVisible();
+      await page.mouse.click(b.x + b.width * 0.8, b.y + b.height * 0.2);
+      await expect(smaller).toBeVisible();
+      await expect.poll(async () => (await scrolled()).map((n) => Math.round(n * 10) / 10), "it begins under the mouse").toEqual([0.2, 0.2]); // counted from the right
+    }
+    await smaller.click();
+    await expect(enlarge).toBeVisible();
+    expect((await sizes()).slice(0, 2)).toEqual([small, at]);
+    // Where the photo cannot be loaded there is nothing to enlarge.
+    await page.goBack();
+    await card(page, WITHOUT).getByRole("link", { name: `פרטים על ${WITHOUT.name}` }).click();
+    await expect(title).toHaveText(WITHOUT.name);
+    await expect(page.locator("#main-content").getByText("אין תמונה").first()).toBeVisible();
+    await expect(enlarge).toHaveCount(0);
+    await expect(page.getByText("🔍")).toHaveCount(0);
+    await x.done();
+  }
+});
+
+test("what stays at the top of a phone leaves most of the screen to the products, and all categories are one press away", async ({ browser, baseURL }) => {
+  const kinds = ["דספלאים מותגים", "50 אחוז הנחה", "הפתעות", "מוצרי בנים", "מוצרי טליה", "מותגים", "לגו מותגים", "סקוויזי וסקוצי", "חדש 1", "רובים"];
+  const goods = Array.from({ length: 40 }, (_, i) => make(`k${i}`, `מוצר ${i}`, 10, { category: kinds[i % 10] }));
+  for (const [width, height] of [[393, 786], [360, 740], [320, 640]]) {
+    const x = await phone(browser, baseURL, new Db(goods), {}, { device: { viewport: { width, height }, hasTouch: true, isMobile: true } }), { page } = x;
+    await page.goto("catalog/");
+    await expect(page.locator("[data-pid]").first()).toBeVisible();
+    await page.evaluate(() => scrollTo(0, 1200));
+    const more = page.getByRole("button", { name: "עוד 4 קטגוריות" });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const { bottom } = await page.locator('[class*="sticky"]').first().evaluate((e) => e.getBoundingClientRect());
+    expect(bottom / height, `${width}: the part that stays`).toBeLessThan(0.4);
+    // The button does not scroll away with the row, and does not lie on it.
+    const row = page.getByRole("group", { name: "סינון לפי קטגוריה" });
+    await row.evaluate((r) => { r.scrollLeft = -r.scrollWidth; });
+    await expect(more).toBeInViewport({ ratio: 1 });
+    const [a, b] = [(await more.boundingBox())!, (await row.boundingBox())!];
+    expect(a.x + a.width).toBeLessThanOrEqual(b.x + 1);
+    await more.tap();
+    await expect(row.getByRole("button")).toHaveCount(11);
+    await page.getByRole("button", { name: "✕ סגירת הקטגוריות" }).tap();
+    await expect(more).toBeVisible();
+    await x.done();
+  }
+});
+
+test("the big tile of the sales on the home page: today's name of the category, or the one before it, or no tile", async ({ browser, baseURL }) => {
+  const good = (id: string, category: string) => make(id, `מוצר ${id}`, 10, { category });
+  for (const [names, says] of [[["מבצעים נטו", "50 אחוז הנחה"], "מבצעים נטו"], [["50 אחוז הנחה"], "50 אחוז הנחה"], [[], null]] as const) {
+    const db = new Db([good("a", "כדורים"), ...names.flatMap((c, i) => [good(`x${i}`, c), good(`y${i}`, c)])]), x = await phone(browser, baseURL, db), { page } = x;
+    for (const name of ["catalog_public_snapshot", "catalog_public_categories", "catalog_public"]) db.instead[`POST ${name}`] = (r) => { const a = publicSnapshotAnswer(db.shop, false); return r.fulfill({ json: name.endsWith("snapshot") ? a : name.endsWith("categories") ? a.categories : a.products }); };
+    await page.goto("");
+    await expect(page.getByRole("link", { name: /כדורים/ }).first()).toBeVisible();
+    const tile = page.getByRole("region", { name: "חדש במלאי ומבצעים" }).getByRole("link");
+    if (!says) await expect(tile).toHaveCount(0);
+    else {
+      await expect(tile).toHaveText(new RegExp(`מבצעים2 מוצרים בקטגוריה ״${says}״`));
+      await tile.click();
+      await expect(page).toHaveURL((url) => url.searchParams.get("cat") === says);
+      await expect(page.locator("[data-pid]")).toHaveCount(2);
+    }
+    await x.done();
+  }
+});
+
+test("a lost phone: the way to a new password stands on the page of the orders", async ({ browser, baseURL }) => {
+  const db = new Db(), x = await phone(browser, baseURL, db), { page } = x;
+  let sent: unknown = null;
+  db.instead["PUT user"] = async (r) => { sent = r.request().postDataJSON(); await r.fulfill({ json: USER }); };
+  await page.goto("account/");
+  await expect(page.getByText("החלפת סיסמה מנתקת את כל שאר המכשירים.")).toBeVisible();
+  await page.getByRole("link", { name: "החלפת סיסמה" }).tap();
+  await page.getByLabel("סיסמה חדשה").fill("חדשה-1234");
+  await page.getByLabel("אימות סיסמה").fill("חדשה-1234");
+  await page.getByRole("button", { name: "שמירת הסיסמה" }).tap();
+  await expect.poll(() => (sent as { password?: string } | null)?.password).toBe("חדשה-1234");
+  await x.done();
+});
+
+test("two quick taps on a card open the product, and do not enlarge its photo as well", async ({ browser, baseURL }) => {
+  const WITH = make("with", "מוצר עם תמונה", 10, { picture_link: "https://api.rivhit.co.il/online/FileService.svc/getItemPic/1/1" });
+  const x = await phone(browser, baseURL, new Db([WITH]), {}, { device: COMPUTER }), { page } = x;
+  await page.goto("catalog/");
+  const a = (await card(page, WITH).locator("a").first().boundingBox())!;
+  // Where the photo of the opened product will be: the card is brought under the same place.
+  for (const [dx, dy] of [[0.5, 0.5], [0.5, 0.9]]) {
+    await page.mouse.click(a.x + a.width * dx, a.y + a.height * dy);
+    await expect(page.locator("main:visible h1")).toHaveText(WITH.name);
+    const photo = (await page.getByRole("button", { name: "הגדלת התמונה" }).boundingBox())!;
+    await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
+    await expect(page.getByRole("button", { name: "הגדלת התמונה" }), "still small").toBeVisible();
+    await page.waitForTimeout(450);
+    await page.mouse.click(photo.x + photo.width / 2, photo.y + photo.height / 2);
+    await expect(page.getByRole("button", { name: "הקטנת התמונה" })).toBeVisible();
+    await page.goBack();
+  }
   await x.done();
 });

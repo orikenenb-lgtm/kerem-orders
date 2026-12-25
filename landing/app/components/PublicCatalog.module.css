@@ -659,7 +659,6 @@
   flex: 0 1 auto;
   min-height: 220px;
   overflow: auto;
-  overscroll-behavior-x: contain; /* at the edge of the photo the finger is not the browser's "back" */
 }
 .photoBig .photoBtn {
   width: 200%;
@@ -679,6 +678,9 @@
   .photoBig img {
     max-height: clamp(480px, 92dvh - 300px, 900px);
   }
+}
+.photoBtn:disabled {
+  cursor: default; /* there is no photo */
 }
 /* Inside, or the frame cuts it off. */
 .photoBtn:focus-visible {

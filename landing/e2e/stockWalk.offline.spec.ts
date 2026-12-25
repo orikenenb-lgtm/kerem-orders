@@ -246,6 +246,12 @@ test.describe("nothing that a scanner types is lost, changes a number or presses
       await burst(x.page, ["5", ..."6946452601081", "Enter"], { before: 1, ms: 300 });
       await expect(missedInQty).toBeVisible();
       await expect(qty(x.page)).toHaveValue("");
+      // 14 digits, as some scanners make them of 13: the 0 in the empty field is not his, and nothing is counted as 0 pieces.
+      await x.page.waitForTimeout(1_100);
+      await gun(x.page, `0${ROBOT.sku}`);
+      await expect(alert(x.page, `ברקוד לא נמצא: 0${ROBOT.sku}`)).toBeVisible();
+      await expect(btn(x.page, new RegExp(ROBOT.name)), "it is offered").toBeVisible();
+      await expect(qty(x.page)).toHaveCount(0);
 
       await x.go(id, "items");
       await btn(x.page, `שינוי הכמות של ${HELI.name}`).click();

@@ -262,19 +262,19 @@ await t("signing out without a network and with an old token really signs out", 
 await t("the server is told about a sign-out, also with an old token, and nobody waits for it", async () => {
   const server = newServer(), phone = newPhone(server);
   phone.signedIn("dana");
-  server.newSession("dana"); // his computer at home
+  const computer = server.newSession("dana"); // in his shop
   const page = await phone.open(CATALOG); await advance(3000);
   assert.equal(server.sessions.size, 2);
   page.signOut();
   await advance(1000);
-  assert.equal(server.sessions.size, 0, "all his sessions end, as before");
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "this phone, and not his computer");
 
   phone.signedIn("dana", 1);
   later(HOUR);
   const old = await phone.open("/login/");
   old.signOut();
   await advance(2000);
-  assert.equal(server.sessions.size, 0);
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "a token that was renewed for it is the same session");
 });
 
 await t("whoever signs in while the old sign-out is still trying is not thrown out", async () => {
@@ -384,6 +384,7 @@ await t("he signs in again in another tab: this one follows", async () => {
 await t("blocked storage: he can sign in, work and sign out; nothing is kept", async () => {
   const server = newServer(), phone = newPhone(server);
   phone.storageBlocked = true; phone.idb = "throws";
+  const computer = server.newSession("dana");
   const page = await phone.open("/login/");
   await advance(500);
   assert.equal(page.who().phase, "guest");
@@ -394,6 +395,7 @@ await t("blocked storage: he can sign in, work and sign out; nothing is kept", a
   assert.deepEqual((await page.last.readLast("orders")).data, [1], "as long as the page is open");
   page.signOut(); await advance(2000);
   assert.equal(page.who().phase, "guest");
+  assert.deepEqual([...server.sessions.keys()], [computer.refresh_token], "this phone, and not his computer");
   assert.equal(page.cat().rows.length, 0);
   assert.equal(phone.kv.size, 0);
   const again = page.signIn("dana"); await advance(3000); await again;

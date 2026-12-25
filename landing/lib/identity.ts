@@ -230,10 +230,11 @@ function forgetSession(): void {
   // Also when nothing can be written: a full storage still holds the old one.
   try { window.localStorage.removeItem(SESSION_KEY); } catch { /* blocked */ }
   // Then the library has the session in its own memory.
-  if (!canStore) void supabase.auth.signOut().catch(() => {});
+  if (!canStore) void supabase.auth.signOut({ scope: "local" }).catch(() => {});
 }
 
-/** Ends all sessions of this user on the server, like supabase.auth.signOut().
+/** Ends this session on the server, and no other: who signs out on his phone stays signed in on the computer in his shop.
+ *  (For a phone that was lost there is a new password: it ends every session but the one it is set in.)
  *  Not through the library: with an old token and no network it tries for half a
  *  minute, and would then end the session of whoever signed in meanwhile. */
 async function revoke(s: Session): Promise<void> {
@@ -246,7 +247,7 @@ async function revoke(s: Session): Promise<void> {
     const r = await post("token?grant_type=refresh_token", null, { refresh_token: s.refresh_token });
     token = ((await r.json()) as { access_token?: string }).access_token ?? token;
   }
-  await post("logout?scope=global", token);
+  await post("logout?scope=local", token);
 }
 
 /** Signs out: this phone first, at once and in any case; the server after it. */

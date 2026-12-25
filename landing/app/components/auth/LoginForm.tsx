@@ -146,7 +146,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
       <p className={`${s.center} ${s.centerTight}`}>
         עוד אין לכם חשבון?{" "}
         <button type="button" onClick={() => onSwitch("register")} className={s.linkBtn}>
-          פתיחת חשבון לקוח
+          פתיחת חשבון
         </button>
       </p>
     </>

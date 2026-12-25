@@ -6,11 +6,12 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent, type PointerEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
+import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
 import { putInCart, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
@@ -88,6 +89,14 @@ export function ProductFrame() {
   );
 }
 
+/** The mouse at the left edge of the frame shows the left edge of the big photo. (From right to left the frame begins at the right: 0 is there.) */
+const show: ShowPart = (f, x, y) => {
+  const r = f.getBoundingClientRect();
+  f.scrollTo({ left: ((x - r.left) / r.width - 1) * (f.scrollWidth - f.clientWidth), top: ((y - r.top) / r.height) * (f.scrollHeight - f.clientHeight), behavior: "instant" });
+};
+/** The big photo follows the mouse. A finger moves it by itself. */
+const follow = (e: PointerEvent<HTMLDivElement>) => { if (e.pointerType === "mouse") show(e.currentTarget, e.clientX, e.clientY); };
+
 function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"] }) {
   const { vatIncluded } = useShopSettings();
   const product = { ...p, price: p.price ?? 0 };
@@ -104,6 +113,8 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   /** The number he typed was rounded up to whole packs. */
   const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
+  const [frame, big, press] = useBigPhoto(show);
+  const [missing, setMissing] = useState(false);
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
   const { pays, list, special } = priceOf(p, c);
   const { discount } = c;
@@ -122,6 +133,12 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
   // Opened with a tap: they are below the screen, so the product comes first.
   const related = useDeferredValue(similar, onBack ? NONE : similar);
 
+  const photo = (
+    <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0} onMissing={setMissing}
+      imgStyle={big ? undefined : { maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
+      placeholderStyle={{ fontSize: "4rem", background: "none" }} />
+  );
+
   return (
     <main id="main-content" tabIndex={-1} className={ui.main}>
       <nav aria-label="נתיב" className={ui.crumbs}>
@@ -132,10 +149,17 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
       <div className={ui.layout}>
         {/* Fixed 1:1 box reserves the space before the image loads, so the
             details below don't jump when it arrives. */}
-        <div className={ui.imageFrame}>
-          <ProductImage pictureLink={p.picture_link} name={p.name} width={900} rotation={p.rotation_override ?? 0}
-            imgStyle={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto" }}
-            placeholderStyle={{ fontSize: "4rem", background: "none" }} />
+        <div className={ui.photoBox}>
+          <div ref={frame} className={big ? `${ui.imageFrame} ${ui.imageBig}` : ui.imageFrame} onPointerMove={big ? follow : undefined}>
+            {p.picture_link ? (
+              <button type="button" onClick={press} disabled={missing && !big} aria-label={big ? "הקטנת התמונה" : missing ? undefined : "הגדלת התמונה"} className={ui.photoBtn}>
+                {photo}
+              </button>
+            ) : photo}
+          </div>
+          {p.picture_link && (big || !missing) ? (
+            <span aria-hidden="true" className={ui.photoHint}>{big ? "✕" : "🔍"}<span> {big ? "להקטנה" : "להגדלה"}</span></span>
+          ) : null}
         </div>
 
         <div className={ui.details}>

@@ -205,6 +205,7 @@ for (const [name, device, times] of [["phone", PHONE, 1.9], ["small phone", SMAL
       await expect.poll(async () => (await seen(page)).whole, shape).toBe(true);
       const before = await seen(page);
       expect(Math.max(before.width, before.height), shape).toBeGreaterThan(220);
+      await page.waitForTimeout(450); // so soon after opening it is the second of two taps on the card
       await dialog.getByRole("button", { name: "הגדלת התמונה" }).click();
       await expect.poll(async () => (await seen(page)).width / before.width, shape).toBeGreaterThan(times);
       expect(await sideways(page)).toBeLessThanOrEqual(0);
@@ -430,7 +431,7 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   const guest = await visit(browser, baseURL, PHONE), foot = (p: Page) => p.locator("footer");
   await guest.page.goto("");
   await expect(foot(guest.page).getByRole("link", { name: "הקטלוג", exact: true })).toHaveAttribute("href", /\/view\/?$/);
-  await expect(foot(guest.page).getByRole("link", { name: "פתיחת חשבון סיטונאי" })).toBeVisible();
+  await expect(foot(guest.page).getByRole("link", { name: "פתיחת חשבון" })).toBeVisible();
   await expect(guest.page.getByRole("link", { name: /בלי צורך בחשבון/ })).toBeVisible();
   await expect(guest.page.locator("main")).toContainText("₪3,500"); // like everywhere else, not "3,500 ₪"
   await expect(guest.page.locator("main")).not.toContainText("3,500 ₪");
@@ -442,7 +443,7 @@ test("the links at the foot of the page and on the home page lead a guest and a 
   const customer = await visit(browser, baseURL, PHONE, { signedIn: true });
   await customer.page.goto("");
   await expect(foot(customer.page).getByRole("link", { name: "הקטלוג", exact: true })).toHaveAttribute("href", /\/catalog\/?$/);
-  for (const name of ["פתיחת חשבון סיטונאי", "התחברות"]) await expect(foot(customer.page).getByRole("link", { name })).toHaveCount(0);
+  for (const name of ["פתיחת חשבון", "התחברות"]) await expect(foot(customer.page).getByRole("link", { name })).toHaveCount(0);
   await expect(customer.page.getByRole("link", { name: /בלי צורך בחשבון/ })).toHaveCount(0);
   // A product on the home page opens the product, where he sees his price.
   const product = customer.page.locator('main a[href*="/product/?id="]');
@@ -539,7 +540,9 @@ test("a phone with big letters: nothing is wider than the screen, and a finger h
     return n;
   });
   await page.goto("");
-  for (const l of [page.locator('header a[href^="tel:"]'), ...await page.locator("footer a").all(), page.getByRole("link", { name: /כבר קונים אצלנו/ }), page.getByRole("link", { name: /בלי צורך בחשבון/ })])
+  // Above the number is the edge of the screen, and below it the buttons of the bar.
+  expect(await reach(page.locator('header a[href^="tel:"]')), "the phone number at the top").toBeGreaterThanOrEqual(39);
+  for (const l of [...await page.locator("footer a").all(), page.getByRole("link", { name: /כבר קונים אצלנו/ }), page.getByRole("link", { name: /בלי צורך בחשבון/ })])
     expect(await reach(l), await l.innerText()).toBeGreaterThanOrEqual(43);
   await page.goto("view/");
   expect(await reach(chip(page, "קטגוריה מספר 2"))).toBeGreaterThanOrEqual(43);
@@ -576,7 +579,7 @@ test("a product of the home page and its public page: a guest learns how to get 
     await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
     await page.goto(`p/${id}/`);
     const box = page.getByRole("region", { name: "מחירים והזמנה" }).getByRole("link");
-    await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון סיטונאי", "התחברות ללקוחות"]);
+    await expect(box).toHaveText(signedIn ? ["למחיר ולהזמנה"] : ["פתיחת חשבון", "התחברות"]);
     if (signedIn) await expect(box).toHaveAttribute("href", `/kerem-orders/product/?id=${id}`);
     await expect(page.getByRole("link", { name: /^לקטלוג המלא/ })).toHaveAttribute("href", signedIn ? /\/catalog\/?$/ : /\/view\/?$/);
     await x.done();

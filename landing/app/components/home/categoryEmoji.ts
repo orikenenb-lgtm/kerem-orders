@@ -36,6 +36,7 @@ export function categoryEmoji(name: string): string {
   return MAP[name.trim()] ?? FALLBACK_EMOJI;
 }
 
-/** The two real categories the home page may highlight — only when present. */
+/** The two real categories the home page may highlight — only when present. The sales got another name in Rivhit, and the
+ *  big tile was gone without anybody noticing: the first of these names that exists today. */
 export const NEW_STOCK_CATEGORY = "סחורה חדשה 1";
-export const SALE_CATEGORY = "50 אחוז הנחה";
+export const SALE_CATEGORIES = ["מבצעים נטו", "50 אחוז הנחה"];

@@ -6,7 +6,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
-import { formatQty, isItemLine, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
+import { formatQty, isItemLine, isWholeBarcode, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
 import { useQtyBurstGuard } from "../../inventory/components/WedgeInput";
 import { useNoteScan } from "./noteScan";
 import { choiceBtn, field, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
@@ -23,6 +23,8 @@ export type LineActions = {
   scan: (code: string) => void;
   /** The same, from a phone too slow for the burst to be recognised. */
   scanField: (text: string) => void;
+  /** A code with a pause in it landed in the number field, and it is not a whole one: nothing was counted. */
+  missed: () => void;
   /** Asked before a scan leads to another line. A text = the scan is not counted, and why. */
   beforeScan: (ask: (() => string | null) | null) => void;
 };
@@ -121,7 +123,12 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
     typeQty("");
     actions.mark(l.line, "partial", p.value);
   };
-  const onKeyDown = useQtyBurstGuard({ getValue: () => now.current.qty, setValue: typeQty, onBurst: (code) => actions.scan(code), onEnter: save });
+  const onKeyDown = useQtyBurstGuard({
+    getValue: () => now.current.qty, setValue: typeQty, onBurst: (code) => actions.scan(code), onEnter: save,
+    // A code with a pause in it: its end is not the code of another line, and its beginning no number. All of it together may
+    // still be a whole barcode: then nothing is missing. The answer stands in the bar, as after every scan.
+    onMissed: (all) => (all.length <= 13 && isWholeBarcode(all) ? actions.scan(all) : actions.missed()),
+  });
   const noteScan = useNoteScan({ getValue: () => now.current.note ?? "", setValue: typeNote, onScan: (code) => actions.scan(code) });
   return (
     <div data-testid="q-panel" style={{ ...stack("0.55rem"), borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem" }}>

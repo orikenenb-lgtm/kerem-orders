@@ -69,8 +69,84 @@
 .imageFrame img {
   mix-blend-mode: multiply;
 }
+.photoBtn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: zoom-in;
+}
+.photoBtn:disabled {
+  cursor: default; /* there is no photo */
+}
+/* Inside, or the frame cuts it off. */
+.photoBtn:focus-visible {
+  outline-offset: -4px;
+  box-shadow: none;
+  border-radius: var(--kp-radius-md, 18px);
+}
+/* The frame, and over it the words that stay when the photo is moved. */
+.photoBox {
+  position: relative;
+  width: 100%;
+  max-width: 560px;
+  justify-self: center;
+}
+.photoHint {
+  position: absolute;
+  inset-block-end: 0.6rem;
+  inset-inline-end: 0.6rem;
+  pointer-events: none; /* a press on it is a press on the photo */
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--kt-body, #4B4860);
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: var(--kp-radius-pill, 999px);
+  padding: 0.2rem 0.6rem;
+}
+/* On a phone the words would lie on most photos. */
+@media (max-width: 639.98px) {
+  .photoHint span {
+    display: none;
+  }
+}
+@media print {
+  .photoHint {
+    display: none;
+  }
+}
+/* Twice as big after a press (useBigPhoto.ts). The frame stays as it is, so nothing beside it moves: a finger moves the
+ * photo inside, and on a computer it follows the mouse. */
+.imageBig {
+  display: block;
+  padding: 0;
+  overflow: auto;
+  scrollbar-width: none;
+}
+.imageBig .photoBtn {
+  width: 200%;
+  height: 200%;
+  cursor: zoom-out;
+}
+/* The button is twice as big as the frame, so its own ring would be out of sight. */
+.imageBig:has(.photoBtn:focus-visible) {
+  outline: 3px solid var(--kt-text, #1A1730);
+  outline-offset: 2px;
+}
+/* With a mouse the wheel belongs to the page. (With the keyboard the arrows move the photo.) */
+@media (hover: hover) and (pointer: fine) {
+  .imageBig:not(:has(:focus-visible)) {
+    overflow: hidden;
+  }
+}
 @media (min-width: 900px) {
-  .imageFrame {
+  .photoBox {
     position: sticky;
     top: calc(var(--kt-header-h, 96px) + 1rem);
   }

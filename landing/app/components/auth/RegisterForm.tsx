@@ -348,7 +348,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       setError(
         turnstileConfigured
           ? "אנא השלימו את אימות האבטחה כדי להמשיך."
-          : "אימות האבטחה אינו זמין כרגע. לא ניתן להשלים הרשמה — נסו שוב מאוחר יותר."
+          : "אימות האבטחה אינו זמין כרגע. אי אפשר לפתוח חשבון — נסו שוב מאוחר יותר."
       );
       return;
     }
@@ -578,7 +578,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
               disabled={!submitAllowed}
               className={s.primary}
             >
-              {busy ? (ADDR ? "שולח…" : "רגע…") : "פתחו חשבון"}
+              {busy ? (ADDR ? "שולח…" : "רגע…") : "פתיחת חשבון"}
             </button>
           </form>
 

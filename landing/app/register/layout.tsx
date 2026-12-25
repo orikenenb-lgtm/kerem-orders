@@ -3,13 +3,13 @@ import type { ReactNode } from "react";
 
 // Pass-through server layout: route title for the client page (root template
 // appends the brand), and its own words for Google and WhatsApp.
-const description = "פתיחת חשבון לקוח בכרם טויס — סיטונאות צעצועים ומתנות. כמה פרטים, ואפשר להזמין מיד.";
+const description = "פתיחת חשבון בכרם טויס — סיטונאות צעצועים ומתנות. כמה פרטים, ואפשר להזמין מיד.";
 
 export const metadata: Metadata = {
-  title: "פתיחת חשבון לקוח",
+  title: "פתיחת חשבון",
   description,
   // What WhatsApp shows under the link. The whole object: Next does not mix it with the one of app/layout.tsx.
-  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "פתיחת חשבון לקוח — כרם טויס", description },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "פתיחת חשבון — כרם טויס", description },
 };
 
 export default function RegisterLayout({ children }: { children: ReactNode }) {

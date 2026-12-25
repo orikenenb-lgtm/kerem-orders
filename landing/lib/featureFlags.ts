@@ -157,7 +157,7 @@ const FLAGS = {
    *  customer in Rivhit types his ח״פ or phone and his name; if his card is
    *  found he only picks a password and is in, his account opened already
    *  linked to his card (his prices, his discount, his agent). Not found →
-   *  "לא קיים ברווחית" and the normal registration. The login form also takes
+   *  he is told so, and the normal registration. The login form also takes
    *  a phone instead of an email. Server side: supabase/functions/
    *  rivhit-express (captcha fails closed, one site account per card, 30 an
    *  hour at most); every such account is listed on the dashboard (ניהול ←
