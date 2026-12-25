@@ -130,6 +130,22 @@ if (!kit) await (async () => {
   // Next.js has an invisible announcer of its own with the same role: only what stands inside the page counts. Numbers are masked.
   const alerts = async () => (await w.page.locator('#main-content [role="alert"]:visible').allInnerTexts()).map((x) => x.replace(/\d/g, "#").replace(/\s+/g, " ").slice(0, 120));
   let a = await alerts(); say("no error on the quote", a.length === 0, a.join(" | "));
+  // The new end of an order. Nothing is written: the window is opened only while something is open, and closed again.
+  const sent = []; w.page.on("request", (r) => { if (/rpc\/quote_(mark_line|set_pick_status|set_note)/.test(r.url())) sent.push(r.url().split("/").pop()); });
+  const left = w.page.getByTestId("q-left"), all = await w.page.locator('li[data-testid^="q-line-"]').count();
+  const leftSays = (await left.innerText().catch(() => "")).replace(/\s+/g, " ");
+  say("the quote says how many products are left", /^(נשארו \d+ מוצרים|נשאר מוצר אחד)$/.test(leftSays), `${leftSays.replace(/\D/g, "")} of ${all}`);
+  say("one scan marks the whole product unless he wants it piece by piece", await w.page.getByTestId("q-one-by-one").getAttribute("aria-pressed") === "false");
+  if (leftSays) {
+    await w.page.getByTestId("q-finish").click();
+    const ask = w.page.getByTestId("q-status-ask"); await ask.waitFor();
+    const title = await ask.getByRole("heading").innerText(), rows = await ask.locator('[data-testid^="q-left-"]').count();
+    say("the end of an order shows what is not in it", /^רגע, נשאר/.test(title) && rows > 0, `${rows} products, "${title.replace(/\d+/, "#")}"`);
+    say("with their photos", await ask.evaluate(async (e) => { const i = [...e.querySelectorAll("img")].slice(0, 3); await Promise.all(i.map((x) => x.complete || new Promise((ok) => { x.onload = x.onerror = ok; setTimeout(ok, 8000); }))); return i.length > 0 && i.every((x) => x.naturalWidth > 20); }));
+    await ask.getByRole("button", { name: "להמשיך ללקט" }).click(); await sleep(700);
+    say("and leads back to the picking", !(await ask.count()));
+  }
+  say("nothing was marked by looking", sent.length === 0, sent.join());
   t = Date.now(); await w.page.goto(`${SITE}admin/quotes/`); await quotes.first().waitFor(); report.times["quotes list, second visit"] = Date.now() - t;
   t = Date.now(); await w.page.goto(`${SITE}admin/inventory/`);
   await w.page.locator("#main-content").getByText(/ספיר/).first().waitFor(); await w.page.waitForTimeout(3000);

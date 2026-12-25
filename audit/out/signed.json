@@ -1,7 +1,7 @@
 {
- "at": "2026-12-24T15:56:42.860Z",
- "build": "5555555555555555555555555555555555555555",
- "db": "https://mcdchalyzeqjkkgfeznd.supabase.co",
+ "at": "2026-12-24T22:06:33.798Z",
+ "build": "dev",
+ "db": "https://vpfyrbkczmdkbzezwwpb.supabase.co",
  "checks": [
   {
    "what": "signed in as a customer, the products are there",
@@ -11,7 +11,7 @@
   {
    "what": "all products are counted",
    "ok": true,
-   "more": ""
+   "more": "674"
   },
   {
    "what": "cards have prices",
@@ -27,6 +27,31 @@
    "what": "the search finds",
    "ok": true,
    "more": "6 cards"
+  },
+  {
+   "what": "a corrected name is found",
+   "ok": true,
+   "more": "8 cards"
+  },
+  {
+   "what": "the K-pop dolls have their name",
+   "ok": true,
+   "more": "17 cards"
+  },
+  {
+   "what": "the products without a name are gone",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a product out of a closed display is sold by the display",
+   "ok": true,
+   "more": "12"
+  },
+  {
+   "what": "50 is 50",
+   "ok": true,
+   "more": "50"
   },
   {
    "what": "a category shows its products",
@@ -54,19 +79,140 @@
    "more": "quantity 1"
   },
   {
-   "what": "the walk came to its end",
+   "what": "the phone's back button closes the cart and stays in the catalogue",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "my orders: none yet",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the second visit, still signed in",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a customer does not see the quotes",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "manager: admin/",
+   "ok": true,
+   "more": "7314 letters"
+  },
+  {
+   "what": "manager: admin/?tab=products",
+   "ok": true,
+   "more": "5957 letters"
+  },
+  {
+   "what": "manager: admin/customers/",
+   "ok": true,
+   "more": "667 letters"
+  },
+  {
+   "what": "manager: admin/agents/",
+   "ok": true,
+   "more": "687 letters"
+  },
+  {
+   "what": "manager: admin/team/",
+   "ok": true,
+   "more": "1457 letters"
+  },
+  {
+   "what": "manager: admin/prices/",
+   "ok": true,
+   "more": "2100 letters"
+  },
+  {
+   "what": "manager: admin/hidden/",
+   "ok": true,
+   "more": "2242 letters"
+  },
+  {
+   "what": "manager: admin/collections/",
+   "ok": true,
+   "more": "554 letters"
+  },
+  {
+   "what": "manager: admin/fix-images/",
+   "ok": true,
+   "more": "284 letters"
+  },
+  {
+   "what": "manager: admin/images-review/",
+   "ok": true,
+   "more": "862 letters"
+  },
+  {
+   "what": "manager: admin/quotes/",
    "ok": false,
-   "more": "TimeoutError: locator.waitFor: Timeout 9000ms exceeded.\nCall log:\n\u001b[2m  - waiting for locator('#main-content').getByText(/אין|עדיין לא/).first() to be visible\u001b[22m\n"
+   "more": "223 letters, says: הצעות המחיר עדיין לא הופעלו בשרת.\nנסו שוב"
+  },
+  {
+   "what": "manager: admin/inventory/",
+   "ok": true,
+   "more": "400 letters"
+  },
+  {
+   "what": "the tile of the sales is on the home page",
+   "ok": true,
+   "more": "🏷️ מבצעים 145 מוצרים בקטגוריה ״מבצעים נטו״ ←"
+  },
+  {
+   "what": "one name for each thing",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the form has no word of the accounting program, and its fields have a line",
+   "ok": true,
+   "more": "rgb(143, 130, 174)"
+  },
+  {
+   "what": "what stays at the top leaves the screen to the products",
+   "ok": true,
+   "more": "30 %"
+  },
+  {
+   "what": "a press enlarges the photo",
+   "ok": true,
+   "more": "327 -> 718"
+  },
+  {
+   "what": "and the next one makes it small again",
+   "ok": true,
+   "more": ""
   }
  ],
  "times": {
-  "sign in, until the products stand there": 445,
-  "search": 101,
-  "category": 102,
-  "product": 199,
-  "big photo": 223
+  "sign in, until the products stand there": 397,
+  "search": 63,
+  "category": 119,
+  "product": 141,
+  "big photo": 181,
+  "catalogue, second visit": 212,
+  "manager admin/": 189,
+  "manager admin/?tab=products": 173,
+  "manager admin/customers/": 128,
+  "manager admin/agents/": 124,
+  "manager admin/team/": 136,
+  "manager admin/prices/": 175,
+  "manager admin/hidden/": 147,
+  "manager admin/collections/": 182,
+  "manager admin/fix-images/": 121,
+  "manager admin/images-review/": 135,
+  "manager admin/quotes/": 142,
+  "manager admin/inventory/": 113
  },
- "bad": [],
+ "bad": [
+  "404 /rest/v1/rpc/quotes_search",
+  "404 /rest/v1/rpc/quotes_mine"
+ ],
  "errors": [],
- "badCount": 0
+ "badCount": 2
 }
