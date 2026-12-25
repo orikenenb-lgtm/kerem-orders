@@ -142,6 +142,8 @@ if (!kit) await (async () => {
     const title = await ask.getByRole("heading").innerText(), rows = await ask.locator('[data-testid^="q-left-"]').count();
     say("the end of an order shows what is not in it", /^רגע, נשאר/.test(title) && rows > 0, `${rows} products, "${title.replace(/\d+/, "#")}"`);
     say("with their photos", await ask.evaluate(async (e) => { const i = [...e.querySelectorAll("img")].slice(0, 3); await Promise.all(i.map((x) => x.complete || new Promise((ok) => { x.onload = x.onerror = ok; setTimeout(ok, 8000); }))); return i.length > 0 && i.every((x) => x.naturalWidth > 20); }));
+    await sleep(1000); // the window takes no answer in its first 0.7 seconds
+    say("it is still there", await ask.count() === 1);
     await ask.getByRole("button", { name: "להמשיך ללקט" }).click(); await sleep(700);
     say("and leads back to the picking", !(await ask.count()));
   }
