@@ -486,7 +486,7 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   An answer older than the copy on the screen is dropped (no lines, or an older `details_at`). Stale → `ההצעה השתנתה ברווחית` in the bar, no marking, and `details` at once, then with every poll; `details` again
   every 5 minutes also without a sign of change, because the list shows only the total and the comments.
   - What is left stands first (`נשארו 9 מוצרים`), and what was dealt with under it: `חסרים (2)`, `כבר לוקטו (61)`, one narrow row each with ✓ or ✕; a tap opens it. `לפי הסדר בהצעה` shows the lines as they
-    stand in the quote. A line that was marked stays in its place, with the same height, as long as it can be seen, and goes down when it is scrolled off the screen or with the next scan: marking one after the
+    stand in the quote. A line that was marked stays in its place, with the same height, as long as it or the place where it goes can be seen, and goes down when both are off the screen, or with the next scan: marking one after the
     other must not make the next one slide under the finger.
   - `לסיים את ההזמנה` (in the bar by itself once every line is marked, at the end of the list before that), and marking the quote picked, packed or delivered: when lines are not marked, goods are missing or
     partial, or two quotes are open, a window (`FinishSheet.tsx`) shows every such product with its picture and lets him mark it there; scans count there too. While a line is not marked its first button leads

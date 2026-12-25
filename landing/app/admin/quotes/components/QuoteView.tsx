@@ -67,12 +67,13 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   /** The lines as they stand in the quote. Otherwise what is left comes first, and what was dealt with goes down by itself. */
   const [asWritten, setAsWritten] = useState(false);
   /**
-   * The lines that went down to what was dealt with. A line never goes while it can be seen: the next one would slide
-   * under a finger that marks one after the other. It goes when it is scrolled off the screen, and with the next scan,
-   * which moves the screen anyway. Null = the lines are not here yet.
+   * The lines that went down to what was dealt with. A line never goes while it, or the place where it goes, can be seen:
+   * something would slide under a finger that marks one after the other. It goes when both are off the screen, and with
+   * the next scan, which moves the screen anyway. Null = the lines are not here yet.
    */
   const [down, setDown] = useState<ReadonlySet<number> | null>(null);
   const [tidied, setTidied] = useState(0);
+  const below = useRef<HTMLDivElement | null>(null);
   const tidy = useCallback((except?: number) => {
     setDown(new Set(settledOf(store.getSnapshot().views).filter((n) => n !== except)));
     setTidied((n) => n + 1);
@@ -155,8 +156,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   useEffect(() => {
     // Without this a browser would let the page jump when a line above it goes. There they go with the next scan.
     if (!resting || !window.CSS.supports("overflow-anchor", "auto")) return;
+    const hidden = new Set<Element>(), place = below.current;
     const io = new IntersectionObserver((es) => {
-      const gone = es.flatMap((e) => (e.isIntersecting ? [] : [Number(e.target.getAttribute("data-line"))])).filter((n) => {
+      for (const e of es) if (e.isIntersecting) hidden.delete(e.target); else hidden.add(e.target);
+      if (!place || !hidden.has(place)) return;
+      const gone = [...hidden].filter((e) => e !== place).map((e) => Number(e.getAttribute("data-line"))).filter((n) => {
         if (store.getSnapshot().active !== n) return true;
         if (openLine.current?.()) return false; // a number is typed there and not saved
         store.setActive(null);
@@ -164,6 +168,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       });
       if (gone.length) setDown((d) => d && new Set([...d, ...gone]));
     });
+    if (place) io.observe(place);
     for (const n of resting.split(",")) { const el = document.getElementById(lineDomId(Number(n))); if (el) io.observe(el); }
     return () => io.disconnect();
   }, [resting, store]);
@@ -421,9 +426,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           )}
           {canPick && !asWritten && s.total > s.handled && <h2 data-testid="q-left" style={h2}>{s.total - s.handled === 1 ? "נשאר מוצר אחד" : `נשארו ${s.total - s.handled} מוצרים`}</h2>}
           <ul data-testid="q-lines" style={{ ...stack("0.55rem"), margin: 0, padding: 0 }}>{left.map(renderLine)}</ul>
-          {mayWork && working && !allMarked && <button type="button" data-testid="q-finish" onClick={() => askStatus("picked")} style={{ ...choiceBtn(false), minHeight: 52, color: tokens.accent }}>לסיים את ההזמנה</button>}
-          {missing.length > 0 && <Done title={`חסרים (${missing.length})`} testId="q-missing">{missing.map(renderLine)}</Done>}
-          {picked.length > 0 && <Done title={`כבר לוקטו (${picked.length})`} testId="q-picked">{picked.map(renderLine)}</Done>}
+          <div ref={below} style={{ ...stack("0.75rem"), minHeight: 1 }}>
+            {mayWork && working && !allMarked && <button type="button" data-testid="q-finish" onClick={() => askStatus("picked")} style={{ ...choiceBtn(false), minHeight: 52, color: tokens.accent }}>לסיים את ההזמנה</button>}
+            {missing.length > 0 && <Done title={`חסרים (${missing.length})`} testId="q-missing">{missing.map(renderLine)}</Done>}
+            {picked.length > 0 && <Done title={`כבר לוקטו (${picked.length})`} testId="q-picked">{picked.map(renderLine)}</Done>}
+          </div>
         </>
       )}
 

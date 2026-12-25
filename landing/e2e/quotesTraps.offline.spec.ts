@@ -225,7 +225,7 @@ test.describe("a scanner and a thumb", () => {
     await x.done();
   });
 
-  test("a double tap marks one line; it stays while it is seen, and goes down once it is off the screen", async ({ browser, baseURL }) => {
+  test("a double tap marks one line; it stays in its place, and goes down with the next scan", async ({ browser, baseURL }) => {
     for (const gap of [130, 250]) {
       const s = new QuotesState();
       const x = await open(browser, baseURL, s, "worker");
@@ -241,7 +241,11 @@ test.describe("a scanner and a thumb", () => {
       for (const n of [3, 4]) await btn(line(page, n), "לוקט").tap();
       expect(await where()).toBe(before);
       await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveAttribute("data-state", "picked");
+      // Off the screen, but the place where it goes is on it: still nothing moves.
       await line(page, 6).evaluate((e) => e.scrollIntoView({ block: "start" }));
+      await page.waitForTimeout(200);
+      await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveCount(1);
+      await scan(page, "6900260202012");
       await expect(t(page, "q-picked").getByTestId("q-line-1")).toHaveAttribute("data-state", "picked");
       await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveCount(0);
       await x.done();
