@@ -244,7 +244,7 @@ QuoteRow = { number, customer_id, customer_name, phone, doc_date, doc_time, amou
   marked_count, missing_count, partial_count }                                   // lock_* null when expired
 QuoteLine = { line, item_id, catalog_number, description, quantity, price_nis, bruto_price_nis, total_line }
 Mark = { line, item_id, state, picked_qty, note, marked_name, marked_at, version }
-ProductInfo = { rivhit_id, name, sku, barcode, price, stock_quantity, picture_link, rotation_override, is_active }
+ProductInfo = { id, rivhit_id, name, sku, barcode, price, stock_quantity, picture_link, rotation_override, is_active }
 Correction = { id, kind, source_number, customer_id, customer_name, status, lines, total_nis, comments, reason, reject_reason,
   resolve_note, last_error, attempts, new_number, two_open: boolean, customer_allowed: boolean, created_by, created_name, created_at, submitted_at,
   approved_name, approved_at, finished_at, version }
@@ -485,13 +485,20 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   price, line total; big tap targets: לוקט / חלקי / חסר. Progress "42/73" counts item lines. Note, pick status buttons. dropped_marks → `סימונים שנמחקו כי ההצעה השתנתה` with the list.
   An answer older than the copy on the screen is dropped (no lines, or an older `details_at`). Stale → `ההצעה השתנתה ברווחית` in the bar, no marking, and `details` at once, then with every poll; `details` again
   every 5 minutes also without a sign of change, because the list shows only the total and the comments.
-  - What is left stands first (`נשארו 9 מוצרים`), and what was dealt with under it: `חסרים (2)`, `כבר לוקטו (61)`, one narrow row each with ✓ or ✕; a tap opens it. `לפי הסדר בהצעה` shows the lines as they
+  - What is left stands first (`נשארו 9 מוצרים`), and what was dealt with under it: `חסרים (2)`, `נכנס רק חלק (1)`, `כבר לוקטו (61)`, one narrow row each with ✕, ½ or ✓; a tap opens it. (Piece by piece a line that
+    holds a part is not finished: it stays with what is left.) `לפי הסדר בהצעה` shows the lines as they
     stand in the quote. A line that was marked stays in its place, with the same height, as long as it or the place where it goes can be seen, and goes down when both are off the screen, or with the next scan: marking one after the
-    other must not make the next one slide under the finger.
+    other must not make the next one slide under the finger. For the same reason an open card down there stays in its group whatever is marked on it, until it is closed; and the heading stays (`הכול סומן`) as long as a product stands under it.
   - `לסיים את ההזמנה` (in the bar by itself once every line is marked, at the end of the list before that), and marking the quote picked, packed or delivered: when lines are not marked, goods are missing or
     partial, or two quotes are open, a window (`FinishSheet.tsx`) shows every such product with its picture and lets him mark it there; scans count there too. While a line is not marked its first button leads
     back to the picking; after that, with goods missing, to the correction, and the status is set with it. Finished with unmarked lines all the same: the bar goes on saying how many. The window takes no
     tap in its first 0.7 seconds (it comes up under the finger that pressed "finish"), and none lands on the list when it goes. A partial line has no `חסר` there: he would mean the rest, and the 8 that are in would be gone.
+    It has `לשנות כמות`, which leads to its field. The chosen button pressed again puts back what was there before, but not within a second, and only his own mark. Once nothing is open, what is missing stands on top. The back button of
+    the phone closes the window, and the camera.
+    Marks that still wait on this phone go first (`PickStore.flush`): without a network the order is not finished, and it says so. When their answers bring something that is open (another mark of a colleague, another quantity in Rivhit), that
+    is shown first. Whoever goes back to the picking before they are all there has not finished the order.
+  - A manager who marks a line `חסר` reads under it `לא יחזור למלאי?` with the button `נגמר` (D-030, `FinishedButton`), as long as the product is on the site. A worker does not see it. The file of the button is fetched when the order opens; without
+    it the line just says `חסר`.
   - `תיקונים קודמים`: who corrected, who approved, and the before/after table. A replaced quote opens as it is with `&old=1`; without it the user is moved to the new one.
   - A reversal opens read-only: `מסמך ביטול`, `זו לא הצעת מחיר`, the lines, and no marks, scan, note, status or correction.
   - Scan: matched locally. One scan marks the whole line (→ `picked`), and its panel opens for whoever took fewer (D-031). Already full → loud `כבר לוקטו כל ה־24, לא לשים שוב`, but not within 2 seconds: a scanner reads a box twice. He wrote before how many he took →
@@ -501,7 +508,7 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
     `הסריקה לא נקלטה. סרקו שוב.`, and a tapped button gives the focus back. A code with a space in it is refused as a whole: its tail could be another product.
   - A barcode that lands in a text (note of a line or of the quote, and in the editor the comments and the reason) is taken out of it and used as a scan (`noteScan.ts`). Only what looks like a code is taken; a person's words and his Enter stay. The same in the product search. While the camera is open a scan counts too, and the camera closes.
   - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A tap that leads on (another line, "finish", away from the screen) saves it when it fits; when not, he stays, with
-    the reason. A button of the same line overrules it. A typed note is saved by all of them. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
+    the reason. A button of the same line overrules it. The number is the total and not an addition: once a part is in, the field says `כמה יש בסך הכול`. A typed note is saved by all of them. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
   - Two workers, one line, the same mark: `quote_mark_line` answers `already: {name, mine}` instead of writing. Unless it was the phone's own mark, sent again because the answer was lost, `q-twice` says it loudly and stays until it was
     read: `זה כבר סומן במכשיר אחר. לבדוק שלא נכנס פעמיים`.
   - Cancelled in Rivhit while it is picked: `ההצעה בוטלה ברווחית. לא ללקט אותה.` in the bar. As long as nothing may be marked, every scan is answered loudly that it does not count.
@@ -519,6 +526,8 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   What is changed while the review is prepared is saved once more before the review opens, and a scan that is still being looked for is waited for.
   Quantity per line, remove/restore, add an item; "לעדכן כמויות לפי מה שלוקט" sets partial lines to the picked quantity and removes missing ones (unmarked lines stay as they are); price fields only with `prices`.
   The localStorage draft holds `{id, base_hash, base_lines, lines, comments, reason, version}`; the id is made before the first save; the draft is cleared only after the server confirmed that exact content.
+  More of a product is marked as picked than the corrected quote will hold, on all its lines together: the review asks what is in the box, and nothing is sent before he said it. `רק מה שכתוב כאן` puts the marks right; `הכול, וצריך להחזיר למדף` leaves them, and the
+  new quote says under the line what has to go back to the shelf.
   Before submit: the **before/after screen** (only changed lines, old→new, old total → new total). An item without a price: a worker sends it to a manager, whoever has `prices` sets the price first.
   - `QUOTE_SOURCE_CHANGED` → the draft stays, and the rebase screen shows what moved over and what did not, then a new review and submit. A never-saved draft is rebased locally and saved with the new hash.
   - `QUOTE_OPEN_CORRECTION` → who started it and its status; an approver can open it, a worker is told to ask a manager.

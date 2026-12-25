@@ -507,6 +507,7 @@ test.describe("scans", () => {
     await keys(page, "692942|0705910");
     await expect(camera).toHaveCount(0);
     await expect(t(page, "q-scan-msg")).toContainText("הסריקה לא נקלטה. סרקו שוב.");
+    await still(page); // the step of the camera is on its way out of the history
     await openEditor(page);
     await openCamera();
     await keys(page, "6929420705910");
@@ -760,6 +761,7 @@ test.describe("what the worker has to see", () => {
     const s = new QuotesState();
     const x = await open(browser, baseURL, s, "worker", "desktop");
     const { page } = x;
+    await pieceByPiece(x); // otherwise two scans are one answer, and nobody counts them
     await page.goto(QUOTE);
     await expect(line(page, 1)).toBeVisible();
     await scan(page, "6943484452030");
@@ -928,6 +930,7 @@ test.describe("what the worker has to see", () => {
     await expect(page.locator(".kt-q-sticky")).toContainText("2 מוצרים חסרים");
     await btn(line(page, 5), "חלקי").click();
     await t(page, "q-qty").fill("7");
+    await still(page);
     await btn(t(page, "q-panel"), "שמירה").click();
     await btn(page.getByLabel("מצב ההצעה"), "לוקטה").click();
     await expect(t(page, "q-status-ask")).toContainText("רגע, נשארו 2 מוצרים שלא סומנו");

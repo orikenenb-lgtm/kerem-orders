@@ -9,7 +9,7 @@ import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
 import { codeMatchesProduct, normalizeCode } from "../../../../lib/inventory";
 import { quoteErrorText, toCents, type ProductInfo, type Products, type QuoteError } from "../../../../lib/quotes";
-import Scanner from "../../inventory/components/Scanner";
+import Camera from "../../components/Camera";
 import WedgeInput, { scannerQuiet } from "../../inventory/components/WedgeInput";
 import { searchProducts } from "./api";
 import { useNoteScan } from "./noteScan";
@@ -144,7 +144,7 @@ export default function ProductPicker({ scan, missed, several, onClearSeveral, o
           <button type="button" onClick={() => setQ("")} style={{ ...smallBtn, justifySelf: "start" }}>סגירת החיפוש</button>
         </>
       )}
-      {camera && <Scanner onDetected={take} onClose={(e) => { setCamera(false); if (e) setCamErr(e); }} />}
+      {camera && <Camera onDetected={take} onClose={(e) => { setCamera(false); if (e) setCamErr(e); }} />}
     </div>
   );
 }

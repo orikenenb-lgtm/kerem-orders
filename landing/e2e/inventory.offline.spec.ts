@@ -361,6 +361,44 @@ test.describe("manager on an iPhone 13", () => {
     await context.close();
   });
 
+  test("a product that is on its way to ניגמרים: the form says so, and none of its buttons finishes that", async ({ browser, baseURL }) => {
+    for (const status of ["pending", "unknown"]) {
+      const s = newInvState(), p = BY_SKU("6928810168960");
+      seedEditRequest(s, p.sku, status);
+      Object.assign(s.edits[0], { new_name: p.name, old_group_id: 12, new_group_id: 999, old_category: "מוצרי בנים", new_category: "ניגמרים" }); // as finished_request() writes it
+      const { context, page } = await open(browser, baseURL, s);
+      await startCount(page);
+      await wedge(page, p.sku);
+      await page.getByRole("button", { name: "עריכת פריט" }).click();
+      const panel = page.getByRole("region", { name: "עריכת פריט" });
+      await expect(panel.getByRole("note")).toContainText("יש למוצר הזה העברה ל״ניגמרים״ שעוד לא הסתיימה");
+      await expect(panel.getByRole("link", { name: "״מוצרים שנגמרו״" })).toHaveAttribute("href", /\/admin\/finished\/$/);
+      await expect(panel.getByRole("button", { name: /נסו שוב|בדיקה חוזרת|סגירת הבקשה|שליחת השינוי/ })).toHaveCount(0);
+      expect(callsOf(s, "sync:apply_item_edit")).toHaveLength(0);
+      // He has typed nothing into it that a scan could throw away.
+      await wedge(page, "6924050751115");
+      await expect(panel).toHaveCount(0);
+      await context.close();
+    }
+  });
+
+  test("somebody pressed נגמר while the form was open: his edit does not go out, and the form does not offer to finish that", async ({ browser, baseURL }) => {
+    const s = newInvState(), p = BY_SKU("6928810168960");
+    const { context, page } = await open(browser, baseURL, s);
+    await startCount(page);
+    await wedge(page, p.sku);
+    await page.getByRole("button", { name: "עריכת פריט" }).click();
+    const panel = page.getByRole("region", { name: "עריכת פריט" });
+    await panel.getByLabel(/^תיאור פריט \(שם/).fill("שם חדש לבדיקה");
+    seedEditRequest(s, p.sku, "unknown");
+    Object.assign(s.edits[0], { new_name: p.name, old_group_id: 12, new_group_id: 999, old_category: "מוצרי בנים", new_category: "ניגמרים" });
+    await panel.getByRole("button", { name: "שליחת השינוי לרווחית" }).click();
+    await expect(panel.getByRole("note")).toContainText("יש למוצר הזה העברה ל״ניגמרים״ שעוד לא הסתיימה");
+    await expect(panel.getByRole("button", { name: /נסו שוב|בדיקה חוזרת|סגירת הבקשה|שליחת השינוי/ })).toHaveCount(0);
+    expect(callsOf(s, "sync:apply_item_edit")).toHaveLength(0);
+    await context.close();
+  });
+
   test("item edit shows the current price + description and sends only the changed ones (v2)", async ({ browser, baseURL }) => {
     const s = newInvState();
     const p = BY_SKU("6928810168960");

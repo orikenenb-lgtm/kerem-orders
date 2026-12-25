@@ -420,6 +420,44 @@ await t("store: the same item on two lines, one scan for a line: what he wrote i
   assert.equal(store.choose(code(13), 2).kind, "counted");
 });
 
+await t("store: he took 8 of 24 and wrote it: with one scan for a line that is dealt with, piece by piece it is not", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 6, 3), L(3, 12, 4, 3)], prods);
+  const { store } = await open(srv);
+  const is = () => { const s = store.getSnapshot(); return [s.handled, [...s.settled]]; };
+  store.setWhole(true);
+  store.mark(1, "partial", 8);
+  assert.deepEqual(is(), [1, [1]]);
+  store.setWhole(false);
+  assert.deepEqual(is(), [0, []], "he is still counting");
+  store.setWhole(true);
+  // The same product on two lines: he hears that there is another one.
+  assert.equal(store.scan(code(12)).kind, "choose");
+  assert.equal(store.choose(code(12), 2).more, 4);
+  store.scan(code(12));
+  assert.equal(store.choose(code(12), 3).more, 0);
+  assert.deepEqual(is(), [3, [1, 2, 3]]);
+  // Two marks that differ are something to be done.
+  srv.mark(1, 11, 24, "partial", 5, "", srv.marks.get(1)?.version ?? 0, "דנה");
+  store.mark(1, "partial", 9);
+  await settled(store);
+  if (store.getSnapshot().conflicts) assert.equal(store.getSnapshot().settled.has(1), false);
+});
+
+await t("store: before the order is finished everything that waits is sent; without a network it says no", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 6, 3)], prods);
+  let off = true;
+  const { store } = await open(srv, { fault: () => (off ? "lost_request" : "ok"), delay: () => 1 });
+  store.setWhole(true);
+  store.scan(code(11));
+  assert.equal(await store.flush(), false);
+  assert.equal(srv.marks.size, 0);
+  store.scan(code(12));
+  off = false;
+  assert.equal(await store.flush(), true, "at once, and not with the next try in half a minute");
+  assert.deepEqual([srv.marks.size, store.getSnapshot().waiting], [2, 0]);
+  assert.equal(await store.flush(), true, "nothing waits");
+});
+
 await t("store: two phones take the same product: the second is told; an answer that was lost is no second person", async () => {
   const srv = new Server([L(1, 11, 12, 2), L(2, 12, 6, 3), L(3, 13, 4, 3)], prods);
   let lose = 0;

@@ -45,6 +45,8 @@ export type Mark = {
   marked_name: string | null; marked_at: string | null; version: number;
 };
 export type ProductInfo = {
+  /** products.id. A server of before 25.12.2026 does not send it (supabase/2026-12-finished-products.sql). */
+  id?: string;
   rivhit_id: number; name: string; sku: string | null; barcode: string | null; price: number | null;
   stock_quantity: number | null; picture_link: string | null; rotation_override: number | null; is_active: boolean;
 };
@@ -685,15 +687,17 @@ export type ScanOutcome =
   /** Two marks that differ stand on this line, and he has to say which one is right. */
   | { kind: "differs"; code: string; line: QuoteLine }
   | { kind: "choose"; code: string; count: number }
-  /** `extra` = scans that had no room left on any line of the item. */
-  | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number };
+  /** `extra` = scans that had no room left on any line of the item. `more` = the units of another line of the item that is still open. */
+  | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number; more?: number };
 
 export type PickSnapshot = {
   data: QuoteGet | null;
   views: ReadonlyMap<number, LineView>;
   note: { text: string; pending: boolean; conflict: QueueEntry["conflict"] };
-  /** Item lines, and how many of them are fully picked or reported missing. */
+  /** Item lines, and how many of them were dealt with: in, or reported missing. With one scan for a line also those of which he wrote how many he took. */
   total: number; handled: number;
+  /** The lines with which nothing more is to be done. Two marks that differ are something. */
+  settled: ReadonlySet<number>;
   missing: number; partial: number;
   /** The quote changed in Rivhit and these are still the old lines: nothing is marked on them. */
   stale: boolean;
@@ -746,6 +750,7 @@ export class PickStore {
   private tick = 0;
   private ackTick = new Map<number, number>();
   private running = false;
+  private sending: Promise<void> | null = null;
   private stopped = false;
   private failures = 0;
   private timer: unknown = null;
@@ -845,7 +850,7 @@ export class PickStore {
 
   setCanPick(v: boolean): void { this.canPick = v; }
   /** True: one scan marks the line with all its units. False: every scan is one unit. */
-  setWhole(v: boolean): void { this.whole = v; }
+  setWhole(v: boolean): void { if (this.whole !== v) { this.whole = v; this.emit(); } }
   private get stale(): boolean { return !!this.data?.lines && this.data.quote.details_at === null; }
   private get open(): boolean {
     const q = this.data?.quote;
@@ -963,7 +968,8 @@ export class PickStore {
       this.setActive(l.line);
       if (state === "partial") return { kind: "begun", code, line: l, picked: picked_qty };
       if (!this.mark(l.line, "picked")) return { kind: "blocked" };
-      return { kind: "counted", line: l, picked: this.valueOf(l.line).picked_qty, done: true, extra: 0 };
+      const more = this.data?.lines?.find((x) => x.item_id === l.item_id && isItemLine(x) && this.valueOf(x.line).state === null)?.quantity ?? 0;
+      return { kind: "counted", line: l, picked: this.valueOf(l.line).picked_qty, done: true, extra: 0, more };
     }
     const left = this.addUnits(l.line, n);
     this.setActive(l.line);
@@ -989,7 +995,20 @@ export class PickStore {
   // -- sending
 
   /** Try now: a new mark, the network is back, the tab is visible again. */
-  kick(): void { void this.run(); }
+  kick(): void { void this.send(); }
+  private send(): Promise<void> {
+    if (this.sending) return this.sending;
+    const round = this.run();
+    if (this.running) this.sending = round; // with nothing to send it is over already
+    return round;
+  }
+  /** Before the order is called finished: everything that waits here is on the server. False = it did not get there. What waits for his decision does not count. */
+  async flush(): Promise<boolean> {
+    const waits = () => this.queue.entries.some((e) => !e.conflict);
+    // One round may have begun before the last mark, or be the one that is just failing.
+    for (let i = 0; i < 2 && waits(); i++) await this.send();
+    return !waits();
+  }
   stop(): void { this.stopped = true; this.clear(); }
 
   /** Another tab changed the stored queue. */
@@ -1021,7 +1040,7 @@ export class PickStore {
   }
 
   private async run(): Promise<void> {
-    if (this.running || this.stopped) return;
+    if (this.stopped) return;
     this.running = true;
     this.clear();
     let reloads = 0;
@@ -1060,6 +1079,7 @@ export class PickStore {
       }
     } finally {
       this.running = false;
+      this.sending = null;
       this.emit();
     }
   }
@@ -1130,7 +1150,7 @@ export class PickStore {
     for (const fn of this.listeners) fn();
   }
   private build(): PickSnapshot {
-    const views = new Map<number, LineView>();
+    const views = new Map<number, LineView>(), settled = new Set<number>();
     let total = 0;
     let handled = 0;
     let missing = 0;
@@ -1148,14 +1168,17 @@ export class PickStore {
         c = { m, e, v: c && sameJson(c.v, v) ? c.v : v };
         this.viewCache.set(l.line, c);
       }
-      if (c.v.state === "picked" || c.v.state === "missing") handled++;
+      if (c.v.state === "picked" || c.v.state === "missing" || (this.whole && c.v.state === "partial")) {
+        handled++;
+        if (!c.v.conflict) settled.add(l.line);
+      }
       if (c.v.state === "missing") missing++;
       if (c.v.state === "partial") partial++;
       views.set(l.line, c.v);
     }
     const ne = waitingBy.get(NOTE_LINE);
     return {
-      data: this.data, views, total, handled, missing, partial, stale: this.stale, dropped: this.dropped, twice: this.twice,
+      data: this.data, views, total, handled, settled, missing, partial, stale: this.stale, dropped: this.dropped, twice: this.twice,
       note: { text: ne ? ne.want.note : this.data?.quote.note ?? "", pending: !!ne, conflict: ne?.conflict ?? null },
       waiting: this.queue.entries.length, conflicts: this.queue.entries.filter((e) => e.conflict).length, failed: this.queue.failed,
       stuck: this.stuck, unsaved: (this.memOnly || !this.deps.storage) && this.queue.entries.length > 0,

@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
 import { countHe, formatQty, isItemLine, PICK_LABEL, UNMARKED, type LineView, type MarkState, type PickStatus, type Products, type QuoteLine } from "../../../../lib/quotes";
+import { useBackCloses } from "../../components/backCloses";
 import { bigBtn, choiceBtn, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 
@@ -26,13 +27,15 @@ type Props = {
   busy: boolean;
   err: string;
   /** null = nothing may be marked now. */
-  onMark: ((line: number, state: MarkState) => void) | null;
-  /** Back to the list, to the first product that is still open. */
-  onBack: (line: number | null) => void;
+  onMark: ((line: number, state: MarkState | null, qty?: number) => void) | null;
+  /** Back to the list, to this product. `write` = its field is open, for the number. */
+  onBack: (line: number | null, write?: boolean) => void;
   onFinish: () => void;
   /** null = this quote cannot be corrected here, or its correction is on its way already. It is finished with that too. */
   correct: { label: string; go: () => void } | null;
 };
+
+const nowMs = () => performance.now();
 
 export default function FinishSheet({ next, lines, views, products, me, pair, said, covered, busy, err, onMark, onBack, onFinish, correct }: Props) {
   const view = (l: QuoteLine) => views.get(l.line) ?? UNMARKED;
@@ -42,7 +45,9 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
   const short = part.length + missing.length > 0;
   // What was not finished when this opened stays in its place while it is dealt with: nothing jumps under the finger.
   const [first] = useState(() => [...open, ...part].map((l) => l.line));
-  const listed = [...first.flatMap((n) => items.find((l) => l.line === n) ?? []), ...[...open, ...part].filter((l) => !first.includes(l.line))];
+  const inPlace = [...first.flatMap((n) => items.find((l) => l.line === n) ?? []), ...[...open, ...part].filter((l) => !first.includes(l.line))];
+  // Nothing is open any more, and now it speaks of what did not get in: that stands on top, and not somewhere among 40 green ones.
+  const listed = open.length ? inPlace : [...inPlace.filter((l) => view(l).state !== "picked"), ...inPlace.filter((l) => view(l).state === "picked")];
   const gone = missing.filter((l) => !listed.includes(l));
   const [before] = useState(said?.no); // what was scanned before this opened is no news here
   const news = said && said.no !== before ? said : null;
@@ -51,6 +56,36 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
   const finish = next === "picked" ? "לסיים את ההזמנה" : `לסמן "${PICK_LABEL[next]}"`;
   const title = open.length === 1 ? "רגע, נשאר מוצר אחד שלא סומן" : open.length ? `רגע, נשארו ${open.length} מוצרים שלא סומנו` : short ? "לא הכול נכנס להזמנה" : "✓ הכול סומן";
 
+  /** Since when each mark stands before his eyes. */
+  const since = useRef(new Map<number, { state: MarkState | null; when: number }>());
+  useEffect(() => {
+    for (const l of items) {
+      const { state } = view(l), was = since.current.get(l.line);
+      if (!was || was.state !== state) since.current.set(l.line, { state, when: was ? nowMs() : -Infinity });
+    }
+  });
+  /** So many were in before he pressed "all of it" here. */
+  const parts = useRef(new Map<number, number>());
+  /**
+   * The chosen button pressed again: it was a mistake, and what was there before comes back. Not in the first second: that is the second half
+   * of a double tap. And only his own mark: what a colleague put in is in, and he presses because he has the same product in his hand.
+   */
+  const press = (l: QuoteLine, state: MarkState) => {
+    const v = view(l);
+    if (v.state !== state) {
+      if (v.state === "partial") parts.current.set(l.line, v.picked_qty);
+      onMark?.(l.line, state);
+      return;
+    }
+    if (nowMs() - (since.current.get(l.line)?.when ?? 0) < 1_000 || (v.marked_name !== me && !v.pending)) return;
+    const part = parts.current.get(l.line);
+    if (part === undefined) onMark?.(l.line, null); else onMark?.(l.line, "partial", part);
+  };
+  const list = useRef<HTMLDivElement | null>(null);
+  const allSaid = !open.length;
+  useEffect(() => { if (allSaid) list.current?.scrollTo({ top: 0 }); }, [allSaid]);
+
+  useBackCloses(() => onBack(null));
   // The window itself takes the focus and none of its buttons, so the Enter of a scanner presses nothing.
   const box = useRef<HTMLDivElement | null>(null);
   const back = useRef(onBack), under = useRef(covered);
@@ -76,7 +111,7 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
           {pair && <span style={{ ...toneBox("bad"), padding: "0.45rem 0.7rem" }}>{pair}</span>}
           {news && <span role={news.tone === "bad" ? "alert" : "status"} style={{ ...toneBox(news.tone), padding: "0.45rem 0.7rem", fontWeight: 700 }}>{news.text}</span>}
         </div>
-        <div style={{ overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y", padding: "0 1rem", ...stack("0.5rem"), alignContent: "start" }}>
+        <div ref={list} style={{ overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y", padding: "0 1rem", ...stack("0.5rem"), alignContent: "start" }}>
           {listed.length > 0 && (
             <ul style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
               {listed.map((l) => {
@@ -86,10 +121,11 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
                     style={{ listStyle: "none", border: `1px solid ${tone ? TONE[tone].line : tokens.border}`, background: tone ? TONE[tone].bg : "#fff", borderRadius: 14, padding: "0.5rem", ...stack("0.4rem") }}>
                     <Product l={l} product={products[String(l.item_id)]} text={partial ? `לוקטו ${formatQty(v.picked_qty)} מתוך ${formatQty(l.quantity)}` : null} by={v.state && v.marked_name !== me ? v.marked_name : null} />
                     {v.conflict ? <button type="button" onClick={() => onBack(l.line)} style={choiceBtn(false)}>יש כאן שני סימונים שונים. לבחור מה נכון</button> : onMark && (
-                      <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: partial ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
-                        <button type="button" aria-pressed={v.state === "picked"} onClick={() => onMark(l.line, "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
-                        {/* Not for a part: he would mean the rest, and the 8 that are in would be gone. */}
-                        {!partial && <button type="button" aria-pressed={v.state === "missing"} onClick={() => onMark(l.line, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>}
+                      <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
+                        <button type="button" aria-pressed={v.state === "picked"} onClick={() => press(l, "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
+                        {/* No "missing" for a part: he would mean the rest, and the 8 that are in would be gone. */}
+                        {partial ? <button type="button" onClick={() => onBack(l.line, true)} style={choiceBtn(false)}>לשנות כמות</button>
+                          : <button type="button" aria-pressed={v.state === "missing"} onClick={() => press(l, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>}
                       </div>
                     )}
                   </li>
@@ -103,7 +139,7 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
               {gone.map((l) => <span key={l.line} style={{ color: tokens.text }}>{l.description} · {formatQty(l.quantity)} יח׳</span>)}
             </section>
           )}
-          {!open.length && short && correct && <p style={muted}>ההצעה עדיין בכמויות המלאות. כדי שהלקוח לא יחויב על מה שלא קיבל, מתקנים אותה.</p>}
+          {!open.length && short && correct && <p style={muted}>ברווחית ההצעה עדיין בכמויות המלאות. כדי שהלקוח לא יחויב על מה שלא קיבל, מתקנים אותה.</p>}
         </div>
         <div style={{ padding: "0.7rem 1rem calc(0.9rem + env(safe-area-inset-bottom, 0px))", borderTop: `1px solid ${tokens.border}`, ...stack("0.5rem") }}>
           {err && <p role="alert" style={toneBox("bad")}>{err}</p>}

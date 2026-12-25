@@ -368,6 +368,9 @@ export default function HiddenAdminPage() {
           מוצר או קטגוריה שהוסתרו כאן <strong>לא יחזרו לאתר גם אחרי עדכון מרווחית</strong>.
           שום דבר לא נמחק — אפשר להחזיר בלחיצה, והמוצר חוזר מיד.
         </p>
+        <p style={{ fontFamily: tokens.assistant, color: tokens.body, marginTop: "0.4rem" }}>
+          המוצר נגמר? <Link href="/admin/finished" style={{ ...crumbLink, padding: "0.8rem 0", margin: "-0.8rem 0", textDecoration: "underline" }}>עדיף להעביר אותו ל״ניגמרים״</Link>
+        </p>
 
         {err && (
           <div style={{ marginTop: "0.8rem" }}>

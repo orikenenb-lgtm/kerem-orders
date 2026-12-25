@@ -23,7 +23,7 @@
 // Actions (POST JSON {action, ...}):
 //   status                                   → {mode, writes_enabled, configured, storages}
 //   sync_count {count_id, include_unknown?, retry_failed?, max_lines?, check_only?}
-//   apply_item_edit {request_id}
+//   apply_item_edit {request_id}             name, codes, price, description, or a move to "ניגמרים" and back
 //   capture_baseline {line_id, expected_version}  → {ok, rivhit_baseline_qty, rivhit_baseline_at}
 //
 // Errors: {ok:false, error:<CODE>, message:<Hebrew>} with a 4xx/5xx status.
@@ -184,7 +184,11 @@ Deno.serve(async (req) => {
         const item = reqRow ? await loadSimItem(admin, reqRow.product_id) : null
         rivhit = simulatedRivhit({ items: item ? [item] : [] })
       }
-      const r = await applyItemEdit({ db, rivhit }, requestId, { mode })
+      const run = applyItemEdit({ db, rivhit }, requestId, { mode })
+      // The phone may close the page, or lose the line, right after the tap. Let the run finish anyway.
+      const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+      edge?.waitUntil?.(run.catch(() => {}))
+      const r = await run
       log({ action, mode, outcome: r.ok ? r.status : r.error, ms: Date.now() - started })
       if (!r.ok) return errorResponse(r.error!)
       return json({ ...r, mode })

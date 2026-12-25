@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { fin, Finished, mockFinished } from "./mockFinished";
 import { QuotesState } from "./mockQuotes";
 import { btn, DEVICES, keys, layout, line, LIST, lookAgain, marksOf, open, QUOTE, reachable, read, scan, shot, still, t } from "./quotesHarness";
 
@@ -145,9 +146,171 @@ test("fewer than in the quote: he writes how many, and a scan does not overrule 
   await still(page);
   await btn(page, "לסיים את ההזמנה").tap();
   await read(page);
-  await expect(t(page, "q-left-1").getByRole("button")).toHaveText(["לוקטו כל ה־24"]); // no "missing": he would mean the rest, and the 8 would be gone
+  await expect(t(page, "q-left-1").getByRole("button")).toHaveText(["לוקטו כל ה־24", "לשנות כמות"]); // no "missing": he would mean the rest, and the 8 would be gone
+  // Four more went in: he writes how many there are now, not how many came.
+  await btn(t(page, "q-left-1"), "לשנות כמות").tap();
+  await expect(ask(page)).toHaveCount(0);
+  await expect(line(page, 1).getByTestId("q-qty")).toHaveAttribute("placeholder", "כמה יש בסך הכול");
+  await expect(line(page, 1)).toBeInViewport();
+  await still(page);
+  await line(page, 1).getByTestId("q-qty").fill("12");
+  await btn(t(page, "q-panel"), "שמירה").tap();
+  await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 12]]);
+  await still(page);
+  await btn(page, "לסיים את ההזמנה").tap();
+  await read(page);
   await btn(t(page, "q-left-1"), "לוקטו כל ה־24").tap();
   await expect.poll(() => marksOf(s)).toEqual([[1, "picked", 24]]);
+  await x.done();
+});
+
+test("only 8 of 24 were there: he is done with it, it goes down, and the end of the order speaks of it first", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await scan(page, ROBOT);
+  await still(page);
+  await t(page, "q-qty").fill("0");
+  await btn(t(page, "q-panel"), "שמירה").tap();
+  await expect(t(page, "q-panel").getByRole("alert")).toHaveText('לא נכנס כלום? לוחצים למעלה על "חסר".');
+  await t(page, "q-qty").fill("8");
+  await btn(t(page, "q-panel"), "שמירה").tap();
+  await expect(t(page, "q-progress")).toHaveText("1/5");
+  await expect(t(page, "q-left")).toHaveText("נשארו 4 מוצרים");
+  await scan(page, CAR);
+  await expect(t(page, "q-fewer").getByRole("heading")).toHaveText("נכנס רק חלק (1)");
+  await expect(t(page, "q-fewer").getByTestId("q-line-1")).toContainText("לוקטו 8 מתוך 24");
+  await layout(x, "a part is in");
+  await shot(x, "88-fewer", false);
+  // The rest is dealt with in the window. When nothing is open any more, what did not get in stands on top.
+  await still(page);
+  await btn(page, "לסיים את ההזמנה").tap();
+  await read(page);
+  for (const n of [3, 5, 6]) await t(page, `q-left-${n}`).getByRole("button", { name: n === 6 ? "חסר" : "לוקט", exact: true }).tap();
+  await expect(ask(page).getByRole("heading")).toHaveText("לא הכול נכנס להזמנה");
+  expect(await ask(page).getByRole("listitem").evaluateAll((l) => l.map((e) => e.getAttribute("data-testid")))).toEqual(["q-left-6", "q-left-1", "q-left-3", "q-left-5"]);
+  await expect(t(page, "q-left-6")).toBeInViewport();
+  await shot(x, "89-short-first", false);
+  await x.done();
+});
+
+test("a button in the window pressed by mistake: pressed again it is taken back, and a double tap takes nothing back", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await btn(page, "לסיים את ההזמנה").tap();
+  await read(page);
+  const it = t(page, "q-left-3"), b = (await btn(it, "לוקט").boundingBox())!, press = () => page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await press();
+  await page.waitForTimeout(150);
+  await press();
+  await expect(it).toHaveAttribute("data-state", "picked");
+  await page.waitForTimeout(1_100);
+  await press();
+  await expect(it).toHaveAttribute("data-state", "none");
+  await expect.poll(() => s.marks).toEqual([]);
+  await expect(ask(page).getByRole("heading")).toHaveText("רגע, נשארו 5 מוצרים שלא סומנו");
+  await x.done();
+});
+
+test("the back button of the phone closes the window and the question, and not the order", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x, chooser = t(page, "q-chooser");
+  await page.goto(LIST);
+  await t(page, "q-card-7741").tap();
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  await page.waitForTimeout(700);
+  await btn(page, "לסיים את ההזמנה").tap();
+  await expect(ask(page)).toBeVisible();
+  await scanAnywhere(page, BALL);
+  await expect(chooser).toBeVisible();
+  await page.goBack();
+  await expect(chooser).toHaveCount(0);
+  await expect(ask(page)).toBeVisible();
+  await page.goBack();
+  await expect(ask(page)).toHaveCount(0);
+  await expect(line(page, 1)).toBeVisible();
+  // Closed by its own button, nothing of it is left behind: one step back is the list.
+  await still(page);
+  await btn(page, "לסיים את ההזמנה").tap();
+  await read(page);
+  await btn(ask(page), "להמשיך ללקט").tap();
+  await expect(ask(page)).toHaveCount(0);
+  await expect(line(page, 1)).toBeInViewport();
+  await page.waitForTimeout(300);
+  // And the way to the correction leaves one step, too.
+  for (const n of [1, 4, 5, 6]) { await still(page); await btn(line(page, n), "לוקט").tap(); }
+  await still(page);
+  await btn(line(page, 3), "חסר").tap();
+  await still(page);
+  await btn(page, "✓ הכול סומן. לסיים את ההזמנה").tap();
+  await read(page);
+  await btn(ask(page), "לתקן את ההצעה עכשיו").tap();
+  await expect(t(page, "q-editor")).toBeVisible();
+  expect(statusOf(s)).toBe("picked"); // he said that it is finished, and it is
+  await page.goBack();
+  await expect(t(page, "q-finished")).toContainText('סומנה "לוקטה"');
+  await page.goBack();
+  await expect(t(page, "q-card-7741")).toBeVisible();
+  await x.done();
+});
+
+test("finished while his marks still wait on the phone: they go first, and without a network the order stays open", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x, bar = page.locator(".kt-q-sticky");
+  await page.goto(QUOTE);
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  x.net.offline = true;
+  for (const n of [1, 3, 4, 5, 6]) await btn(line(page, n), "לוקט").tap();
+  await expect(t(page, "q-waiting")).toContainText("אין חיבור");
+  const end = btn(page, "✓ הכול סומן. לסיים את ההזמנה");
+  await end.tap();
+  await expect(bar.getByRole("alert")).toHaveText("אין חיבור, והסימונים עוד לא נשלחו. ההזמנה לא נסגרה. נסו שוב.");
+  await shot(x, "90-not-sent", false);
+  // The network is back, and the phone would try again only in some seconds.
+  x.net.offline = false;
+  await still(page);
+  await end.tap();
+  await expect(t(page, "q-finished")).toContainText('✓ סומנה "לוקטה"');
+  expect(marksOf(s)).toHaveLength(5);
+  const kinds = s.events.filter((e) => e.quote_number === 7741).map((e) => (e.kind === "pick_status" ? `to ${e.detail.to}` : e.kind));
+  expect(kinds.lastIndexOf("line_marked")).toBeLessThan(kinds.indexOf("to picked"));
+  await x.done();
+});
+
+test("the field for a part opens where he sees it, also on the last card of the screen", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto("admin/quotes/?q=7740");
+  await expect(t(page, "q-progress")).toHaveText("0/162");
+  const part = btn(line(page, 9), "חלקי");
+  await part.evaluate((e) => window.scrollBy(0, e.getBoundingClientRect().bottom - window.innerHeight + 12));
+  await still(page);
+  const b = (await part.boundingBox())!;
+  await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+  await expect(line(page, 9).getByTestId("q-qty")).toBeInViewport({ ratio: 1 });
+  await reachable(line(page, 9).getByTestId("q-qty"));
+  await x.done();
+});
+
+test("plus one, as fast as a thumb can: every tap counts, and the button stays where it was", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await btn(line(page, 1), "חלקי").tap();
+  await still(page);
+  const plus = line(page, 1).getByRole("button", { name: "+1" }), b = (await plus.boundingBox())!;
+  for (let i = 0; i < 5; i++) { await page.touchscreen.tap(b.x + b.width / 2, b.y + 6); await page.waitForTimeout(120); }
+  await expect(line(page, 1)).toContainText("לוקטו 5 מתוך 24");
+  expect((await plus.boundingBox())!.y).toBeCloseTo(b.y, 0);
+  await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 5]]);
   await x.done();
 });
 
@@ -161,6 +324,7 @@ test("the same product on two lines: one scan is one line, and the second is ask
     await scan(page, BALL);
     await still(page);
     await chooser.getByRole("button", { name: new RegExp(`שורה ${n}`) }).tap();
+    await expect(said(page)).toHaveText(n === 5 ? "✓ 12 מתוך 12 (יש עוד שורה כזאת, 6 יח׳) · כדור גומי סטיץ' איכותי" : "✓ 6 מתוך 6 · כדור גומי סטיץ' איכותי");
     await expect.poll(() => s.mark(7741, n)).toMatchObject({ state: "picked", picked_qty: qty });
   }
   await scan(page, BALL);
@@ -288,7 +452,7 @@ test("a mark that was wrong: from the list of what is in it goes back to what is
   await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveAttribute("data-state", "none");
   await expect(line(page, 1)).toBeInViewport();
   await expect.poll(() => marksOf(s)).toEqual([[4, "picked", 1]]);
-  // A mistake among those that are in is corrected there: it does not run away.
+  // A mistake among those that are in is corrected there: it does not run away. Closed, it goes to the others of its kind.
   await still(page);
   await scan(page, ROBOT);
   await expect(t(page, "q-picked").getByTestId("q-line-4")).toBeVisible();
@@ -296,6 +460,9 @@ test("a mark that was wrong: from the list of what is in it goes back to what is
   await line(page, 4).getByRole("button").tap();
   await still(page);
   await btn(line(page, 4), "חסר").tap();
+  await expect(t(page, "q-picked").getByTestId("q-line-4")).toHaveAttribute("data-state", "missing");
+  await still(page);
+  await line(page, 4).getByRole("button").first().tap();
   await expect(t(page, "q-missing").getByTestId("q-line-4")).toBeVisible();
   await x.done();
 });
@@ -405,6 +572,7 @@ test("he took 8 of 24, wrote it and went on without saving: it counts as 8, what
   const s = new QuotesState();
   const x = await open(browser, baseURL, s, "worker");
   const { page } = x, mark = (n: number) => s.marks.filter((m) => m.line === n).map((m) => [m.state, m.picked_qty]);
+  const opened = async (n: number) => { await still(page); if (!(await line(page, n).getByTestId("q-qty").count())) await line(page, n).getByRole("button").first().tap(); await still(page); };
   await page.goto(QUOTE);
   // On to another product.
   await scan(page, ROBOT);
@@ -429,13 +597,11 @@ test("he took 8 of 24, wrote it and went on without saving: it counts as 8, what
   await btn(line(page, 5).getByRole("group"), "לוקט").tap();
   await expect(line(page, 5).getByTestId("q-qty")).toHaveValue("");
   // Everything is marked, and the number is still in its field when he finishes.
-  await still(page);
+  await opened(1);
   await btn(line(page, 1).getByRole("group"), "לוקט").tap();
   for (const n of [3, 4, 6]) { await still(page); await btn(line(page, n), "לוקט").tap(); }
   await expect(btn(page, "✓ הכול סומן. לסיים את ההזמנה")).toBeVisible();
-  await still(page);
-  if (await t(page, "q-panel").count() === 0) await line(page, 5).getByRole("button").first().tap();
-  await still(page);
+  await opened(5);
   await line(page, 5).getByTestId("q-qty").fill("7");
   await btn(page, "✓ הכול סומן. לסיים את ההזמנה").tap();
   await expect(ask(page).getByRole("heading")).toHaveText("לא הכול נכנס להזמנה");
@@ -444,9 +610,7 @@ test("he took 8 of 24, wrote it and went on without saving: it counts as 8, what
   // And when he leaves the whole screen.
   await read(page);
   await btn(ask(page), "חזרה").tap();
-  await still(page);
-  if (await t(page, "q-panel").count() === 0) await line(page, 5).getByRole("button").first().tap();
-  await still(page);
+  await opened(5);
   await line(page, 5).getByTestId("q-qty").fill("5");
   await page.getByRole("link", { name: "הצעות מחיר" }).tap();
   await expect(t(page, "q-card-7741")).toBeVisible();
@@ -572,6 +736,51 @@ test("the window asks again: what a colleague dealt with since the last look is 
   await expect(t(page, "q-left-5")).toContainText("משה פרץ");
   await expect(t(page, "q-left-1")).not.toContainText("דנה");
   await x.done();
+});
+
+test("an empty shelf: a manager moves the product to 'finished' from there, in Rivhit and off the site; a worker is not asked", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const doll = s.products.find((p) => p.rivhit_id === 102)!;
+  const f = new Finished([fin(1, doll.name, "הפתעות", 3, { id: doll.id, rivhit_id: 102 })]);
+  const x = await open(browser, baseURL, s, "manager");
+  const { page } = x;
+  await mockFinished(page.context(), f);
+  await page.goto(QUOTE);
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  await btn(line(page, 3), "חסר").tap();
+  await expect(line(page, 3)).toContainText("לא יחזור למלאי?");
+  await still(page);
+  await layout(x, "a manager at an empty shelf");
+  await shot(x, "92-gone", false);
+  const it = `נגמר: ${doll.name}`, card = page.getByTestId("finished-ask");
+  await btn(line(page, 3), it).tap();
+  await expect(card).toContainText(doll.name);
+  await reachable(card);
+  await shot(x, "93-gone-question", false);
+  await page.waitForTimeout(450);
+  await card.getByRole("button", { name: /^כן/ }).tap();
+  await expect(line(page, 3)).toContainText("✓");
+  expect(f.updates).toEqual([{ product: doll.name, group: 999 }]);
+  await expect(line(page, 3)).toHaveAttribute("data-state", "missing"); // the order is not touched by it
+  // The list hears that it is not sold any more. What came of it, and the way back, stay.
+  doll.is_active = false;
+  await lookAgain(page);
+  await expect(btn(line(page, 3), `להחזיר: ${doll.name}`)).toBeVisible();
+  await shot(x, "94-gone-done", false);
+  // It goes down with the next scan, with its button.
+  await still(page);
+  await scan(page, ROBOT);
+  await expect(t(page, "q-missing").getByTestId("q-line-3")).toBeVisible();
+  await layout(x, "it went down");
+  await x.done();
+
+  const w = await open(browser, baseURL, new QuotesState(), "worker");
+  await w.page.goto(QUOTE);
+  await btn(line(w.page, 3), "חסר").tap();
+  await expect(line(w.page, 3)).toHaveAttribute("data-state", "missing");
+  await w.page.waitForTimeout(500);
+  await expect(line(w.page, 3)).not.toContainText("לא יחזור למלאי?");
+  await w.done();
 });
 
 test("everything is in and there is no network: the bar says so where he pressed, and that it is working on it", async ({ browser, baseURL }) => {
