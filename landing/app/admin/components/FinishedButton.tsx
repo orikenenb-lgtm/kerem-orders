@@ -27,6 +27,8 @@ type Props = {
   finished?: boolean;
   /** Where it came from, if that is known here: the question names it. */
   category?: string | null;
+  /** Brought back, it stays off the site: the question says so. */
+  hidden?: boolean;
   /** It was moved, in Rivhit and on the site. */
   onMoved?: (back: boolean) => void;
 };
@@ -36,7 +38,7 @@ export default function FinishedButton(props: Props) {
   return <Finished key={props.product.id} {...props} />;
 }
 
-function Finished({ product, finished = false, category = null, onMoved }: Props) {
+function Finished({ product, finished = false, category = null, hidden = false, onMoved }: Props) {
   const { isManager } = useAuth();
   const { id, name } = product;
   const step = useSyncExternalStore(subscribe, () => stepOf(id), nothing);
@@ -67,7 +69,7 @@ function Finished({ product, finished = false, category = null, onMoved }: Props
   };
   const open = step?.request && step.request.status !== "failed" ? step.request.status : null;
   const giveUp = open === "pending" ? "ביטול" : "סגירה";
-  const words = asked && askHe(asked.q, step?.at === "done" ? step.category : category);
+  const words = asked && (step?.at === "done" ? askHe(asked.q, step.category) : askHe(asked.q, category, hidden));
   const say = step?.say;
 
   return (
@@ -83,7 +85,7 @@ function Finished({ product, finished = false, category = null, onMoved }: Props
         <span style={buttons}>
           {step?.at === "stop" ? (
             <>
-              {say?.help === "hide" ? <Link href="/admin/hidden" style={{ ...btn, ...helps }}>{say.label}</Link>
+              {say?.help === "hide" || say?.help === "count" ? <Link href={say.help === "hide" ? "/admin/hidden" : "/admin/inventory"} style={{ ...btn, ...helps }}>{say.label}</Link>
                 : say?.help ? <button type="button" onClick={() => (say.help === "go" ? goOn(product) : void (say.help === "anew" ? anew(product) : move(product, step.back)))} aria-label={`${say.label}: ${name}`} style={{ ...btn, ...helps }}>{say.label}</button> : null}
               {open !== "in_progress" && (
                 <button type="button" onClick={open ? ask(open === "pending" ? "drop" : "drop-unknown") : () => void drop(product)} aria-label={`${giveUp}: ${name}`} style={{ ...btn, ...quiet }}>{giveUp}</button>

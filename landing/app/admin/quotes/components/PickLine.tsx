@@ -3,7 +3,8 @@
 // One quote line on the picking screen. Memoised: with 163 lines on a phone, a
 // scan redraws only the lines it touched.
 
-import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
+import type FinishedButton from "../../components/FinishedButton";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
 import { formatQty, isItemLine, isWholeBarcode, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
@@ -29,6 +30,8 @@ export type LineActions = {
   typed: (ask: AskTyped | null) => void;
   /** False = the quote changed in Rivhit, and another product or quantity stands on this line now. */
   isStill: (l: QuoteLine) => boolean;
+  /** This product (products.id) was moved to "finished" from here, or back. */
+  retired: (id: string, back: boolean) => void;
 };
 /**
  * "scan": a scan leads to another line. "leave": his finger does, or he is finished here: a number that fits is what he took,
@@ -41,10 +44,7 @@ const BIG_QTY = { fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.35rem"
 
 export const lineDomId = (line: number) => `q-line-${line}`;
 
-/** Nobody but a manager downloads it, and he only when a product is missing. */
-const FinishedButton = lazy(() => import("../../components/FinishedButton"));
-
-function PickLine({ l, product, view, active, canPick, actions, slim = false, retire = false }: {
+function PickLine({ l, product, view, active, canPick, actions, slim = false, Retire = null, moved = false }: {
   l: QuoteLine;
   product: ProductInfo | undefined;
   view: LineView;
@@ -53,11 +53,11 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false, re
   actions: LineActions;
   /** It was dealt with: one row that cannot be taken for something that is still to be done. A tap opens it. */
   slim?: boolean;
-  /** A manager is picking. */
-  retire?: boolean;
-}) {
+  /** The button "finished": a manager is picking. */
+  Retire?: typeof FinishedButton | null;
   /** He moved it from here. What came of it, and the way back, stay before his eyes also when the list knows that the product is gone. */
-  const [moved, setMoved] = useState(false);
+  moved?: boolean;
+}) {
   if (!isItemLine(l)) {
     return (
       <li id={lineDomId(l.line)} className="kt-q-line" style={{ ...shell, background: tokens.surface, padding: "0.6rem 0.8rem" }}>
@@ -68,10 +68,11 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false, re
   }
   const code = l.catalog_number || product?.sku || product?.barcode || "";
   // Whoever stands before the empty shelf knows best that it will not come back.
-  const gone = retire && view.state === "missing" && product?.id && (product.is_active || moved) && (
+  const id = product?.id;
+  const gone = Retire && view.state === "missing" && id && (product.is_active || moved) && (
     <div role="group" aria-label={`${product.name}: להנהלה`} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.2rem 0.7rem", minHeight: 44, borderTop: `1px dashed ${TONE.bad.line}`, paddingTop: "0.35rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
       {!moved && <span>לא יחזור למלאי?</span>}
-      <Suspense><FinishedButton product={{ id: product.id, name: product.name }} onMoved={(back) => setMoved(!back)} /></Suspense>
+      <Retire product={{ id, name: product.name }} onMoved={(back) => actions.retired(id, back)} />
     </div>
   );
   const tone = view.state ? TONE_OF[view.state] : null;

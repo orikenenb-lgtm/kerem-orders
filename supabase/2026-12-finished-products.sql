@@ -12,8 +12,10 @@
 --   finished_request(id, back)   asks for the move, or for the way back, and answers with the id of the request.
 --   finished_products()          the three lists of the screen "מוצרים שנגמרו", in one answer:
 --     { "likely": [product],     active, and Rivhit's stock is 0 or below. The lowest first.
---       "moved":  [product + {moved_at, from_group, from_category, by}],   moved in the last 30 days and still there. The
---                                newest first, 60 at the most. by = who asked for it here, null = it was done in Rivhit.
+--       "moved":  [product + {moved_at, from_group, from_category, hidden, by}],   moved in the last 30 days and still there. The
+--                                newest first, 60 at the most. from_category = where "להחזיר" takes it, by the name of today.
+--                                hidden = it does not come back to the site with that: its old category is hidden there, or it is
+--                                itself. by = who asked for it here, null = it was done in Rivhit.
 --       "open":   [{id, status, last_error, back, product}] }   id = the request. Not over yet (pending, in_progress,
 --                                unknown), or refused in the last 24 hours and neither asked for again nor done since.
 --     product = {id, name, sku, barcode, category, stock_quantity, picture_link, rotation_override, price}
@@ -43,7 +45,8 @@
 --     (they fire in the order of their names) and have the last word.
 --
 -- ORDER. This file first, then the edge function (it reads the new columns of every request), then the site. A site that
--- comes before the function does no harm: the old function refuses a move and sends nothing. After running
+-- comes before the function does no harm: the old function refuses a move and sends nothing. As long as the project of before
+-- (Sydney) is kept, this file goes there too: the way back compares the columns of every table. After running
 -- 2026-11-staff-access.sql again, run this one again too: that file takes the grant of the four columns away. The same
 -- after 2026-12-quotes.sql: it brings back the product without its id, and the picking screen without the button.
 --
@@ -167,20 +170,29 @@ begin
   if not public.inv_can('manage') then raise exception 'להנהלה בלבד'; end if;
   return (
     with shown as not materialized (
-      select p.id, p.name, p.group_id, p.stock_quantity, p.is_active and p.rivhit_id is not null as sold,
+      select p.id, p.name, p.group_id, p.stock_quantity, p.is_active and p.rivhit_id is not null as sold, coalesce(p.hidden_manually, false) as by_hand,
              jsonb_build_object('id', p.id, 'name', p.name, 'sku', p.sku, 'barcode', p.barcode, 'category', p.category,
                'stock_quantity', p.stock_quantity, 'picture_link', p.picture_link, 'rotation_override', p.rotation_override,
                'price', p.price) as product
       from public.products p
     ),
+    names as materialized ( -- what the sync wrote last with a product of the group (as finished_request does)
+      select distinct on (p.group_id) p.group_id, p.category, p.updated_at
+      from public.products p
+      where p.group_id is not null and p.category <> ''
+      order by p.group_id, p.updated_at desc
+    ),
     moved as (
-      select s.product, m.id, m.detected_at, m.from_group, m.from_category, m.product_id, m.to_group
+      select s.product, m.id, m.detected_at, m.from_group, m.product_id, m.to_group,
+             case when n.updated_at > m.detected_at then n.category else m.from_category end as from_category,
+             s.by_hand or exists (select 1 from public.catalog_hidden_groups g where g.group_id = m.from_group) as hidden
       from (
         select distinct on (x.product_id) x.*
         from public.rivhit_moves x
         where x.detected_at > now() - interval '30 days' and not x.initial and public.is_finished_group(x.to_group, x.to_category)
         order by x.product_id, x.detected_at desc, x.id desc) m
       join shown s on s.id = m.product_id and s.group_id = m.to_group
+      left join names n on n.group_id = m.from_group
       order by m.detected_at desc, m.id desc
       limit 60
     )
@@ -188,7 +200,7 @@ begin
       'likely', (select coalesce(jsonb_agg(s.product order by s.stock_quantity, s.name, s.id), '[]')
         from shown s where s.sold and s.stock_quantity <= 0),
       'moved', (select coalesce(jsonb_agg(m.product || jsonb_build_object(
-            'moved_at', m.detected_at, 'from_group', m.from_group, 'from_category', m.from_category,
+            'moved_at', m.detected_at, 'from_group', m.from_group, 'from_category', m.from_category, 'hidden', m.hidden,
             -- Seen while the request was open, or by the first run of the sync after it.
             'by', (select coalesce(nullif(btrim(f.full_name), ''), 'צוות')
               from public.product_edit_requests r

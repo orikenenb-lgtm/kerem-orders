@@ -76,6 +76,16 @@ export const whenUnseen = (f: typeof tell): void => { tell = f; };
 
 whenWiped(() => { era++; steps.clear(); tell("", null); ring(); });
 
+/** What is not at Rivhit yet goes there only from this page. Whoever closes it now is asked by the browser. */
+let asks = false;
+const stay = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ""; };
+subscribe(() => {
+  const waits = [...steps.values()].some((s) => s.at === "busy" && s.request?.status !== "in_progress");
+  if (waits === asks) return;
+  asks = waits;
+  if (asks) window.addEventListener("beforeunload", stay); else window.removeEventListener("beforeunload", stay);
+});
+
 /** The product list on this very phone still has it, or does not have it yet. Once for several in a row. */
 let stale = false;
 function over(j: Job, s: Omit<Step, "back" | "since">): void {

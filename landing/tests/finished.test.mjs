@@ -22,6 +22,7 @@ t("finished_products(): every list, with the types of the screen", () => {
   });
   assert.deepEqual(l.likely, [{ id: "a", name: "מוצר a", sku: "69", barcode: "", category: "כדורים", stock_quantity: -3, picture_link: "https://x/1", rotation_override: 90 }]);
   assert.equal(l.moved[0].from_category, "כדורים");
+  assert.equal(l.moved[0].hidden, false, "a server that does not say it yet");
   assert.equal(l.moved[0].by, null);
   assert.deepEqual([l.open[0].id, l.open[0].request, l.open[0].status, l.open[0].last_error, l.open[0].back], ["c", "req-1", "unknown", "timeout", true]);
 });
@@ -83,7 +84,7 @@ t("one that stopped does not jump to the top while he looks at it; one from the 
 
 const rpc = (message, code = "P0001", status = 400) => parseRpcError({ message, code, status });
 const all = [
-  ...["move", "back", "drop", "drop-unknown"].flatMap((q) => [askHe(q), askHe(q, "כדורים")]).map((a) => `${a.before}X${a.after}`),
+  ...["move", "back", "drop", "drop-unknown"].flatMap((q) => [askHe(q), askHe(q, "כדורים"), askHe(q, "כדורים", true)]).map((a) => `${a.before}X${a.after}`),
   ...[false, true].flatMap((back) => [
     ...["pending", "in_progress", "unknown", "failed", "cancelled"].flatMap((s) => [statusSay(s, null, back), statusSay(s, null, back, true)]),
     statusSay("unknown", "שדות אחרים בפריט שונו ברווחית מאז הצילום (sale_nis) — לא נשלח עדכון", back),
@@ -102,6 +103,8 @@ t("the question names the product, Rivhit and the site", () => {
   const b = askHe("back", "כדורים");
   assert.equal(`${b.before}כדור גומי${b.after}`, "להחזיר את ״כדור גומי״ ל״כדורים״ ברווחית ולהציג שוב באתר?");
   assert.ok(askHe("back").after.includes("לקטגוריה הקודמת שלו"), "where it came from is not known on every screen");
+  const h = askHe("back", "מבצעים", true);
+  assert.equal(`${h.before}כדור${h.after}`, "להחזיר את ״כדור״ ל״מבצעים״ ברווחית? באתר הוא יישאר מוסתר.");
 });
 t("done: what is true, in Rivhit and on the site", () => {
   assert.deepEqual(doneSay(false, "כדורים"), { tone: "ok", text: "✓ עבר ל״ניגמרים״ וירד מהאתר." });

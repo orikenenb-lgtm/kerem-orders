@@ -507,6 +507,7 @@ test.describe("scans", () => {
     await keys(page, "692942|0705910");
     await expect(camera).toHaveCount(0);
     await expect(t(page, "q-scan-msg")).toContainText("הסריקה לא נקלטה. סרקו שוב.");
+    await still(page); // the step of the camera is on its way out of the history
     await openEditor(page);
     await openCamera();
     await keys(page, "6929420705910");

@@ -15,10 +15,11 @@ import {
   countHe, formatQty, formatQuoteDate, normText, NOTE_LINE, openPairText, PICK_LABEL, PICK_STATUSES, quoteErrorText, UNMARKED,
   type Correction, type CorrectionGet, type LineView, type MarkState, type PickStatus, type PickStore, type QuoteError, type QuoteEvent, type QuoteLine, type ScanOutcome,
 } from "../../../../lib/quotes";
-import Scanner from "../../inventory/components/Scanner";
 import WedgeInput, { QTY_MISSED, SCAN_MISSED, type WedgeHandle } from "../../inventory/components/WedgeInput";
 import { fetchCorrection, getPickStore, keepScanWhole, scansWhole, setPickStatus, type QuoteViewProps } from "./api";
 import { useBackCloses } from "../../components/backCloses";
+import Camera from "../../components/Camera";
+import type FinishedButton from "../../components/FinishedButton";
 import DiffTable, { CommentsDiff } from "./DiffTable";
 import FinishSheet from "./FinishSheet";
 import { OthersMarks, UnsentDrafts } from "./ListView";
@@ -144,7 +145,14 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const all = data?.lines ?? [];
   const left = asWritten ? all : all.filter((l) => !isAway(l));
   const away = asWritten ? [] : all.filter(isAway);
-  const awayAs = (state: MarkState) => away.filter((l) => s.views.get(l.line)!.state === state);
+  /**
+   * An open card down there stays in its group while he works in it, whatever he marks. "+1" at a missing product would take it away from
+   * under his finger, and the next taps would mark others.
+   */
+  const [atHand, setAtHand] = useState<{ line: number | null; group: MarkState | null }>({ line: null, group: null });
+  const group = s.active === null || !down?.has(s.active) || !s.settled.has(s.active) ? null : (atHand.line === s.active && atHand.group) || s.views.get(s.active)!.state;
+  if (atHand.line !== s.active || atHand.group !== group) setAtHand({ line: s.active, group });
+  const awayAs = (state: MarkState) => away.filter((l) => ((l.line === s.active && group) || s.views.get(l.line)!.state) === state);
   const missing = awayAs("missing"), fewer = awayAs("partial"), picked = awayAs("picked");
   // What moves the buttons under the finger. (A row that opens and a panel that becomes full: in `actions`.)
   /** The open line: what is typed there and not saved would be gone without a word. */
@@ -280,6 +288,18 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     twice.current = n;
   }, [s.twice, s.active, goTo]);
 
+  /** Moved to "finished" from here (products.id). A line that goes down is drawn anew there, and must not forget it. */
+  const [retired, setRetired] = useState<ReadonlySet<string>>(new Set());
+  const onRetired = useCallback((id: string, back: boolean) => setRetired((was) => { const now = new Set(was); if (back) now.delete(id); else now.add(id); return now; }), []);
+  // The button is fetched as soon as there is an order on the screen: at the shelf there may be no network. Until it is there, and for whoever is no manager, a missing product is just missing.
+  const [Retire, setRetire] = useState<typeof FinishedButton | null>(null);
+  useEffect(() => {
+    if (!isManager || !data || Retire) return;
+    let on = true;
+    void import("../../components/FinishedButton").then((m) => { if (on) setRetire(() => m.default); }, () => { /* with the next missing product */ });
+    return () => { on = false; };
+  }, [isManager, data, Retire, s.missing]);
+
   // Stable for the whole life of the screen, so PickLine's memo holds.
   const actions = useMemo<LineActions>(() => {
     const settled = (line: number) => store.getSnapshot().settled.has(line);
@@ -317,8 +337,9 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       missed: () => missed(QTY_MISSED),
       typed: (ask) => { openLine.current = ask; },
       isStill: (l) => { const now = store.getSnapshot().data?.lines?.find((x) => x.line === l.line); return now?.item_id === l.item_id && now.quantity === l.quantity; },
+      retired: onRetired,
     };
-  }, [store, onScan, say, missed, leaveLine, goTo, moved, isManager]);
+  }, [store, onScan, say, missed, leaveLine, goTo, moved, isManager, onRetired]);
 
   const pickStatus = usePickStatus(store, number, quote?.pick_status ?? "new");
 
@@ -344,12 +365,21 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   /** What waits does not go out by itself in a moment: there is no network, or he has to decide. */
   const held = s.stuck || s.conflicts > 0;
   const openEdit = () => { if (leaveLine()) navigate({ q: number, view: "edit", c: c?.status === "draft" ? c.id : null }); };
-  const unmarkedIn = (views: ReadonlyMap<number, LineView>) => [...views.values()].filter((v) => v.state === null || !!v.conflict).length;
+  const openIn = (views: ReadonlyMap<number, LineView>) => [...views].flatMap(([n, v]) => (v.state === null || v.conflict ? [n] : []));
+  const unmarkedIn = (views: ReadonlyMap<number, LineView>) => openIn(views).length;
   const unmarked = unmarkedIn(s.views);
   // A correction that is on its way: a manager knows already what is missing.
   const isShort = (x: { missing: number; partial: number }) => x.missing + x.partial > 0 && (!c || c.status === "draft");
   const short = isShort(s);
-  const setStatus = async (next: PickStatus) => { if (await pickStatus.set(next)) { setAsk(null); setScanMsg(null); } };
+  const saveStatus = (next: PickStatus) => {
+    const known = openIn(store.getSnapshot().views);
+    return pickStatus.set(next, () => {
+      if (openIn(store.getSnapshot().views).every((n) => known.includes(n))) return true;
+      setAsk(next); // the answers to his last marks brought something that is open: he sees that first
+      return false;
+    });
+  };
+  const setStatus = async (next: PickStatus) => { if (await saveStatus(next)) { setAsk(null); setScanMsg(null); } };
   const askStatus = (next: PickStatus) => {
     if (pickStatus.busy || next === quote.pick_status || !leaveLine()) return;
     pickStatus.clear();
@@ -362,7 +392,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const allMarked = s.total > 0 && s.handled === s.total && !unmarked;
   const finishHere = mayWork && !!lines && working && allMarked;
   const renderLine = (l: QuoteLine) => (
-    <PickLine key={l.line} l={l} product={data.products[String(l.item_id)]} view={s.views.get(l.line) ?? UNMARKED} active={s.active === l.line} canPick={canPick} actions={actions} slim={isAway(l)} retire={isManager} />
+    <PickLine key={l.line} l={l} product={data.products[String(l.item_id)]} view={s.views.get(l.line) ?? UNMARKED} active={s.active === l.line} canPick={canPick} actions={actions} slim={isAway(l)}
+      Retire={Retire} moved={retired.has(data.products[String(l.item_id)]?.id ?? "")} />
   );
 
   return (
@@ -487,7 +518,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           store={store} onDone={say} onCancel={() => setScanMsg(null)} />
       )}
       {camera && (
-        <Scanner onDetected={onScan}
+        <Camera onDetected={onScan}
           onClose={(e) => { setCamera(false); if (e) show("warn", e); }} />
       )}
 
@@ -502,7 +533,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
                 onClick={() => { keepScanWhole(!whole); setWhole(!whole); show("ok", whole ? "מעכשיו כל סריקה היא יחידה אחת." : "מעכשיו סריקה אחת מסמנת את כל הכמות."); }} style={choiceBtn(!whole)}>לסרוק יחידה־יחידה</button>}
             </div>
           )}
-          {canPick && !asWritten && s.total > s.handled && <h2 data-testid="q-left" style={h2}>{s.total - s.handled === 1 ? "נשאר מוצר אחד" : `נשארו ${s.total - s.handled} מוצרים`}</h2>}
+          {/* As long as a product stands here: without it the last one would slide up under his finger with its first mark. */}
+          {canPick && !asWritten && left.some((l) => s.views.has(l.line)) && <h2 data-testid="q-left" style={h2}>{s.total === s.handled ? "הכול סומן" : s.total - s.handled === 1 ? "נשאר מוצר אחד" : `נשארו ${s.total - s.handled} מוצרים`}</h2>}
           <ul data-testid="q-lines" style={{ ...stack("0.55rem"), margin: 0, padding: 0 }}>{left.map(renderLine)}</ul>
           <div ref={below} style={{ ...stack("0.75rem"), minHeight: 1 }}>
             {mayWork && working && !allMarked && <button type="button" data-testid="q-finish" onClick={() => askStatus("picked")} style={{ ...choiceBtn(false), minHeight: 52, color: tokens.accent }}>לסיים את ההזמנה</button>}
@@ -531,11 +563,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     {/* Outside the guard: the list behind it moves with every mark, this window does not. */}
     {ask && lines && (
       <FinishSheet next={ask} lines={lines} views={s.views} products={data.products} me={user.name} pair={pair} said={scanMsg} covered={s.choices.length > 0} busy={pickStatus.busy !== null} err={pickStatus.err}
-        onMark={canPick ? (line, state) => { store.mark(line, state); } : null}
-        onBack={(line, write) => { setAsk(null); if (line !== null) { setAsWritten(false); if (write) store.setActive(line); goTo(line); } }} onFinish={() => void setStatus(ask)}
+        onMark={canPick ? (line, state, qty) => { store.mark(line, state, qty); } : null}
+        onBack={(line, write) => { pickStatus.drop(); setAsk(null); if (line !== null) { setAsWritten(false); if (write) store.setActive(line); goTo(line); } }} onFinish={() => void setStatus(ask)}
         correct={!short || correctable?.ok === false || !canCorrect ? null : {
           label: c?.status === "draft" ? "להמשיך את התיקון" : "לתקן את ההצעה עכשיו",
-          go: () => void pickStatus.set(ask).then((ok) => { if (ok && alive.current) openEdit(); }),
+          go: () => void saveStatus(ask).then((ok) => { if (ok && alive.current) openEdit(); }),
         }} />
     )}
     </>
@@ -648,15 +680,20 @@ function Done({ title, testId, children }: { title: string; testId: string; chil
 function usePickStatus(store: PickStore, number: number, status: PickStatus) {
   const [busy, setBusy] = useState<PickStatus | null>(null);
   const [err, setErr] = useState("");
-  /** True = the server took it. */
-  const set = async (next: PickStatus): Promise<boolean> => {
+  /** The marks go first. Until they are there he can still change his mind. */
+  const waits = useRef<object | null>(null);
+  /** True = the server took it. `still` is asked once his last marks are there: false = not now. */
+  const set = async (next: PickStatus, still: () => boolean): Promise<boolean> => {
     setBusy(next);
     setErr("");
     // Finished while his marks still wait on this phone: whoever opens the order next would put it all in again.
-    if (next !== "new" && next !== "picking" && !(await store.flush())) {
-      setBusy(null);
-      setErr("אין חיבור, והסימונים עוד לא נשלחו. ההזמנה לא נסגרה. נסו שוב.");
-      return false;
+    if (next !== "new" && next !== "picking") {
+      const mine = waits.current = {};
+      const sent = await store.flush();
+      if (waits.current !== mine) return false; // he went back to the picking
+      waits.current = null;
+      if (!sent) setErr("אין חיבור, והסימונים עוד לא נשלחו. ההזמנה לא נסגרה. נסו שוב.");
+      if (!sent || !still()) { setBusy(null); return false; }
     }
     const version = () => store.getSnapshot().data?.quote.version ?? 0;
     let r = await setPickStatus(number, next, version());
@@ -671,7 +708,9 @@ function usePickStatus(store: PickStore, number: number, status: PickStatus) {
     else { setErr(quoteErrorText(r.err)); void store.refresh(); }
     return r.ok;
   };
-  return { busy, err, set, clear: () => setErr("") };
+  /** He goes back to the picking: what was not sent yet is not sent any more. */
+  const drop = () => { if (waits.current) { waits.current = null; setBusy(null); } };
+  return { busy, err, set, drop, clear: () => setErr("") };
 }
 
 /** Finished and rejected corrections of this quote, and the one that made it: what was changed, by whom, and who approved. */

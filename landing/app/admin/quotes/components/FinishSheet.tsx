@@ -27,13 +27,15 @@ type Props = {
   busy: boolean;
   err: string;
   /** null = nothing may be marked now. */
-  onMark: ((line: number, state: MarkState | null) => void) | null;
+  onMark: ((line: number, state: MarkState | null, qty?: number) => void) | null;
   /** Back to the list, to this product. `write` = its field is open, for the number. */
   onBack: (line: number | null, write?: boolean) => void;
   onFinish: () => void;
   /** null = this quote cannot be corrected here, or its correction is on its way already. It is finished with that too. */
   correct: { label: string; go: () => void } | null;
 };
+
+const nowMs = () => performance.now();
 
 export default function FinishSheet({ next, lines, views, products, me, pair, said, covered, busy, err, onMark, onBack, onFinish, correct }: Props) {
   const view = (l: QuoteLine) => views.get(l.line) ?? UNMARKED;
@@ -54,13 +56,30 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
   const finish = next === "picked" ? "לסיים את ההזמנה" : `לסמן "${PICK_LABEL[next]}"`;
   const title = open.length === 1 ? "רגע, נשאר מוצר אחד שלא סומן" : open.length ? `רגע, נשארו ${open.length} מוצרים שלא סומנו` : short ? "לא הכול נכנס להזמנה" : "✓ הכול סומן";
 
-  /** The chosen button pressed again: it was a mistake. Not within a second: that is the second half of a double tap. */
-  const at = useRef<{ line: number; state: MarkState; when: number } | null>(null);
-  const press = (l: QuoteLine, state: MarkState, chosen: boolean) => {
-    const was = at.current, when = performance.now();
-    if (chosen && was && was.line === l.line && was.state === state && when - was.when < 1_000) return;
-    at.current = { line: l.line, state, when };
-    onMark?.(l.line, chosen ? null : state);
+  /** Since when each mark stands before his eyes. */
+  const since = useRef(new Map<number, { state: MarkState | null; when: number }>());
+  useEffect(() => {
+    for (const l of items) {
+      const { state } = view(l), was = since.current.get(l.line);
+      if (!was || was.state !== state) since.current.set(l.line, { state, when: was ? nowMs() : -Infinity });
+    }
+  });
+  /** So many were in before he pressed "all of it" here. */
+  const parts = useRef(new Map<number, number>());
+  /**
+   * The chosen button pressed again: it was a mistake, and what was there before comes back. Not in the first second: that is the second half
+   * of a double tap. And only his own mark: what a colleague put in is in, and he presses because he has the same product in his hand.
+   */
+  const press = (l: QuoteLine, state: MarkState) => {
+    const v = view(l);
+    if (v.state !== state) {
+      if (v.state === "partial") parts.current.set(l.line, v.picked_qty);
+      onMark?.(l.line, state);
+      return;
+    }
+    if (nowMs() - (since.current.get(l.line)?.when ?? 0) < 1_000 || (v.marked_name !== me && !v.pending)) return;
+    const part = parts.current.get(l.line);
+    if (part === undefined) onMark?.(l.line, null); else onMark?.(l.line, "partial", part);
   };
   const list = useRef<HTMLDivElement | null>(null);
   const allSaid = !open.length;
@@ -103,10 +122,10 @@ export default function FinishSheet({ next, lines, views, products, me, pair, sa
                     <Product l={l} product={products[String(l.item_id)]} text={partial ? `לוקטו ${formatQty(v.picked_qty)} מתוך ${formatQty(l.quantity)}` : null} by={v.state && v.marked_name !== me ? v.marked_name : null} />
                     {v.conflict ? <button type="button" onClick={() => onBack(l.line)} style={choiceBtn(false)}>יש כאן שני סימונים שונים. לבחור מה נכון</button> : onMark && (
                       <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
-                        <button type="button" aria-pressed={v.state === "picked"} onClick={() => press(l, "picked", v.state === "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
+                        <button type="button" aria-pressed={v.state === "picked"} onClick={() => press(l, "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
                         {/* No "missing" for a part: he would mean the rest, and the 8 that are in would be gone. */}
                         {partial ? <button type="button" onClick={() => onBack(l.line, true)} style={choiceBtn(false)}>לשנות כמות</button>
-                          : <button type="button" aria-pressed={v.state === "missing"} onClick={() => press(l, "missing", v.state === "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>}
+                          : <button type="button" aria-pressed={v.state === "missing"} onClick={() => press(l, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>}
                       </div>
                     )}
                   </li>

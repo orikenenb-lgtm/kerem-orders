@@ -136,7 +136,7 @@ export class Finished {
       const m = this.moves.filter((x) => x.product_id === p.id && x.to_group === 999 && x.at > Date.now() - 30 * 24 * HOUR).at(-1);
       if (!m || p.group_id !== m.to_group) return [];
       const by = this.requests.find((r) => r.product_id === p.id && r.new_group_id === 999 && r.status === "done" && Math.abs(m.at - r.finished_at!) < HOUR)?.by ?? null;
-      return [{ ...shown(p), moved_at: new Date(m.at).toISOString(), from_group: m.from_group, from_category: m.from_category, by, at: m.at }];
+      return [{ ...shown(p), moved_at: new Date(m.at).toISOString(), from_group: m.from_group, from_category: m.from_category, hidden: p.hidden_manually, by, at: m.at }];
     }).sort((a, b) => b.at - a.at).slice(0, 60);
     const open = this.requests.filter((r) => r.new_group_id !== null && r.new_group_id !== r.old_group_id
       && (["pending", "in_progress", "unknown"].includes(r.status)

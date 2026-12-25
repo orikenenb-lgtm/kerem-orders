@@ -7,17 +7,16 @@
 // Rivhit is 0 or less) and moved with one button: in Rivhit first, and then off the site. The way back is the same.
 // All of that is components/FinishedButton.tsx; this file is the search and the lists around it.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import ProductImage from "../../components/ProductImage";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
-import { useBackCloses } from "../components/backCloses";
+import Camera from "../components/Camera";
 import FinishedButton from "../components/FinishedButton";
 import { adopt, movedNo, onTheWay, stepOf, stepsNo, stopped, subscribe, within, type Step } from "../components/finishedMoves";
-import Scanner from "../inventory/components/Scanner";
 import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "../inventory/components/WedgeInput";
 import { useTapGuard } from "../quotes/components/tapGuard";
 import { countHe, inNameOrCode, searchPatterns } from "../../../lib/adminLists";
@@ -188,10 +187,10 @@ function Screen() {
           שום דבר לא נמחק, ואפשר להחזיר בלחיצה.
         </p>
 
-        <div style={{ display: "flex", gap: "0.5rem", marginTop: "1.2rem" }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginTop: "1.2rem" }}>
           <input ref={field} type="search" aria-label="חיפוש מוצר לפי שם, קוד או ברקוד" placeholder="🔍 שם, קוד או ברקוד" value={input}
             onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" maxLength={80}
-            data-autoupdate="ignore" style={{ flex: 1, minWidth: 0, fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.85rem 1rem", borderRadius: 14, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }} />
+            data-autoupdate="ignore" style={{ flex: "1 1 11rem", minWidth: 0, fontFamily: tokens.assistant, fontSize: "1rem", padding: "0.85rem 1rem", borderRadius: 14, border: `1px solid ${tokens.border}`, background: tokens.surface, color: tokens.text }} />
           <button type="button" onClick={() => { setNote(""); setCamera(true); }} aria-label="סריקת ברקוד במצלמה" style={{ ...plainBtn, borderRadius: 14, paddingInline: "0.9rem" }}>📷 סריקה</button>
         </div>
         {note && <p role="alert" style={{ ...body, color: RED, marginTop: "0.6rem" }}>{note}</p>}
@@ -226,16 +225,16 @@ function Screen() {
           <>
             {/* First of the lists, and under the search: it arrives later, and would push the field away under his finger and what he has just scanned off the screen. */}
             {!!view.open.length && (
-              <Part title="העברות שלא הסתיימו" count={unfinished} note={unfinished ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
+              <Part title="העברות שלא הסתיימו" count={unfinished} note={unfinished ? "עוד לא הסתיימו. אולי הן בדרך מטלפון אחר. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
                 {view.open.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} finished={p.back} />)}
               </Part>
             )}
             <Part title="כנראה נגמרו" count={numberOf(view.likely, (s) => s?.at !== "done" || s.back)} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
               {view.likely.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} />)}
             </Part>
-            <Part title="הועברו לאחרונה" count={numberOf(view.moved, (s) => s?.at !== "done" || !s.back)} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
+            <Part title="הועברו לאחרונה" count={view.moved.length < 60 ? numberOf(view.moved, (s) => s?.at !== "done" || !s.back) : 0} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
               {view.moved.map((p) => (
-                <Line key={p.id} item={p} finished category={p.from_category || null}
+                <Line key={p.id} item={p} finished category={p.from_category || null} hidden={p.hidden}
                   meta={[whenHe(p.moved_at), p.from_category && `מ״${p.from_category}״`, p.by ? `על ידי ${p.by}` : "ברווחית"].filter(Boolean).join(" · ")} />
               ))}
             </Part>
@@ -246,12 +245,6 @@ function Screen() {
       <SiteFooter />
     </>
   );
-}
-
-/** The camera of the stock count. It lies over the whole screen, so "back" closes it. */
-function Camera(props: ComponentProps<typeof Scanner>) {
-  useBackCloses(() => props.onClose());
-  return <Scanner {...props} />;
 }
 
 /** "כדורים · מלאי ברווחית: -3". */
@@ -274,7 +267,7 @@ function Part({ title, count, note, none, children }: { title: string; count: nu
 }
 
 /** One product. On a phone its button has a line of its own, wide enough for what will stand there afterwards: so the line stays as tall as it is. */
-function Line({ item, meta, tag, finished, category }: { item: Item; meta: string; tag?: string; finished?: boolean; category?: string | null }) {
+function Line({ item, meta, tag, finished, category, hidden }: { item: Item; meta: string; tag?: string; finished?: boolean; category?: string | null; hidden?: boolean }) {
   const { id, name, sku, barcode, picture_link, rotation_override } = item;
   const now = stepOf(id)?.at === "done" ? "" : tag; // where it is by now, its button says
   return (
@@ -292,7 +285,7 @@ function Line({ item, meta, tag, finished, category }: { item: Item; meta: strin
         </span>
       </div>
       <div style={{ flex: "1 1 250px", minWidth: 0, display: "flex", justifyContent: "flex-end" }}>
-        <FinishedButton product={{ id, name }} finished={finished} category={category} />
+        <FinishedButton product={{ id, name }} finished={finished} category={category} hidden={hidden} />
       </div>
     </div>
   );

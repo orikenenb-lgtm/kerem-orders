@@ -452,7 +452,7 @@ test("a mark that was wrong: from the list of what is in it goes back to what is
   await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveAttribute("data-state", "none");
   await expect(line(page, 1)).toBeInViewport();
   await expect.poll(() => marksOf(s)).toEqual([[4, "picked", 1]]);
-  // A mistake among those that are in is corrected there: it does not run away.
+  // A mistake among those that are in is corrected there: it does not run away. Closed, it goes to the others of its kind.
   await still(page);
   await scan(page, ROBOT);
   await expect(t(page, "q-picked").getByTestId("q-line-4")).toBeVisible();
@@ -460,6 +460,9 @@ test("a mark that was wrong: from the list of what is in it goes back to what is
   await line(page, 4).getByRole("button").tap();
   await still(page);
   await btn(line(page, 4), "חסר").tap();
+  await expect(t(page, "q-picked").getByTestId("q-line-4")).toHaveAttribute("data-state", "missing");
+  await still(page);
+  await line(page, 4).getByRole("button").first().tap();
   await expect(t(page, "q-missing").getByTestId("q-line-4")).toBeVisible();
   await x.done();
 });

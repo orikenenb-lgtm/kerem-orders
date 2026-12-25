@@ -44,11 +44,10 @@ export default function ProductView({ id, onBack }: Props) {
   const { isManager } = useAuth();
   // On this page a manager takes a finished product off the shop (Staff, below). The list does not have it any more then,
   // and the page stays as it was, similar products and all: it goes on with the last list that had it.
-  const [last, setLast] = useState(now);
-  if (isManager && last !== now && now.byId.has(id)) setLast(now);
-  const c = isManager && !now.byId.has(id) && last.byId.has(id) ? last : now;
+  const [kept, setKept] = useState<{ id: string; c: Catalog } | null>(null);
+  const c = kept?.id === id && !now.byId.has(id) ? kept.c : now;
   const p = c.byId.get(id);
-  if (p) return <Details key={id} p={p} c={c} onBack={onBack} staff={isManager} />;
+  if (p) return <Details key={id} p={p} c={c} onBack={onBack} staff={isManager ? () => setKept({ id, c }) : undefined} />;
   // "Not found" is a fact only when the server has just said what there is.
   if (!id || (c.fresh && c.status === "ready")) {
     return (
@@ -105,13 +104,13 @@ const show: ShowPart = (f, x, y) => {
 const follow = (e: PointerEvent<HTMLDivElement>) => { if (e.pointerType === "mouse") show(e.currentTarget, e.clientX, e.clientY); };
 
 /** The line of a manager. Nobody else downloads it. Its place is there from the start. */
-function Staff({ p }: { p: CatalogRow }) {
-  const [Line, setLine] = useState<ComponentType<{ product: CatalogRow }> | null>(null);
+function Staff({ p, onMoved }: { p: CatalogRow; onMoved: () => void }) {
+  const [Line, setLine] = useState<ComponentType<{ product: CatalogRow; onMoved: () => void }> | null>(null);
   useEffect(() => { void import("../admin/components/FinishedLine").then((m) => setLine(() => m.default), () => { /* the page is whole without it */ }); }, []);
-  return <div style={{ minHeight: 56 }}>{Line && <Line product={p} />}</div>;
+  return <div style={{ minHeight: 56 }}>{Line && <Line product={p} onMoved={onMoved} />}</div>;
 }
 
-function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"]; staff: boolean }) {
+function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"]; staff?: () => void }) {
   const { vatIncluded } = useShopSettings();
   const product = { ...p, price: p.price ?? 0 };
   const step = ffQty ? stepOf(product) : 1;
@@ -232,7 +231,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
             </div>
           )}
-          {staff && <Staff p={p} />}
+          {staff && <Staff p={p} onMoved={staff} />}
         </div>
       </div>
 

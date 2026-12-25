@@ -43,10 +43,16 @@ async function open(browser: Browser, baseURL: string | undefined, f = world(), 
   const errors: string[] = [], asked: string[] = [];
   p.on("console", (m) => { if (m.type() === "error" && !IGNORED.some((re) => re.test(m.text()))) errors.push(m.text()); });
   p.on("pageerror", (e) => errors.push(`pageerror: ${e.message}`));
-  p.on("dialog", (d) => { errors.push(`a dialog of the browser: ${d.message()}`); void d.dismiss(); });
+  /** "Leave this page?", which the browser asks as long as something waits here that is not at Rivhit yet. */
+  const leaving = { asked: 0, yes: true };
+  p.on("dialog", (d) => {
+    if (d.type() === "beforeunload") { leaving.asked++; void (leaving.yes ? d.accept() : d.dismiss()); return; }
+    errors.push(`a dialog of the browser: ${d.message()}`);
+    void d.dismiss();
+  });
   p.on("request", (r) => asked.push(r.url()));
   await p.goto(url);
-  return { p, f, asked, context, done: async () => { expect(errors).toEqual([]); await context.close(); } };
+  return { p, f, asked, context, leaving, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 
 const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
@@ -329,6 +335,7 @@ test.describe("one button, one question", () => {
     const { p, done } = await open(browser, baseURL, f);
     const l = line(part(p, "הועברו לאחרונה"), SEA);
     await tap(back(l));
+    await expect(question(p)).toContainText(`להחזיר את ״${SEA.name}״ ל״כדורים״ ברווחית? באתר הוא יישאר מוסתר.`);
     await answer(p);
     await expect(l.getByRole("status")).toHaveText("✓ חזר ל״כדורים״ ברווחית. באתר הוא עדיין מוסתר.");
     await expect(l.getByRole("link", { name: "הסתרה מהאתר" })).toHaveAttribute("href", /\/admin\/hidden\/$/);
@@ -451,7 +458,7 @@ test.describe("when it does not work", () => {
     const { p, done } = await open(browser, baseURL, f);
     await finish(p, line(p, GUN));
     await expect(line(p, GUN).getByRole("alert")).toContainText("יש למוצר הזה שינוי אחר שעוד לא הסתיים (שם, ברקוד או מחיר).");
-    await expect(help(line(p, GUN), "נסו שוב")).toBeVisible();
+    await expect(line(p, GUN).getByRole("link", { name: "לספירת המלאי" })).toHaveAttribute("href", /\/admin\/inventory\/$/);
     await p.getByRole("searchbox").fill("כדור ים ישן");
     await tap(back(line(p, SEA)));
     await expect(question(p)).toContainText("לקטגוריה הקודמת שלו");
@@ -573,14 +580,44 @@ test.describe("a page that was closed in the middle", () => {
     await done();
   });
 
+  test("he presses \"update\" while two wait their turn: the browser asks, he stays, and all are moved", async ({ browser, baseURL }) => {
+    const { p, f, leaving, done } = await open(browser, baseURL);
+    leaving.yes = false;
+    const d = door();
+    f.slow.rivhit = d.shut;
+    for (const x of [JELLY, GUN, BALL]) await finish(p, line(p, x));
+    await expect.poll(() => f.requests.length).toBe(3);
+    await p.evaluate(() => { location.reload(); });
+    await expect.poll(() => leaving.asked).toBe(1);
+    d.open();
+    for (const x of [JELLY, GUN, BALL]) await expect(line(p, x).getByRole("status")).toHaveText(GONE);
+    // Nothing waits any more: nobody asks.
+    leaving.yes = true;
+    await p.reload();
+    await expect(line(part(p, "הועברו לאחרונה"), BALL)).toBeVisible();
+    expect(leaving.asked).toBe(1);
+    // One alone goes to Rivhit at once, and the server finishes it without the page.
+    const e = door();
+    f.slow.rivhit = e.shut;
+    await finish(p, line(p, SCOOTER));
+    await expect.poll(() => f.requests.at(-1)?.status).toBe("in_progress");
+    await p.waitForTimeout(300);
+    await p.reload();
+    expect(leaving.asked).toBe(1);
+    e.open();
+    await expect.poll(() => f.the(SCOOTER.id).group_id).toBe(999);
+    await done();
+  });
+
   test("he loads the page again right after \"yes\", and loses nothing", async ({ browser, baseURL }) => {
-    const { p, f, done } = await open(browser, baseURL);
+    const { p, f, leaving, done } = await open(browser, baseURL);
     const d = door();
     f.slow.rivhit = d.shut;
     await finish(p, line(p, JELLY));
     await finish(p, line(p, GUN));
     await expect.poll(() => f.requests.length).toBe(2);
     await p.reload();
+    expect(leaving.asked).toBe(1);
     const top = part(p, "העברות שלא הסתיימו");
     await expect(line(top, JELLY).getByRole("status")).toHaveText("מעביר…");
     d.open();

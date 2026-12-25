@@ -247,6 +247,17 @@ insert into public.rivhit_moves (product_id, from_group, from_category, to_group
 select pg_temp.eq('what was only written down later is not news', pg_temp.names('moved'), 'By name,Old');
 select pg_temp.ok('done in Rivhit: nobody is named', (select x->'by' = 'null' and x->>'from_category' = 'מכוניות' and x->'from_group' = '7' and (x->>'moved_at')::timestamptz = now() - interval '29 days' and x->>'category' = 'ניגמרים' and x->>'price' = '3'
   from pg_temp.item('moved', 4) x));
+-- The group has another name by now, and is hidden on the site: the question has to say where it goes, and that it stays hidden.
+savepoint renamed;
+update public.products set category = 'מכוניות ומטוסים', updated_at = now() - interval '1 day' where group_id = 7;
+select pg_temp.eq('where it goes back to, by the name of today', pg_temp.item('moved', 4)->>'from_category', 'מכוניות ומטוסים');
+select pg_temp.eq('and the request says the same', (select new_category from pg_temp.asked(4, true)), 'מכוניות ומטוסים');
+select pg_temp.eq('it comes back to the site', pg_temp.item('moved', 4)->>'hidden', 'false');
+insert into public.catalog_hidden_groups (group_id) values (7);
+select pg_temp.eq('its category is hidden there: it does not', (pg_temp.item('moved', 4)->>'hidden') || '/' || (pg_temp.item('moved', 7)->>'hidden'), 'true/false');
+update public.products set hidden_manually = true where id = pg_temp.pid(7);
+select pg_temp.eq('or it is hidden itself', pg_temp.item('moved', 7)->>'hidden', 'true');
+rollback to renamed;
 select pg_temp.engine(pg_temp.ask(1)), pg_temp.engine(pg_temp.ask(2, false, 2));
 select pg_temp.eq('the newest first', pg_temp.names('moved'), 'Car,Ball,By name,Old');
 select pg_temp.eq('asked for here: by whom', (pg_temp.item('moved', 1)->>'by') || '/' || (pg_temp.item('moved', 2)->>'by'), 'Boss/צוות');

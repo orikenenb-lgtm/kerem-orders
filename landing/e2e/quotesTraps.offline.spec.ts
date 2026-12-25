@@ -375,9 +375,11 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(t(page, "q-submit")).toBeDisabled();
     await layout(x, "what got into the box");
     await shot(x, "91-taken", false);
+    await still(page);
     await btn(taken, "רק מה שכתוב כאן").click();
     await expect(taken).toHaveCount(0);
     await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 20], [4, "missing", 0]]);
+    await still(page); // "send" has just slid up to where the question stood
     await t(page, "q-submit").click();
     await expect.poll(() => s.last().status).toBe("approved");
     for (let i = 0; i < 6 && s.last().status !== "done"; i++) await s.cron();

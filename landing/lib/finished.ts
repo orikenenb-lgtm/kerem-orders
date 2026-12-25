@@ -17,8 +17,8 @@ export type Item = {
   id: string; name: string; sku: string; barcode: string; category: string;
   stock_quantity: number | null; picture_link: string | null; rotation_override: number | null;
 };
-/** In "ניגמרים" now. `by` = who asked for it here; null = it was done in Rivhit. */
-export type MovedItem = Item & { moved_at: string | null; from_category: string; by: string | null };
+/** In "ניגמרים" now. `by` = who asked for it here; null = it was done in Rivhit. `hidden` = brought back, it stays off the site: its old category is hidden there, or it is itself. */
+export type MovedItem = Item & { moved_at: string | null; from_category: string; hidden: boolean; by: string | null };
 export type RequestStatus = "pending" | "in_progress" | "done" | "failed" | "unknown" | "cancelled";
 /** A move that is not over. `back` = out of "ניגמרים". */
 export type OpenItem = Item & { request: string; status: RequestStatus; last_error: string | null; back: boolean };
@@ -49,7 +49,7 @@ export function parseLists(raw: unknown): Lists | null {
     likely: all(likely, toItem),
     moved: all(moved, (r) => {
       const item = toItem(r);
-      return item && { ...item, moved_at: text(r.moved_at) || null, from_category: text(r.from_category).trim(), by: text(r.by).trim() || null };
+      return item && { ...item, moved_at: text(r.moved_at) || null, from_category: text(r.from_category).trim(), hidden: r.hidden === true, by: text(r.by).trim() || null };
     }),
     // `id` is the request here; the product has its own place.
     open: all(open, (r) => {
@@ -103,10 +103,10 @@ export function mergeLists(old: Lists | null, fresh: Lists, acted: (id: string) 
 
 /** The questions, with the name of the product between the two halves. `drop` = a move that is not over is given up. */
 export type Question = "move" | "back" | "drop" | "drop-unknown";
-export function askHe(q: Question, category?: string | null): { before: string; after: string; yes: string; no: string } {
+export function askHe(q: Question, category?: string | null, hidden = false): { before: string; after: string; yes: string; no: string } {
   switch (q) {
     case "move": return { before: "להעביר את ״", after: "״ ל״ניגמרים״ ברווחית ולהוריד מהאתר?", yes: "כן, להעביר", no: "ביטול" };
-    case "back": return { before: "להחזיר את ״", after: `״ ${category ? `ל״${category}״` : "לקטגוריה הקודמת שלו"} ברווחית ולהציג שוב באתר?`, yes: "כן, להחזיר", no: "ביטול" };
+    case "back": return { before: "להחזיר את ״", after: `״ ${category ? `ל״${category}״` : "לקטגוריה הקודמת שלו"} ברווחית${hidden ? "? באתר הוא יישאר מוסתר." : " ולהציג שוב באתר?"}`, yes: "כן, להחזיר", no: "ביטול" };
     case "drop": return { before: "לבטל את הבקשה? עוד לא השתנה כלום, ו״", after: "״ יישאר כמו שהוא.", yes: "כן, לבטל", no: "חזרה" };
     // Nothing is undone by that. The site copies Rivhit every 15 minutes, whatever is true there.
     case "drop-unknown": return { before: "לסגור בלי לבדוק? אם רווחית כבר קלטה את השינוי של ״", after: "״, האתר יתעדכן לבד תוך 15 דקות.", yes: "כן, לסגור", no: "חזרה" };
@@ -120,7 +120,7 @@ export type Say = {
   /** The button that helps. again = a new request. go = the same request goes on, or is looked up: nothing is ever written twice.
    *  anew = this one can never be finished: it is closed, and a new one is asked for. hide = the screen that hides a
    *  product on the site only. */
-  help?: "again" | "go" | "anew" | "hide";
+  help?: "again" | "go" | "anew" | "hide" | "count";
   label?: string;
 };
 
@@ -151,7 +151,7 @@ export const lostSay = (back: boolean): Say => ({ tone: "warn", text: `החיב�
 /** The product has a request that goes the other way, or changes something else. */
 export const otherSay = (way: "move" | "back" | null): Say =>
   way === null
-    ? { tone: "bad", text: "יש למוצר הזה שינוי אחר שעוד לא הסתיים (שם, ברקוד או מחיר). קודם מסיימים אותו ב״עריכת פריט״ שבספירת המלאי, ואז לוחצים שוב.", ...AGAIN }
+    ? { tone: "bad", text: "יש למוצר הזה שינוי אחר שעוד לא הסתיים (שם, ברקוד או מחיר). קודם מסיימים אותו ב״עריכת פריט״ שבספירת המלאי, ואז לוחצים שוב.", help: "count", label: "לספירת המלאי" }
     : { tone: "warn", text: `יש למוצר הזה ${way === "back" ? "החזרה" : "העברה"} שעוד לא הסתיימה. אפשר להמשיך אותה, או לבטל אותה.`, help: "go", label: "להמשיך" };
 
 /** finished_request() said no, or could not be asked. In every case nothing was written anywhere but a request at most. */
@@ -163,6 +163,7 @@ export function refusedSay(e: RpcError, back: boolean): Say {
     case "not_found": return { tone: "bad", text: "המוצר לא נמצא. רעננו את הדף." };
     case "product_unavailable": return { tone: "bad", text: "המוצר לא מקושר לרווחית, ולכן אי אפשר להעביר אותו. אפשר להסתיר אותו מהאתר.", help: "hide", label: "הסתרה מהאתר" };
     case "other":
+      if (/permission denied/.test(e.message)) return { tone: "bad", text: `ההעברות עצורות כרגע. ${NOTHING}` };
       if (e.message.includes("INV_NO_FORMER_GROUP")) return { tone: "bad", text: "לא ידוע מאיזו קטגוריה המוצר בא, ולכן מחזירים אותו ברווחית: מעבירים אותו שם לקטגוריה הנכונה, ותוך 15 דקות הוא חוזר לאתר." };
   }
   return { tone: "bad", text: `${deed(back)} לא יצאה לדרך. ${NOTHING}`, ...AGAIN };
