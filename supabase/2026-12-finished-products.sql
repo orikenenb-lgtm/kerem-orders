@@ -30,12 +30,13 @@
 -- finished between the two, it writes what it had read before: the product stands on the site again until the next run,
 -- and rivhit_moves gets two moves that nobody made. On the way back the same: hidden again for 15 minutes. With 10 seconds
 -- between the two that is one of 90 moves, so one or two a month, and always right after somebody read "עבר" on his
--- screen. So for 10 minutes after a move was finished here, the trigger keeps the row where the move put it. (A run lives
--- 400 seconds at the most, and the next one comes after 15 minutes: one run is held, never two.)
+-- screen. So while a run is at it that had begun before the move was finished, the trigger keeps the row where the move put it.
+--   * A run has its row in rivhit_sync_runs before it reads Rivhit, and closes it after its last write. One that begins after
+--     the move has read what is true by then, and is not held: a mistake that somebody puts right in Rivhit is right here with
+--     the next run, also with "עדכן עכשיו". (A run lives 400 seconds at the most. One that is open for 10 minutes has died.)
 --   * It looks at a write only when the group changes or the product goes off the site. The sync writes about 7,500 rows a
 --     run (670 sold ones, and is_active on all the others), and almost none of them does that: the condition alone is
 --     checked, and no function is called. Measured with 7,574 products: no difference that can be told from the noise.
---   * What was changed in Rivhit itself in those 10 minutes comes with the next run, 15 minutes later.
 --   * A new move that is asked for here is not held, and neither is "הסתרה מהאתר": the triggers of that run after this one
 --     (they fire in the order of their names) and have the last word.
 --
@@ -227,7 +228,8 @@ begin
   where r.product_id = new.id and r.new_group_id is not null
   order by r.requested_at desc
   limit 1;
-  if v_status = 'done' and v_at > now() - interval '10 minutes' and v_to = old.group_id then
+  if v_status = 'done' and v_to = old.group_id and exists (select 1 from public.rivhit_sync_runs s
+       where s.status = 'running' and s.created_at < v_at and s.created_at > now() - interval '10 minutes') then
     new.group_id  := old.group_id;
     new.category  := old.category;
     new.is_active := old.is_active;

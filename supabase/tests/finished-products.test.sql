@@ -44,6 +44,7 @@ create function pg_temp.pass(p interval) returns void language plpgsql as $$
 begin
   update public.product_edit_requests set requested_at = requested_at - p, started_at = started_at - p, finished_at = finished_at - p;
   update public.rivhit_moves set detected_at = detected_at - p;
+  update public.rivhit_sync_runs set created_at = created_at - p, finished_at = finished_at - p;
 end $$;
 -- Nobody presses twice in the same second.
 create function pg_temp.ask(n integer, p_back boolean default false, p_who integer default 1) returns text language plpgsql as $$
@@ -80,9 +81,12 @@ begin
   update public.product_edit_requests set status = 'done', last_error = null, finished_at = clock_timestamp() where id = r.id;
   reset role;
 end $$;
--- What rivhit-sync (v22) writes, from what it had read (see pg_temp.rivhit).
-create function pg_temp.sync(p_read jsonb) returns void language plpgsql as $$
-declare v_now timestamptz := clock_timestamp();
+-- A run of rivhit-sync (v22) has its row before it reads Rivhit, and closes it after its last write.
+create function pg_temp.begins() returns uuid language sql as
+  $$ insert into public.rivhit_sync_runs (mode, what, created_at) values ('sync', 'products', clock_timestamp()) returning id $$;
+-- What it writes, from what it had read (see pg_temp.rivhit). Without its number it is one that begins now.
+create function pg_temp.sync(p_read jsonb, p_run uuid default null) returns void language plpgsql as $$
+declare v_run uuid := coalesce(p_run, pg_temp.begins()); v_now timestamptz := (select created_at from public.rivhit_sync_runs where id = v_run);
 begin
   set local role service_role;
   insert into public.products (rivhit_id, name, description, price, sku, barcode, group_id, category, stock_quantity, picture_link, emoji, in_stock, is_active, updated_at)
@@ -95,6 +99,7 @@ begin
     from jsonb_array_elements(p_read) x
     where p.rivhit_id = (x->>'id')::int and ((x->>'group')::int = 999 or x->>'category' ~ 'נ[י]?גמר') and p.group_id is distinct from (x->>'group')::int;
   update public.products set is_active = false where updated_at < v_now and rivhit_id is not null;
+  update public.rivhit_sync_runs set status = 'done', finished_at = clock_timestamp() where id = v_run;
   reset role;
 end $$;
 -- Rivhit as it is when somebody reads it now: every product as the site has it, but for those named here.
@@ -306,35 +311,48 @@ delete from public.rivhit_moves;
 select pg_temp.sync(pg_temp.rivhit());
 select pg_temp.eq('an ordinary run', concat_ws('/', pg_temp.site(1), pg_temp.site(4), pg_temp.site(6), pg_temp.log(1)), '5 כדורים shown/999 ניגמרים hidden/5 כדורים hidden');
 savepoint quiet;
-create temp table read (at text, items jsonb) on commit drop;
-insert into read select 'before the move', pg_temp.rivhit('{"101": {"name": "Ball XL", "price": 13}}');
+create temp table read on commit drop as select pg_temp.begins() as run, pg_temp.rivhit('{"101": {"name": "Ball XL", "price": 13}}') as items;
 select pg_temp.engine(pg_temp.ask(1));
 savepoint moved_now;
 drop trigger trg_aa_keep_new_move on public.products;
-select pg_temp.sync(items) from read;
+select pg_temp.sync(items, run) from read;
 select pg_temp.eq('WITHOUT THE TRIGGER: the sync had read Rivhit before the move, and the product is on the site again', pg_temp.site(1) || ' ' || pg_temp.log(1), '5 כדורים shown 5>999 999>5');
 rollback to moved_now;
-select pg_temp.sync(items) from read;
+select pg_temp.sync(items, run) from read;
 select pg_temp.eq('with it: it stays where it was put, and the log has the one move that somebody made', pg_temp.site(1) || ' ' || pg_temp.log(1), '999 ניגמרים hidden 5>999');
 select pg_temp.ok('everything else of that write is taken', (select name = 'Ball XL' and price = 13 and not in_stock from public.products where id = pg_temp.pid(1)));
 select pg_temp.eq('and he is still the one who did it', pg_temp.item('moved', 1)->>'by', 'Boss');
+-- It was a mistake, and his father puts it right in Rivhit: a run that begins after the move has read that.
+select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 5, "category": "כדורים"}}'));
+select pg_temp.eq('the next run is not held, and "עדכן עכשיו" is one', pg_temp.site(1) || ' ' || pg_temp.log(1), '5 כדורים shown 5>999 999>5');
+rollback to quiet;
+create temp table read on commit drop as select pg_temp.begins() as run;
 select pg_temp.pass('11 minutes');
+select pg_temp.engine(pg_temp.ask(1));
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 8, "category": "בובות"}}'));
-select pg_temp.eq('10 minutes later Rivhit has the word again', pg_temp.site(1) || ' ' || pg_temp.log(1), '8 בובות shown 5>999 999>8');
-rollback to moved_now;
+select pg_temp.eq('a run that died and never closed its row holds nothing', (select status from public.rivhit_sync_runs where id = (select run from read)) || ' ' || pg_temp.site(1), 'running 8 בובות shown');
+rollback to quiet;
+create temp table read on commit drop as select pg_temp.begins() as run, '[]'::jsonb as items;
+select pg_temp.engine(pg_temp.ask(1));
+update public.rivhit_sync_runs set status = 'done', finished_at = clock_timestamp();
+update read set run = pg_temp.begins(), items = pg_temp.rivhit();
 select pg_temp.engine(pg_temp.ask(1, true));
 select pg_temp.eq('"להחזיר" right after it is not held', pg_temp.site(1), '5 כדורים shown');
 savepoint back_now;
 drop trigger trg_aa_keep_new_move on public.products;
-select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.sync(items, run) from read;
 select pg_temp.eq('WITHOUT THE TRIGGER, on the way back: hidden again', pg_temp.site(1) || ' ' || pg_temp.log(1), '999 ניגמרים hidden 5>999 999>5 5>999');
 rollback to back_now;
-select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.sync(items, run) from read;
 select pg_temp.eq('with it: on the site', pg_temp.site(1) || ' ' || pg_temp.log(1), '5 כדורים shown 5>999 999>5');
+select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.eq('moved again in Rivhit right after it: the next run takes it off', pg_temp.site(1) || ' ' || pg_temp.log(1), '999 ניגמרים hidden 5>999 999>5 5>999');
+rollback to back_now;
 insert into r values ('new name', pg_temp.run(1, format('select public.inv_request_item_edit_v2(%L, ''Ball 3'', null, null)', pg_temp.pid(1))));
 update public.product_edit_requests set requested_at = clock_timestamp(), status = 'done', finished_at = clock_timestamp() where id::text = (select id from r where k = 'new name');
-select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.sync(items, run) from read;
 select pg_temp.eq('and a new name in the same minute changes nothing about that', pg_temp.site(1), '5 כדורים shown');
+rollback to back_now;
 -- The run looked at the groups of the site before the way back was finished: then it only puts away what it did not write.
 update public.products set is_active = false where updated_at < clock_timestamp() and rivhit_id = 101;
 select pg_temp.eq('nor is it put away with those that the run did not write', pg_temp.site(1), '5 כדורים shown');
@@ -348,6 +366,7 @@ select pg_temp.pass('11 minutes');
 update public.products set is_active = false where id = pg_temp.pid(1);
 select pg_temp.eq('10 minutes later it can be put away', pg_temp.site(1), '5 כדורים hidden');
 rollback to quiet;
+create temp table read on commit drop as select pg_temp.begins() as run; -- one that is at it all the time
 insert into r values ('refused', pg_temp.ask(1));
 update public.product_edit_requests set status = 'failed', finished_at = clock_timestamp() where id::text = (select id from r where k = 'refused');
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
@@ -355,6 +374,7 @@ select pg_temp.eq('a request that was refused holds nothing', pg_temp.site(1), '
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 8, "category": "בובות"}}'));
 select pg_temp.eq('nor when it was moved there by hand, and on', pg_temp.site(1), '8 בובות shown');
 rollback to quiet;
+create temp table read on commit drop as select pg_temp.begins() as run;
 insert into r values ('late', pg_temp.ask(1));
 update public.product_edit_requests set status = 'done', finished_at = clock_timestamp() where id::text = (select id from r where k = 'late');
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
@@ -400,6 +420,7 @@ end $$;
 -- The sync is in the middle of writing 500 products (it waits at the first one) when the move of the second is finished.
 do $$
 begin
+  insert into public.rivhit_sync_runs (mode, what) values ('sync', 'test');
   perform extensions.dblink_exec('s1', 'begin');
   perform extensions.dblink_exec('s1', $q$update public.products set emoji = emoji where rivhit_id = 900001$q$);
   perform extensions.dblink_send_query('s2', $q$insert into public.products (rivhit_id, name, price, group_id, category, is_active, updated_at)
@@ -423,6 +444,7 @@ select extensions.dblink_disconnect('s1'), extensions.dblink_disconnect('s2');
 delete from public.product_edit_requests where requested_by = 'aaaaaaaa-0000-4000-8000-00000000000a';
 delete from public.inventory_events where actor = 'aaaaaaaa-0000-4000-8000-00000000000a';
 delete from public.products where rivhit_id in (900001, 900002);
+delete from public.rivhit_sync_runs where what = 'test';
 delete from public.profiles where id = 'aaaaaaaa-0000-4000-8000-00000000000a';
 delete from auth.users where id = 'aaaaaaaa-0000-4000-8000-00000000000a';
 drop schema t cascade;
