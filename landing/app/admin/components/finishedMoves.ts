@@ -102,10 +102,10 @@ function read(id: string): Promise<RequestRow | null> {
   const q = supabase.from("product_edit_requests").select("id,status,last_error,old_group_id,new_group_id,old_category,new_category").eq("id", id).maybeSingle();
   return within(15_000, q.then(({ data }) => toRequest(data), () => null), null);
 }
-/** It is back in its category. Hidden by hand (the product or the whole group), it is not back on the site. */
-async function isHidden(id: string): Promise<boolean> {
-  const q = supabase.from("products").select("is_active").eq("id", id).maybeSingle();
-  return (await within(10_000, q.then(({ data }) => (data as { is_active?: boolean } | null)?.is_active), undefined)) === false;
+/** What the site itself has now. null = it could not be read. */
+function onSite(id: string): Promise<{ group_id?: number; is_active?: boolean } | null> {
+  const q = supabase.from("products").select("group_id,is_active").eq("id", id).maybeSingle();
+  return within(10_000, q.then(({ data }) => data, () => null), null);
 }
 
 /** Longer than the server needs for its three questions to Rivhit, even when each of them hangs. */
@@ -148,10 +148,12 @@ async function settle(j: Job, id: string, first: RequestRow | null, simulated = 
   }
   if (!row) return lost(j, id);
   if (row.status !== "done") return over(j, { at: "stop", say: statusSay(row.status, row.last_error, j.back), request: row.status === "cancelled" ? undefined : { id, status: row.status } });
-  if (simulated) return over(j, { at: "stop", say: SIMULATED });
   const category = j.back ? row.new_category : row.old_category;
   const late = !!row.last_error; // done, and still a word: the site itself could not be written
-  const hidden = j.back && !late && (await isHidden(j.id));
+  const site = simulated || late ? null : await onSite(j.id);
+  // In a simulation the request is done as well, and nothing was moved. Its answer says so, but that can get lost.
+  if (simulated || (site && site.group_id !== row.new_group_id)) return over(j, { at: "stop", say: SIMULATED });
+  const hidden = j.back && site?.is_active === false; // by hand: the product, or its whole category
   over(j, { at: "done", say: doneSay(j.back, category, { late, hidden }), category, moved: true });
 }
 
