@@ -33,7 +33,7 @@ await t("a worker opens the count, signs in, and the count is there", async () =
   assert.equal(afterLogin(), "/catalog", "once");
 });
 await t("the product of a link that he was sent, a category, his orders; and he is told that his sign-in is over", async () => {
-  for (const to of ["/product/?id=3d4cc591-340b-454e-8820-1b2c3d4e5f60", "/catalog/?cat=%D7%9B%D7%93%D7%95%D7%A8%D7%99%D7%9D", "/account/"]) {
+  for (const to of ["/product/?id=3d4cc591-340b-454e-8820-1b2c3d4e5f60", "/catalog/?cat=%D7%9B%D7%93%D7%95%D7%A8%D7%99%D7%9D%20(1:12)", "/account/"]) {
     (await page(to)).toLogin(router, "?ended=1");
     assert.equal(went.pop(), "/login?ended=1");
     assert.equal((await page("/login/")).afterLogin(), to);

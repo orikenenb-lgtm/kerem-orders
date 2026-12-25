@@ -7,7 +7,7 @@ const BASE = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 /** Longer than any sign-in takes. Later it is another visit. */
 const GOOD_FOR = 10 * 60_000;
 /** Screens of our own, for people who are signed in. Nobody can be sent anywhere else by this. */
-const OURS = /^\/(admin|account|catalog|product)\/(?!.*\.\.)[\w\-./?=&%+]*$/;
+const OURS = /^\/(admin|account|catalog|product)\/(?!.*\.\.)[\w\-./?=&%+~!*(),:]*$/;
 
 let left = -Infinity;
 let answer: { to: string; at: number } | null = null;
