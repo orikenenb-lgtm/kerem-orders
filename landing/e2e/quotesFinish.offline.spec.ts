@@ -245,7 +245,7 @@ test("Escape and the Enter of a scanner press nothing in the window", async ({ b
   await x.done();
 });
 
-test("70 products on a small phone: marked while scrolling, nothing moves before his eyes, and what is left stays on top", async ({ browser, baseURL }) => {
+test("162 products on a small phone: marked while scrolling, nothing moves before his eyes, and what is left stays on top", async ({ browser, baseURL }) => {
   test.setTimeout(60_000);
   const s = new QuotesState();
   const x = await open(browser, baseURL, s, "worker");
@@ -255,11 +255,11 @@ test("70 products on a small phone: marked while scrolling, nothing moves before
   await expect(t(page, "q-progress")).toHaveText("0/162");
   for (let n = 1; n <= 24; n++) {
     if (n === 5) continue; // a line of text
-    const one = btn(line(page, n), "לוקט");
-    await one.scrollIntoViewIfNeeded();
-    const next = line(page, n + 1), top = () => next.evaluate((e) => Math.round(e.getBoundingClientRect().top));
-    const before = await top();
-    await one.tap();
+    // Scrolled by a thumb, and tapped where the button is: Playwright's own tap scrolls the page to its liking.
+    await line(page, n).evaluate((e) => window.scrollBy(0, e.getBoundingClientRect().top - 240));
+    const next = page.locator(`#q-line-${n + 1}`), top = () => next.evaluate((e) => Math.round(e.getBoundingClientRect().top));
+    const at = (await btn(line(page, n), "לוקט").boundingBox())!, before = await top();
+    await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
     await expect(line(page, n)).toHaveAttribute("data-state", "picked");
     expect(Math.abs((await top()) - before), `line ${n}`).toBeLessThanOrEqual(1);
   }
