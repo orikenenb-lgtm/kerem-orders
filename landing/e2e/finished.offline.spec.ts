@@ -519,6 +519,27 @@ test.describe("a page that was closed in the middle", () => {
     await done();
   });
 
+  test("the unfinished ones do not push the search away when they arrive, nor what he has just scanned", async ({ browser, baseURL }) => {
+    const f = world(), d = door();
+    f.leftOver(GUN.id, "pending");
+    f.leftOver(SOAP.id, "failed", false, "הפריט חסום לעדכון");
+    f.leftOver(DOLL.id, "unknown");
+    f.late.finished_products = d.shut;
+    const { p, done } = await open(browser, baseURL, f, { width: 360 });
+    const field = p.getByRole("searchbox"), at = async () => Math.round((await field.boundingBox())!.y);
+    await expect(p.getByText("טוען…")).toBeVisible();
+    const was = await at();
+    d.open();
+    await expect(part(p, "העברות שלא הסתיימו").locator("[data-product]")).toHaveCount(3);
+    expect(await at()).toBe(was);
+    expect(await p.locator("main section").evaluateAll((all) => all.map((e) => e.getAttribute("aria-label")))).toEqual(["העברות שלא הסתיימו", "כנראה נגמרו", "הועברו לאחרונה"]);
+    await p.keyboard.type(SCOOTER.sku, { delay: 8 });
+    await p.keyboard.press("Enter");
+    await expect(take(line(part(p, "תוצאות החיפוש"), SCOOTER))).toBeInViewport({ ratio: 1 });
+    expect(await at()).toBe(was);
+    await done();
+  });
+
   test("he loads the page again right after \"yes\", and loses nothing", async ({ browser, baseURL }) => {
     const { p, f, done } = await open(browser, baseURL);
     const d = door();

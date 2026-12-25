@@ -180,12 +180,6 @@ function Screen() {
           שום דבר לא נמחק, ואפשר להחזיר בלחיצה.
         </p>
 
-        {!!view?.open.length && (
-          <Part title="העברות שלא הסתיימו" count={unfinished} note={unfinished ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
-            {view.open.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} finished={p.back} />)}
-          </Part>
-        )}
-
         <div style={{ display: "flex", gap: "0.5rem", marginTop: "1.2rem" }}>
           <input ref={field} type="search" aria-label="חיפוש מוצר לפי שם, קוד או ברקוד" placeholder="🔍 שם, קוד או ברקוד" value={input}
             onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} autoComplete="off" autoCorrect="off" spellCheck={false} enterKeyHint="search" maxLength={80}
@@ -222,6 +216,12 @@ function Screen() {
           </div>
         ) : (
           <>
+            {/* First of the lists, and under the search: it arrives later, and would push the field away under his finger and what he has just scanned off the screen. */}
+            {!!view.open.length && (
+              <Part title="העברות שלא הסתיימו" count={unfinished} note={unfinished ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
+                {view.open.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} finished={p.back} />)}
+              </Part>
+            )}
             <Part title="כנראה נגמרו" count={numberOf(view.likely, (s) => s?.at !== "done" || s.back)} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
               {view.likely.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} />)}
             </Part>
