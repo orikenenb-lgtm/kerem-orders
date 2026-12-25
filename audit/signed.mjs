@@ -184,6 +184,50 @@ await (async () => {
   }
   await m.context.close();
 })().catch(ended("manager"));
+if (!kit) await (async () => {
+  // ------------------------------------------------- "finished": the question is opened and closed. Nothing is moved: what would move is stopped on this machine too.
+  const m = await open({ ...PHONE, viewport: { width: 393, height: 786 } }), tried = [];
+  await m.context.route(/rpc\/(finished_request|inv_request_item_edit|inv_close_item_edit)|functions\/v1\/inventory-sync/, (r) => { tried.push(new URL(r.request().url()).pathname.split("/").pop()); return r.abort(); });
+  await signIn(m.page, BOSS);
+  t = Date.now(); await m.page.goto(`${SITE}admin/finished/`);
+  const part = (name) => m.page.getByRole("region", { name }), ask = m.page.getByTestId("finished-ask"), here = () => /admin\/finished/.test(m.page.url());
+  await part("כנראה נגמרו").waitFor(); report.times["finished: the lists"] = Date.now() - t;
+  const likely = part("כנראה נגמרו").locator("[data-product]"), moved = part("הועברו לאחרונה").locator("[data-product]");
+  say("finished: the lists of the server are there", await likely.count() > 0 && await moved.count() > 0, `${await likely.count()} likely, ${await moved.count()} moved`);
+  say("finished: nothing hangs in the middle", await part("העברות שלא הסתיימו").count() === 0);
+  const button = likely.first().getByRole("button", { name: /^נגמר: / });
+  await button.scrollIntoViewIfNeeded(); await sleep(600); await button.tap(); await ask.waitFor();
+  say("finished: the question says what will happen", /^להעביר את ״.+״ ל״ניגמרים״ ברווחית ולהוריד מהאתר\?/.test((await ask.innerText()).replace(/\s+/g, " ")));
+  await sleep(700); await m.page.goBack(); await sleep(700);
+  say("finished: the back button closes the question, and he stays", !(await ask.count()) && here());
+  await button.tap(); await ask.waitFor(); await sleep(700); await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(700);
+  say("finished: so does cancel", !(await ask.count()) && here());
+  const back = moved.first().getByRole("button", { name: /^להחזיר: / });
+  await back.scrollIntoViewIfNeeded(); await sleep(600); await back.tap(); await ask.waitFor();
+  say("finished: the way back asks too", /^להחזיר את ״.+ ברווחית ולהציג שוב באתר\?/.test((await ask.innerText()).replace(/\s+/g, " ")));
+  await sleep(700); await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(500);
+  const field = m.page.getByRole("searchbox"); await field.fill("כדור"); const results = m.page.getByRole("region", { name: "תוצאות החיפוש" }).locator("[data-product]"); await results.first().waitFor();
+  say("finished: the search finds", await results.count() > 3, `${await results.count()} rows`);
+  await field.fill("");
+  // The page of a product, for a manager.
+  await m.page.goto(`${SITE}catalog/`); await m.page.locator("[data-pid]").first().waitFor(); await m.page.locator("[data-pid]").nth(2).locator("a").first().tap(); await m.page.waitForURL(/\/product\//);
+  const line = m.page.getByRole("group", { name: "להנהלה" }); await line.waitFor();
+  await line.scrollIntoViewIfNeeded(); await sleep(600); await line.getByRole("button", { name: /^נגמר: / }).tap(); await ask.waitFor(); await sleep(700);
+  await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(500);
+  say("finished: the page of a product has the button for a manager", !(await ask.count()) && /\/product\//.test(m.page.url()));
+  await m.page.goto(`${SITE}admin/hidden/`); say("finished: the way there from the hidden products", await m.page.locator('a[href*="/admin/finished"]').first().waitFor().then(() => true, () => false));
+  say("finished: nothing was moved by looking", tried.length === 0, tried.join());
+  await m.context.close();
+  for (const [who, person] of [["a customer", CUSTOMER], ["a worker", WORKER]]) {
+    const c = await open(PHONE), files = []; c.page.on("request", (r) => { if (/finished/i.test(r.url())) files.push(r.url().split("/").pop().slice(0, 60)); });
+    await signIn(c.page, person); await c.page.goto(`${SITE}catalog/`); await c.page.locator("[data-pid]").first().waitFor(); await c.page.locator("[data-pid]").nth(2).locator("a").first().tap(); await c.page.waitForURL(/\/product\//);
+    await c.page.locator("main:visible h1").first().waitFor(); await sleep(2500);
+    say(`finished: ${who} sees nothing of it on the page of a product`, !(await c.page.getByText("להנהלה").count()) && !(await c.page.getByRole("button", { name: /^נגמר/ }).count()) && !files.length, files.join());
+    await c.page.goto(`${SITE}admin/finished/`); await sleep(5000);
+    say(`finished: ${who} who opens the address is led away`, !(await c.page.locator("[data-product]").count()) && !/admin\/finished/.test(c.page.url()), new URL(c.page.url()).pathname);
+    await c.context.close();
+  }
+})().catch(ended("finished"));
 await (async () => {
   // ------------------------------------------------- what the owner agreed to on 24 December, late in the evening
   const g = await open(PHONE);
@@ -241,50 +285,6 @@ await (async () => {
   say("the phone where it was set stays signed in", !!(await alive(await stored(a.page))));
   await a.context.close(); await b.context.close();
 })().catch(ended("what was agreed"));
-if (!kit) await (async () => {
-  // ------------------------------------------------- "finished": the question is opened and closed. Nothing is moved: what would move is stopped on this machine too.
-  const m = await open({ ...PHONE, viewport: { width: 393, height: 786 } }), tried = [];
-  await m.context.route(/rpc\/(finished_request|inv_request_item_edit|inv_close_item_edit)|functions\/v1\/inventory-sync/, (r) => { tried.push(new URL(r.request().url()).pathname.split("/").pop()); return r.abort(); });
-  await signIn(m.page, BOSS);
-  t = Date.now(); await m.page.goto(`${SITE}admin/finished/`);
-  const part = (name) => m.page.getByRole("region", { name }), ask = m.page.getByTestId("finished-ask"), here = () => /admin\/finished/.test(m.page.url());
-  await part("כנראה נגמרו").waitFor(); report.times["finished: the lists"] = Date.now() - t;
-  const likely = part("כנראה נגמרו").locator("[data-product]"), moved = part("הועברו לאחרונה").locator("[data-product]");
-  say("finished: the lists of the server are there", await likely.count() > 0 && await moved.count() > 0, `${await likely.count()} likely, ${await moved.count()} moved`);
-  say("finished: nothing hangs in the middle", await part("העברות שלא הסתיימו").count() === 0);
-  const button = likely.first().getByRole("button", { name: /^נגמר: / });
-  await button.scrollIntoViewIfNeeded(); await sleep(600); await button.tap(); await ask.waitFor();
-  say("finished: the question says what will happen", /^להעביר את ״.+״ ל״ניגמרים״ ברווחית ולהוריד מהאתר\?/.test((await ask.innerText()).replace(/\s+/g, " ")));
-  await sleep(700); await m.page.goBack(); await sleep(700);
-  say("finished: the back button closes the question, and he stays", !(await ask.count()) && here());
-  await button.tap(); await ask.waitFor(); await sleep(700); await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(700);
-  say("finished: so does cancel", !(await ask.count()) && here());
-  const back = moved.first().getByRole("button", { name: /^להחזיר: / });
-  await back.scrollIntoViewIfNeeded(); await sleep(600); await back.tap(); await ask.waitFor();
-  say("finished: the way back asks too", /^להחזיר את ״.+ ברווחית ולהציג שוב באתר\?/.test((await ask.innerText()).replace(/\s+/g, " ")));
-  await sleep(700); await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(500);
-  const field = m.page.getByRole("searchbox"); await field.fill("כדור"); const results = m.page.getByRole("region", { name: "תוצאות החיפוש" }).locator("[data-product]"); await results.first().waitFor();
-  say("finished: the search finds", await results.count() > 3, `${await results.count()} rows`);
-  await field.fill("");
-  // The page of a product, for a manager.
-  await m.page.goto(`${SITE}catalog/`); await m.page.locator("[data-pid]").first().waitFor(); await m.page.locator("[data-pid]").nth(2).locator("a").first().tap(); await m.page.waitForURL(/\/product\//);
-  const line = m.page.getByRole("group", { name: "להנהלה" }); await line.waitFor();
-  await line.scrollIntoViewIfNeeded(); await sleep(600); await line.getByRole("button", { name: /^נגמר: / }).tap(); await ask.waitFor(); await sleep(700);
-  await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(500);
-  say("finished: the page of a product has the button for a manager", !(await ask.count()) && /\/product\//.test(m.page.url()));
-  await m.page.goto(`${SITE}admin/hidden/`); say("finished: the way there from the hidden products", await m.page.locator('a[href*="/admin/finished"]').first().waitFor().then(() => true, () => false));
-  say("finished: nothing was moved by looking", tried.length === 0, tried.join());
-  await m.context.close();
-  for (const [who, person] of [["a customer", CUSTOMER], ["a worker", WORKER]]) {
-    const c = await open(PHONE), files = []; c.page.on("request", (r) => { if (/finished/i.test(r.url())) files.push(r.url().split("/").pop().slice(0, 60)); });
-    await signIn(c.page, person); await c.page.goto(`${SITE}catalog/`); await c.page.locator("[data-pid]").first().waitFor(); await c.page.locator("[data-pid]").nth(2).locator("a").first().tap(); await c.page.waitForURL(/\/product\//);
-    await c.page.locator("main:visible h1").first().waitFor(); await sleep(2500);
-    say(`finished: ${who} sees nothing of it on the page of a product`, !(await c.page.getByText("להנהלה").count()) && !(await c.page.getByRole("button", { name: /^נגמר/ }).count()) && !files.length, files.join());
-    await c.page.goto(`${SITE}admin/finished/`); await sleep(5000);
-    say(`finished: ${who} who opens the address is led away`, !(await c.page.locator("[data-product]").count()) && !/admin\/finished/.test(c.page.url()), new URL(c.page.url()).pathname);
-    await c.context.close();
-  }
-})().catch(ended("finished"));
 await browser?.close(); await kit?.done();
 report.badCount = report.bad.length; report.bad = [...new Set(report.bad)].slice(0, 30);
 writeFileSync(`${out}signed.json`, JSON.stringify(report, null, 1));
