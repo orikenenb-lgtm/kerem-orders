@@ -10,15 +10,14 @@
 
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { createRoot, type Root } from "react-dom/client";
 import Link from "next/link";
 import { useAuth } from "../../../lib/auth";
-import { aloud, askHe, type Question } from "../../../lib/finished";
+import { aloud, askHe, type Question, type Say } from "../../../lib/finished";
 import { tokens } from "../../../lib/ui";
-import Answer, { type Said } from "./Answer";
 import { anew, drop, goOn, hold, move, stepOf, subscribe, whenUnseen, type Product } from "./finishedMoves";
 
-const RED = "#C0143C", GREEN = "#1A7A4D", AMBER = "#B45309";
+const RED = "#C0143C", GREEN = "#1A7A4D";
+const TONE: Record<Say["tone"], string> = { ok: GREEN, warn: "#B45309", bad: RED };
 const nothing = () => undefined;
 
 export default function FinishedButton({ product, finished = false, category = null, onMoved }: {
@@ -64,10 +63,10 @@ export default function FinishedButton({ product, finished = false, category = n
 
   return (
     // Its taps are its own, also those on the question: a line that opens at a tap does not hear them.
-    <span ref={box} tabIndex={-1} data-finished={step?.at ?? "none"} onClick={(e) => e.stopPropagation()} style={step?.at === "stop" ? { ...wrap, ...wide } : wrap}>
+    <span ref={box} tabIndex={-1} onClick={(e) => e.stopPropagation()} style={step?.at === "stop" ? { ...wrap, ...wide } : wrap}>
       {say && (
         <span role={say.tone === "bad" ? "alert" : "status"} data-autoupdate={busy ? "wait" : undefined}
-          style={{ ...line, flexBasis: step?.at === "stop" ? 200 : 150, color: busy ? tokens.body : say.tone === "ok" ? GREEN : say.tone === "bad" ? RED : AMBER }}>
+          style={{ ...line, flexBasis: step?.at === "stop" ? 200 : 150, color: busy ? tokens.body : TONE[say.tone] }}>
           {busy && <span aria-hidden="true" className="kt-spinner" style={{ marginInlineEnd: "0.4rem" }} />}{say.text}
         </span>
       )}
@@ -164,19 +163,33 @@ function Ask({ by, name, words, color, answer }: {
   );
 }
 
-// He pressed yes and went on to another screen: the answer comes over that one.
-let root: Root | null = null;
-function tell(said: Said | null) {
-  if (!root) {
-    if (!said) return;
-    const host = document.createElement("div");
-    host.className = "kt-scope-classic";
-    document.body.append(host);
-    root = createRoot(host);
+// He pressed yes and went on to another screen: the answer comes over that one, and looks like Answer.tsx. A bad one stays
+// until he has read it, also when the next product went well. Made by hand, because a React root of its own
+// (react-dom/client) in here cuts a file that every customer downloads in two.
+let told: HTMLElement | undefined;
+whenUnseen((name, say) => {
+  if (!say) return told?.replaceChildren();
+  if (!told) {
+    told = document.createElement("div");
+    // Between the answers a finger reaches the page behind them.
+    told.style.cssText = "position: fixed; inset: auto 0 0; z-index: 120; box-sizing: border-box; max-width: 664px; max-height: 60vh; overflow-y: auto; margin-inline: auto; padding: 12px 12px 16px; display: grid; gap: 8px; pointer-events: none";
+    document.body.append(told);
   }
-  root.render(<Answer said={said} say={tell} />);
-}
-whenUnseen((name, say) => tell(say && { text: aloud(name, say), bad: say.tone !== "ok" }));
+  const ok = say.tone === "ok", box = document.createElement("div"), words = document.createElement("span"), close = document.createElement("button");
+  box.setAttribute("role", ok ? "status" : "alert");
+  box.style.cssText = `display: flex; align-items: center; gap: 0.4rem; padding-inline-start: 0.9rem; font: 0.9rem/1.4 ${tokens.assistant}; color: ${TONE[say.tone]}; background: #fff; border: 1px solid; border-radius: 12px; box-shadow: 0 2px 10px rgba(20,16,32,0.18); pointer-events: auto`;
+  words.textContent = aloud(name, say);
+  words.style.cssText = "flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 0.5rem 0";
+  close.type = "button";
+  close.textContent = "✕";
+  close.ariaLabel = "סגירת ההודעה";
+  close.style.cssText = `width: 44px; height: 44px; flex-shrink: 0; border: none; background: none; color: ${tokens.body}; font-size: 1rem; cursor: pointer`;
+  close.onclick = () => box.remove();
+  box.append(words, close);
+  told.append(box);
+  if (ok) setTimeout(() => box.remove(), Math.max(6_000, words.textContent.length * 80));
+  else box.dataset.autoupdate = "wait"; // a new version of the site does not load itself over what he has not read
+});
 
 const wrap: CSSProperties = { display: "inline-flex", alignItems: "center", flexWrap: "wrap", gap: "0.35rem 0.6rem", minHeight: 44, minWidth: 0, maxWidth: "100%", outline: "none" };
 /** What went wrong needs more words: it begins at the beginning of the line, whatever this stands in. */

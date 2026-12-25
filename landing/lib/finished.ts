@@ -190,9 +190,9 @@ export function statusSay(status: RequestStatus, lastError: string | null, back:
   }
 }
 
-/** The same with the name of the product, for whoever does not see its line any more. */
+/** The same with the name of the product, for whoever does not see its line any more, and where to go on with what is not over. */
 export const aloud = (name: string, say: Say): string =>
-  say.text.startsWith("✓ ") ? `✓ ״${name}״ ${say.text.slice(2)}` : `״${name}״: ${say.text}`;
+  say.text.startsWith("✓ ") ? `✓ ״${name}״ ${say.text.slice(2)}` : `״${name}״: ${say.text}${say.help === "go" || say.help === "anew" ? " ממשיכים במסך ״מוצרים שנגמרו״." : ""}`;
 
 let clock: Intl.DateTimeFormat | undefined;
 /** "היום, 14:05", "אתמול, 09:30", "22.12, 16:10". In Israel time, wherever the phone is. */

@@ -157,6 +157,8 @@ t("Hebrew, short, without a word of the trade", () => {
 t("with the name of the product, for whoever does not see its line any more", () => {
   assert.equal(aloud("כדור גומי", doneSay(false, null)), "✓ ״כדור גומי״ עבר ל״ניגמרים״ וירד מהאתר.");
   assert.equal(aloud("כדור גומי", refusedSay({ kind: "network" }, false)), "״כדור גומי״: אין חיבור. שום דבר לא השתנה.");
+  // What is not over stands on top of the screen, and he is somewhere else.
+  assert.equal(aloud("כדור גומי", statusSay("pending", null, false)), "״כדור גומי״: רווחית לא ענתה, ושום דבר עוד לא השתנה. ממשיכים במסך ״מוצרים שנגמרו״.");
 });
 t("when it was moved: today, yesterday, a date, in Israel time", () => {
   const now = new Date("2026-12-25T10:00:00Z"); // 12:00 in Israel
