@@ -63,6 +63,8 @@ const GUARD = 480;
 const answer = async (p: Page, yes: boolean | string = true) => {
   await p.waitForTimeout(GUARD);
   await question(p).getByRole("button", typeof yes === "string" ? { name: yes } : { name: yes ? /^כן, / : /^(ביטול|חזרה)$/ }).click();
+  // Its step leaves the history some 20 ms later, and a page that is loaded again in just that moment would not be. No finger is that fast.
+  await expect.poll(() => p.evaluate(() => !!(window.history.state as { ktStep?: number } | null)?.ktStep)).toBe(false);
 };
 /** After the lines moved by themselves a tap counts only 400 ms later (quotes/components/tapGuard.ts). */
 const tap = async (l: Locator) => { await l.waitFor(); await l.page().waitForTimeout(GUARD); await l.click(); };
