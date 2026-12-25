@@ -26,6 +26,7 @@ import s from "./auth.module.css";
 import { CONTACT } from "../SiteHeader";
 import type { AuthTab } from "./AuthShell";
 import { showAnswer, shown, toSight } from "./shown";
+import { currentUid } from "../../../lib/identity";
 import { afterLogin } from "../../../lib/wanted";
 
 type Option = { ticket: string; label: string; city: string };
@@ -59,7 +60,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
   const router = useRouter();
   const { session } = useAuth();
   useEffect(() => {
-    if (session) router.replace(afterLogin());
+    if (session) router.replace(afterLogin(currentUid()));
   }, [session, router]);
 
   const [ident, setIdent] = useState("");
@@ -150,7 +151,7 @@ export default function ExpressForm({ onSwitch }: { onSwitch: (t: AuthTab) => vo
     }
     if (r.ok === true && typeof r.login_email === "string") {
       const { error: sErr } = await supabase.auth.signInWithPassword({ email: r.login_email, password });
-      if (!sErr) { router.replace(afterLogin()); return; }
+      if (!sErr) { router.replace(afterLogin(currentUid())); return; }
       // The account exists; only the automatic sign-in failed. Say so here —
       // and hand the phone to the login tab, which pre-fills it.
       setBusy(false);

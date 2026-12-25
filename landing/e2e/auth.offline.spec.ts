@@ -670,6 +670,40 @@ test.describe("the screen that he asked for", () => {
     await w.context.close();
   });
 
+  test("signed out in one tab while another one stood on a screen: only the same person comes back to it", async ({ browser, baseURL }) => {
+    for (const [uid, there] of [[SESSION.user.id, /\/account\/$/], ["00000000-0000-4000-8000-00000000000b", /\/catalog\/$/]] as const) {
+      const w = await world(browser, baseURL), { page } = w;
+      await page.goto("login/");
+      await signIn(page);
+      await expect(page).toHaveURL(/\/catalog\/$/);
+      const second = await w.context.newPage();
+      await second.goto("account/");
+      await expect(second.locator("main h1")).toBeVisible();
+      await page.bringToFront();
+      await page.getByRole("button", { name: "תפריט" }).tap();
+      await page.getByRole("button", { name: "התנתקות" }).tap();
+      await second.bringToFront();
+      w.answers.token = { json: { ...SESSION, user: { ...SESSION.user, id: uid } } };
+      await second.waitForTimeout(2_100); // for two seconds a session of whoever just signed out is taken for a late token (lib/identity.ts)
+      await signIn(second);
+      await expect(second, uid).toHaveURL(there);
+      expect(w.errors).toEqual([]);
+      await w.context.close();
+    }
+  });
+
+  test("he went on from the sign-in by himself, and signs in later: the catalogue, not the screen from before", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    await page.goto("account/");
+    await expect(page).toHaveURL(/\/login\/$/);
+    await page.goto("accessibility/");
+    await expect(page.locator("main h1")).toBeVisible();
+    await page.goto("login/");
+    await signIn(page);
+    await expect(page).toHaveURL(/\/catalog\/$/);
+    await w.context.close();
+  });
+
   test("somebody who may not see a management screen is not caught between two pages", async ({ browser, baseURL }) => {
     const w = await world(browser, baseURL), { page } = w;
     await page.goto("admin/prices/");
