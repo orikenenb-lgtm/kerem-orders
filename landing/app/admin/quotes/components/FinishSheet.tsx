@@ -1,0 +1,142 @@
+"use client";
+
+// "The order is finished": before that, what is not in it. Every product by name
+// and picture, with the buttons to deal with it here, so nothing is left behind
+// because it stood somewhere in a list of 70.
+
+import { useEffect, useRef, useState } from "react";
+import ProductImage from "../../../components/ProductImage";
+import { tokens } from "../../../../lib/ui";
+import { countHe, formatQty, isItemLine, PICK_LABEL, UNMARKED, type LineView, type MarkState, type PickStatus, type Products, type QuoteLine } from "../../../../lib/quotes";
+import { bigBtn, choiceBtn, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
+
+type Props = {
+  next: PickStatus;
+  lines: readonly QuoteLine[];
+  views: ReadonlyMap<number, LineView>;
+  products: Products;
+  /** Two open quotes of one customer: said before everything else. */
+  pair: string | null;
+  /** The answer to the last scan. The bar that shows it lies under this window. */
+  said: { tone: "ok" | "warn" | "bad"; text: string; no: number } | null;
+  busy: boolean;
+  err: string;
+  /** null = nothing may be marked now. */
+  onMark: ((line: number, state: MarkState) => void) | null;
+  /** Back to the list, to the first product that is still open. */
+  onBack: (line: number | null) => void;
+  onFinish: () => void;
+  /** null = this quote cannot be corrected here, or its correction is on its way already. */
+  correct: { label: string; go: () => void } | null;
+};
+
+export default function FinishSheet({ next, lines, views, products, pair, said, busy, err, onMark, onBack, onFinish, correct }: Props) {
+  const view = (l: QuoteLine) => views.get(l.line) ?? UNMARKED;
+  const isOpen = (l: QuoteLine) => { const v = view(l); return v.state === null || !!v.conflict; };
+  const items = lines.filter(isItemLine);
+  const open = items.filter(isOpen), part = items.filter((l) => !isOpen(l) && view(l).state === "partial"), missing = items.filter((l) => !isOpen(l) && view(l).state === "missing");
+  const short = part.length + missing.length > 0;
+  // What was not finished when this opened stays in its place while it is dealt with: nothing jumps under the finger.
+  const [first] = useState(() => [...open, ...part].map((l) => l.line));
+  const listed = [...first.flatMap((n) => items.find((l) => l.line === n) ?? []), ...[...open, ...part].filter((l) => !first.includes(l.line))];
+  const gone = missing.filter((l) => !listed.includes(l));
+  const [before] = useState(said?.no); // what was scanned before this opened is no news here
+  const finish = next === "picked" ? "לסיים את ההזמנה" : `לסמן "${PICK_LABEL[next]}"`;
+  const title = open.length === 1 ? "רגע, נשאר מוצר אחד שלא סומן" : open.length ? `רגע, נשארו ${open.length} מוצרים שלא סומנו` : short ? "לא הכול נכנס להזמנה" : "✓ הכול סומן";
+
+  // The window itself takes the focus and none of its buttons, so the Enter of a scanner presses nothing.
+  const box = useRef<HTMLDivElement | null>(null);
+  const back = useRef(onBack);
+  useEffect(() => { back.current = onBack; });
+  useEffect(() => {
+    const was = document.activeElement;
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") back.current(null); };
+    box.current?.focus({ preventScroll: true });
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("keydown", esc);
+      if (was instanceof HTMLElement && was !== document.body) was.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return (
+    <div style={{ position: "fixed", inset: 0, zIndex: 890, background: "rgba(10,8,20,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+      <div ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-testid="q-status-ask"
+        style={{ outline: "none", width: "min(100%, 640px)", maxHeight: "92dvh", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr) auto", background: "#fff", borderRadius: "18px 18px 0 0", boxSizing: "border-box", overflow: "hidden" }}>
+        <div style={{ padding: "0.9rem 1rem 0.6rem", ...stack("0.45rem") }}>
+          <h2 style={{ ...h2, fontSize: "1.2rem", color: open.length ? TONE.bad.fg : undefined }}>{title}</h2>
+          {pair && <span style={{ ...toneBox("bad"), padding: "0.45rem 0.7rem" }}>{pair}</span>}
+          {said && said.no !== before && <span role={said.tone === "bad" ? "alert" : "status"} style={{ ...toneBox(said.tone), padding: "0.45rem 0.7rem", fontWeight: 700 }}>{said.text}</span>}
+        </div>
+        <div style={{ overflowY: "auto", overscrollBehavior: "contain", padding: "0 1rem", ...stack("0.5rem"), alignContent: "start" }}>
+          {listed.length > 0 && (
+            <ul style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
+              {listed.map((l) => {
+                const v = view(l), partial = v.state === "partial", tone = v.state === "picked" ? "ok" : v.state === "missing" ? "bad" : partial ? "warn" : null;
+                return (
+                  <li key={l.line} data-testid={`q-left-${l.line}`} data-state={v.state ?? "none"}
+                    style={{ listStyle: "none", border: `1px solid ${tone ? TONE[tone].line : tokens.border}`, background: tone ? TONE[tone].bg : "#fff", borderRadius: 14, padding: "0.5rem", ...stack("0.4rem") }}>
+                    <Product l={l} product={products[String(l.item_id)]} text={partial ? `לוקטו ${formatQty(v.picked_qty)} מתוך ${formatQty(l.quantity)}` : null} />
+                    {v.conflict ? <button type="button" onClick={() => onBack(l.line)} style={choiceBtn(false)}>יש כאן שני סימונים שונים. לבחור מה נכון</button> : onMark && (
+                      <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
+                        <button type="button" aria-pressed={v.state === "picked"} onClick={() => onMark(l.line, "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
+                        <button type="button" aria-pressed={v.state === "missing"} onClick={() => onMark(l.line, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {gone.length > 0 && (
+            <section aria-label="חסרים" style={{ ...toneBox("bad"), ...stack("0.35rem") }}>
+              <strong>{countHe(gone.length, "מוצר אחד סומן כחסר", "מוצרים סומנו כחסרים")}</strong>
+              {gone.map((l) => <span key={l.line} style={{ color: tokens.text }}>{l.description} · {formatQty(l.quantity)} יח׳</span>)}
+            </section>
+          )}
+          {!open.length && short && correct && <p style={muted}>ההצעה עדיין בכמויות המלאות. כדי שהלקוח לא יחויב על מה שלא קיבל, מתקנים אותה.</p>}
+        </div>
+        <div style={{ padding: "0.7rem 1rem calc(0.9rem + env(safe-area-inset-bottom, 0px))", borderTop: `1px solid ${tokens.border}`, ...stack("0.5rem") }}>
+          {err && <p role="alert" style={toneBox("bad")}>{err}</p>}
+          {open.length > 0 ? (
+            <>
+              <button type="button" onClick={() => onBack(open[0].line)} style={bigBtn()}>להמשיך ללקט</button>
+              <button type="button" onClick={onFinish} disabled={busy} style={{ ...smallBtn, justifySelf: "center" }}>{busy ? "שומר…" : `${finish} בכל זאת`}</button>
+            </>
+          ) : short && correct ? (
+            <>
+              <button type="button" onClick={correct.go} style={bigBtn()}>{correct.label}</button>
+              <div style={{ ...row, justifyContent: "center" }}>
+                <button type="button" onClick={onFinish} disabled={busy} style={smallBtn}>{busy ? "שומר…" : `${finish} בלי לתקן`}</button>
+                <button type="button" onClick={() => onBack(null)} style={smallBtn}>חזרה</button>
+              </div>
+            </>
+          ) : (
+            <>
+              <button type="button" onClick={onFinish} disabled={busy} style={bigBtn(busy)}>{busy ? "שומר…" : finish}</button>
+              <button type="button" onClick={() => onBack(null)} style={{ ...smallBtn, justifySelf: "center" }}>חזרה</button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Product({ l, product, text }: { l: QuoteLine; product: Products[string] | undefined; text: string | null }) {
+  return (
+    <div style={{ display: "flex", gap: "0.6rem", alignItems: "center", minWidth: 0 }}>
+      <span style={{ width: 48, height: 48, flex: "0 0 auto", borderRadius: 10, overflow: "hidden", background: "#fff", display: "block" }}>
+        <ProductImage pictureLink={product?.picture_link} name={l.description} width={480} rotation={product?.rotation_override}
+          imgStyle={{ width: "100%", height: "100%", objectFit: "contain" }} placeholderStyle={{ width: "100%", height: "100%", fontSize: "0.55rem" }} />
+      </span>
+      <span style={{ flex: 1, minWidth: 0, display: "grid", gap: "0.1rem" }}>
+        <span style={{ fontFamily: tokens.assistant, fontWeight: 700, color: tokens.text, overflowWrap: "anywhere", lineHeight: 1.3 }}>{l.description}</span>
+        <span style={{ ...muted, fontSize: "0.84rem" }}>שורה {l.line} · {text ?? <bdi dir="ltr">{l.catalog_number || product?.sku || product?.barcode || "ללא קוד"}</bdi>}</span>
+      </span>
+      <span style={{ flex: "0 0 auto", minWidth: 44, display: "grid", justifyItems: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.2rem", color: tokens.text }}>
+        {formatQty(l.quantity)}<span style={{ ...muted, fontSize: "0.72rem", fontWeight: 400 }}>יח׳</span>
+      </span>
+    </div>
+  );
+}

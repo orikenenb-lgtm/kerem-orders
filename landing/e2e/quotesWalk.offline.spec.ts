@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { PEOPLE, PRODUCTS, QuotesState } from "./mockQuotes";
 import {
-  btn, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, open, openEditor, prepared, qty, QUOTE, reachable, scan, still, submit, syncList, t, toReview,
+  btn, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, open, openEditor, pieceByPiece, prepared, qty, QUOTE, reachable, scan, still, submit, syncList, t, toReview,
 } from "./quotesHarness";
 
 // What a walk over every screen of the quotes found (24.12.2026): numbers and scans that went astray, words that were
@@ -391,6 +391,7 @@ test.describe("scans", () => {
   test("a code with a hole in it, into the number field of a line: whole it counts, in part it marks nothing, and the bar says which", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     const x = await open(browser, baseURL, s, "worker");
+    await pieceByPiece(x);
     const { page } = x;
     await page.goto(QUOTE);
     await btn(line(page, 5), "חלקי").click();
@@ -923,12 +924,14 @@ test.describe("what the worker has to see", () => {
     await page.goto(QUOTE);
     await btn(line(page, 3), "חסר").click();
     await btn(line(page, 4), "חסר").click();
-    await expect(page.locator(".kt-q-sticky")).toContainText("2 שורות חסרות");
+    await expect(page.locator(".kt-q-sticky")).toContainText("2 מוצרים חסרים");
     await btn(line(page, 5), "חלקי").click();
     await t(page, "q-qty").fill("7");
     await btn(t(page, "q-panel"), "שמירה").click();
     await btn(page.getByLabel("מצב ההצעה"), "לוקטה").click();
-    await expect(t(page, "q-status-ask")).toContainText("2 שורות חסרות ושורה אחת חלקית.");
+    await expect(t(page, "q-status-ask")).toContainText("רגע, נשארו 2 מוצרים שלא סומנו");
+    await expect(t(page, "q-status-ask")).toContainText("2 מוצרים סומנו כחסרים");
+    await expect(t(page, "q-left-5")).toContainText("לוקטו 7 מתוך 12");
     s.rpc("worker2", "quote_get", { p_number: 7739 });
     await s.callEdge("worker2", { action: "details", number: 7739 });
     s.rpc("worker2", "quote_mark_line", { p_number: 7739, p_line: 1, p_item_id: 105, p_line_quantity: 10, p_state: "picked", p_picked_qty: 10, p_note: null, p_expected_version: 0 });

@@ -361,6 +361,34 @@ async function settled(store, max = 5000) {
 const prods = { 11: P(11), 12: P(12), 13: P(13) };
 const code = (id) => P(id).sku;
 
+await t("store: one scan marks the whole line; the next one says that it is done, and what he wrote himself is not overruled", async () => {
+  const srv = new Server([L(1, 11, 24, 2), L(2, 12, 6, 3), L(3, 13, 12, 3), L(4, 13, 5, 3)], prods);
+  const { store } = await open(srv);
+  store.setWhole(true);
+  const o = store.scan(code(11));
+  assert.deepEqual([o.kind, o.picked, o.done, o.extra], ["counted", 24, true, 0]);
+  assert.equal(store.getSnapshot().active, 1, "open, for whoever took fewer");
+  assert.equal(store.scan(code(11)).kind, "full");
+  store.mark(2, "partial", 4);
+  const b = store.scan(code(12));
+  assert.deepEqual([b.kind, b.picked, store.valueOf(2).picked_qty], ["begun", 4, 4]);
+  store.mark(2, "missing");
+  assert.equal(store.scan(code(12)).picked, 6, "reported missing, and found after all");
+  // The same item on two lines: one answer is one line, however often it was scanned meanwhile.
+  assert.equal(store.scan(code(13)).kind, "choose");
+  assert.equal(store.scan(code(13)).count, 2);
+  const c = store.choose(code(13), 4);
+  assert.deepEqual([c.kind, c.line.line, c.picked, c.extra], ["counted", 4, 5, 0]);
+  assert.equal(store.valueOf(3).state, null);
+  assert.equal(store.scan(code(13)).kind, "choose", "it may be the same piece again: the other line does not fill by itself");
+  store.cancelChoice(code(13));
+  store.setWhole(false);
+  store.setActive(3);
+  assert.equal(store.scan(code(13)).picked, 1, "piece by piece, for whoever wants it so");
+  await settled(store);
+  assert.deepEqual([1, 2, 3, 4].map((n) => { const m = srv.marks.get(n); return [m.state, m.picked_qty]; }), [["picked", 24], ["picked", 6], ["partial", 1], ["picked", 5]]);
+});
+
 await t("store: quantity 1 is picked by one scan; 24 counts one by one until full", async () => {
   const srv = new Server([L(1, 11, 1, 2), L(2, 12, 24, 3)], prods);
   const { store } = await open(srv, { delay: () => 1 });

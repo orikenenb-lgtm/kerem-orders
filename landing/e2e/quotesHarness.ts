@@ -26,6 +26,9 @@ export async function open(browser: Browser, baseURL: string | undefined, s: Quo
   return { page, net, dialogs, device, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 
+/** For whoever scans piece by piece. Without it one scan marks the whole line. Before the first page of the test. */
+export const pieceByPiece = (x: Session) => x.page.addInitScript(() => localStorage.setItem("kt-pick-one-by-one", "1"));
+
 export const t = (p: Page, id: string) => p.getByTestId(id);
 export const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 export const qty = (p: Page, line: number) => t(p, `q-e-${line}`).getByTestId("q-e-qty");

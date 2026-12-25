@@ -485,20 +485,24 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   price, line total; big tap targets: לוקט / חלקי / חסר. Progress "42/73" counts item lines. Note, pick status buttons. dropped_marks → `סימונים שנמחקו כי ההצעה השתנתה` with the list.
   An answer older than the copy on the screen is dropped (no lines, or an older `details_at`). Stale → `ההצעה השתנתה ברווחית` in the bar, no marking, and `details` at once, then with every poll; `details` again
   every 5 minutes also without a sign of change, because the list shows only the total and the comments.
-  - Marking the quote picked, packed or delivered asks first when lines are not marked, goods are missing or partial (with a button to the correction), or two quotes are open.
+  - What is left stands first (`נשארו 9 מוצרים`), and what was dealt with under it: `חסרים (2)`, `כבר לוקטו (61)`, one narrow row each with ✓ or ✕; a tap opens it. `לפי הסדר בהצעה` shows the lines as they
+    stand in the quote. A line that was marked stays in its place, with the same height, as long as it can be seen, and goes down when it is scrolled off the screen or with the next scan: marking one after the
+    other must not make the next one slide under the finger.
+  - `לסיים את ההזמנה` (in the bar by itself once every line is marked, at the end of the list before that), and marking the quote picked, packed or delivered: when lines are not marked, goods are missing or
+    partial, or two quotes are open, a window (`FinishSheet.tsx`) shows every such product with its picture and lets him mark it there; scans count there too. While a line is not marked its first button leads
+    back to the picking; after that, with goods missing, to the correction. Finished with unmarked lines all the same: the bar goes on saying how many.
   - `תיקונים קודמים`: who corrected, who approved, and the before/after table. A replaced quote opens as it is with `&old=1`; without it the user is moved to the new one.
   - A reversal opens read-only: `מסמך ביטול`, `זו לא הצעת מחיר`, the lines, and no marks, scan, note, status or correction.
-  - Scan: matched locally. Quantity 1 → `picked`. More than 1 → scroll to the line and open a panel with `כל הכמות (24)`, `+1` and a number field; the scan itself counts 1, and every further
-    scan of the item adds 1 until the line is full (→ `picked`). It never marks a multi-unit line as full on one scan. Already full → loud `השורה כבר לוקטה במלואה`. Several matching lines →
-    chooser, unfinished first. No match → loud "הפריט לא בהצעה".
+  - Scan: matched locally. One scan marks the whole line (→ `picked`), and its panel opens for whoever took fewer (D-031). Already full → loud `כבר לוקט, לא לשים שוב`. He wrote before how many he took →
+    nothing is changed, and it says so (`כבר לוקטו 8 מתוך 24`). Several matching lines → chooser, unfinished first; one answer is one line. No match → loud "הפריט לא בהצעה".
+    `לסרוק יחידה־יחידה` (remembered on the device, `kt-pick-one-by-one`): the scan counts 1, and every further scan of the item adds 1 until the line is full.
   - A scanner types with 60 ms per key or less, measured by the time of the key press. Its Enter never reaches a button: a barcode that came too slowly or with a hole is not used and says loudly
     `הסריקה לא נקלטה. סרקו שוב.`, and a tapped button gives the focus back. A code with a space in it is refused as a whole: its tail could be another product.
   - A barcode that lands in a text (note of a line or of the quote, and in the editor the comments and the reason) is taken out of it and used as a scan (`noteScan.ts`). Only what looks like a code is taken; a person's words and his Enter stay. The same in the product search. While the camera is open a scan counts too, and the camera closes.
   - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A typed note is saved by it. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
   - Cancelled in Rivhit while it is picked: `ההצעה בוטלה ברווחית. לא ללקט אותה.` in the bar. As long as nothing may be marked, every scan is answered loudly that it does not count.
   - On a phone the site header goes away with the page here, and the bar takes its place; typing or scanning into the bar does not move the list.
-  - After lines moved or the page jumped by itself, a tap does nothing for 0.4 seconds (`tapGuard.ts`), here and in the editor: the second half of a double tap must not press another button. In "רק מה שנשאר" the
-    line tapped last stays until the next one.
+  - After lines moved or the page jumped by itself, a tap does nothing for 0.4 seconds (`tapGuard.ts`), here and in the editor: the second half of a double tap must not press another button.
   - Marks and notes are applied at once and go through a localStorage queue (per user and quote; one waiting entry per line, the last wins), replayed in order when the network is back,
     with a visible `N סימונים ממתינים לשליחה`. A real conflict shows both values, with the name of the other worker, and asks; the bar leads to it, to a note that two people changed, and to marks that were not saved. Before a logout the user is asked when marks or a draft wait on this phone. `QUOTE_LINE_CHANGED` / `QUOTE_REPLACED` / `QUOTE_CANCELLED`: the entry leaves the queue and is listed
     under `סימונים שלא נשמרו`; for a replaced quote the user is moved to the new one with a notice. Queued marks are never re-applied to another document automatically.

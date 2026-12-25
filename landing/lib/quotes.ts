@@ -674,6 +674,8 @@ export type ScanOutcome =
   | { kind: "blocked" }
   | { kind: "none"; code: string }
   | { kind: "full"; code: string; line: QuoteLine }
+  /** Only with one scan for the whole line: he wrote how many he took of it. The scan does not say how many it is now. */
+  | { kind: "begun"; code: string; line: QuoteLine; picked: number }
   | { kind: "choose"; code: string; count: number }
   /** `extra` = scans that had no room left on any line of the item. */
   | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number };
@@ -740,6 +742,7 @@ export class PickStore {
   private timer: unknown = null;
   private stuck = false;
   private canPick = false;
+  private whole = false;
   private dropped: Mark[] = [];
   private asking: Promise<QuoteResult<LiveQuote>> | null = null;
   private looked: { answer: Promise<QuoteResult<QuoteGet>>; until: number } | null = null;
@@ -830,6 +833,8 @@ export class PickStore {
   }
 
   setCanPick(v: boolean): void { this.canPick = v; }
+  /** True: one scan marks the line with all its units. False: every scan is one unit. */
+  setWhole(v: boolean): void { this.whole = v; }
   private get stale(): boolean { return !!this.data?.lines && this.data.quote.details_at === null; }
   private get open(): boolean {
     const q = this.data?.quote;
@@ -937,6 +942,13 @@ export class PickStore {
   }
 
   private count(l: QuoteLine, n: number, code: string, siblings: number[] = []): ScanOutcome {
+    if (this.whole) {
+      const { state, picked_qty } = this.valueOf(l.line);
+      this.setActive(l.line);
+      if (state === "partial") return { kind: "begun", code, line: l, picked: picked_qty };
+      this.mark(l.line, "picked");
+      return { kind: "counted", line: l, picked: this.valueOf(l.line).picked_qty, done: true, extra: 0 };
+    }
     const left = this.addUnits(l.line, n);
     this.setActive(l.line);
     if (left > 0) {
