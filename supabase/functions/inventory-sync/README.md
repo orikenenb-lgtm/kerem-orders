@@ -10,7 +10,7 @@ The binding spec is `docs/inventory/CONTRACT.md`. The schema is `supabase/2026-1
 | `db.ts` | The Supabase `Db`. It runs as the service role, and every status change is a conditional update. |
 | `index.ts` | `Deno.serve`: CORS, POST only, JWT plus `profiles.role = 'manager'` (otherwise 401/403), the mode decision, and the actions. `deno check index.ts` passes. |
 
-Tests: `cd landing && node tests/inventorySync.test.mjs` (74 tests, no network).
+Tests: `cd landing && node tests/inventorySync.test.mjs` (75 tests, no network).
 
 ## Environment
 
@@ -95,6 +95,7 @@ Errors come back as `{ok:false, error:CODE, message:<Hebrew>}`.
   - After `done`, live only, the site's row gets `group_id`, `category` and `is_active`, and nothing else. `is_active` is false for a finished group (999, or a name with נגמר: the rule of `rivhit-sync`) and true on the way back. The triggers on `products` may still keep it hidden, and `trg_aa_keep_new_move` keeps a run of `rivhit-sync` that had read Rivhit before the move from undoing it here.
   - The claim writes `started_at`. A move that is still `in_progress` after 10 minutes belongs to a run that died; it is taken up like an `unknown` one. (Any other edit in that state is not: as before, only the database can free it.)
   - A recheck whose question Rivhit refuses leaves the move `unknown`: its update may have arrived.
+  - An `unknown` move is sent again only within an hour of `requested_at` (`RESEND_MOVE_MINUTES`). After that it is only looked at: there → `done`, not there → `failed`, and nothing is sent. It may have arrived and been taken back in Rivhit since; whoever still wants it asks again.
 - **Events.** Written with `actor = null` (the system) and `detail.triggered_by = <manager uid>`.
 
 ## Deploy (do NOT run without the owner)

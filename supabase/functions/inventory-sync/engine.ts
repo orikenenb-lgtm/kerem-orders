@@ -107,6 +107,7 @@ export interface EditRow {
   last_error: string | null
   /** The COMPLETE Item.List record read before the first Item.Update (R6). */
   rivhit_before: RivhitItem | null
+  requested_at?: string
   /** When a run took it last. Written for moves only. */
   started_at?: string | null
 }
@@ -252,6 +253,9 @@ export interface SyncOpts {
 }
 
 export const DEFAULT_STALE_MINUTES = 10
+/** For so long after it was asked for, a move whose answer was lost is sent
+ *  again when Rivhit still shows the old group. */
+export const RESEND_MOVE_MINUTES = 60
 export const MAX_PAYLOAD_BYTES = 65_536
 export const RIVHIT_ALREADY_PROCESSED = -107
 
@@ -1025,6 +1029,13 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   if (g.kind !== 'ok') return finish(ch.item_group_id && was === 'unknown' ? 'unknown' : 'failed', errText(g as any))
   const cur = g.data
   if (!cur) return finish('failed', 'הפריט לא נמצא ברווחית')
+  // A move that may have been sent, more than an hour ago, and is not there:
+  // it never arrived, or somebody took it back in Rivhit since. That is not
+  // ours to undo, so it is only looked at. Whoever still wants it asks again.
+  if (ch.item_group_id && was === 'unknown' && !sameValue(cur.item_group_id, req.new_group_id) &&
+    now().getTime() - Date.parse(req.requested_at ?? '') > RESEND_MOVE_MINUTES * 60_000) {
+    return finish('failed', 'הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב')
+  }
 
   // (R6) The snapshot is taken ONCE, before the first Item.Update, and every
   // later check (read-back, recheck of an `unknown`) compares against it.

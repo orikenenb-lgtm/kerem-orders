@@ -1085,6 +1085,33 @@ t("a move that is looked at again when somebody was in Rivhit meanwhile: still n
   }
 });
 
+t("a move that is looked at again more than an hour after it was asked for: only looked at", async () => {
+  const asked = "2026-12-25T08:00:00.000Z";
+  const lost = async (effect, after, change = {}) => { // what the second look finds, `after` minutes later
+    const f = editFixture({ ...MOVE, requested_at: asked });
+    f.deps.now = () => new Date(Date.parse(asked) + 60_000);
+    f.rv.queue("itemUpdate", { kind: "timeout", message: "t", effect });
+    assert.equal((await live(f)).status, "unknown");
+    Object.assign(f.rv.st.items.get(101), change);
+    f.deps.now = () => new Date(Date.parse(asked) + after * 60_000);
+    return [f, await live(f)];
+  };
+  let [f, r] = await lost(true, 600); // it had arrived
+  assert.equal(r.status, "done"); assert.deepEqual(f.db.st.productWrites, [GONE]); assert.equal(f.rv.st.updates.length, 1);
+  // It is not there: it never arrived, or it did and somebody took it back in Rivhit. Then it is not sent over his head.
+  [f, r] = await lost(true, 61, { item_group_id: 3, sale_nis: 6 });
+  assert.equal(r.status, "failed"); assert.equal(r.message, "הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב");
+  assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0); assert.ok(row(f).finished_at, "it is over, and he can ask again");
+  [f, r] = await lost(false, 60);
+  assert.equal(r.status, "done", "within the hour the same request goes on"); assert.equal(f.rv.st.updates.length, 2);
+  // One that was never sent waits as long as it has to, and an edit of a name goes on as before.
+  f = editFixture({ ...MOVE, requested_at: asked });
+  f.deps.now = () => new Date(Date.parse(asked) + 600 * 60_000);
+  assert.equal((await live(f)).status, "done");
+  f = editFixture({ new_name: "שם חדש", status: "unknown", requested_at: asked, rivhit_before: { ...ITEM } });
+  assert.equal((await live(f)).status, "done"); assert.equal(f.rv.st.updates.length, 1);
+});
+
 t("a move that reads back differently: not known, the field is named, the site is not touched", async () => {
   const f = editFixture(MOVE);
   f.rv.st.dropOnUpdate = ["item_group_id"]; // Rivhit said ok and did nothing
@@ -1223,7 +1250,7 @@ t("db.ts: the columns that are read, and the ones that a move writes", async () 
   const db = D.supabaseDb(admin, null);
   await db.getEdit("e");
   assert.equal(log.at(-1).select, "id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,old_price,new_price,old_description,new_description," +
-    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,started_at");
+    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,requested_at,started_at");
   await db.updateProductFields("p", GONE[2]);
   assert.deepEqual([log.at(-1).table, log.at(-1).update, log.at(-1).eq], ["products", GONE[2], [["id", "p"]]]);
   await db.updateProductFields("p", { name: "ש", barcode: "", sku: "S", price: 5 });
