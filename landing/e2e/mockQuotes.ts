@@ -454,7 +454,7 @@ const correctionJson = (s: QuotesState) => (c: CorrectionRow): J => ({
 });
 const markJson = (m: MarkRow): J => ({ line: m.line, item_id: m.item_id, state: m.state, picked_qty: m.picked_qty, note: m.note, marked_name: m.marked_name, marked_at: m.marked_at, version: m.version });
 const alertJson = (a: AlertRow): J => ({ id: a.id, at: a.at, quote_number: a.quote_number, correction_id: a.correction_id, kind: a.kind, message: a.message, detail: a.detail, resolved_at: a.resolved_at, resolve_note: a.resolve_note });
-const productJson = (p: ProductRow): J => ({ rivhit_id: p.rivhit_id, name: p.name, sku: p.sku, barcode: p.barcode, price: p.price, stock_quantity: p.stock_quantity, picture_link: p.picture_link, rotation_override: p.rotation_override, is_active: p.is_active });
+const productJson = (p: ProductRow): J => ({ id: p.id, rivhit_id: p.rivhit_id, name: p.name, sku: p.sku, barcode: p.barcode, price: p.price, stock_quantity: p.stock_quantity, picture_link: p.picture_link, rotation_override: p.rotation_override, is_active: p.is_active });
 const productsMap = (s: QuotesState, ids: readonly number[]): J => Object.fromEntries(s.products.filter((p) => ids.includes(p.rivhit_id)).map((p) => [String(p.rivhit_id), productJson(p)]));
 function customerJson(s: QuotesState, id: number | null): J | null {
   const k = s.customers.find((c) => c.rivhit_id === id);

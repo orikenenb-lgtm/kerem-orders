@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { fin, Finished, mockFinished } from "./mockFinished";
 import { QuotesState } from "./mockQuotes";
 import { btn, DEVICES, keys, layout, line, LIST, lookAgain, marksOf, open, QUOTE, reachable, read, scan, shot, still, t } from "./quotesHarness";
 
@@ -295,6 +296,21 @@ test("the field for a part opens where he sees it, also on the last card of the 
   await page.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
   await expect(line(page, 9).getByTestId("q-qty")).toBeInViewport({ ratio: 1 });
   await reachable(line(page, 9).getByTestId("q-qty"));
+  await x.done();
+});
+
+test("plus one, as fast as a thumb can: every tap counts, and the button stays where it was", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await btn(line(page, 1), "חלקי").tap();
+  await still(page);
+  const plus = line(page, 1).getByRole("button", { name: "+1" }), b = (await plus.boundingBox())!;
+  for (let i = 0; i < 5; i++) { await page.touchscreen.tap(b.x + b.width / 2, b.y + 6); await page.waitForTimeout(120); }
+  await expect(line(page, 1)).toContainText("לוקטו 5 מתוך 24");
+  expect((await plus.boundingBox())!.y).toBeCloseTo(b.y, 0);
+  await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 5]]);
   await x.done();
 });
 
@@ -717,6 +733,51 @@ test("the window asks again: what a colleague dealt with since the last look is 
   await expect(t(page, "q-left-5")).toContainText("משה פרץ");
   await expect(t(page, "q-left-1")).not.toContainText("דנה");
   await x.done();
+});
+
+test("an empty shelf: a manager moves the product to 'finished' from there, in Rivhit and off the site; a worker is not asked", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const doll = s.products.find((p) => p.rivhit_id === 102)!;
+  const f = new Finished([fin(1, doll.name, "הפתעות", 3, { id: doll.id, rivhit_id: 102 })]);
+  const x = await open(browser, baseURL, s, "manager");
+  const { page } = x;
+  await mockFinished(page.context(), f);
+  await page.goto(QUOTE);
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  await btn(line(page, 3), "חסר").tap();
+  await expect(line(page, 3)).toContainText("לא יחזור למלאי?");
+  await still(page);
+  await layout(x, "a manager at an empty shelf");
+  await shot(x, "92-gone", false);
+  const it = `נגמר: ${doll.name}`, card = page.getByTestId("finished-ask");
+  await btn(line(page, 3), it).tap();
+  await expect(card).toContainText(doll.name);
+  await reachable(card);
+  await shot(x, "93-gone-question", false);
+  await page.waitForTimeout(450);
+  await card.getByRole("button", { name: /^כן/ }).tap();
+  await expect(line(page, 3)).toContainText("✓");
+  expect(f.updates).toEqual([{ product: doll.name, group: 999 }]);
+  await expect(line(page, 3)).toHaveAttribute("data-state", "missing"); // the order is not touched by it
+  // The list hears that it is not sold any more. What came of it, and the way back, stay.
+  doll.is_active = false;
+  await lookAgain(page);
+  await expect(btn(line(page, 3), `להחזיר: ${doll.name}`)).toBeVisible();
+  await shot(x, "94-gone-done", false);
+  // It goes down with the next scan, with its button.
+  await still(page);
+  await scan(page, ROBOT);
+  await expect(t(page, "q-missing").getByTestId("q-line-3")).toBeVisible();
+  await layout(x, "it went down");
+  await x.done();
+
+  const w = await open(browser, baseURL, new QuotesState(), "worker");
+  await w.page.goto(QUOTE);
+  await btn(line(w.page, 3), "חסר").tap();
+  await expect(line(w.page, 3)).toHaveAttribute("data-state", "missing");
+  await w.page.waitForTimeout(500);
+  await expect(line(w.page, 3)).not.toContainText("לא יחזור למלאי?");
+  await w.done();
 });
 
 test("everything is in and there is no network: the bar says so where he pressed, and that it is working on it", async ({ browser, baseURL }) => {

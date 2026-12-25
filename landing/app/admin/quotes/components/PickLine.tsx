@@ -3,7 +3,7 @@
 // One quote line on the picking screen. Memoised: with 163 lines on a phone, a
 // scan redraws only the lines it touched.
 
-import { memo, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { ils, tokens } from "../../../../lib/ui";
 import { formatQty, isItemLine, isWholeBarcode, MARK_LABEL, normText, parseQuantity, type LineView, type MarkState, type ProductInfo, type QuoteLine, type Tone } from "../../../../lib/quotes";
@@ -41,7 +41,10 @@ const BIG_QTY = { fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.35rem"
 
 export const lineDomId = (line: number) => `q-line-${line}`;
 
-function PickLine({ l, product, view, active, canPick, actions, slim = false }: {
+/** Nobody but a manager downloads it, and he only when a product is missing. */
+const FinishedButton = lazy(() => import("../../components/FinishedButton"));
+
+function PickLine({ l, product, view, active, canPick, actions, slim = false, retire = false }: {
   l: QuoteLine;
   product: ProductInfo | undefined;
   view: LineView;
@@ -50,7 +53,11 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
   actions: LineActions;
   /** It was dealt with: one row that cannot be taken for something that is still to be done. A tap opens it. */
   slim?: boolean;
+  /** A manager is picking. */
+  retire?: boolean;
 }) {
+  /** He moved it from here. What came of it, and the way back, stay before his eyes also when the list knows that the product is gone. */
+  const [moved, setMoved] = useState(false);
   if (!isItemLine(l)) {
     return (
       <li id={lineDomId(l.line)} className="kt-q-line" style={{ ...shell, background: tokens.surface, padding: "0.6rem 0.8rem" }}>
@@ -60,6 +67,13 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
     );
   }
   const code = l.catalog_number || product?.sku || product?.barcode || "";
+  // Whoever stands before the empty shelf knows best that it will not come back.
+  const gone = retire && view.state === "missing" && product?.id && (product.is_active || moved) && (
+    <div role="group" aria-label={`${product.name}: להנהלה`} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.2rem 0.7rem", minHeight: 44, borderTop: `1px dashed ${TONE.bad.line}`, paddingTop: "0.35rem", fontFamily: tokens.assistant, fontSize: "0.9rem", color: tokens.body }}>
+      {!moved && <span>לא יחזור למלאי?</span>}
+      <Suspense><FinishedButton product={{ id: product.id, name: product.name }} onMoved={(back) => setMoved(!back)} /></Suspense>
+    </div>
+  );
   const tone = view.state ? TONE_OF[view.state] : null;
   const many = l.quantity > 1;
   const marked = !!view.state || view.pending;
@@ -83,6 +97,7 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
           </span>
           <span style={{ flex: "0 0 auto", minWidth: 36, textAlign: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>{formatQty(l.quantity)}</span>
         </button>
+        {gone}
       </li>
     );
   }
@@ -129,6 +144,7 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
           <button type="button" aria-pressed={view.state === "missing"} onClick={() => actions.mark(l.line, "missing")} style={choiceBtn(view.state === "missing", "bad")}>חסר</button>
         </div>
       )}
+      {gone}
       {active && canPick && <Panel key={`${l.item_id}|${l.quantity}`} l={l} view={view} many={many} actions={actions} />}
     </li>
   );
@@ -183,7 +199,6 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
   const already = view.state === "partial" ? "כמה יש בסך הכול" : "כמה לוקטו";
   return (
     <div data-testid="q-panel" style={{ ...stack("0.55rem"), borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem" }}>
-      {view.state && <span style={{ ...muted, fontSize: "0.84rem" }}>{ils(l.price_nis)} ליח׳ · סה״כ {ils(l.total_line)}</span>}
       {many && (
         <>
           <div aria-live="polite" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>
@@ -203,6 +218,8 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
           {err && <p role="alert" style={{ ...muted, color: TONE.bad.fg }}>{err}</p>}
         </>
       )}
+      {/* The mark took its place on the card. Down here: with a line more above it, "+1" would slide away between two taps. */}
+      {view.state && <span style={{ ...muted, fontSize: "0.84rem" }}>{ils(l.price_nis)} ליח׳ · סה״כ {ils(l.total_line)}</span>}
       {view.state && (note === null ? (
         <div style={row}>
           <button type="button" onClick={() => typeNote(view.note)} style={smallBtn}>{view.note ? "עריכת הערה" : "הוספת הערה"}</button>

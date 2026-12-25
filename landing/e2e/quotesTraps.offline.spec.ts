@@ -340,6 +340,7 @@ test.describe("what the worker and the manager have to know", () => {
     await btn(line(page, 3), "חסר").click();
     await btn(line(page, 5), "חלקי").click();
     await t(page, "q-qty").fill("7");
+    await still(page); // the field may have come up from under the edge
     await btn(t(page, "q-panel"), "שמירה").click();
     for (const n of [1, 4, 6]) await btn(line(page, n), "לוקט").click(); // with a product that is not marked it speaks of that first
     await expect.poll(() => s.marks.length).toBe(5);
@@ -378,7 +379,9 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(taken).toHaveCount(0);
     await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 20], [4, "missing", 0]]);
     await t(page, "q-submit").click();
-    await expect.poll(() => s.last().status).toBe("done");
+    await expect.poll(() => s.last().status).toBe("approved");
+    for (let i = 0; i < 6 && s.last().status !== "done"; i++) await s.cron();
+    expect(s.last().status).toBe("done");
     const made = s.last().new_number!;
     expect(s.mark(made, 1)).toMatchObject({ state: "picked", picked_qty: 20, note: null });
     expect(s.quotes.get(made)!.note ?? "").not.toContain("להחזיר למדף");

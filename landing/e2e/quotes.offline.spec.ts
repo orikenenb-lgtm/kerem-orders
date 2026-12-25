@@ -257,12 +257,13 @@ for (const device of DEVICES) {
 
       await btn(line(5), "חלקי").click();
       const panel = line(5).getByTestId("q-panel");
+      await still(page); // on a low screen the card moves up, until its field can be seen
       await t(page, "q-qty").fill("13");
       await btn(panel, "שמירה").click();
       await expect(panel.getByRole("alert")).toContainText("בהצעה יש רק 12");
       await t(page, "q-qty").fill("0");
       await btn(panel, "שמירה").click();
-      await expect(panel.getByRole("alert")).toContainText("מספר גדול מ-0");
+      await expect(panel.getByRole("alert")).toContainText('לא נכנס כלום? לוחצים למעלה על "חסר".');
       await t(page, "q-qty").fill("7");
       await btn(panel, "שמירה").click();
       await expect(line(5)).toContainText("לוקטו 7 מתוך 12");
@@ -277,8 +278,11 @@ for (const device of DEVICES) {
       await expect.poll(() => s.mark(7741, 5)).toMatchObject({ state: "partial", picked_qty: 8, note: "השאר במחסן ב'", marked_name: "דנה לוי" });
 
       // A tap by mistake: the mark can be cleared, and made again.
+      await still(page); // the whole page was photographed: what was dealt with was off the screen meanwhile, and went down
       await btn(line(4), "חסר").click();
+      await expect(line(4)).toHaveAttribute("data-state", "missing");
       await line(4).getByRole("button", { name: /כמות 1/ }).click();
+      await still(page);
       await btn(line(4), "ניקוי הסימון").click();
       await expect(line(4)).toHaveAttribute("data-state", "none");
       await expect.poll(() => s.mark(7741, 4)).toBeUndefined();
@@ -290,9 +294,10 @@ for (const device of DEVICES) {
       const place = () => page.locator('[data-testid^="q-line-"]').evaluateAll((es) => es.map((e) => Number(e.getAttribute("data-line")))); // without line 2, a text
       await page.reload();
       await expect(line(1)).toHaveAttribute("data-state", "picked");
-      expect(await place()).toEqual([5, 6, 3, 1, 4]);
-      await expect(t(page, "q-left")).toHaveText("נשארו 2 מוצרים");
+      expect(await place()).toEqual([6, 3, 5, 1, 4]);
+      await expect(t(page, "q-left")).toHaveText("נשאר מוצר אחד");
       await expect(t(page, "q-missing").getByRole("listitem")).toHaveCount(1);
+      await expect(t(page, "q-fewer").getByRole("listitem")).toHaveCount(1);
       await expect(t(page, "q-picked").getByRole("listitem")).toHaveCount(2);
       await layout(x, "what is left first");
       await shot(x, "05-left-first");

@@ -143,6 +143,11 @@ select pg_temp.eq('how they run', (select string_agg(p.proname || ':' || p.prose
 select pg_temp.eq('the hand that keeps a new move comes before the ones that hide', (select string_agg(tgname, ' ' order by tgname collate "C") from pg_trigger where tgrelid = 'public.products'::regclass and tgtype & 18 = 18),
   'trg_aa_keep_new_move trg_apply_manual_hide trg_hide_discontinued trg_product_photo_apply');
 
+select pg_temp.eq('the picking screen gets the id with the product, and all that it had', (select string_agg(k, ',' order by k collate "C") from public.products p, jsonb_object_keys(public._quote_product_json(p)) k where p.id = pg_temp.pid(1)),
+  'barcode,id,is_active,name,picture_link,price,rivhit_id,rotation_override,sku,stock_quantity');
+select pg_temp.eq('and it is the right one', (select public._quote_product_json(p)->>'id' from public.products p where p.id = pg_temp.pid(1)), pg_temp.pid(1)::text);
+select pg_temp.eq('nobody calls that one by himself', (select string_agg(has_function_privilege(r, 'public._quote_product_json(public.products)', 'execute')::int::text, '') from unnest(array['anon', 'authenticated', 'service_role']) r), '000');
+
 -- =============================================================== rights ==
 select pg_temp.eq('who is refused: ' || w, pg_temp.ask(1, false, w) || '/' || pg_temp.ask(4, true, w) || '/' || pg_temp.run(w, 'select public.finished_products()'), 'להנהלה בלבד/להנהלה בלבד/להנהלה בלבד')
   from unnest(array[3, 4, 5, 6, 7]) w;

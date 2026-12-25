@@ -18,6 +18,8 @@
 --                                unknown), or refused in the last 24 hours and neither asked for again nor done since.
 --     product = {id, name, sku, barcode, category, stock_quantity, picture_link, rotation_override, price}
 --   trg_aa_keep_new_move         see THE RACE.
+--   _quote_product_json()        the picking screen of the quotes gets the id of a product too. Whoever finds an empty shelf there
+--                                reports the product missing, and a manager says in the same place that it will not come back.
 --
 -- WHO. Managers only (inv_can('manage')), like every change of an item. product_edit_requests.rivhit_before, the whole
 -- record of Rivhit with its cost, stays closed: the four new columns are all that is added to the grant.
@@ -42,7 +44,8 @@
 --
 -- ORDER. This file first, then the edge function (it reads the new columns of every request), then the site. A site that
 -- comes before the function does no harm: the old function refuses a move and sends nothing. After running
--- 2026-11-staff-access.sql again, run this one again too: that file takes the grant of the four columns away.
+-- 2026-11-staff-access.sql again, run this one again too: that file takes the grant of the four columns away. The same
+-- after 2026-12-quotes.sql: it brings back the product without its id, and the picking screen without the button.
 --
 -- TESTED: supabase/tests/finished-products.test.sql (Postgres 16, local).
 -- ROLLBACK, in this order (removes from the requests of this kind what they were about; Rivhit stays as it is):
@@ -55,6 +58,7 @@
 --   and, once the edge function is the one from before:
 --   alter table public.product_edit_requests drop column if exists old_group_id, drop column if exists new_group_id,
 --     drop column if exists old_category, drop column if exists new_category, drop column if exists started_at;
+--   _quote_product_json may stay as it is; the one of before stands in 2026-12-quotes.sql.
 
 alter table public.product_edit_requests
   add column if not exists old_group_id integer,
@@ -245,3 +249,13 @@ create trigger trg_aa_keep_new_move
   for each row
   when (old.group_id is distinct from new.group_id or (old.is_active and not new.is_active))
   execute function public.keep_new_move();
+
+-- The same as in 2026-12-quotes.sql, with the id (the page of the product has it in its address).
+create or replace function public._quote_product_json(p public.products)
+returns jsonb language sql immutable set search_path to 'public'
+as $$
+  select jsonb_build_object('id', p.id, 'rivhit_id', p.rivhit_id, 'name', p.name, 'sku', p.sku, 'barcode', p.barcode,
+    'price', p.price, 'stock_quantity', p.stock_quantity, 'picture_link', p.picture_link,
+    'rotation_override', p.rotation_override, 'is_active', coalesce(p.is_active, false))
+$$;
+revoke all on function public._quote_product_json(public.products) from public, anon, authenticated, service_role;

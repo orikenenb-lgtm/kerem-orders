@@ -7,6 +7,7 @@
 // the background, so neither a fast scanner nor a slow network loses a mark.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useAuth } from "../../../../lib/auth";
 import { ils, tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
@@ -58,6 +59,7 @@ const CSS = `
 export default function QuoteView({ number, from, old, access, user, navigate }: QuoteViewProps) {
   const store = useMemo(() => getPickStore(user, number), [user, number]);
   const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const { isManager } = useAuth();
   const data = s.data;
   const quote = data?.quote ?? null;
   const [err, setErr] = useState<QuoteError | null>(null);
@@ -296,9 +298,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     return {
       mark: (line, state, qty, note) => {
         if (store.getSnapshot().active === line) openLine.current?.("drop");
+        const gone = () => store.valueOf(line).state === "missing", was = gone();
         change(line, () => store.mark(line, state, qty, note));
+        if (isManager && gone() !== was) moved(); // the row "will it come back?" comes and goes with it
       },
-      add: (line, units) => { change(line, () => store.addUnits(line, units)); if (settled(line)) moved(); }, // full: the row with "+1" goes
+      add: (line, units) => { change(line, () => store.addUnits(line, units)); if (store.valueOf(line).state === "picked") moved(); }, // full: the row with "+1" goes
       toggle: (line) => {
         if (!leaveLine()) return;
         const opens = store.getSnapshot().active !== line;
@@ -314,7 +318,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       typed: (ask) => { openLine.current = ask; },
       isStill: (l) => { const now = store.getSnapshot().data?.lines?.find((x) => x.line === l.line); return now?.item_id === l.item_id && now.quantity === l.quantity; },
     };
-  }, [store, onScan, say, missed, leaveLine, goTo, moved]);
+  }, [store, onScan, say, missed, leaveLine, goTo, moved, isManager]);
 
   const pickStatus = usePickStatus(store, number, quote?.pick_status ?? "new");
 
@@ -358,7 +362,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const allMarked = s.total > 0 && s.handled === s.total && !unmarked;
   const finishHere = mayWork && !!lines && working && allMarked;
   const renderLine = (l: QuoteLine) => (
-    <PickLine key={l.line} l={l} product={data.products[String(l.item_id)]} view={s.views.get(l.line) ?? UNMARKED} active={s.active === l.line} canPick={canPick} actions={actions} slim={isAway(l)} />
+    <PickLine key={l.line} l={l} product={data.products[String(l.item_id)]} view={s.views.get(l.line) ?? UNMARKED} active={s.active === l.line} canPick={canPick} actions={actions} slim={isAway(l)} retire={isManager} />
   );
 
   return (

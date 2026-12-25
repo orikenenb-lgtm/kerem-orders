@@ -45,6 +45,8 @@ export type Mark = {
   marked_name: string | null; marked_at: string | null; version: number;
 };
 export type ProductInfo = {
+  /** products.id. A server of before 25.12.2026 does not send it (supabase/2026-12-finished-products.sql). */
+  id?: string;
   rivhit_id: number; name: string; sku: string | null; barcode: string | null; price: number | null;
   stock_quantity: number | null; picture_link: string | null; rotation_override: number | null; is_active: boolean;
 };
