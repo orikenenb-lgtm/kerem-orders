@@ -21,7 +21,7 @@ import {
   applyPicking, baseToEdit, cleanComments, correctionStatusLabel, countHe, diffLines, formatQty, formatQuoteDate, hasEmoji, isItemLine, isWholeBarcode, lineTotal, newUuid, normText, openPairText, parseQuantity,
   parseQuotePrice, productToEdit, quoteErrorText, rebaseLines, round2, serverPrice, storedToEdit, toCents, toClientLines,
   type Correction, type CorrectionGet, type CorrectionStatus, type EditLine, type Mark, type ParsedNumber, type PickStore, type ProductInfo, type Products, type QuoteAccess, type QuoteCustomer, type QuoteError,
-  type QuoteGet, type QuoteLine, type Tone, type UnmatchedEdit,
+  type QuoteGet, type QuoteLine, type StoredLine, type Tone, type UnmatchedEdit,
 } from "../../../../lib/quotes";
 import { DRAFT_PREFIX } from "../../../../lib/quotesDevice";
 import { SCAN_MISSED, useQtyBurstGuard } from "../../inventory/components/WedgeInput";
@@ -477,6 +477,8 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
   const asking = useRef(false);
   const onAsk = useCallback((is: boolean) => { asking.current = is; }, []);
   const [offline, setOffline] = useState(opened.offline);
+  /** What is in the box: asked in the review (TakenOrBack), and nothing is sent before he said it. */
+  const [unanswered, setUnanswered] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const goStep = (s: Step) => { setStep(s); setMsg(null); window.scrollTo({ top: 0 }); };
@@ -715,8 +717,9 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
         <CommentsDiff kind={c.kind} before={isNew ? null : draft.src_comments} after={c.comments} />
         {c.reason && <p style={muted}>{isNew ? "הערה למנהל" : "סיבת התיקון"}: {c.reason}</p>}
         {lostTo && <Notice tone="bad" alert testId="q-lock-lost">ההצעה בעריכה עכשיו אצל {lostTo}. אפשר יהיה לשלוח אחרי שיסיימו.</Notice>}
+        {store && !isNew && <TakenOrBack store={store} canPick={can.pick} draft={draft} lines={c.lines} onOpen={setUnanswered} />}
         {alert}
-        <button type="button" data-testid="q-submit" disabled={!!busy || blocked || !!lostTo} onClick={() => void submit()} style={bigBtn(!!busy || blocked || !!lostTo)}>
+        <button type="button" data-testid="q-submit" disabled={!!busy || blocked || !!lostTo || unanswered} onClick={() => void submit()} style={bigBtn(!!busy || blocked || !!lostTo || unanswered)}>
           {busy === "submit" ? "שולח…" : c.status === "submitted" ? "שמירה והשארה לאישור" : missing && !can.prices ? "שליחה למנהל, שיקבע מחיר" : direct ? "שליחה לרווחית" : "שליחה לאישור"}
         </button>
         <button type="button" data-testid="q-back-to-edit" disabled={!!busy} onClick={() => goStep({ s: "edit" })} style={{ ...smallBtn, minHeight: 50 }}>חזרה לעריכה</button>
@@ -1035,6 +1038,44 @@ function EditStep({ draft, latest, put, quote, store, can, bad, wrong, onLook, o
         {busy === "" && locked && <span style={muted}>השמירה מחכה לשחרור ההצעה.</span>}
       </div>
     </div>
+  );
+}
+
+/**
+ * One scan marked 24, and here the quote goes down to 20. Did only 20 get in, or do 4 go back to the shelf? Nobody knows but he, and unasked
+ * the new quote would tell the next one to put back goods that were never taken.
+ */
+function TakenOrBack({ store, canPick, draft, lines, onOpen }: {
+  store: PickStore; canPick: boolean; draft: Draft; lines: readonly StoredLine[]; onOpen: (is: boolean) => void;
+}) {
+  const s = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
+  const [back, setBack] = useState(false);
+  useEffect(() => { store.setCanPick(canPick); }, [store, canPick]);
+  const over = s.data?.quote.details_hash !== draft.base_hash ? [] : draft.base_lines.flatMap((b) => {
+    const v = s.views.get(b.line);
+    if (!v || v.conflict || !(v.picked_qty > 0)) return [];
+    const l = lines.find((x) => x.src_line === b.line && x.item_id === b.item_id), now = Math.max(0, l?.quantity ?? 0);
+    return toCents(v.picked_qty) > toCents(now) ? [{ line: b.line, name: b.description, was: v.picked_qty, now }] : [];
+  });
+  const open = canPick && over.length > 0 && !back;
+  useEffect(() => { onOpen(open); return () => onOpen(false); }, [open, onOpen]);
+  if (!over.length || !canPick) return null;
+  return (
+    <section aria-label="מה נכנס לקופסה" data-testid="q-taken" style={{ ...toneBox(back ? "neutral" : "warn"), ...stack("0.5rem") }}>
+      <strong>{back ? "בהצעה החדשה ייכתב מה להחזיר למדף:" : "סומן שנכנס לקופסה יותר ממה שכתוב כאן:"}</strong>
+      <ul style={{ margin: 0, paddingInlineStart: "1.1rem" }}>
+        {over.map((x) => <li key={x.line} style={{ overflowWrap: "anywhere" }}>{x.name}: {back ? formatQty(round2(x.was - x.now)) : `סומנו ${formatQty(x.was)}, ${x.now ? `כאן ${formatQty(x.now)}` : "וכאן השורה הוסרה"}`}</li>)}
+      </ul>
+      {!back && (
+        <>
+          <span>מה נכנס באמת?</span>
+          <div style={row}>
+            <button type="button" onClick={() => { for (const x of over) if (x.now) store.mark(x.line, "partial", x.now); else store.mark(x.line, "missing"); }} style={{ ...smallBtn, minHeight: 50 }}>רק מה שכתוב כאן</button>
+            <button type="button" onClick={() => setBack(true)} style={{ ...smallBtn, minHeight: 50 }}>הכול, וצריך להחזיר למדף</button>
+          </div>
+        </>
+      )}
+    </section>
   );
 }
 

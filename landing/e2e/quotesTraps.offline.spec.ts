@@ -354,6 +354,37 @@ test.describe("what the worker and the manager have to know", () => {
     await x.done();
   });
 
+  test("one scan marked 24, only 20 were there, and he writes it in the correction: nobody is told to put back 4 that were never taken", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    s.settings.approval_required = false;
+    s.settings.writes_enabled = true;
+    const x = await open(browser, baseURL, s, "worker");
+    const { page } = x;
+    await page.goto(QUOTE);
+    await scan(page, "6928810168960");
+    await still(page);
+    await btn(line(page, 4), "לוקט").click();
+    await expect.poll(() => marksOf(s)).toEqual([[1, "picked", 24], [4, "picked", 1]]);
+    await openEditor(page);
+    await qty(page, 1).fill("20");
+    await t(page, "q-e-4").getByRole("button", { name: /הסר/ }).click();
+    await toReview(page);
+    const taken = t(page, "q-taken");
+    await expect(taken.getByRole("listitem")).toHaveCount(2);
+    await expect(t(page, "q-submit")).toBeDisabled();
+    await layout(x, "what got into the box");
+    await shot(x, "91-taken", false);
+    await btn(taken, "רק מה שכתוב כאן").click();
+    await expect(taken).toHaveCount(0);
+    await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 20], [4, "missing", 0]]);
+    await t(page, "q-submit").click();
+    await expect.poll(() => s.last().status).toBe("done");
+    const made = s.last().new_number!;
+    expect(s.mark(made, 1)).toMatchObject({ state: "picked", picked_qty: 20, note: null });
+    expect(s.quotes.get(made)!.note ?? "").not.toContain("להחזיר למדף");
+    await x.done();
+  });
+
   test("a correction that was begun and not sent is on the list, on the quote and in 'mine', also from another phone", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     const x = await open(browser, baseURL, s, "worker");

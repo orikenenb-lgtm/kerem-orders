@@ -251,6 +251,7 @@ export function getPickStore(user: { id: string; name: string }, number: number)
       fetchQuote: () => fetchQuote(number),
       fetchLive: () => fetchDetails(number),
     });
+    s.setWhole(scansWhole());
     stores.set(key, s);
   }
   return s;

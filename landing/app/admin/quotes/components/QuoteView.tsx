@@ -12,11 +12,12 @@ import { featureFlags } from "../../../../lib/featureFlags";
 import { formatWhen } from "../../../../lib/inventory";
 import {
   countHe, formatQty, formatQuoteDate, normText, NOTE_LINE, openPairText, PICK_LABEL, PICK_STATUSES, quoteErrorText, UNMARKED,
-  type Correction, type CorrectionGet, type LineView, type PickStatus, type PickStore, type QuoteError, type QuoteEvent, type QuoteLine, type ScanOutcome,
+  type Correction, type CorrectionGet, type LineView, type MarkState, type PickStatus, type PickStore, type QuoteError, type QuoteEvent, type QuoteLine, type ScanOutcome,
 } from "../../../../lib/quotes";
 import Scanner from "../../inventory/components/Scanner";
 import WedgeInput, { QTY_MISSED, SCAN_MISSED, type WedgeHandle } from "../../inventory/components/WedgeInput";
 import { fetchCorrection, getPickStore, keepScanWhole, scansWhole, setPickStatus, type QuoteViewProps } from "./api";
+import { useBackCloses } from "./backCloses";
 import DiffTable, { CommentsDiff } from "./DiffTable";
 import FinishSheet from "./FinishSheet";
 import { OthersMarks, UnsentDrafts } from "./ListView";
@@ -53,9 +54,6 @@ const CSS = `
 @media (max-height:480px){.kt-q-sticky{position:static}.kt-q-msg{position:fixed;inset-inline:12px;bottom:12px;z-index:60;box-shadow:0 6px 16px rgba(26,23,48,.3)}}
 `;
 
-/** Nothing more is to be done with this line: it is in, or it was reported missing. */
-const isSettled = (v: LineView | undefined): boolean => !!v && !v.conflict && (v.state === "picked" || v.state === "missing");
-const settledOf = (views: ReadonlyMap<number, LineView>): number[] => [...views].flatMap(([n, v]) => (isSettled(v) ? [n] : []));
 
 export default function QuoteView({ number, from, old, access, user, navigate }: QuoteViewProps) {
   const store = useMemo(() => getPickStore(user, number), [user, number]);
@@ -79,7 +77,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const [tidied, setTidied] = useState(0);
   const below = useRef<HTMLDivElement | null>(null);
   const tidy = useCallback((except?: number) => {
-    setDown(new Set(settledOf(store.getSnapshot().views).filter((n) => n !== except)));
+    setDown(new Set([...store.getSnapshot().settled].filter((n) => n !== except)));
     setTidied((n) => n + 1);
   }, [store]);
   const [whole, setWhole] = useState(scansWhole);
@@ -140,11 +138,12 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const replacedBy = quote?.replaced_by ?? null;
   useEffect(() => { if (!old && replacedBy && replacedBy !== number && replacedBy !== from) navigate({ q: replacedBy, from: number }); }, [old, replacedBy, number, from, navigate]);
 
-  const isAway = (l: QuoteLine) => (!down || down.has(l.line)) && isSettled(s.views.get(l.line));
+  const isAway = (l: QuoteLine) => (!down || down.has(l.line)) && s.settled.has(l.line);
   const all = data?.lines ?? [];
   const left = asWritten ? all : all.filter((l) => !isAway(l));
   const away = asWritten ? [] : all.filter(isAway);
-  const missing = away.filter((l) => s.views.get(l.line)!.state === "missing"), picked = away.filter((l) => s.views.get(l.line)!.state === "picked");
+  const awayAs = (state: MarkState) => away.filter((l) => s.views.get(l.line)!.state === state);
+  const missing = awayAs("missing"), fewer = awayAs("partial"), picked = awayAs("picked");
   // What moves the buttons under the finger. (A row that opens and a panel that becomes full: in `actions`.)
   /** The open line: what is typed there and not saved would be gone without a word. */
   const openLine = useRef<AskTyped | null>(null);
@@ -157,13 +156,18 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
 
   const downNow = useRef(down);
   useEffect(() => { downNow.current = down; });
-  if (!down && all.length) setDown(new Set(settledOf(s.views)));
+  if (!down && all.length) setDown(new Set(s.settled));
   // Open again, by him or by somebody else: it is one of those that are left, and stays there when it is dealt with. It pushes the others down.
-  else if (down && [...down].some((n) => !isSettled(s.views.get(n)))) { setDown(new Set([...down].filter((n) => isSettled(s.views.get(n))))); setTidied(tidied + 1); }
-  const resting = down ? all.filter((l) => isSettled(s.views.get(l.line)) && !down.has(l.line)).map((l) => l.line).join() : "";
+  else if (down && [...down].some((n) => !s.settled.has(n))) { setDown(new Set([...down].filter((n) => s.settled.has(n)))); setTidied(tidied + 1); }
+  const resting = down ? all.filter((l) => s.settled.has(l.line) && !down.has(l.line)).map((l) => l.line).join() : "";
   useEffect(() => {
-    // Without this a browser would let the page jump when a line above it goes. There they go with the next scan.
-    if (!resting || !anchors()) return;
+    if (!resting) return;
+    if (!anchors()) {
+      // Such a browser would let the page jump when a line above it goes. There they go with the next scan, or when he is back at the top.
+      const atTop = () => { if (window.scrollY < 4) tidy(store.getSnapshot().active ?? undefined); };
+      window.addEventListener("scroll", atTop, { passive: true });
+      return () => window.removeEventListener("scroll", atTop);
+    }
     const hidden = new Set<Element>(), place = below.current;
     const io = new IntersectionObserver((es) => {
       for (const e of es) if (e.isIntersecting) hidden.delete(e.target); else hidden.add(e.target);
@@ -182,7 +186,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     if (place) io.observe(place);
     for (const n of resting.split(",")) { const el = document.getElementById(lineDomId(Number(n))); if (el) io.observe(el); }
     return () => io.disconnect();
-  }, [resting, store, moved]);
+  }, [resting, store, moved, tidy]);
 
   const trip = useRef(0);
   useEffect(() => {
@@ -234,12 +238,16 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         return;
       }
       case "differs": feedback("bad"); show("bad", `יש כאן שני סימונים שונים: ${o.line.description}. קודם בוחרים מה נכון.`); goTo(o.line.line); return;
-      case "begun": feedback("bad"); show("warn", `כבר לוקטו ${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)}: ${o.line.description}. נכנסו עוד? מעדכנים את הכמות.`); goTo(o.line.line); return;
+      case "begun": feedback("bad"); show("warn", `כבר לוקטו ${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)}: ${o.line.description}. נכנסו עוד? כותבים כמה יש עכשיו בסך הכול.`); goTo(o.line.line); return;
       case "choose": feedback("ok"); show("warn", "הפריט נמצא בכמה שורות. בחרו שורה."); return;
       case "counted":
         if (whole) justIn.current = { line: o.line.line, at: performance.now() }; // piece by piece the 25th of 24 is one too many
         if (o.extra > 0) { feedback("bad"); show("bad", `${o.line.description}: השורה מלאה. ${o.extra} סריקות לא נספרו.`); }
-        else { feedback(o.done ? "done" : "ok"); show("ok", `${o.done ? "✓ " : ""}${o.line.quantity > 0 ? `${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)} · ` : ""}${o.line.description}`); }
+        else {
+          feedback(o.done ? "done" : "ok");
+          // The words about the other line stand first: this message is one line high, and a long name is cut.
+          show("ok", `${o.done ? "✓ " : ""}${o.line.quantity > 0 ? `${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)}` : ""}${o.more ? ` (יש עוד שורה כזאת, ${formatQty(o.more)} יח׳)` : ""}${o.line.quantity > 0 ? " · " : ""}${o.line.description}`);
+        }
         goTo(o.line.line);
     }
   }, [goTo, tidy, show, store, user.name, whole]);
@@ -272,14 +280,16 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
 
   // Stable for the whole life of the screen, so PickLine's memo holds.
   const actions = useMemo<LineActions>(() => {
-    const settled = (line: number) => isSettled(store.getSnapshot().views.get(line));
+    const settled = (line: number) => store.getSnapshot().settled.has(line);
+    /** The field of a card that opened low on the screen would stand under its edge. */
+    const inSight = (line: number) => requestAnimationFrame(() => { const r = document.getElementById(lineDomId(line))?.getBoundingClientRect(); if (r && r.bottom > window.innerHeight) goTo(line); });
     const isDown = (line: number) => !!downNow.current?.has(line) && settled(line);
     const change = (line: number, fn: () => void) => {
       const wasDown = isDown(line);
       fn();
       if (wasDown && !settled(line)) goTo(line); // it went up to those that are left
       // The last scan message was about what was there before this tap. The bar gets lower without it.
-      if (msgNow.current && !anchors()) moved();
+      if (msgNow.current && (!anchors() || window.scrollY === 0)) moved();
       setScanMsg(null);
       if (window.matchMedia("(pointer: fine)").matches) wedge.current?.focus();
     };
@@ -289,7 +299,13 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         change(line, () => store.mark(line, state, qty, note));
       },
       add: (line, units) => { change(line, () => store.addUnits(line, units)); if (settled(line)) moved(); }, // full: the row with "+1" goes
-      toggle: (line) => { if (!leaveLine()) return; store.setActive(store.getSnapshot().active === line ? null : line); if (isDown(line)) moved(); }, // a narrow row opens
+      toggle: (line) => {
+        if (!leaveLine()) return;
+        const opens = store.getSnapshot().active !== line;
+        store.setActive(opens ? line : null);
+        if (isDown(line)) moved(); // a narrow row opens
+        if (opens) inSight(line);
+      },
       note: (line, text) => change(line, () => { const v = store.valueOf(line); if (v.state) store.mark(line, v.state, v.picked_qty, text); }),
       resolve: (line, choice) => store.resolve(line, choice),
       scan: onScan,
@@ -438,7 +454,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           <>
             {/* Hidden and not gone when nothing may be marked: he goes on scanning with his eyes on the shelf, and has to hear that it does not count. */}
             <div style={{ display: canPick ? "flex" : "none", gap: "0.45rem", alignItems: "end" }}>
-              <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput ref={wedge} onScan={onScan} onMissed={onMissed} /></div>
+              <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput ref={wedge} onScan={onScan} onMissed={onMissed} does="סימון" /></div>
               <button type="button" onClick={() => setCamera(true)} aria-label="סריקה במצלמה" style={{ ...smallBtn, minHeight: 48, padding: "0.4rem 0.7rem", flex: "0 0 auto" }}>מצלמה</button>
             </div>
             {/* A green "it is in" over "it was in already" would be two answers. */}
@@ -463,7 +479,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       </div>}
 
       {s.choices[0] && lines && (
-        <Chooser code={s.choices[0].code} count={s.choices[0].count} options={s.choices[0].lines.map((n) => lines.find((l) => l.line === n)).filter((l): l is QuoteLine => !!l)}
+        <Chooser code={s.choices[0].code} count={whole ? 1 : s.choices[0].count} options={s.choices[0].lines.map((n) => lines.find((l) => l.line === n)).filter((l): l is QuoteLine => !!l)}
           store={store} onDone={say} onCancel={() => setScanMsg(null)} />
       )}
       {camera && (
@@ -487,6 +503,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           <div ref={below} style={{ ...stack("0.75rem"), minHeight: 1 }}>
             {mayWork && working && !allMarked && <button type="button" data-testid="q-finish" onClick={() => askStatus("picked")} style={{ ...choiceBtn(false), minHeight: 52, color: tokens.accent }}>לסיים את ההזמנה</button>}
             {missing.length > 0 && <Done title={`חסרים (${missing.length})`} testId="q-missing">{missing.map(renderLine)}</Done>}
+            {fewer.length > 0 && <Done title={`נכנס רק חלק (${fewer.length})`} testId="q-fewer">{fewer.map(renderLine)}</Done>}
             {picked.length > 0 && <Done title={`כבר לוקטו (${picked.length})`} testId="q-picked">{picked.map(renderLine)}</Done>}
           </div>
         </>
@@ -511,7 +528,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     {ask && lines && (
       <FinishSheet next={ask} lines={lines} views={s.views} products={data.products} me={user.name} pair={pair} said={scanMsg} covered={s.choices.length > 0} busy={pickStatus.busy !== null} err={pickStatus.err}
         onMark={canPick ? (line, state) => { store.mark(line, state); } : null}
-        onBack={(line) => { setAsk(null); if (line !== null) { setAsWritten(false); goTo(line); } }} onFinish={() => void setStatus(ask)}
+        onBack={(line, write) => { setAsk(null); if (line !== null) { setAsWritten(false); if (write) store.setActive(line); goTo(line); } }} onFinish={() => void setStatus(ask)}
         correct={!short || correctable?.ok === false || !canCorrect ? null : {
           label: c?.status === "draft" ? "להמשיך את התיקון" : "לתקן את ההצעה עכשיו",
           go: () => void pickStatus.set(ask).then((ok) => { if (ok && alive.current) openEdit(); }),
@@ -546,6 +563,7 @@ function Chooser({ code, count, options, store, onDone, onCancel }: { code: stri
   const box = useRef<HTMLDivElement | null>(null);
   const cancelled = useRef(onCancel);
   useEffect(() => { cancelled.current = onCancel; });
+  useBackCloses(() => { store.cancelChoice(code); onCancel(); });
   useEffect(() => {
     const was = document.activeElement;
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { store.cancelChoice(code); cancelled.current(); } };
@@ -630,6 +648,12 @@ function usePickStatus(store: PickStore, number: number, status: PickStatus) {
   const set = async (next: PickStatus): Promise<boolean> => {
     setBusy(next);
     setErr("");
+    // Finished while his marks still wait on this phone: whoever opens the order next would put it all in again.
+    if (next !== "new" && next !== "picking" && !(await store.flush())) {
+      setBusy(null);
+      setErr("אין חיבור, והסימונים עוד לא נשלחו. ההזמנה לא נסגרה. נסו שוב.");
+      return false;
+    }
     const version = () => store.getSnapshot().data?.quote.version ?? 0;
     let r = await setPickStatus(number, next, version());
     if (!r.ok && r.err.code === "QUOTE_CONFLICT") {

@@ -474,6 +474,13 @@ for (const device of DEVICES) {
       await layout(w, "review");
       await shot(w, "11-review");
       expect(s.last().status).toBe("draft");
+      // More is marked as picked than what the quote will hold. What is really in the box only he knows.
+      const taken = t(page, "q-taken");
+      await expect(taken).toContainText("סומן שנכנס לקופסה יותר ממה שכתוב כאן");
+      await expect(taken.getByRole("listitem")).toHaveText([`${PRODUCTS[0].name}: סומנו 24, כאן 20`, `${PRODUCTS[2].name}: סומנו 1, וכאן השורה הוסרה`]);
+      await expect(t(page, "q-submit")).toBeDisabled();
+      await btn(taken, "הכול, וצריך להחזיר למדף").click();
+      await expect(taken).toContainText("בהצעה החדשה ייכתב מה להחזיר למדף");
       await t(page, "q-submit").click();
       await expect(t(page, "q-done")).toContainText("נשלח לאישור");
       await shot(w, "12-done", false);

@@ -125,7 +125,9 @@ const WedgeInput = forwardRef<WedgeHandle, {
   disabled?: boolean;
   /** Catch bursts typed while nothing is focused (off while a dialog is open). */
   listenGlobally?: boolean;
-}>(function WedgeInput({ onScan, onMissed, disabled = false, listenGlobally = true }, ref) {
+  /** What the button does with a code that was typed by hand. */
+  does?: string;
+}>(function WedgeInput({ onScan, onMissed, disabled = false, listenGlobally = true, does = "חיפוש" }, ref) {
   const [value, setValue] = useState("");
   const inputRef = useRef<HTMLInputElement | null>(null);
   useWedge(onScan, onMissed, listenGlobally && !disabled);
@@ -176,7 +178,7 @@ const WedgeInput = forwardRef<WedgeHandle, {
         />
         <button type="button" onClick={() => { submit(); inputRef.current?.focus(); }} disabled={disabled || !value.trim()}
           style={{ ...secondaryBtn, paddingInline: "0.8rem", whiteSpace: "nowrap", opacity: disabled || !value.trim() ? 0.55 : 1 }}>
-          חיפוש
+          {does}
         </button>
       </div>
       <span id="inv-scan-help" style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim }}>

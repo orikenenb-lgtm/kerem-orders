@@ -65,11 +65,12 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
   const marked = !!view.state || view.pending;
   if (slim && view.state && !active) {
     const { fg, bg, line } = TONE[TONE_OF[view.state]];
+    const is = view.state === "partial" ? `לוקטו ${formatQty(view.picked_qty)} מתוך ${formatQty(l.quantity)}` : MARK_LABEL[view.state];
     return (
       <li id={lineDomId(l.line)} data-line={l.line} className="kt-q-line kt-q-slim" data-testid={`q-line-${l.line}`} data-state={view.state} data-slim="" data-pending={view.pending || undefined}
         style={{ ...shell, borderColor: line, background: bg, padding: "0.35rem 0.6rem" }}>
         <button type="button" onClick={() => actions.toggle(l.line)} aria-expanded={false} style={{ ...bodyBtn, minHeight: 48 }}
-          aria-label={[l.description, MARK_LABEL[view.state], view.marked_name, view.pending && "ממתין לשליחה", view.note, `כמות ${formatQty(l.quantity)}`].filter(Boolean).join(", ")}>
+          aria-label={[l.description, is, view.marked_name, view.pending && "ממתין לשליחה", view.note, `כמות ${formatQty(l.quantity)}`].filter(Boolean).join(", ")}>
           <Tick state={view.state} />
           <span style={{ width: 44, height: 44, flex: "0 0 auto", borderRadius: 8, overflow: "hidden", background: "#fff", display: "block" }}>
             <ProductImage pictureLink={product?.picture_link} name={l.description} width={480} rotation={product?.rotation_override}
@@ -77,7 +78,7 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
           </span>
           <span style={{ flex: 1, minWidth: 0, textAlign: "start", fontFamily: tokens.assistant, fontSize: "0.95rem", color: tokens.text, lineHeight: 1.3, overflowWrap: "anywhere" }}>
             {l.description}
-            <span style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, color: fg }}>{MARK_LABEL[view.state]}{view.pending ? " · ממתין לשליחה" : ""}{view.marked_name ? ` · ${view.marked_name}` : ""}</span>
+            <span style={{ display: "block", fontSize: "0.82rem", fontWeight: 700, color: fg }}>{is}{view.pending ? " · ממתין לשליחה" : ""}{view.marked_name ? ` · ${view.marked_name}` : ""}</span>
             {view.note && <span style={{ display: "block", fontSize: "0.88rem", color: fg, whiteSpace: "pre-wrap" }}>{view.note}</span>}
           </span>
           <span style={{ flex: "0 0 auto", minWidth: 36, textAlign: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>{formatQty(l.quantity)}</span>
@@ -135,8 +136,9 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
 export default memo(PickLine);
 
 /** Dealt with: seen from an arm's length, and without the colour too. */
+const TICK: Record<MarkState, string> = { picked: "✓", partial: "½", missing: "✕" };
 const Tick = ({ state }: { state: MarkState }) => (
-  <span aria-hidden="true" style={{ width: 28, height: 28, flex: "0 0 auto", borderRadius: 99, background: TONE[TONE_OF[state]].fg, color: "#fff", display: "grid", placeItems: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", lineHeight: 1 }}>{state === "missing" ? "✕" : "✓"}</span>
+  <span aria-hidden="true" style={{ width: 28, height: 28, flex: "0 0 auto", borderRadius: 99, background: TONE[TONE_OF[state]].fg, color: "#fff", display: "grid", placeItems: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1rem", lineHeight: 1 }}>{TICK[state]}</span>
 );
 
 function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many: boolean; actions: LineActions }) {
@@ -162,6 +164,7 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
   useEffect(() => () => { askNow.current("leave"); actions.typed(null); }, [actions]); // the whole screen is left
   const save = () => {
     if (!qty.trim()) return;
+    if (/^0+$/.test(qty.trim())) { setErr('לא נכנס כלום? לוחצים למעלה על "חסר".'); return; }
     if (/^\d{8,}$/.test(qty.trim())) { typeQty(""); actions.scanField(qty); return; }
     const p = parseQuantity(qty);
     if (!p.ok) { setErr(p.error); return; }
@@ -176,6 +179,8 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
     onMissed: (all) => (all.length <= 13 && isWholeBarcode(all) ? actions.scan(all) : actions.missed()),
   });
   const noteScan = useNoteScan({ getValue: () => now.current.note ?? "", setValue: typeNote, onScan: (code) => actions.scan(code) });
+  /** The number that is written takes the place of the one before, it is not added to it. */
+  const already = view.state === "partial" ? "כמה יש בסך הכול" : "כמה לוקטו";
   return (
     <div data-testid="q-panel" style={{ ...stack("0.55rem"), borderTop: `1px solid ${tokens.border}`, paddingTop: "0.6rem" }}>
       {view.state && <span style={{ ...muted, fontSize: "0.84rem" }}>{ils(l.price_nis)} ליח׳ · סה״כ {ils(l.total_line)}</span>}
@@ -192,7 +197,7 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
           )}
           <div style={{ display: "flex", gap: "0.45rem" }}>
             <input value={qty} onChange={(e) => typeQty(e.target.value)} onKeyDown={onKeyDown} inputMode="decimal" dir="ltr" autoComplete="off"
-              aria-label="כמה לוקטו" placeholder="כמה לוקטו" data-testid="q-qty" style={{ ...field, flex: 1, minWidth: 0, textAlign: "center" }} />
+              aria-label={already} placeholder={already} data-testid="q-qty" style={{ ...field, flex: 1, minWidth: 0, textAlign: "center" }} />
             <button type="button" onClick={save} disabled={!qty.trim()} style={{ ...smallBtn, minHeight: 48, opacity: qty.trim() ? 1 : 0.5 }}>שמירה</button>
           </div>
           {err && <p role="alert" style={{ ...muted, color: TONE.bad.fg }}>{err}</p>}
