@@ -26,6 +26,9 @@ export async function open(browser: Browser, baseURL: string | undefined, s: Quo
   return { page, net, dialogs, device, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 
+/** For whoever scans piece by piece. Without it one scan marks the whole line. Before the first page of the test. */
+export const pieceByPiece = (x: Session) => x.page.addInitScript(() => localStorage.setItem("kt-pick-one-by-one", "1"));
+
 export const t = (p: Page, id: string) => p.getByTestId(id);
 export const btn = (p: Page | Locator, name: string | RegExp) => p.getByRole("button", { name, exact: typeof name === "string" });
 export const qty = (p: Page, line: number) => t(p, `q-e-${line}`).getByTestId("q-e-qty");
@@ -69,6 +72,8 @@ export async function scan(page: Page, code: string) {
 }
 /** After the screen moved by itself, a tap counts only 400 ms later (components/tapGuard.ts). Nobody's finger is faster. */
 export const still = (page: Page) => page.waitForTimeout(480);
+/** The window that says what is not in the order takes no answer in its first 700 ms: nobody has read it by then. */
+export const read = async (page: Page) => { await expect(t(page, "q-status-ask")).toBeVisible(); await page.waitForTimeout(780); };
 export const LIST = "admin/quotes/";
 export const QUOTE = "admin/quotes/?q=7741";
 export const EDIT = "admin/quotes/?q=7741&view=edit";

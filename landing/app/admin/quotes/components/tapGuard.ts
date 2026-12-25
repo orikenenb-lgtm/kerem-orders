@@ -10,20 +10,24 @@ const GUARD_MS = 400;
  *
  * `layout`: any text that changes whenever the buttons change their places.
  * Null = there are none yet: what appears on an empty screen moves nothing.
+ * `opens`: for a window that comes up under the finger and asks something. So long
+ * it takes no answer: he has to have seen the question.
  */
-export function useTapGuard(layout: string | null): { onClickCapture: (e: MouseEvent) => void; moved: () => void } {
+export function useTapGuard(layout: string | null, opens = 0): { onClickCapture: (e: MouseEvent) => void; moved: () => void } {
   const until = useRef(0);
-  const last = useRef(layout);
-  const moved = useCallback(() => { until.current = performance.now() + GUARD_MS; }, []);
+  const last = useRef<string | null | undefined>(opens ? undefined : layout);
+  const hold = useCallback((ms: number) => { until.current = Math.max(until.current, performance.now() + ms); }, []);
+  const moved = useCallback(() => hold(GUARD_MS), [hold]);
   useLayoutEffect(() => {
-    if (last.current === layout) return;
-    const first = last.current === null;
+    const before = last.current;
+    if (before === layout) return;
     last.current = layout;
-    if (first) return;
-    moved();
+    if (before === null) return;
+    const ms = before === undefined ? opens : GUARD_MS;
+    hold(ms);
     // Counted again from the moment it is drawn: a slow phone would use up the time before.
-    requestAnimationFrame(() => requestAnimationFrame(moved));
-  }, [layout, moved]);
+    requestAnimationFrame(() => requestAnimationFrame(() => hold(ms)));
+  }, [layout, hold, opens]);
   const onClickCapture = useCallback((e: MouseEvent) => {
     // detail 0 = the keyboard or a screen reader: those do not aim.
     if (e.detail > 0 && e.timeStamp < until.current) { e.preventDefault(); e.stopPropagation(); }

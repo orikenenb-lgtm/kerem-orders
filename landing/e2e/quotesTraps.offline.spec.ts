@@ -1,8 +1,6 @@
 import { test, expect, type Browser, type Locator } from "@playwright/test";
 import { PEOPLE, PRODUCTS, QuotesState } from "./mockQuotes";
-import {
-  btn, EDIT, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, newDocs, open, openEditor, prepared, qty, QUOTE, reachable, scan, shot, still, submit, syncList, t, toReview, writeNote, type Session,
-} from "./quotesHarness";
+import { btn, EDIT, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, newDocs, open, openEditor, prepared, qty, QUOTE, reachable, read, scan, shot, still, submit, syncList, t, toReview, writeNote, type Session } from "./quotesHarness";
 
 // Situations of real work in which a mark, a change or a warning was once lost,
 // or a customer could end with two live quotes. Same offline world as
@@ -192,7 +190,7 @@ test.describe("a scanner and a thumb", () => {
     await expect(line(page, 5)).toContainText("לוקטו 1 מתוך 12");
     await page.keyboard.type("6928810168960", { delay: 40 });
     await page.keyboard.press("Enter");
-    await expect(line(page, 1)).toContainText("לוקטו 1 מתוך 24");
+    await expect(line(page, 1)).toHaveAttribute("data-state", "picked");
     await still(page);
     await btn(line(page, 4), "לוקט").tap();
     await expect(line(page, 4)).toHaveAttribute("data-state", "picked");
@@ -207,7 +205,7 @@ test.describe("a scanner and a thumb", () => {
     await keys(page, "KT 6943484452030");
     await expect(t(page, "q-scan-msg")).toContainText("הברקוד מכיל תווים לא חוקיים");
     await expect(t(page, "q-waiting")).toHaveCount(0);
-    expect(marksOf(s)).toEqual([[1, "partial", 1], [4, "picked", 1], [5, "partial", 1]]);
+    expect(marksOf(s)).toEqual([[1, "picked", 24], [4, "picked", 1], [5, "partial", 1]]);
     await x.done();
   });
 
@@ -225,21 +223,29 @@ test.describe("a scanner and a thumb", () => {
     await x.done();
   });
 
-  test("a double tap in 'only what is left' marks one line", async ({ browser, baseURL }) => {
+  test("a double tap marks one line; it stays in its place, and goes down with the next scan", async ({ browser, baseURL }) => {
     for (const gap of [130, 250]) {
       const s = new QuotesState();
       const x = await open(browser, baseURL, s, "worker");
       const { page } = x;
       await page.goto(QUOTE);
       await expect(line(page, 1)).toBeVisible();
-      await btn(page, "רק מה שנשאר").click();
       await twice(x, btn(line(page, 1), "לוקט"), gap);
       await expect(t(page, "q-waiting")).toHaveCount(0);
       expect(marksOf(s), `${gap} ms`).toEqual([[1, "picked", 24]]);
-      // He sees what he marked. It leaves with the next tap.
-      await expect(line(page, 1)).toHaveAttribute("data-state", "picked");
-      await btn(line(page, 3), "לוקט").click();
-      await expect(line(page, 1)).toHaveCount(0);
+      // He sees what he marked, and nothing slides under his finger: the next ones count however fast he is.
+      const where = () => line(page, 5).evaluate((e) => Math.round(e.getBoundingClientRect().top + window.scrollY));
+      const before = await where();
+      for (const n of [3, 4]) await btn(line(page, n), "לוקט").tap();
+      expect(await where()).toBe(before);
+      await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveAttribute("data-state", "picked");
+      // Off the screen, but the place where it goes is on it: still nothing moves.
+      await line(page, 6).evaluate((e) => e.scrollIntoView({ block: "start" }));
+      await page.waitForTimeout(200);
+      await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveCount(1);
+      await scan(page, "6900260202012");
+      await expect(t(page, "q-picked").getByTestId("q-line-1")).toHaveAttribute("data-state", "picked");
+      await expect(t(page, "q-lines").getByTestId("q-line-1")).toHaveCount(0);
       await x.done();
     }
   });
@@ -255,7 +261,7 @@ test.describe("a scanner and a thumb", () => {
       await scan(page, "6943484452030");
       await twice(x, t(page, "q-chooser").getByRole("button", { name: new RegExp(`שורה ${chosen}`) }), gap);
       await expect(t(page, "q-waiting")).toHaveCount(0);
-      expect(marksOf(s), `${width} px, ${gap} ms`).toEqual([[chosen, "partial", 1]]);
+      expect(marksOf(s), `${width} px, ${gap} ms`).toEqual([[chosen, "picked", chosen === 5 ? 12 : 6]]);
       await x.done();
     }
   });
@@ -288,7 +294,7 @@ test.describe("a scanner and a thumb", () => {
     await page.goto(QUOTE);
     await expect(line(page, 1)).toBeVisible();
     await scan(page, "6928810168960");
-    await expect(t(page, "q-scan-msg")).toContainText("1 מתוך 24");
+    await expect(t(page, "q-scan-msg")).toContainText("24 מתוך 24");
     await still(page);
     await btn(line(page, 1), "חסר").click();
     await expect(line(page, 1)).toHaveAttribute("data-state", "missing");
@@ -335,8 +341,10 @@ test.describe("what the worker and the manager have to know", () => {
     await btn(line(page, 5), "חלקי").click();
     await t(page, "q-qty").fill("7");
     await btn(t(page, "q-panel"), "שמירה").click();
-    await expect.poll(() => s.marks.length).toBe(2);
+    for (const n of [1, 4, 6]) await btn(line(page, n), "לוקט").click(); // with a product that is not marked it speaks of that first
+    await expect.poll(() => s.marks.length).toBe(5);
     await btn(page.getByLabel("מצב ההצעה"), "לוקטה").click();
+    await read(page);
     await btn(t(page, "q-status-ask"), "לתקן את ההצעה עכשיו").click();
     await expect(t(page, "q-apply-picking")).toHaveText("לעדכן כמויות לפי מה שלוקט (2)");
     await page.goto(LIST);
@@ -451,6 +459,7 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(line(page, 1)).toContainText("כמות 6".slice(5));
     await expect(t(page, "q-failed-marks")).toContainText("השורה השתנתה ברווחית");
     expect(marksOf(s)).toEqual([[3, "picked", 3]]);
+    await still(page);
     await btn(line(page, 1), "לוקט").click();
     await expect.poll(() => s.mark(7741, 1)).toMatchObject({ state: "picked", picked_qty: 6 });
 
