@@ -745,6 +745,35 @@ test.describe("the search", () => {
     await done();
   });
 
+  test("one that was found here and stopped stands on top of the lists as soon as the search is closed", async ({ browser, baseURL }) => {
+    const { p, f, done } = await open(browser, baseURL);
+    const field = p.getByRole("searchbox"), top = part(p, "העברות שלא הסתיימו");
+    f.rivhitWill = ["mute"];
+    await field.fill("בובת");
+    await finish(p, line(p, DOLL));
+    await expect(line(p, DOLL).getByRole("status")).toContainText("לא ידוע אם רווחית קלטה את ההעברה.");
+    await tap(btn(p, "סגירת החיפוש"));
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (1)");
+    // The same when he had gone on before it stopped: what is said over the page sends him here.
+    const d = door();
+    f.slow.rivhit = d.shut;
+    f.rivhitWill = ["mute"];
+    await field.fill("בועות");
+    await finish(p, line(p, SOAP));
+    await field.fill("קורקינט");
+    await expect(line(p, SCOOTER)).toBeVisible();
+    d.open();
+    await expect(p.getByRole("alert").filter({ hasText: "״סט בועות סבון״" })).toContainText("ממשיכים במסך ״מוצרים שנגמרו״.");
+    await tap(btn(p, "סגירת החיפוש"));
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (2)");
+    for (const x of [DOLL, SOAP]) {
+      await tap(help(line(top, x), "בדיקה חוזרת"));
+      await expect(line(top, x).getByRole("status")).toHaveText(GONE);
+    }
+    expect(f.updates).toHaveLength(2);
+    await done();
+  });
+
   test("he goes on to the next product before the first is through: what came of it is said over whatever he looks at", async ({ browser, baseURL }) => {
     const { p, f, done } = await open(browser, baseURL);
     const field = p.getByRole("searchbox");

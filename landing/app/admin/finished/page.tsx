@@ -16,7 +16,7 @@ import ProductImage from "../../components/ProductImage";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import { useBackCloses } from "../components/backCloses";
 import FinishedButton from "../components/FinishedButton";
-import { adopt, movedNo, onTheWay, stepOf, stepsNo, subscribe, type Step } from "../components/finishedMoves";
+import { adopt, movedNo, onTheWay, stepOf, stepsNo, stopped, subscribe, type Step } from "../components/finishedMoves";
 import Scanner from "../inventory/components/Scanner";
 import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "../inventory/components/WedgeInput";
 import { useTapGuard } from "../quotes/components/tapGuard";
@@ -80,15 +80,6 @@ function Screen() {
     setLists(fresh);
     setState("ok");
   }, []);
-  // At once, and again when the last one is through: "הועברו לאחרונה" has it now, with who and when.
-  useSyncExternalStore(subscribe, stepsNo, stepsNo);
-  const moved = movedNo(), working = onTheWay();
-  const known = useRef(-1);
-  useEffect(() => {
-    if (known.current === moved || (working && known.current >= 0)) return;
-    known.current = moved;
-    void load();
-  }, [working, moved, load]);
 
   // ---- the search
   const look = useCallback((typed: string) => {
@@ -151,6 +142,18 @@ function Screen() {
     setOf({ lists, query });
     if (lists && !query) setView((v) => mergeLists(of.query ? null : v, lists, (id) => !!stepOf(id)));
   }
+  // The lists are asked for at once, and again when the last one is through: "הועברו לאחרונה" has it now, with who and when.
+  // And when one has stopped that he found by the search, and that stands in none of them: the server has it on top.
+  useSyncExternalStore(subscribe, stepsNo, stepsNo);
+  const moved = movedNo(), working = onTheWay();
+  const nowhere = !query && !!view && stopped().some((id) => ![view.open, view.likely, view.moved].some((rows) => rows.some((r) => r.id === id)));
+  const known = useRef({ moved: -1, nowhere: false });
+  useEffect(() => {
+    const before = known.current;
+    if (working && before.moved >= 0) return;
+    known.current = { moved, nowhere };
+    if (before.moved !== moved || (nowhere && !before.nowhere)) void load();
+  }, [working, moved, nowhere, load]);
   // A line in front of him went away or is somewhere else now: the button under his finger may be another one. Measured,
   // and not guessed from what changed: when it is only further down, his next tap counts.
   const guard = useTapGuard(null);

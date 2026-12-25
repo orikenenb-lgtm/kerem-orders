@@ -41,6 +41,8 @@ export const onTheWay = (): boolean => [...steps.values()].some((s) => s.at === 
 /** How many were really moved since this page was loaded. */
 export const movedNo = (): number => moved;
 let moved = 0;
+/** Those that stopped, and whose request is still there to be continued. */
+export const stopped = (): string[] => [...steps].flatMap(([id, s]) => (s.at === "stop" && s.request ? [id] : []));
 
 /** Whoever signs in after him on the same phone sees nothing of this, and an answer that is still on its way finds nobody. */
 let era = 0;
