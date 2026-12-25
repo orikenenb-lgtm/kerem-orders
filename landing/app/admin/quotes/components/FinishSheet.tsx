@@ -9,16 +9,20 @@ import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
 import { countHe, formatQty, isItemLine, PICK_LABEL, UNMARKED, type LineView, type MarkState, type PickStatus, type Products, type QuoteLine } from "../../../../lib/quotes";
 import { bigBtn, choiceBtn, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
+import { useTapGuard } from "./tapGuard";
 
 type Props = {
   next: PickStatus;
   lines: readonly QuoteLine[];
   views: ReadonlyMap<number, LineView>;
   products: Products;
+  me: string;
   /** Two open quotes of one customer: said before everything else. */
   pair: string | null;
   /** The answer to the last scan. The bar that shows it lies under this window. */
   said: { tone: "ok" | "warn" | "bad"; text: string; no: number } | null;
+  /** The question "which line" lies over this window: Escape answers that one. */
+  covered: boolean;
   busy: boolean;
   err: string;
   /** null = nothing may be marked now. */
@@ -26,11 +30,11 @@ type Props = {
   /** Back to the list, to the first product that is still open. */
   onBack: (line: number | null) => void;
   onFinish: () => void;
-  /** null = this quote cannot be corrected here, or its correction is on its way already. */
+  /** null = this quote cannot be corrected here, or its correction is on its way already. It is finished with that too. */
   correct: { label: string; go: () => void } | null;
 };
 
-export default function FinishSheet({ next, lines, views, products, pair, said, busy, err, onMark, onBack, onFinish, correct }: Props) {
+export default function FinishSheet({ next, lines, views, products, me, pair, said, covered, busy, err, onMark, onBack, onFinish, correct }: Props) {
   const view = (l: QuoteLine) => views.get(l.line) ?? UNMARKED;
   const isOpen = (l: QuoteLine) => { const v = view(l); return v.state === null || !!v.conflict; };
   const items = lines.filter(isItemLine);
@@ -41,16 +45,19 @@ export default function FinishSheet({ next, lines, views, products, pair, said, 
   const listed = [...first.flatMap((n) => items.find((l) => l.line === n) ?? []), ...[...open, ...part].filter((l) => !first.includes(l.line))];
   const gone = missing.filter((l) => !listed.includes(l));
   const [before] = useState(said?.no); // what was scanned before this opened is no news here
+  const news = said && said.no !== before ? said : null;
+  // It comes up under the finger that pressed "finish". The second half of a double tap would finish the order, and he never saw what is not in it.
+  const guard = useTapGuard(`${news?.no}|${open.length ? "open" : short ? "short" : "all"}`, 700);
   const finish = next === "picked" ? "לסיים את ההזמנה" : `לסמן "${PICK_LABEL[next]}"`;
   const title = open.length === 1 ? "רגע, נשאר מוצר אחד שלא סומן" : open.length ? `רגע, נשארו ${open.length} מוצרים שלא סומנו` : short ? "לא הכול נכנס להזמנה" : "✓ הכול סומן";
 
   // The window itself takes the focus and none of its buttons, so the Enter of a scanner presses nothing.
   const box = useRef<HTMLDivElement | null>(null);
-  const back = useRef(onBack);
-  useEffect(() => { back.current = onBack; });
+  const back = useRef(onBack), under = useRef(covered);
+  useEffect(() => { back.current = onBack; under.current = covered; });
   useEffect(() => {
     const was = document.activeElement;
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") back.current(null); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape" && !under.current) back.current(null); };
     box.current?.focus({ preventScroll: true });
     document.addEventListener("keydown", esc);
     return () => {
@@ -60,15 +67,16 @@ export default function FinishSheet({ next, lines, views, products, pair, said, 
   }, []);
 
   return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 890, background: "rgba(10,8,20,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center" }}>
+    // A thumb that pulls at the title or beside the window would scroll the list behind it away.
+    <div onClickCapture={guard.onClickCapture} style={{ position: "fixed", inset: 0, zIndex: 890, background: "rgba(10,8,20,0.45)", display: "flex", alignItems: "flex-end", justifyContent: "center", touchAction: "none" }}>
       <div ref={box} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} data-testid="q-status-ask"
         style={{ outline: "none", width: "min(100%, 640px)", maxHeight: "92dvh", display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: "auto minmax(0, 1fr) auto", background: "#fff", borderRadius: "18px 18px 0 0", boxSizing: "border-box", overflow: "hidden" }}>
         <div style={{ padding: "0.9rem 1rem 0.6rem", ...stack("0.45rem") }}>
           <h2 style={{ ...h2, fontSize: "1.2rem", color: open.length ? TONE.bad.fg : undefined }}>{title}</h2>
           {pair && <span style={{ ...toneBox("bad"), padding: "0.45rem 0.7rem" }}>{pair}</span>}
-          {said && said.no !== before && <span role={said.tone === "bad" ? "alert" : "status"} style={{ ...toneBox(said.tone), padding: "0.45rem 0.7rem", fontWeight: 700 }}>{said.text}</span>}
+          {news && <span role={news.tone === "bad" ? "alert" : "status"} style={{ ...toneBox(news.tone), padding: "0.45rem 0.7rem", fontWeight: 700 }}>{news.text}</span>}
         </div>
-        <div style={{ overflowY: "auto", overscrollBehavior: "contain", padding: "0 1rem", ...stack("0.5rem"), alignContent: "start" }}>
+        <div style={{ overflowY: "auto", overscrollBehavior: "contain", touchAction: "pan-y", padding: "0 1rem", ...stack("0.5rem"), alignContent: "start" }}>
           {listed.length > 0 && (
             <ul style={{ ...stack("0.5rem"), margin: 0, padding: 0 }}>
               {listed.map((l) => {
@@ -76,11 +84,12 @@ export default function FinishSheet({ next, lines, views, products, pair, said, 
                 return (
                   <li key={l.line} data-testid={`q-left-${l.line}`} data-state={v.state ?? "none"}
                     style={{ listStyle: "none", border: `1px solid ${tone ? TONE[tone].line : tokens.border}`, background: tone ? TONE[tone].bg : "#fff", borderRadius: 14, padding: "0.5rem", ...stack("0.4rem") }}>
-                    <Product l={l} product={products[String(l.item_id)]} text={partial ? `לוקטו ${formatQty(v.picked_qty)} מתוך ${formatQty(l.quantity)}` : null} />
+                    <Product l={l} product={products[String(l.item_id)]} text={partial ? `לוקטו ${formatQty(v.picked_qty)} מתוך ${formatQty(l.quantity)}` : null} by={v.state && v.marked_name !== me ? v.marked_name : null} />
                     {v.conflict ? <button type="button" onClick={() => onBack(l.line)} style={choiceBtn(false)}>יש כאן שני סימונים שונים. לבחור מה נכון</button> : onMark && (
-                      <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
+                      <div role="group" aria-label={`סימון ${l.description}`} style={{ display: "grid", gridTemplateColumns: partial ? "minmax(0, 1fr)" : "repeat(2, minmax(0, 1fr))", gap: "0.4rem" }}>
                         <button type="button" aria-pressed={v.state === "picked"} onClick={() => onMark(l.line, "picked")} style={choiceBtn(v.state === "picked", "ok")}>{partial ? `לוקטו כל ה־${formatQty(l.quantity)}` : "לוקט"}</button>
-                        <button type="button" aria-pressed={v.state === "missing"} onClick={() => onMark(l.line, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>
+                        {/* Not for a part: he would mean the rest, and the 8 that are in would be gone. */}
+                        {!partial && <button type="button" aria-pressed={v.state === "missing"} onClick={() => onMark(l.line, "missing")} style={choiceBtn(v.state === "missing", "bad")}>חסר</button>}
                       </div>
                     )}
                   </li>
@@ -105,9 +114,9 @@ export default function FinishSheet({ next, lines, views, products, pair, said, 
             </>
           ) : short && correct ? (
             <>
-              <button type="button" onClick={correct.go} style={bigBtn()}>{correct.label}</button>
+              <button type="button" onClick={correct.go} disabled={busy} style={bigBtn(busy)}>{busy ? "שומר…" : correct.label}</button>
               <div style={{ ...row, justifyContent: "center" }}>
-                <button type="button" onClick={onFinish} disabled={busy} style={smallBtn}>{busy ? "שומר…" : `${finish} בלי לתקן`}</button>
+                <button type="button" onClick={onFinish} disabled={busy} style={smallBtn}>{finish} בלי לתקן</button>
                 <button type="button" onClick={() => onBack(null)} style={smallBtn}>חזרה</button>
               </div>
             </>
@@ -123,7 +132,7 @@ export default function FinishSheet({ next, lines, views, products, pair, said, 
   );
 }
 
-function Product({ l, product, text }: { l: QuoteLine; product: Products[string] | undefined; text: string | null }) {
+function Product({ l, product, text, by }: { l: QuoteLine; product: Products[string] | undefined; text: string | null; by: string | null }) {
   return (
     <div style={{ display: "flex", gap: "0.6rem", alignItems: "center", minWidth: 0 }}>
       <span style={{ width: 48, height: 48, flex: "0 0 auto", borderRadius: 10, overflow: "hidden", background: "#fff", display: "block" }}>
@@ -132,7 +141,7 @@ function Product({ l, product, text }: { l: QuoteLine; product: Products[string]
       </span>
       <span style={{ flex: 1, minWidth: 0, display: "grid", gap: "0.1rem" }}>
         <span style={{ fontFamily: tokens.assistant, fontWeight: 700, color: tokens.text, overflowWrap: "anywhere", lineHeight: 1.3 }}>{l.description}</span>
-        <span style={{ ...muted, fontSize: "0.84rem" }}>שורה {l.line} · {text ?? <bdi dir="ltr">{l.catalog_number || product?.sku || product?.barcode || "ללא קוד"}</bdi>}</span>
+        <span style={{ ...muted, fontSize: "0.84rem" }}>שורה {l.line} · {text ?? <bdi dir="ltr">{l.catalog_number || product?.sku || product?.barcode || "ללא קוד"}</bdi>}{by ? ` · ${by}` : ""}</span>
       </span>
       <span style={{ flex: "0 0 auto", minWidth: 44, display: "grid", justifyItems: "center", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.2rem", color: tokens.text }}>
         {formatQty(l.quantity)}<span style={{ ...muted, fontSize: "0.72rem", fontWeight: 400 }}>יח׳</span>

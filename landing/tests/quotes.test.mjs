@@ -267,6 +267,8 @@ class Server {
   marks = new Map(); version = 1; pick = "new"; note = null; replaced = null; cancelled = false; reversal = false; writes = 0; last = new Map();
   /** What Rivhit has now, when it is not what we have: the list sync saw a change and nobody read the quote again. */
   newLines = null; unfinished = null;
+  /** Says when a mark was there already (supabase/2026-12-quotes-already-marked.sql). */
+  tells = true;
   constructor(lines, products) { this.lines = lines; this.products = products; }
   guard() { return this.reversal ? "QUOTE_REVERSAL" : this.replaced ? `QUOTE_REPLACED:${this.replaced}` : this.cancelled ? "QUOTE_CANCELLED" : null; }
   /** Edge `details`: Rivhit's lines into the server's copy; marks of lines that changed are dropped. */
@@ -292,7 +294,12 @@ class Server {
     const picked = state === "picked" ? Math.max(l.quantity, 0) : state === "missing" ? 0 : qty;
     const m = this.marks.get(line);
     const ans = (v) => okR({ version: v, pick_status: this.pick, quote_version: this.version });
-    if ((!m && !state) || (m && m.state === state && m.picked_qty === picked && (m.note ?? "") === (note || ""))) return ans(m?.version ?? 0);
+    if (!m && !state) return ans(0);
+    if (m && m.state === state && m.picked_qty === picked && (m.note ?? "") === (note || "")) {
+      const a = ans(m.version);
+      if (this.tells) a.data.already = { name: m.marked_name, mine: m.marked_name === who };
+      return a;
+    }
     if (ev !== (m?.version ?? 0)) return errR(`QUOTE_CONFLICT:${m?.version ?? 0}`);
     this.writes++;
     if (!state) { this.marks.delete(line); return ans(0); }
@@ -387,6 +394,44 @@ await t("store: one scan marks the whole line; the next one says that it is done
   assert.equal(store.scan(code(13)).picked, 1, "piece by piece, for whoever wants it so");
   await settled(store);
   assert.deepEqual([1, 2, 3, 4].map((n) => { const m = srv.marks.get(n); return [m.state, m.picked_qty]; }), [["picked", 24], ["picked", 6], ["partial", 1], ["picked", 5]]);
+});
+
+await t("store: two phones take the same product: the second is told; an answer that was lost is no second person", async () => {
+  const srv = new Server([L(1, 11, 12, 2), L(2, 12, 6, 3), L(3, 13, 4, 3)], prods);
+  let lose = 0;
+  const { store } = await open(srv, { fault: () => (lose-- > 0 ? "lost_answer" : "ok") });
+  const told = () => store.getSnapshot().twice.map((x) => [x.line, x.description, x.state, x.picked_qty, x.name]);
+  store.setWhole(true);
+  srv.mark(1, 11, 12, "picked", 12, "", 0, "דנה"); // a second ago, and this phone does not know
+  assert.equal(store.scan(code(11)).kind, "counted");
+  await settled(store);
+  assert.deepEqual(told(), [[1, store.getSnapshot().data.lines[0].description, "picked", 12, "דנה"]]);
+  assert.equal(store.getSnapshot().views.get(1).marked_name, "דנה", "it is hers");
+  assert.equal(store.scan(code(11)).kind, "full");
+  store.dismissTwice();
+  assert.deepEqual(told(), []);
+  // The server saved it, and the answer was lost: sent again, it is there already, and it is mine.
+  lose = 2;
+  store.scan(code(12));
+  await settled(store);
+  assert.deepEqual([srv.marks.get(2).state, srv.writes, told()], ["picked", 2, []]);
+  // The same account on a second phone.
+  srv.mark(3, 13, 4, "partial", 1, "", 0);
+  store.setWhole(false);
+  store.scan(code(13));
+  await settled(store);
+  assert.deepEqual(told().map((x) => x.slice(2)), [["partial", 1, "אני"]], "one piece here and one there are two, and the server counts one");
+  store.dismissTwice();
+  // Both say that it is missing: nothing lies in the box twice. And a server of before does not say it at all.
+  srv.mark(1, 11, 12, "missing", 0, "", 1, "דנה"); srv.mark(2, 12, 6, "missing", 0, "", 1, "דנה");
+  store.mark(1, "missing");
+  await settled(store);
+  assert.deepEqual([store.getSnapshot().conflicts, told()], [0, []]);
+  srv.tells = false;
+  srv.mark(3, 13, 4, "picked", 4, "", 1, "דנה");
+  store.mark(3, "picked");
+  await settled(store);
+  assert.deepEqual([store.getSnapshot().conflicts, told()], [0, []]);
 });
 
 await t("store: quantity 1 is picked by one scan; 24 counts one by one until full", async () => {

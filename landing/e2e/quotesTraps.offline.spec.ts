@@ -1,8 +1,6 @@
 import { test, expect, type Browser, type Locator } from "@playwright/test";
 import { PEOPLE, PRODUCTS, QuotesState } from "./mockQuotes";
-import {
-  btn, EDIT, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, newDocs, open, openEditor, prepared, qty, QUOTE, reachable, scan, shot, still, submit, syncList, t, toReview, writeNote, type Session,
-} from "./quotesHarness";
+import { btn, EDIT, itemUrl, keys, layout, line, LIST, lookAgain, marksOf, newDocs, open, openEditor, prepared, qty, QUOTE, reachable, read, scan, shot, still, submit, syncList, t, toReview, writeNote, type Session } from "./quotesHarness";
 
 // Situations of real work in which a mark, a change or a warning was once lost,
 // or a customer could end with two live quotes. Same offline world as
@@ -346,6 +344,7 @@ test.describe("what the worker and the manager have to know", () => {
     for (const n of [1, 4, 6]) await btn(line(page, n), "לוקט").click(); // with a product that is not marked it speaks of that first
     await expect.poll(() => s.marks.length).toBe(5);
     await btn(page.getByLabel("מצב ההצעה"), "לוקטה").click();
+    await read(page);
     await btn(t(page, "q-status-ask"), "לתקן את ההצעה עכשיו").click();
     await expect(t(page, "q-apply-picking")).toHaveText("לעדכן כמויות לפי מה שלוקט (2)");
     await page.goto(LIST);

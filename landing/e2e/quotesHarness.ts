@@ -72,6 +72,8 @@ export async function scan(page: Page, code: string) {
 }
 /** After the screen moved by itself, a tap counts only 400 ms later (components/tapGuard.ts). Nobody's finger is faster. */
 export const still = (page: Page) => page.waitForTimeout(480);
+/** The window that says what is not in the order takes no answer in its first 700 ms: nobody has read it by then. */
+export const read = async (page: Page) => { await expect(t(page, "q-status-ask")).toBeVisible(); await page.waitForTimeout(780); };
 export const LIST = "admin/quotes/";
 export const QUOTE = "admin/quotes/?q=7741";
 export const EDIT = "admin/quotes/?q=7741&view=edit";

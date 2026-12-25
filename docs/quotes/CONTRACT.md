@@ -281,7 +281,7 @@ RPCs that change a correction return `{id, status, version}`.
   The exact number of a quote finds it first, whatever the filter and the dates say: the paper in the worker's hand may show the number of a replaced quote.
 - `quote_get(p_number int)` → QuoteGet; a reversal too, with `is_reversal: true`, so that it can be shown as what it is. `quote_correction_get(p_id uuid)` → CorrectionGet.
 - `quote_mark_line(p_number int, p_line int, p_item_id int, p_line_quantity numeric, p_state text, p_picked_qty numeric, p_note text, p_expected_version int)`
-  → `{version, pick_status, quote_version}`. Null state clears. `picked` = the full quantity; `partial` needs 0 < qty < line quantity;
+  → `{version, pick_status, quote_version}`, and when exactly this mark was there before the call `already: {name, mine}` (nothing is written then). Null state clears. `picked` = the full quantity; `partial` needs 0 < qty < line quantity;
   `missing` = 0. `p_expected_version` is the version of THAT mark, 0 = no mark yet. The cached line must still have that item and
   quantity, otherwise `QUOTE_LINE_CHANGED` (this is what makes queued marks safe). A stale quote refuses every mark with `QUOTE_STALE`, which is retryable: the
   phone keeps the mark, loads `details`, and the mark is judged by the new lines. First mark moves pick_status new→picking. A return line (below 0) can be marked `picked`, with picked_qty 0.
@@ -490,7 +490,8 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
     other must not make the next one slide under the finger.
   - `לסיים את ההזמנה` (in the bar by itself once every line is marked, at the end of the list before that), and marking the quote picked, packed or delivered: when lines are not marked, goods are missing or
     partial, or two quotes are open, a window (`FinishSheet.tsx`) shows every such product with its picture and lets him mark it there; scans count there too. While a line is not marked its first button leads
-    back to the picking; after that, with goods missing, to the correction. Finished with unmarked lines all the same: the bar goes on saying how many.
+    back to the picking; after that, with goods missing, to the correction, and the status is set with it. Finished with unmarked lines all the same: the bar goes on saying how many. The window takes no
+    tap in its first 0.7 seconds (it comes up under the finger that pressed "finish"), and none lands on the list when it goes. A partial line has no `חסר` there: he would mean the rest, and the 8 that are in would be gone.
   - `תיקונים קודמים`: who corrected, who approved, and the before/after table. A replaced quote opens as it is with `&old=1`; without it the user is moved to the new one.
   - A reversal opens read-only: `מסמך ביטול`, `זו לא הצעת מחיר`, the lines, and no marks, scan, note, status or correction.
   - Scan: matched locally. One scan marks the whole line (→ `picked`), and its panel opens for whoever took fewer (D-031). Already full → loud `כבר לוקט, לא לשים שוב`. He wrote before how many he took →
@@ -499,7 +500,10 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
   - A scanner types with 60 ms per key or less, measured by the time of the key press. Its Enter never reaches a button: a barcode that came too slowly or with a hole is not used and says loudly
     `הסריקה לא נקלטה. סרקו שוב.`, and a tapped button gives the focus back. A code with a space in it is refused as a whole: its tail could be another product.
   - A barcode that lands in a text (note of a line or of the quote, and in the editor the comments and the reason) is taken out of it and used as a scan (`noteScan.ts`). Only what looks like a code is taken; a person's words and his Enter stay. The same in the product search. While the camera is open a scan counts too, and the camera closes.
-  - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A typed note is saved by it. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
+  - A picked quantity that was typed and not saved stops the next scan, loudly and with the number of its line. A tap that leads on (another line, "finish", away from the screen) saves it when it fits; when not, he stays, with
+    the reason. A button of the same line overrules it. A typed note is saved by all of them. The note of the quote cannot be saved while nothing may be marked, and stays in its field.
+  - Two workers, one line, the same mark: `quote_mark_line` answers `already: {name, mine}` instead of writing. Unless it was the phone's own mark, sent again because the answer was lost, `q-twice` says it loudly and stays until it was
+    read: `זה כבר סומן במכשיר אחר. לבדוק שלא נכנס פעמיים`.
   - Cancelled in Rivhit while it is picked: `ההצעה בוטלה ברווחית. לא ללקט אותה.` in the bar. As long as nothing may be marked, every scan is answered loudly that it does not count.
   - On a phone the site header goes away with the page here, and the bar takes its place; typing or scanning into the bar does not move the list.
   - After lines moved or the page jumped by itself, a tap does nothing for 0.4 seconds (`tapGuard.ts`), here and in the editor: the second half of a double tap must not press another button.

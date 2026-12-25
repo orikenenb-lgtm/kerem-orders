@@ -1,8 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { item, PEOPLE, PRODUCTS, QuotesState, raiseAlert, ROCKET, type Who } from "./mockQuotes";
-import {
-  btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, pieceByPiece, prepared, qty, QUOTE, scan, shot, still, submit, t, toReview, writeNote,
-} from "./quotesHarness";
+import { btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, pieceByPiece, prepared, qty, QUOTE, read, scan, shot, still, submit, t, toReview, writeNote } from "./quotesHarness";
 
 // Price quotes for workers (הצעות מחיר), proved OFFLINE in a real browser, on a
 // phone and on a desktop. The database is a port of the migration, the edge
@@ -316,6 +314,7 @@ for (const device of DEVICES) {
       await expect(ask).toContainText("מוצר אחד סומן כחסר");
       await layout(x, "picked with missing goods");
       await shot(x, "05-status-question", false);
+      await read(page);
       await btn(ask, "להמשיך ללקט").click();
       await expect(ask).toHaveCount(0);
       await expect(line(6)).toBeInViewport();
@@ -326,6 +325,7 @@ for (const device of DEVICES) {
         await btn(states, label).click();
         await expect(ask.getByRole("heading")).toHaveText("לא הכול נכנס להזמנה");
         await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
+        await read(page);
         await btn(ask, how).click();
         await expect(btn(states, label)).toHaveAttribute("aria-pressed", "true");
         expect(s.quotes.get(7741)!.pick_status).toBe(value);

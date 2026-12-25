@@ -739,7 +739,8 @@ const RPCS: Record<string, Rpc> = {
       const qty = state === "picked" ? Math.max(l.quantity, 0) : state === "missing" ? 0 : asked ?? 0;
       const m = s.mark(q.number, l.line);
       const answer = (version: number) => ({ version, pick_status: q.pick_status, quote_version: q.version });
-      if ((!m && state === null) || (m && m.item_id === l.item_id && m.state === state && m.picked_qty === qty && m.note === note)) return answer(m?.version ?? 0);
+      if (!m && state === null) return answer(0);
+      if (m && m.item_id === l.item_id && m.state === state && m.picked_qty === qty && m.note === note) return { ...answer(m.version), already: { name: m.marked_name, mine: m.marked_by === uid } };
       const before = m ? { state: m.state, picked_qty: m.picked_qty, note: m.note } : null;
       const was = m?.version ?? 0;
       if (a.p_expected_version !== was) raise(`QUOTE_CONFLICT:${was}`);

@@ -5,7 +5,7 @@
 import type { ReactNode } from "react";
 import {
   correctionStatusLabel, correctionTone, formatQty, MARK_LABEL, NOTE_LINE, PICK_LABEL, quoteErrorText, SENDING_OFF_TEXT,
-  type CorrectionStatus, type FailedMark, type Mark, type PickStatus, type Products, type Tone,
+  type CorrectionStatus, type FailedMark, type Mark, type PickStatus, type Products, type Tone, type Twice,
 } from "../../../../lib/quotes";
 import type { SendingStatus } from "./api";
 import { smallBtn, toneBox, tonePill } from "./styles";
@@ -76,6 +76,20 @@ export function DroppedMarks({ marks, products, onDismiss }: { marks: readonly M
         ))}
       </ul>
       {onDismiss && <button type="button" onClick={onDismiss} style={{ ...smallBtn, justifySelf: "start" }}>הבנתי, להסתיר</button>}
+    </section>
+  );
+}
+
+/** Marked here and on another device at the same moment. The box may hold it twice. */
+export function TwiceMarks({ marks, onDismiss }: { marks: readonly Twice[]; onDismiss: () => void }) {
+  if (!marks.length) return null;
+  return (
+    <section role="alert" data-testid="q-twice" style={{ ...toneBox("bad"), padding: "0.5rem 0.7rem", display: "grid", gap: "0.35rem" }}>
+      <strong>{marks.length === 1 ? "זה כבר סומן" : "אלה כבר סומנו"} במכשיר אחר. לבדוק שלא נכנס פעמיים:</strong>
+      <ul style={{ margin: 0, padding: 0, listStyle: "none", maxHeight: 96, overflowY: "auto" }}>
+        {marks.map((m) => <li key={m.line} style={{ overflowWrap: "anywhere" }}>{m.description} · {m.state === "partial" ? `${formatQty(m.picked_qty)} מתוך ` : ""}{formatQty(m.line_quantity)} יח׳{m.name ? ` (${m.name})` : ""}</li>)}
+      </ul>
+      <button type="button" onClick={onDismiss} style={{ ...smallBtn, justifySelf: "start" }}>הבנתי</button>
     </section>
   );
 }

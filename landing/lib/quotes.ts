@@ -108,7 +108,11 @@ export type QuoteSettings = {
 
 /** What an RPC that changes a correction returns. */
 export type CorrectionAck = { id: string; status: CorrectionStatus; version: number };
-export type MarkAck = { version: number; pick_status: PickStatus; quote_version: number };
+export type MarkAck = {
+  version: number; pick_status: PickStatus; quote_version: number;
+  /** Exactly this mark was there before this call. `mine` = the same account made it. A server of before does not say it. */
+  already?: { name: string | null; mine: boolean };
+};
 
 export const NO_QUOTE_ACCESS: QuoteAccess = {
   level: null, view: false, pick: false, correct: false, approve: false, prices: false, stop: false, settings: false,
@@ -669,6 +673,8 @@ export type LineView = MarkValue & {
 export const UNMARKED: LineView = { state: null, picked_qty: 0, note: "", marked_name: null, pending: false, conflict: null };
 
 export type ScanChoice = { code: string; lines: number[]; count: number };
+/** Marked here, and at the same moment (or while this phone had no network) on another device: it may lie in the box twice. */
+export type Twice = { line: number; description: string; state: MarkState; picked_qty: number; line_quantity: number; name: string | null };
 export type ScanOutcome =
   | { kind: "invalid"; error: string }
   | { kind: "blocked" }
@@ -691,6 +697,7 @@ export type PickSnapshot = {
   stale: boolean;
   /** Marks the server dropped because the quote changed in Rivhit. */
   dropped: readonly Mark[];
+  twice: readonly Twice[];
   waiting: number; conflicts: number; failed: FailedMark[];
   /** The last attempt did not reach the server; it is tried again by itself. */
   stuck: boolean;
@@ -744,6 +751,7 @@ export class PickStore {
   private canPick = false;
   private whole = false;
   private dropped: Mark[] = [];
+  private twice: Twice[] = [];
   private asking: Promise<QuoteResult<LiveQuote>> | null = null;
   private looked: { answer: Promise<QuoteResult<QuoteGet>>; until: number } | null = null;
   private active: number | null = null;
@@ -824,6 +832,7 @@ export class PickStore {
     return r;
   }
   dismissDropped(): void { this.dropped = []; this.emit(); }
+  dismissTwice(): void { this.twice = []; this.emit(); }
 
   /** After a pick status change of our own. */
   patchQuote(p: { pick_status?: PickStatus; version: number }): void {
@@ -1014,6 +1023,7 @@ export class PickStore {
         const e = this.queue.entries.find((x) => !x.conflict);
         if (!e) { this.stuck = false; this.failures = 0; break; }
         const sent = e.want;
+        const again = !!this.load().entries.find((x) => x.line === e.line)?.sent.some((s) => sameMark(e.line, s, sent)); // from here or from another tab
         // Recorded first: if the answer is lost, we still know this value was ours.
         this.dispatch({ type: "sending", line: e.line, seq: e.seq });
         const r = e.line === NOTE_LINE
@@ -1021,7 +1031,7 @@ export class PickStore {
           : await this.deps.sendMark(e).catch(lost);
         if (r.ok) {
           this.stuck = false; this.failures = 0;
-          this.confirmed(e, sent, r.data);
+          this.confirmed(e, sent, r.data, again);
           continue;
         }
         if (r.err.code === "QUOTE_CONFLICT") {
@@ -1047,15 +1057,20 @@ export class PickStore {
     }
   }
 
-  private confirmed(e: QueueEntry, sent: MarkValue, ack: { version: number; pick_status?: PickStatus; quote_version?: number }): void {
+  /** `again` = it was sent before, and no answer came: then the mark that the server had already may be that one. */
+  private confirmed(e: QueueEntry, sent: MarkValue, ack: Pick<MarkAck, "version"> & Partial<MarkAck>, again: boolean): void {
     this.tick++;
     const q = this.data?.quote;
     if (e.line === NOTE_LINE) {
       if (this.data && q && ack.version >= q.version) this.data = { ...this.data, quote: { ...q, note: sent.note, version: ack.version } };
     } else {
       this.ackTick.set(e.line, this.tick);
+      const had = ack.already;
+      if (had && (!had.mine || !again) && (sent.state === "picked" || sent.state === "partial")) {
+        this.twice = [...this.twice.filter((x) => x.line !== e.line), { line: e.line, description: e.description, state: sent.state, picked_qty: sent.picked_qty, line_quantity: e.line_quantity, name: had.name }];
+      }
       if (sent.state === null) this.marks.delete(e.line);
-      else this.marks.set(e.line, { line: e.line, item_id: e.item_id, state: sent.state, picked_qty: sent.picked_qty, note: sent.note || null, marked_name: this.deps.userName, marked_at: null, version: ack.version });
+      else this.marks.set(e.line, { line: e.line, item_id: e.item_id, state: sent.state, picked_qty: sent.picked_qty, note: sent.note || null, marked_name: had ? had.name : this.deps.userName, marked_at: null, version: ack.version });
       if (this.data && q && ack.pick_status && (ack.quote_version ?? 0) >= q.version) {
         this.data = { ...this.data, quote: { ...q, pick_status: ack.pick_status, version: ack.quote_version! } };
       }
@@ -1133,7 +1148,7 @@ export class PickStore {
     }
     const ne = waitingBy.get(NOTE_LINE);
     return {
-      data: this.data, views, total, handled, missing, partial, stale: this.stale, dropped: this.dropped,
+      data: this.data, views, total, handled, missing, partial, stale: this.stale, dropped: this.dropped, twice: this.twice,
       note: { text: ne ? ne.want.note : this.data?.quote.note ?? "", pending: !!ne, conflict: ne?.conflict ?? null },
       waiting: this.queue.entries.length, conflicts: this.queue.entries.filter((e) => e.conflict).length, failed: this.queue.failed,
       stuck: this.stuck, unsaved: (this.memOnly || !this.deps.storage) && this.queue.entries.length > 0,

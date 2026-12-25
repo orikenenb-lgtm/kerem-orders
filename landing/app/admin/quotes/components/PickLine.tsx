@@ -25,9 +25,16 @@ export type LineActions = {
   scanField: (text: string) => void;
   /** A code with a pause in it landed in the number field, and it is not a whole one: nothing was counted. */
   missed: () => void;
-  /** Asked before a scan leads to another line. A text = the scan is not counted, and why. */
-  beforeScan: (ask: (() => string | null) | null) => void;
+  /** What is typed at the open line and not saved. */
+  typed: (ask: AskTyped | null) => void;
+  /** False = the quote changed in Rivhit, and another product or quantity stands on this line now. */
+  isStill: (l: QuoteLine) => boolean;
 };
+/**
+ * "scan": a scan leads to another line. "leave": his finger does, or he is finished here: a number that fits is what he took,
+ * and is saved. "drop": he said it with a button instead. A text = something is still typed there: he stays, and why.
+ */
+export type AskTyped = (why: "scan" | "leave" | "drop") => string | null;
 
 const TONE_OF: Record<MarkState, Tone> = { picked: "ok", partial: "warn", missing: "bad" };
 const BIG_QTY = { fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.35rem", color: tokens.text } as const;
@@ -120,7 +127,7 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
           <button type="button" aria-pressed={view.state === "missing"} onClick={() => actions.mark(l.line, "missing")} style={choiceBtn(view.state === "missing", "bad")}>חסר</button>
         </div>
       )}
-      {active && canPick && <Panel l={l} view={view} many={many} actions={actions} />}
+      {active && canPick && <Panel key={`${l.item_id}|${l.quantity}`} l={l} view={view} many={many} actions={actions} />}
     </li>
   );
 }
@@ -140,15 +147,18 @@ function Panel({ l, view, many, actions }: { l: QuoteLine; view: LineView; many:
   const typeQty = (v: string) => { now.current.qty = v; setQty(v); setErr(""); };
   const typeNote = (v: string | null) => { now.current.note = v; setNote(v); };
   const saveNote = () => { const v = now.current.note; typeNote(null); if (v !== null && normText(v) !== normText(view.note)) actions.note(l.line, v); };
-  useEffect(() => {
-    // The scan opens another line and closes this panel. A note is saved; a number is not guessed.
-    actions.beforeScan(() => {
-      saveNote();
-      const n = now.current.qty.trim();
-      return n ? `בשורה ${l.line} יש כמות שלא נשמרה (${n}). שמרו או מחקו אותה, ואז סרקו שוב.` : null;
-    });
-    return () => actions.beforeScan(null);
-  });
+  const ask: AskTyped = (why) => {
+    if (why === "drop" || !actions.isStill(l)) { typeQty(""); return null; }
+    saveNote();
+    const n = now.current.qty.trim(), p = parseQuantity(n);
+    if (!n) return null;
+    // A scanner may have left the half of a code there: after a scan nothing is guessed.
+    if (why === "leave" && p.ok && p.value <= l.quantity) { typeQty(""); actions.mark(l.line, "partial", p.value); return null; }
+    return `בשורה ${l.line} יש כמות שלא נשמרה (${n}). שמרו או מחקו אותה${why === "scan" ? ", ואז סרקו שוב" : ""}.`;
+  };
+  const askNow = useRef(ask);
+  useEffect(() => { askNow.current = ask; actions.typed(ask); });
+  useEffect(() => () => { askNow.current("leave"); actions.typed(null); }, [actions]); // the whole screen is left
   const save = () => {
     if (!qty.trim()) return;
     if (/^\d{8,}$/.test(qty.trim())) { typeQty(""); actions.scanField(qty); return; }
