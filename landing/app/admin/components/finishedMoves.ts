@@ -90,7 +90,7 @@ function over(j: Job, s: Omit<Step, "back" | "since">): void {
 
 const wait = (ms: number) => new Promise<void>((ok) => { setTimeout(ok, ms); });
 /** On a dead line a question has no answer, not even "no". */
-const within = <T,>(ms: number, answer: PromiseLike<T>, otherwise: T): Promise<T> => Promise.race([answer, wait(ms).then(() => otherwise)]);
+export const within = <T, O = T>(ms: number, answer: PromiseLike<T>, otherwise: O): Promise<T | O> => Promise.race([answer, wait(ms).then(() => otherwise)]);
 const NO_LINE = { ok: false, err: { kind: "network" } } as const;
 
 function ask(j: Job): Promise<Result<string>> {

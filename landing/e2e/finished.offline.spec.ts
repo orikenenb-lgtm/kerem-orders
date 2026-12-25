@@ -114,6 +114,37 @@ test.describe("the screen", () => {
     await done();
   });
 
+  test("a server that never answers, and one that answers nonsense: neither is \"loading\" for ever", async ({ browser, baseURL }) => {
+    const { p, f, context, done } = await open(browser, baseURL, world(), { url: "" });
+    await context.clock.install();
+    const never = new Promise<void>(() => {});
+    f.late = { finished_products: never, search: never };
+    await p.goto("admin/finished/");
+    await expect(p.getByText("טוען…")).toBeVisible();
+    await expect.poll(() => f.callsOf("finished_products").length).toBe(1);
+    await context.clock.runFor(21_000);
+    await expect(p.getByRole("alert").filter({ hasText: "טעינת הרשימות נכשלה. בדקו את החיבור ונסו שוב." })).toBeVisible();
+    const field = p.getByRole("searchbox"), found = part(p, "תוצאות החיפוש");
+    await field.fill("בובת");
+    await context.clock.runFor(400);
+    await expect(found.getByRole("status")).toHaveText("מחפש…");
+    await expect.poll(() => f.callsOf("search").length).toBe(1);
+    await context.clock.runFor(21_000);
+    await expect(found.getByRole("alert")).toHaveText("החיפוש נכשל. בדקו את החיבור.");
+    f.late = {};
+    for (const body of ["{}", "\"x\"", "null"]) {
+      await p.route(/\/rest\/v1\/products\?.*or=/, (r) => r.fulfill({ status: 200, contentType: "application/json", headers: { "access-control-allow-origin": "*" }, body }), { times: 1 });
+      await field.fill(`בובת ${body.length}`);
+      await context.clock.runFor(400);
+      await expect(found.getByRole("alert")).toHaveText("החיפוש נכשל. בדקו את החיבור.");
+    }
+    await context.clock.runFor(500);
+    await btn(found, "נסו שוב").click();
+    await context.clock.runFor(400);
+    await expect(found.getByRole("status")).toHaveText("לא נמצא מוצר עבור ״בובת 4״.");
+    await done();
+  });
+
   test("nothing ran out: it says so", async ({ browser, baseURL }) => {
     const { p, done } = await open(browser, baseURL, world([DOLL]));
     await expect(p.getByText("אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.")).toBeVisible();

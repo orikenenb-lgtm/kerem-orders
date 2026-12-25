@@ -16,7 +16,7 @@ import ProductImage from "../../components/ProductImage";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import { useBackCloses } from "../components/backCloses";
 import FinishedButton from "../components/FinishedButton";
-import { adopt, movedNo, onTheWay, stepOf, stepsNo, stopped, subscribe, type Step } from "../components/finishedMoves";
+import { adopt, movedNo, onTheWay, stepOf, stepsNo, stopped, subscribe, within, type Step } from "../components/finishedMoves";
 import Scanner from "../inventory/components/Scanner";
 import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "../inventory/components/WedgeInput";
 import { useTapGuard } from "../quotes/components/tapGuard";
@@ -31,6 +31,8 @@ import { num, tokens } from "../../../lib/ui";
 const TITLE = "מוצרים שנגמרו";
 /** So many rows of a list at first. */
 const FIRST = 20, RESULTS = 30;
+/** So long he waits for a list or a search. Then he is told, and can ask again. */
+const PATIENCE_MS = 20_000, NO_ANSWER = { data: null, count: null, error: { message: "", code: "" }, status: 0 };
 const COLUMNS = "id,name,category,sku,barcode,stock_quantity,picture_link,rotation_override,is_active,group_id";
 
 type FoundRow = { item: Item; finished: boolean; tag: string };
@@ -67,7 +69,7 @@ function Screen() {
   const loadNo = useRef(0);
   const load = useCallback(async () => {
     const no = ++loadNo.current, askedAt = performance.now();
-    const { data, error, status } = await supabase.rpc("finished_products");
+    const { data, error, status } = await within(PATIENCE_MS, supabase.rpc("finished_products"), NO_ANSWER);
     if (!alive.current || no !== loadNo.current) return;
     const fresh = error ? null : parseLists(data);
     if (!fresh) {
@@ -120,15 +122,16 @@ function Screen() {
       let q = supabase.from("products").select(COLUMNS, { count: "exact" });
       // UPC-A with the zero of EAN-13 in front of it is the same code: without the zero both are found.
       for (const word of searchPatterns(query.replace(/^0(?=\d{12}$)/, ""))) q = q.or(inNameOrCode(word));
-      const { data, count, error } = await q.order("is_active", { ascending: false }).order("name").order("id").limit(RESULTS);
+      const { data, count, error } = await within(PATIENCE_MS, q.order("is_active", { ascending: false }).order("name").order("id").limit(RESULTS), NO_ANSWER);
       if (!live || !alive.current) return;
-      const rows = ((data ?? []) as Record<string, unknown>[]).flatMap((r): FoundRow[] => {
+      const list = Array.isArray(data) ? (data as Record<string, unknown>[]) : null;
+      const rows = (list ?? []).flatMap((r): FoundRow[] => {
         const item = toItem(r);
         if (!item) return [];
         const finished = isFinished(r);
         return [{ item, finished, tag: finished ? "כבר ב״ניגמרים״" : r.is_active === false ? "לא מוצג באתר" : "" }];
       });
-      setFound({ query, rows, total: count ?? rows.length, failed: !!error });
+      setFound({ query, rows, total: count ?? rows.length, failed: !!error || !list });
     })();
     return () => { live = false; };
   }, [query, no]);
