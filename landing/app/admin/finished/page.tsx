@@ -15,7 +15,7 @@ import SiteFooter from "../../components/SiteFooter";
 import ProductImage from "../../components/ProductImage";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
 import FinishedButton from "../components/FinishedButton";
-import { adopt, movedNo, onTheWay, stepOf, stepsNo, subscribe } from "../components/finishedMoves";
+import { adopt, movedNo, onTheWay, stepOf, stepsNo, subscribe, type Step } from "../components/finishedMoves";
 import Scanner from "../inventory/components/Scanner";
 import { SCAN_MISSED, useQtyBurstGuard, useWedge } from "../inventory/components/WedgeInput";
 import { useTapGuard } from "../quotes/components/tapGuard";
@@ -163,6 +163,7 @@ function Screen() {
     was.current = now;
   });
 
+  const unfinished = numberOf(view?.open ?? [], (s) => !!s && s.at !== "done"); // without a step: he has closed it
   return (
     <>
       <SiteHeader />
@@ -176,8 +177,8 @@ function Screen() {
           שום דבר לא נמחק, ואפשר להחזיר בלחיצה.
         </p>
 
-        {!!view?.open.length && lists && (
-          <Part title="העברות שלא הסתיימו" count={lists.open.length} note={lists.open.length ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
+        {!!view?.open.length && (
+          <Part title="העברות שלא הסתיימו" count={unfinished} note={unfinished ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
             {view.open.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} finished={p.back} />)}
           </Part>
         )}
@@ -209,7 +210,7 @@ function Screen() {
           </section>
         ) : state === "wait" ? (
           <p role="status" style={{ ...body, color: tokens.dim, marginTop: "1.4rem" }}>טוען…</p>
-        ) : state !== "ok" || !view || !lists ? (
+        ) : state !== "ok" || !view ? (
           <div style={{ marginTop: "1.4rem" }}>
             <p role="alert" style={{ ...body, color: RED, marginBottom: "0.5rem" }}>
               {state === "missing" ? "הרשימות של המסך הזה עוד לא הופעלו בשרת. החיפוש עובד." : "טעינת הרשימות נכשלה. בדקו את החיבור ונסו שוב."}
@@ -218,10 +219,10 @@ function Screen() {
           </div>
         ) : (
           <>
-            <Part title="כנראה נגמרו" count={lists.likely.length} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
+            <Part title="כנראה נגמרו" count={numberOf(view.likely, (s) => s?.at !== "done" || s.back)} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
               {view.likely.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} />)}
             </Part>
-            <Part title="הועברו לאחרונה" count={lists.moved.length} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
+            <Part title="הועברו לאחרונה" count={numberOf(view.moved, (s) => s?.at !== "done" || !s.back)} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
               {view.moved.map((p) => (
                 <Line key={p.id} item={p} finished category={p.from_category || null}
                   meta={[whenHe(p.moved_at), p.from_category && `מ״${p.from_category}״`, p.by ? `על ידי ${p.by}` : "ברווחית"].filter(Boolean).join(" · ")} />
@@ -240,7 +241,9 @@ function Screen() {
 const stockHe = (p: Item, where = p.category || "בלי קטגוריה"): string =>
   [where, p.stock_quantity === null ? "" : `מלאי ברווחית: ${num(p.stock_quantity)}`].filter(Boolean).join(" · ");
 
-/** `count` as the server has it. A row that he has just dealt with still stands here, and is not one of them any more. */
+/** The number of a list. A row that he has just dealt with still stands there, and is not one of them any more. */
+const numberOf = (rows: readonly Item[], one: (s?: Step) => boolean): number => rows.filter((r) => one(stepOf(r.id))).length;
+
 function Part({ title, count, note, none, children }: { title: string; count: number; note: string; none?: string; children: ReactNode[] }) {
   const [all, setAll] = useState(false);
   return (

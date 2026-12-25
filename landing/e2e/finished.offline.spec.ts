@@ -405,6 +405,7 @@ test.describe("a page that was closed in the middle", () => {
     const { p, done } = await open(browser, baseURL, f);
     const top = part(p, "העברות שלא הסתיימו");
     await expect(top.locator("[data-product]")).toHaveCount(4);
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (4)");
     await expect(part(p, "כנראה נגמרו").locator("[data-product]")).toHaveCount(3); // and nowhere else
     await expect(line(top, GUN).getByRole("status")).toHaveText("ההעברה נרשמה ועוד לא נעשתה.");
     await expect(line(top, SEA).getByRole("status")).toContainText("לא ידוע אם רווחית קלטה את ההחזרה.");
@@ -417,6 +418,16 @@ test.describe("a page that was closed in the middle", () => {
     await tap(btn(line(top, GUN), "להמשיך"));
     await expect(line(top, GUN).getByRole("status")).toHaveText(GONE);
     expect(f.updates).toEqual([DOLL, GUN].map((x) => ({ product: x.name, group: 999 })));
+    // One that stops in a list further down stays there. The number is that of the lines he sees on top.
+    f.rivhitWill = ["refuses"];
+    await finish(p, line(p, JELLY));
+    await finish(p, line(p, BALL));
+    await expect(line(p, BALL).getByRole("status")).toHaveText(GONE);
+    await expect(line(part(p, "הועברו לאחרונה"), BALL)).toBeVisible();
+    await expect(line(part(p, "כנראה נגמרו"), JELLY).getByRole("alert")).toBeVisible();
+    await expect(top.locator("[data-product]")).toHaveCount(4);
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (2)");
+    await expect(part(p, "כנראה נגמרו").getByRole("heading")).toHaveText("כנראה נגמרו (2)");
     // Given up: with a question, because Rivhit may have it.
     await tap(btn(line(top, SEA), "סגירה"));
     await expect(question(p)).toContainText("לסגור בלי לבדוק? אם רווחית כבר קלטה את השינוי של ״כדור ים ישן״, האתר יתעדכן לבד תוך 15 דקות.");
@@ -425,9 +436,11 @@ test.describe("a page that was closed in the middle", () => {
     await tap(btn(line(top, SOAP), "סגירה")); // refused is over: nothing to ask
     await expect(take(line(top, SOAP))).toBeVisible();
     expect(refused.status).toBe("cancelled");
-    await p.reload();
-    await expect(part(p, "כנראה נגמרו")).toBeVisible();
-    await expect(top).toHaveCount(0);
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו");
+    await expect(top).toContainText("הכול הסתיים.");
+    await p.reload(); // he has just come: the one that stopped further down stands on top now, and none of those that are over
+    await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (1)");
+    await expect(line(top, JELLY).getByRole("alert")).toContainText("הפריט חסום לעדכון");
     await done();
   });
 
