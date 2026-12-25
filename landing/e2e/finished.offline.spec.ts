@@ -606,17 +606,21 @@ test.describe("the search", () => {
     await expect(line(p, SCOOTER)).toBeVisible();
     d.open();
     await expect(p.getByRole("status").filter({ hasText: "✓ ״בובת בד״ עבר ל״ניגמרים״ וירד מהאתר." })).toBeInViewport();
-    // A failure stays until he has read it, also on another screen.
+    // A failure stays until he has read it, also on another screen, and also when the next one went well.
     d = door();
     f.slow.rivhit = d.shut;
     f.rivhitWill = ["refuses"];
     await finish(p, line(p, SCOOTER));
+    await field.fill("אקדח");
+    await finish(p, line(p, GUN));
     await tap(p.getByRole("link", { name: "ניהול", exact: true }).first());
     await expect(p).toHaveURL(/\/admin\/(\?tab=products)?$/);
     d.open();
     const said = p.getByRole("alert").filter({ hasText: "״קורקינט״: רווחית לא קיבלה את ההעברה: הפריט חסום לעדכון. שום דבר לא השתנה." });
+    const good = p.getByRole("status").filter({ hasText: `✓ ״${show(GUN)}״ עבר ל״ניגמרים״ וירד מהאתר.` });
+    await expect(good).toBeInViewport();
     await expect(said).toBeInViewport();
-    await p.waitForTimeout(7_000);
+    await expect(good).toHaveCount(0, { timeout: 10_000 });
     await expect(said).toBeVisible();
     await btn(said, "סגירת ההודעה").click();
     await expect(said).toHaveCount(0);
@@ -628,14 +632,21 @@ test.describe("on the page of a product", () => {
   const staff = (p: Page) => p.getByRole("group", { name: "להנהלה" });
 
   test("a manager takes it off there: the page says so and stays, and the catalogue behind it does not have it any more", async ({ browser, baseURL }) => {
-    const { p, f, done } = await open(browser, baseURL, world(), { url: "catalog/" });
+    // More of its kind than fit under it: without it in the list others would come up there, under his finger.
+    const toys = Array.from({ length: 14 }, (_, i) => fin(20 + i, `${i < 7 ? "אוטו" : "רכבת"} ${i}`, DOLL.category, 5));
+    const { p, f, asked, done } = await open(browser, baseURL, world([...toys, ...PRODUCTS]), { url: "catalog/" });
     await p.locator(`[data-pid="${DOLL.id}"] a`).first().click();
     await expect(p.getByRole("heading", { level: 1, name: DOLL.name })).toBeVisible();
     await expect(take(staff(p))).toBeVisible();
+    const similar = p.getByRole("region", { name: "מוצרים דומים" }).getByRole("link");
+    await expect(similar).toHaveCount(8);
+    const kin = await similar.allTextContents(), before = asked.length;
     await finish(p, staff(p));
     await expect(staff(p).getByRole("status")).toHaveText(GONE);
     expect(sales(f)).not.toContain(DOLL.name);
-    await p.waitForTimeout(700); // the list was read again
+    await expect.poll(() => asked.slice(before).some((u) => (ROCKET ? /rpc\/app_bootstrap/ : /\/products\?.*is_active=eq\.true/).test(u))).toBe(true);
+    await p.waitForTimeout(500); // the list was read again
+    expect(await similar.allTextContents()).toEqual(kin);
     await expect(p.getByRole("heading", { level: 1, name: DOLL.name })).toBeVisible();
     await expect(p.getByText("המוצר לא נמצא")).toHaveCount(0);
     await p.goBack();

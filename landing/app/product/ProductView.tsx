@@ -40,14 +40,14 @@ function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> 
 }
 
 export default function ProductView({ id, onBack }: Props) {
-  const c = useCatalog("member");
+  const now = useCatalog("member");
   const { isManager } = useAuth();
-  // On this page a manager takes a finished product off the shop (Staff, below). It is not in the list any more then, and
-  // the page stays and says so.
-  const here = c.byId.get(id);
-  const [last, setLast] = useState(here);
-  if (isManager && here && here !== last) setLast(here);
-  const p = here ?? (isManager && last?.id === id ? last : undefined);
+  // On this page a manager takes a finished product off the shop (Staff, below). The list does not have it any more then,
+  // and the page stays as it was, similar products and all: it goes on with the last list that had it.
+  const [last, setLast] = useState(now);
+  if (isManager && last !== now && now.byId.has(id)) setLast(now);
+  const c = isManager && !now.byId.has(id) && last.byId.has(id) ? last : now;
+  const p = c.byId.get(id);
   if (p) return <Details key={id} p={p} c={c} onBack={onBack} staff={isManager} />;
   // "Not found" is a fact only when the server has just said what there is.
   if (!id || (c.fresh && c.status === "ready")) {
