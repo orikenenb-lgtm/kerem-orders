@@ -25,6 +25,7 @@ import { useAuth } from "../../../lib/auth";
 import { tokens, ils, num } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
+import { toLogin } from "../../../lib/wanted";
 
 type Person = {
   id: string;
@@ -228,7 +229,7 @@ export default function CustomersAdminPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
     else if (!isManager && !(ffAgentDiscounts && isAgent) && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, isAgent, confirmed, router]);

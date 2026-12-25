@@ -15,6 +15,7 @@ import { featureFlags } from "../../../lib/featureFlags";
 import { loginIdentifier } from "../../../lib/phoneLogin";
 import type { AuthTab } from "./AuthShell";
 import { shown, toSight } from "./shown";
+import { afterLogin } from "../../../lib/wanted";
 
 // Accounts opened through "לקוח קיים" sign in with their phone (ff_rivhit_express).
 const PHONE_LOGIN = featureFlags.ff_rivhit_express;
@@ -32,7 +33,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
   const ended = useSyncExternalStore(never, hasEnded, () => false);
 
   useEffect(() => {
-    if (session) router.replace("/catalog");
+    if (session) router.replace(afterLogin());
   }, [session, router]);
 
   // Email handed off from the register tab (account already existed etc.)
@@ -67,7 +68,7 @@ export default function LoginForm({ onSwitch }: { onSwitch: (t: AuthTab) => void
         setBusy(false);
         return;
       }
-      router.replace("/catalog");
+      router.replace(afterLogin());
     } catch {
       setError("שגיאת רשת. בדקו את החיבור ונסו שוב.");
       setBusy(false);

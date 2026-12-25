@@ -21,6 +21,7 @@ import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
 import StickyAnswer from "./components/StickyAnswer";
+import { toLogin } from "../../lib/wanted";
 
 type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
 type Order = {
@@ -75,7 +76,7 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever was not a manager on his last visit may be one now: only the server's answer sends him away.
     else if (!isManager && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, confirmed, router]);

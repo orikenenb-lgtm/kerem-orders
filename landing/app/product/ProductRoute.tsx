@@ -10,6 +10,7 @@ import SiteHeader from "../components/SiteHeader";
 import { useAuth } from "../../lib/auth";
 import { useOpenProduct } from "./address";
 import ProductView, { ProductFrame } from "./ProductView";
+import { toLogin } from "../../lib/wanted";
 
 /** The id, also after a similar product was opened in this page. */
 function OpenProduct() {
@@ -26,7 +27,7 @@ export default function ProductRoute() {
   const wasIn = useRef(false);
   useEffect(() => {
     if (session) wasIn.current = true;
-    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
+    else if (!loading) toLogin(router, wasIn.current ? "?ended=1" : "");
   }, [loading, session, router]);
   return (
     <>

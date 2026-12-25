@@ -633,3 +633,51 @@ test.describe("a forgotten password", () => {
     await w.context.close();
   });
 });
+
+test.describe("the screen that he asked for", () => {
+  const signIn = async (page: Page) => {
+    await expect(page).toHaveURL(/\/login\/(\?ended=1)?$/);
+    await field(page, "email").fill("dana@example.com");
+    await field(page, "password").fill("secret-1");
+    await send(page).click();
+  };
+
+  test("signed out, he opens his orders or the link of a product: after signing in he is there; without a wish it is the catalogue", async ({ browser, baseURL }) => {
+    for (const [wish, there] of [["account/", /\/account\/$/], ["product/?id=p3", /\/product\/\?id=p3$/], ["catalog/?cat=%D7%9B%D7%93%D7%95%D7%A8%D7%99%D7%9D", /\/catalog\/\?cat=/], ["login/", /\/catalog\/$/]] as const) {
+      const w = await world(browser, baseURL), { page } = w;
+      await page.goto(wish);
+      await signIn(page);
+      await expect(page, wish).toHaveURL(there);
+      await page.waitForTimeout(400);
+      await expect(page, `${wish}: and stays there`).toHaveURL(there);
+      expect(w.errors).toEqual([]);
+      await w.context.close();
+    }
+  });
+
+  test("whoever pressed \"התנתקות\" leaves nothing: the next one on this device comes to the catalogue", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    await page.goto("account/");
+    await signIn(page);
+    await expect(page).toHaveURL(/\/account\/$/);
+    await page.getByRole("button", { name: "תפריט" }).tap();
+    await page.getByRole("button", { name: "התנתקות" }).tap();
+    await expect(page.locator("main").getByRole("link", { name: "התחברות" })).toBeVisible();
+    await page.locator("main").getByRole("link", { name: "התחברות" }).tap();
+    await signIn(page);
+    await expect(page).toHaveURL(/\/catalog\/$/);
+    expect(w.errors).toEqual([]);
+    await w.context.close();
+  });
+
+  test("somebody who may not see a management screen is not caught between two pages", async ({ browser, baseURL }) => {
+    const w = await world(browser, baseURL), { page } = w;
+    await page.goto("admin/prices/");
+    await signIn(page);
+    await expect(page).toHaveURL(/\/catalog\/$/);
+    await page.waitForTimeout(600);
+    await expect(page).toHaveURL(/\/catalog\/$/);
+    expect(w.errors).toEqual([]);
+    await w.context.close();
+  });
+});

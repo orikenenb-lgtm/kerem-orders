@@ -27,6 +27,7 @@ import {
   confirmText, LEVEL_DESC, LEVEL_HE, levelLabel, needsConfirm, quotesLevelText, STAFF_LEVELS, staffErrorText, type QuotesLevel, type StaffChoice,
 } from "../../../lib/staffAccess";
 import { card, field, h2, msgStyle, note, secondaryBtn, selStyle } from "../inventory/components/styles";
+import { toLogin } from "../../../lib/wanted";
 
 type Member = {
   user_id: string;
@@ -49,7 +50,7 @@ export default function TeamPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
     else if (!isOwner && confirmed) router.replace(isManager ? "/admin" : "/catalog");
   }, [loading, session, isOwner, isManager, confirmed, router]);

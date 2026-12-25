@@ -8,6 +8,7 @@ import AutoUpdate from "./components/AutoUpdate";
 import ServiceWorker from "./components/ServiceWorker";
 import { featureFlags } from "../lib/featureFlags";
 import { HEAD_GUARD } from "../lib/headGuard";
+import { LINK_PICTURE } from "../lib/share";
 import { SUPABASE_URL } from "../lib/supabaseUrl";
 
 const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
@@ -31,14 +32,13 @@ export const metadata: Metadata = {
     icon: `${base}/icons/icon-192.png`,
     apple: `${base}/icons/apple-touch-icon.png`,
   },
-  // Open Graph without an image on purpose: there is no real logo/brand
-  // asset in the project yet, and a made-up one is worse than none.
   openGraph: {
     type: "website",
     siteName: "כרם טויס",
     title: "כרם טויס — יבוא ושיווק צעצועים",
     description: SITE_DESCRIPTION,
     locale: "he_IL",
+    images: LINK_PICTURE,
   },
   appleWebApp: {
     capable: true,
