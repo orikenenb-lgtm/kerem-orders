@@ -51,6 +51,8 @@ const part = (p: Page, title: string) => p.getByRole("region", { name: title, ex
 const line = (p: Page | Locator, x: FinProduct) => p.locator(`[data-product="${x.id}"]`).first();
 const take = (l: Locator) => l.getByRole("button", { name: /^נגמר: / });
 const back = (l: Locator) => l.getByRole("button", { name: /^להחזיר: / });
+/** "נסו שוב", "בדיקה חוזרת", "ביטול" … of one line. */
+const help = (l: Locator, name: string) => l.getByRole("button", { name: new RegExp(`^${name}: `) });
 const question = (p: Page) => p.getByTestId("finished-ask");
 /** A tap counts only 400 ms after the question opened, and after it was answered. Nobody's finger is faster. */
 const GUARD = 480;
@@ -281,7 +283,7 @@ test.describe("when it does not work", () => {
     await finish(p, l);
     await expect(l.getByRole("alert")).toHaveText("אין חיבור. שום דבר לא השתנה.");
     expect(f.requests).toEqual([]);
-    await tap(btn(l, "נסו שוב"));
+    await tap(help(l, "נסו שוב"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.updates).toHaveLength(1);
     await done();
@@ -294,7 +296,7 @@ test.describe("when it does not work", () => {
     await finish(p, l);
     await expect(l.getByRole("alert")).toContainText("אין חיבור.");
     expect(f.requests).toHaveLength(1);
-    await tap(btn(l, "נסו שוב"));
+    await tap(help(l, "נסו שוב"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.requests).toHaveLength(1);
     expect(f.updates).toHaveLength(1);
@@ -312,7 +314,7 @@ test.describe("when it does not work", () => {
     f.cut.set("read", DEAD);
     await finish(p, line(p, BALL));
     await expect(line(p, BALL).getByRole("status")).toContainText("עוד לא ידוע אם ההעברה נעשתה", LATER);
-    await tap(btn(line(p, BALL), "בדיקה חוזרת"));
+    await tap(help(line(p, BALL), "בדיקה חוזרת"));
     await expect(line(p, BALL).getByRole("status")).toHaveText(GONE);
     expect(f.updates.map((u) => u.product)).toEqual([GUN.name, BALL.name]);
     expect(f.callsOf("apply")).toHaveLength(2);
@@ -325,7 +327,7 @@ test.describe("when it does not work", () => {
     f.rivhitWill = ["mute"];
     await finish(p, l);
     await expect(l.getByRole("status")).toHaveText("לא ידוע אם רווחית קלטה את ההעברה. הבדיקה החוזרת בטוחה: שום דבר לא נכתב פעמיים.");
-    await tap(btn(l, "בדיקה חוזרת"));
+    await tap(help(l, "בדיקה חוזרת"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.updates).toHaveLength(1);
     expect(f.requests).toHaveLength(1);
@@ -338,10 +340,10 @@ test.describe("when it does not work", () => {
     f.rivhitWill = ["silent", "refuses"];
     await finish(p, l);
     await expect(l.getByRole("alert")).toHaveText("רווחית לא ענתה, ושום דבר עוד לא השתנה.");
-    await tap(btn(l, "נסו שוב"));
+    await tap(help(l, "נסו שוב"));
     await expect(l.getByRole("alert")).toHaveText("רווחית לא קיבלה את ההעברה: הפריט חסום לעדכון. שום דבר לא השתנה.");
     expect(f.requests).toHaveLength(1);
-    await tap(btn(l, "נסו שוב")); // that one is over, so this is a new one
+    await tap(help(l, "נסו שוב")); // that one is over, so this is a new one
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.requests).toHaveLength(2);
     expect(f.updates).toHaveLength(1);
@@ -372,13 +374,13 @@ test.describe("when it does not work", () => {
     const { p, done } = await open(browser, baseURL, f);
     await finish(p, line(p, GUN));
     await expect(line(p, GUN).getByRole("alert")).toContainText("יש למוצר הזה שינוי אחר שעוד לא הסתיים (שם, ברקוד או מחיר).");
-    await expect(btn(line(p, GUN), "נסו שוב")).toBeVisible();
+    await expect(help(line(p, GUN), "נסו שוב")).toBeVisible();
     await p.getByRole("searchbox").fill("כדור ים ישן");
     await tap(back(line(p, SEA)));
     await expect(question(p)).toContainText("לקטגוריה הקודמת שלו");
     await answer(p);
     await expect(line(p, SEA).getByRole("alert")).toContainText("לא ידוע מאיזו קטגוריה המוצר בא");
-    await tap(btn(line(p, SEA), "סגירה"));
+    await tap(help(line(p, SEA), "סגירה"));
     await expect(back(line(p, SEA))).toBeVisible();
     await tap(btn(p, "סגירת החיפוש"));
     f.forbidden = true;
@@ -444,7 +446,7 @@ test.describe("a page that was closed in the middle", () => {
     running.status = "pending";
     await f.apply(running);
     await expect(line(top, DOLL).getByRole("status")).toHaveText(GONE, { timeout: 10_000 });
-    await tap(btn(line(top, GUN), "להמשיך"));
+    await tap(help(line(top, GUN), "להמשיך"));
     await expect(line(top, GUN).getByRole("status")).toHaveText(GONE);
     expect(f.updates).toEqual([DOLL, GUN].map((x) => ({ product: x.name, group: 999 })));
     // One that stops in a list further down stays there. The number is that of the lines he sees on top.
@@ -458,11 +460,11 @@ test.describe("a page that was closed in the middle", () => {
     await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו (2)");
     await expect(part(p, "כנראה נגמרו").getByRole("heading")).toHaveText("כנראה נגמרו (2)");
     // Given up: with a question, because Rivhit may have it.
-    await tap(btn(line(top, SEA), "סגירה"));
+    await tap(help(line(top, SEA), "סגירה"));
     await expect(question(p)).toContainText("לסגור בלי לבדוק? אם רווחית כבר קלטה את השינוי של ״כדור ים ישן״, האתר יתעדכן לבד תוך 15 דקות.");
     await answer(p);
     await expect(back(line(top, SEA))).toBeVisible();
-    await tap(btn(line(top, SOAP), "סגירה")); // refused is over: nothing to ask
+    await tap(help(line(top, SOAP), "סגירה")); // refused is over: nothing to ask
     await expect(take(line(top, SOAP))).toBeVisible();
     expect(refused.status).toBe("cancelled");
     await expect(top.getByRole("heading")).toHaveText("העברות שלא הסתיימו");
@@ -485,7 +487,7 @@ test.describe("a page that was closed in the middle", () => {
     await expect(line(top, JELLY).getByRole("status")).toHaveText("מעביר…");
     d.open();
     await expect(line(top, JELLY).getByRole("status")).toHaveText(GONE, { timeout: 10_000 });
-    await tap(btn(line(top, GUN), "להמשיך"));
+    await tap(help(line(top, GUN), "להמשיך"));
     await expect(line(top, GUN).getByRole("status")).toHaveText(GONE);
     await expect(top).toContainText("הכול הסתיים.");
     expect(f.updates.map((u) => u.product)).toEqual([JELLY.name, GUN.name]);
@@ -497,7 +499,7 @@ test.describe("a page that was closed in the middle", () => {
     f.leftOver(GUN.id, "in_progress").dead = true;
     const { p, done } = await open(browser, baseURL, f);
     const l = line(part(p, "העברות שלא הסתיימו"), GUN);
-    await tap(btn(l, "בדיקה חוזרת"));
+    await tap(help(l, "בדיקה חוזרת"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     await done();
   });
@@ -508,9 +510,9 @@ test.describe("a page that was closed in the middle", () => {
     f.rivhitWill = ["mute"];
     await finish(p, l);
     f.touched.add(GUN.id); // his father changed its price there meanwhile
-    await tap(btn(l, "בדיקה חוזרת"));
+    await tap(help(l, "בדיקה חוזרת"));
     await expect(l.getByRole("status")).toHaveText("המוצר השתנה ברווחית באמצע, ולכן ההעברה נעצרה.");
-    await tap(btn(l, "להתחיל מחדש"));
+    await tap(help(l, "להתחיל מחדש"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.requests.map((r) => r.status)).toEqual(["cancelled", "done"]);
     expect(f.updates).toHaveLength(1);
@@ -524,14 +526,28 @@ test.describe("a page that was closed in the middle", () => {
     await finish(p, l);
     await expect(l.getByRole("status")).toContainText("לא ידוע אם רווחית קלטה את ההעברה.");
     f.rivhit.set(GUN.id, GUN.group_id);
-    await tap(btn(l, "בדיקה חוזרת"));
+    await tap(help(l, "בדיקה חוזרת"));
     await expect(l.getByRole("status")).toHaveText("ההעברה לא מופיעה ברווחית: היא לא הגיעה, או שמישהו ביטל אותה שם. היא לא נשלחה שוב.");
     expect(f.updates).toHaveLength(1);
     expect(sales(f)).toContain(GUN.name);
-    await tap(btn(l, "נסו שוב")); // he still wants it: a new request, and the second one that somebody asked for
+    await tap(help(l, "נסו שוב")); // he still wants it: a new request, and the second one that somebody asked for
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.requests.map((r) => r.status)).toEqual(["failed", "done"]);
     expect(f.updates).toHaveLength(2);
+    await done();
+  });
+
+  test("whoever goes from button to button hears for which product each of them is", async ({ browser, baseURL }) => {
+    const f = world();
+    f.leftOver(DOLL.id, "pending");
+    f.leftOver(SOAP.id, "failed", false, "הפריט חסום לעדכון");
+    f.leftOver(SCOOTER.id, "unknown");
+    const { p, done } = await open(browser, baseURL, f);
+    const top = part(p, "העברות שלא הסתיימו");
+    await expect(top.locator("[data-product]")).toHaveCount(3);
+    const names = await top.getByRole("button").evaluateAll((all) => all.map((b) => `${b.textContent} | ${b.getAttribute("aria-label")}`));
+    expect(names.sort()).toEqual([[DOLL, "להמשיך", "ביטול"], [SOAP, "נסו שוב", "סגירה"], [SCOOTER, "בדיקה חוזרת", "סגירה"]]
+      .flatMap(([x, ...both]) => (both as string[]).map((b) => `${b} | ${b}: ${(x as FinProduct).name}`)).sort());
     await done();
   });
 
@@ -540,7 +556,7 @@ test.describe("a page that was closed in the middle", () => {
     const l = line(p, GUN);
     f.rivhitWill = ["silent"];
     await finish(p, l);
-    await tap(btn(l, "ביטול"));
+    await tap(help(l, "ביטול"));
     await expect(question(p)).toContainText(`לבטל את הבקשה? עוד לא השתנה כלום, ו״${show(GUN)}״ יישאר כמו שהוא.`);
     await answer(p);
     await expect(take(l)).toBeVisible();

@@ -58,6 +58,7 @@ export default function FinishedButton({ product, finished = false, category = n
     else void drop(product);
   };
   const open = step?.request && step.request.status !== "failed" ? step.request.status : null;
+  const giveUp = open === "pending" ? "ביטול" : "סגירה";
   const words = asked && askHe(asked.q, step?.at === "done" ? step.category : category);
   const say = step?.say;
 
@@ -75,11 +76,9 @@ export default function FinishedButton({ product, finished = false, category = n
           {step?.at === "stop" ? (
             <>
               {say?.help === "hide" ? <Link href="/admin/hidden" style={{ ...btn, ...helps }}>{say.label}</Link>
-                : say?.help ? <button type="button" onClick={() => (say.help === "go" ? goOn(product) : void (say.help === "anew" ? anew(product) : move(product, step.back)))} style={{ ...btn, ...helps }}>{say.label}</button> : null}
+                : say?.help ? <button type="button" onClick={() => (say.help === "go" ? goOn(product) : void (say.help === "anew" ? anew(product) : move(product, step.back)))} aria-label={`${say.label}: ${name}`} style={{ ...btn, ...helps }}>{say.label}</button> : null}
               {open !== "in_progress" && (
-                <button type="button" onClick={open ? ask(open === "pending" ? "drop" : "drop-unknown") : () => void drop(product)} style={{ ...btn, ...quiet }}>
-                  {open === "pending" ? "ביטול" : "סגירה"}
-                </button>
+                <button type="button" onClick={open ? ask(open === "pending" ? "drop" : "drop-unknown") : () => void drop(product)} aria-label={`${giveUp}: ${name}`} style={{ ...btn, ...quiet }}>{giveUp}</button>
               )}
             </>
           ) : (
