@@ -20,6 +20,10 @@
 //   * One item per document. A count of 300 differences makes 300 small
 //     documents — each line succeeds or fails on its own, a resend can never
 //     duplicate a neighbour, and the payload is far below 64 KB.
+//   * A move of an item to another group (apply_item_edit) sends the stored
+//     record with nothing but the group replaced, never over a change that
+//     somebody made in Rivhit since. When its answer was lost it is looked up
+//     first, and an hour after it was asked for it is only looked up.
 //   * Simulation mode never writes `products` (the engine never calls
 //     updateProductStock / updateProductFields unless mode === 'live'); the
 //     caller hands in a fake Rivhit so nothing leaves the server.
