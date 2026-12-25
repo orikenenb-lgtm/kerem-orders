@@ -79,14 +79,12 @@ function Screen() {
     setLists(fresh);
     setState("ok");
   }, []);
-  useEffect(() => { void load(); }, [load]);
-
-  // When the last one is through, the lists are read again: "הועברו לאחרונה" has it now, with who and when.
+  // At once, and again when the last one is through: "הועברו לאחרונה" has it now, with who and when.
   useSyncExternalStore(subscribe, stepsNo, stepsNo);
   const moved = movedNo(), working = onTheWay();
-  const known = useRef(moved);
+  const known = useRef(-1);
   useEffect(() => {
-    if (working || known.current === moved) return;
+    if (known.current === moved || (working && known.current >= 0)) return;
     known.current = moved;
     void load();
   }, [working, moved, load]);
