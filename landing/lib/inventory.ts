@@ -310,7 +310,7 @@ export function editErrorHe(lastError: string | null | undefined): string {
   if (taken) return `הקוד כבר שייך למוצר אחר: ${taken[1]}`;
   const field: Record<string, string> = {
     item_name: "שם הפריט", barcode: "ברקוד נוסף", sku: "מק״ט", item_part_num: "מק״ט", price: "מחיר", sale_nis: "מחיר",
-    description: "תיאור מורחב", item_extended_description: "תיאור מורחב",
+    description: "תיאור מורחב", item_extended_description: "תיאור מורחב", category: "קטגוריה",
   };
   // Every other word of the program in brackets tells him nothing.
   return e.replace(/\s*\(([A-Za-z][\w ,.:-]*)\)/g, (_all, list: string) => {

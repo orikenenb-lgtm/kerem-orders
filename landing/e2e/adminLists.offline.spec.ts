@@ -730,7 +730,7 @@ test.describe("prices", () => {
 // ==================================================================== search
 
 test.describe("search", () => {
-  for (const url of ["admin/prices/", "admin/collections/", "admin/hidden/", "admin/fix-images/", "admin/images-review/"]) {
+  for (const url of ["admin/prices/", "admin/collections/", "admin/hidden/", "admin/finished/", "admin/fix-images/", "admin/images-review/"]) {
     test(`${url}: a product is found by its name as the screen shows it, and by words that are not side by side`, async ({ browser, baseURL }) => {
       const { p, db, done } = await open(browser, baseURL, url);
       if (url.includes("collections")) await p.locator("#col-toggle-A").click();

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import ProductImage from "../../../components/ProductImage";
 import { tokens } from "../../../../lib/ui";
 import { countHe, formatQty, isItemLine, PICK_LABEL, UNMARKED, type LineView, type MarkState, type PickStatus, type Products, type QuoteLine } from "../../../../lib/quotes";
-import { useBackCloses } from "./backCloses";
+import { useBackCloses } from "../../components/backCloses";
 import { bigBtn, choiceBtn, h2, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 

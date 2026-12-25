@@ -33,7 +33,7 @@ import QuoteView from "./components/QuoteView";
 import EditView from "./components/EditView";
 import NewView from "./components/NewView";
 import { ErrorBox, Notice, SendingNotice } from "./components/StatusBits";
-import { onWindowStep } from "./components/backCloses";
+import { onWindowStep } from "../components/backCloses";
 import { choiceBtn, note, row, smallBtn, stack } from "./components/styles";
 
 // Few people need these two, so their code is not a part of the page. For them it comes right after the list.

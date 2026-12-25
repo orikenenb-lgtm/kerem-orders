@@ -6,12 +6,13 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useEffect, useMemo, useState, type MouseEvent, type PointerEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type PointerEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
 import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
+import { useAuth } from "../../lib/auth";
 import { putInCart, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
@@ -39,9 +40,15 @@ function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> 
 }
 
 export default function ProductView({ id, onBack }: Props) {
-  const c = useCatalog("member");
+  const now = useCatalog("member");
+  const { isManager } = useAuth();
+  // On this page a manager takes a finished product off the shop (Staff, below). The list does not have it any more then,
+  // and the page stays as it was, similar products and all: it goes on with the last list that had it.
+  const [last, setLast] = useState(now);
+  if (isManager && last !== now && now.byId.has(id)) setLast(now);
+  const c = isManager && !now.byId.has(id) && last.byId.has(id) ? last : now;
   const p = c.byId.get(id);
-  if (p) return <Details key={id} p={p} c={c} onBack={onBack} />;
+  if (p) return <Details key={id} p={p} c={c} onBack={onBack} staff={isManager} />;
   // "Not found" is a fact only when the server has just said what there is.
   if (!id || (c.fresh && c.status === "ready")) {
     return (
@@ -97,7 +104,14 @@ const show: ShowPart = (f, x, y) => {
 /** The big photo follows the mouse. A finger moves it by itself. */
 const follow = (e: PointerEvent<HTMLDivElement>) => { if (e.pointerType === "mouse") show(e.currentTarget, e.clientX, e.clientY); };
 
-function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"] }) {
+/** The line of a manager. Nobody else downloads it. Its place is there from the start. */
+function Staff({ p }: { p: CatalogRow }) {
+  const [Line, setLine] = useState<ComponentType<{ product: CatalogRow }> | null>(null);
+  useEffect(() => { void import("../admin/components/FinishedLine").then((m) => setLine(() => m.default), () => { /* the page is whole without it */ }); }, []);
+  return <div style={{ minHeight: 56 }}>{Line && <Line product={p} />}</div>;
+}
+
+function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: Props["onBack"]; staff: boolean }) {
   const { vatIncluded } = useShopSettings();
   const product = { ...p, price: p.price ?? 0 };
   const step = ffQty ? stepOf(product) : 1;
@@ -218,6 +232,7 @@ function Details({ p, c, onBack }: { p: CatalogRow; c: Catalog; onBack?: Props["
               <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
             </div>
           )}
+          {staff && <Staff p={p} />}
         </div>
       </div>
 

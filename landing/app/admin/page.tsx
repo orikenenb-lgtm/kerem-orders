@@ -886,6 +886,7 @@ function ProductsTab() {
                 {out.length > 0 ? "ב-14 הימים האחרונים. " : "ב-14 הימים האחרונים לא הועבר מוצר. "}
                 מוצר שמועבר ל״ניגמרים״ ברווחית יורד מהאתר בעדכון הבא — תוך 15 דקות, או מיד עם ״עדכון עכשיו״ — ומופיע כאן.
                 {back.length > 0 ? ` ${howMany(back.length, "מוצר אחד חזר", "מוצרים חזרו")} מ״ניגמרים״ למכירה.` : ""}
+                {" "}שכחו להעביר מוצר? <Link href="/admin/finished" style={{ color: tokens.accent, display: "inline-block", padding: "0.7rem 0", margin: "-0.7rem 0" }}>מעבירים אותו מכאן</Link>.
               </div>
               {moves.length > 0 && (
                 <>
@@ -939,6 +940,13 @@ function ProductsTab() {
             </div>
           </div>
         )}
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>מוצרים שנגמרו</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מוצר נגמר ועדיין מופיע באתר? מוצאים אותו כאן ולוחצים ״נגמר״: הוא עובר ל״ניגמרים״ ברווחית ויורד מהאתר. אפשר להחזיר בלחיצה.</div>
+          </div>
+          <Link href="/admin/finished" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>מוצרים שנגמרו ←</Link>
+        </div>
         <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
           <div>
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>הסתרה מהאתר</div>

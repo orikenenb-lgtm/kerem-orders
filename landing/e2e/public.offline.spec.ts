@@ -372,7 +372,7 @@ test("a customer's own list: its name and its size, no number before it is known
 
 // ------------------------------------------------------------------------------------------ around every page --
 
-const ADMIN = ["admin/", "admin/inventory/", "admin/prices/", "admin/hidden/", "admin/collections/", "admin/fix-images/", "admin/images-review/", "admin/customers/", "admin/agents/", "admin/team/"];
+const ADMIN = ["admin/", "admin/inventory/", "admin/prices/", "admin/hidden/", "admin/finished/", "admin/collections/", "admin/fix-images/", "admin/images-review/", "admin/customers/", "admin/agents/", "admin/team/"];
 for (const [name, device] of [...DEVICES, ["small phone", SMALL]] as const) test(`${name}: the staff's update button is at the top of every admin page and lies on nothing`, async ({ browser, baseURL }) => {
   test.slow();
   const x = await visit(browser, baseURL, device, { shop: BOSS, signedIn: true }), { page } = x;

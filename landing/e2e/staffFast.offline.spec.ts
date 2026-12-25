@@ -1416,7 +1416,7 @@ test.describe("admin", () => {
 test.describe("with every call to the server held back", () => {
   const PAGES: [url: string, title: string | RegExp][] = [
     ["admin/", "ניהול"], ["admin/quotes/", "הצעות מחיר"], ["admin/inventory/", "ספירת מלאי"], ["admin/customers/", "לקוחות"], ["admin/collections/", "קטלוגים מותאמים ללקוחות"],
-    ["admin/prices/", "שינוי מחירים"], ["admin/hidden/", "הסתרה מהאתר"], ["admin/agents/", "סוכנים"], ["admin/team/", "ניהול הרשאות"], ["admin/images-review/", "יישור תמונות"], ["admin/fix-images/", "תיקון תמונות"],
+    ["admin/prices/", "שינוי מחירים"], ["admin/hidden/", "הסתרה מהאתר"], ["admin/finished/", "מוצרים שנגמרו"], ["admin/agents/", "סוכנים"], ["admin/team/", "ניהול הרשאות"], ["admin/images-review/", "יישור תמונות"], ["admin/fix-images/", "תיקון תמונות"],
   ];
   for (const known of [false, true]) {
     test(`every admin page shows its title and the menu, ${known ? "on a repeat visit" : "on the first visit"}`, async ({ browser, baseURL }) => {

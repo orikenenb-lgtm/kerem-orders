@@ -17,7 +17,7 @@ import {
 import Scanner from "../../inventory/components/Scanner";
 import WedgeInput, { QTY_MISSED, SCAN_MISSED, type WedgeHandle } from "../../inventory/components/WedgeInput";
 import { fetchCorrection, getPickStore, keepScanWhole, scansWhole, setPickStatus, type QuoteViewProps } from "./api";
-import { useBackCloses } from "./backCloses";
+import { useBackCloses } from "../../components/backCloses";
 import DiffTable, { CommentsDiff } from "./DiffTable";
 import FinishSheet from "./FinishSheet";
 import { OthersMarks, UnsentDrafts } from "./ListView";

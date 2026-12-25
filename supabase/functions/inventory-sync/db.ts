@@ -12,7 +12,8 @@
 //
 // Columns and CHECK values follow supabase/2026-11-inventory-count.sql and
 // CONTRACT.md Addendum 1 (rivhit_baseline_qty / rivhit_baseline_at on lines,
-// product_edit_requests.rivhit_before, sync_status 'skipped'). The sync never
+// product_edit_requests.rivhit_before, sync_status 'skipped'); the group of a
+// request and its started_at follow 2026-12-finished-products.sql. The sync never
 // touches inventory_counts.version, counted_qty or baseline_qty; mode is
 // written only while it is still null.
 //
@@ -31,7 +32,8 @@ const LINE_COLS =
   'rivhit_baseline_qty,rivhit_baseline_at,version'
 const EDIT_COLS =
   'id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,' +
-  'old_price,new_price,old_description,new_description,status,attempts,last_error,rivhit_before'
+  'old_price,new_price,old_description,new_description,old_group_id,new_group_id,old_category,new_category,' +
+  'status,attempts,last_error,rivhit_before,started_at'
 
 const DEFAULT_SETTINGS: Settings = {
   rivhit_writes_enabled: false,
@@ -160,9 +162,10 @@ export function supabaseDb(admin: Sb, triggeredBy: string | null): Db {
       return (data as EditRow | null) ?? null
     },
 
-    async claimEdit(requestId: string, from: EditStatus, patch: EditPatch) {
-      const { data, error } = await admin.from('product_edit_requests')
-        .update(patch).eq('id', requestId).eq('status', from).select(EDIT_COLS)
+    async claimEdit(requestId: string, from: EditStatus, patch: EditPatch, left?: string) {
+      let q = admin.from('product_edit_requests').update(patch).eq('id', requestId).eq('status', from)
+      if (left) q = q.eq('started_at', left)
+      const { data, error } = await q.select(EDIT_COLS)
       if (error) fail('claimEdit', error)
       return Array.isArray(data) && data.length ? (data[0] as EditRow) : null
     },
@@ -181,6 +184,9 @@ export function supabaseDb(admin: Sb, triggeredBy: string | null): Db {
       if (fields.sku != null) patch.sku = fields.sku
       if (fields.price != null && Number(fields.price) > 0) patch.price = fields.price
       if (fields.description != null) patch.description = fields.description
+      if (fields.group_id !== undefined) patch.group_id = fields.group_id
+      if (fields.category !== undefined) patch.category = fields.category
+      if (fields.is_active !== undefined) patch.is_active = fields.is_active
       const { data, error } = await admin.from('products').update(patch).eq('id', productId).select('id')
       if (error) fail('updateProductFields', error)
       if (!Array.isArray(data) || !data.length) throw new Error('updateProductFields: product not found')
@@ -207,7 +213,7 @@ export async function loadSimSeedForCount(admin: Sb, lines: LineRow[]): Promise<
 
 /** Simulation seed for an item edit: the site's own copy of the item. */
 export async function loadSimItem(admin: Sb, productId: string) {
-  const { data, error } = await admin.from('products').select('rivhit_id,name,sku,barcode,stock_quantity,price,description').eq('id', productId).maybeSingle()
+  const { data, error } = await admin.from('products').select('rivhit_id,name,sku,barcode,stock_quantity,price,description,group_id').eq('id', productId).maybeSingle()
   if (error) fail('loadSimItem', error)
   if (!data || data.rivhit_id == null) return null
   return {
@@ -218,5 +224,6 @@ export async function loadSimItem(admin: Sb, productId: string) {
     quantity: Number(data.stock_quantity ?? 0),
     sale_nis: data.price == null ? null : Number(data.price),
     item_extended_description: data.description ?? '',
+    item_group_id: data.group_id == null ? null : Number(data.group_id),
   }
 }
