@@ -96,11 +96,19 @@ export interface EditRow {
   new_price?: number | string | null
   old_description?: string | null
   new_description?: string | null
+  /** The item's group in Rivhit, which is its category on the site: a move to
+   *  "ניגמרים" or back (finished_request). Null on every other request. */
+  old_group_id?: number | null
+  new_group_id?: number | null
+  old_category?: string | null
+  new_category?: string | null
   status: EditStatus
   attempts: number
   last_error: string | null
   /** The COMPLETE Item.List record read before the first Item.Update (R6). */
   rivhit_before: RivhitItem | null
+  /** When a run took it last. Written for moves only. */
+  started_at?: string | null
 }
 
 export interface EventIn {
@@ -111,7 +119,7 @@ export interface EventIn {
 }
 
 export type LinePatch = Partial<Omit<LineRow, 'id' | 'count_id' | 'product_id'>>
-export type EditPatch = Partial<Pick<EditRow, 'status' | 'attempts' | 'last_error' | 'rivhit_before'>> & { finished_at?: string | null }
+export type EditPatch = Partial<Pick<EditRow, 'status' | 'attempts' | 'last_error' | 'rivhit_before' | 'started_at'>> & { finished_at?: string | null }
 
 /** Everything the engine needs from the database. All writes that change a
  *  status are CONDITIONAL: they return false / null when the row was not in
@@ -147,7 +155,9 @@ export interface Db {
   logEvent(ev: EventIn): Promise<void>
   updateProductStock(productId: string, qty: number): Promise<void>
   getEdit(requestId: string): Promise<EditRow | null>
-  claimEdit(requestId: string, from: EditStatus, patch: EditPatch): Promise<EditRow | null>
+  /** `left` = the started_at of a run that died, still in the row: of two who
+   *  take its request over at the same moment, one gets it. */
+  claimEdit(requestId: string, from: EditStatus, patch: EditPatch, left?: string): Promise<EditRow | null>
   setEdit(requestId: string, expected: EditStatus, patch: EditPatch): Promise<boolean>
   updateProductFields(productId: string, fields: LocalItemFields): Promise<void>
 }
@@ -158,6 +168,10 @@ export interface LocalItemFields {
   sku?: string | null
   price?: number | null
   description?: string | null
+  // a move writes these three, and nothing else
+  group_id?: number
+  category?: string
+  is_active?: boolean
 }
 
 // ---- Rivhit adapter results ----
@@ -864,10 +878,13 @@ export interface Intended {
   item_part_num: string | null
   sale_nis: number | null
   item_extended_description: string | null
+  /** Only in a request that moves the item. */
+  item_group_id?: number
 }
 
 export type ChangeSet = {
   item_name: boolean; barcode: boolean; item_part_num: boolean; sale_nis: boolean; item_extended_description: boolean
+  item_group_id: boolean
 }
 
 const numOrNull = (v: unknown): number | null => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v))
@@ -877,6 +894,11 @@ const numOrNull = (v: unknown): number | null => (v == null || v === '' || !Numb
 export function effectiveSku(it: { item_part_num?: unknown; barcode?: unknown }): string {
   return normStr(it.item_part_num) || normStr(it.barcode)
 }
+
+/** "ניגמרים" and groups with such a name: what stands there is not on the site.
+ *  The same rule as in rivhit-sync and as public.is_finished_group(). */
+export const isFinishedGroup = (id: number | null | undefined, name: string | null | undefined): boolean =>
+  id === 999 || /נ[י]?גמר/.test(name ?? '')
 
 /** product_edit_requests.new_* hold the FINAL intended values (a field the
  *  manager did not touch is copied from old_*, a cleared barcode is ''). A
@@ -890,6 +912,7 @@ export function requestedChanges(req: EditRow): ChangeSet {
     item_part_num: req.new_sku != null && !sameValue(req.new_sku, req.old_sku),
     sale_nis: np != null && !sameValue(np, numOrNull(req.old_price)),
     item_extended_description: req.new_description != null && !sameValue(req.new_description, req.old_description),
+    item_group_id: req.new_group_id != null && !sameValue(req.new_group_id, req.old_group_id),
   }
 }
 
@@ -907,10 +930,11 @@ export function intendedValues(req: EditRow, snap: RivhitItem): Intended {
     item_extended_description: ch.item_extended_description
       ? (req.new_description as string)
       : (snap.item_extended_description ?? null),
+    ...(ch.item_group_id ? { item_group_id: Number(req.new_group_id) } : {}),
   }
 }
 
-/** The full snapshot record with ONLY name / barcode / item_part_num replaced. */
+/** The full snapshot record with ONLY the intended fields replaced. */
 export function buildItemUpdatePayload(snap: RivhitItem, intended: Intended, requestRef?: string): Record<string, unknown> {
   const p: Record<string, unknown> = { item_id: snap.item_id }
   for (const [upd, lst] of ITEM_UPDATE_FIELDS) {
@@ -926,26 +950,32 @@ export function buildItemUpdatePayload(snap: RivhitItem, intended: Intended, req
   if (intended.item_extended_description != null && intended.item_extended_description !== '') {
     p.item_extended_description = intended.item_extended_description
   }
+  if (intended.item_group_id !== undefined) p.item_group_id = intended.item_group_id
   if (requestRef) p.request_reference = requestRef
   return p
 }
 
 const TARGET_KEYS = ['item_name', 'barcode', 'item_part_num', 'sale_nis', 'item_extended_description'] as const
+/** The group is a target only when the request moves the item. In every other
+ *  request it is one of the fields that have to read back unchanged. */
+const targetKeys = (targets: Intended): readonly (keyof Intended)[] =>
+  targets.item_group_id === undefined ? TARGET_KEYS : [...TARGET_KEYS, 'item_group_id']
 /** Stock moves through documents, not Item.Update, and can change between
  *  the snapshot and the read-back (a sale) — the only field not compared. */
 export const VOLATILE_ITEM_FIELDS: readonly string[] = ['quantity']
 
 /** R6: every field of the snapshot must read back unchanged, except the
- *  three target fields, which must equal their targets. Returns the Item.List
+ *  target fields, which must equal their targets. Returns the Item.List
  *  names of the fields that differ. */
 export function diffAgainstSnapshot(snap: RivhitItem, targets: Intended, back: RivhitItem): string[] {
   const bad: string[] = []
+  const keys = targetKeys(targets)
   for (const k of Object.keys(snap)) {
     if (VOLATILE_ITEM_FIELDS.includes(k)) continue
-    const expected = (TARGET_KEYS as readonly string[]).includes(k) ? (targets as any)[k] : snap[k]
+    const expected = (keys as readonly string[]).includes(k) ? (targets as any)[k] : snap[k]
     if (!sameValue(expected, back[k])) bad.push(k)
   }
-  for (const k of TARGET_KEYS) if (!(k in snap) && !sameValue(targets[k], back[k])) bad.push(k)
+  for (const k of keys) if (!(k in snap) && !sameValue(targets[k], back[k])) bad.push(k)
   return bad
 }
 
@@ -957,13 +987,24 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   const mode = opts.mode
   const req = await db.getEdit(requestId)
   if (!req) return { ok: false, error: 'INV_NOT_FOUND', request_id: requestId }
-  if (req.status !== 'pending' && req.status !== 'unknown') {
+  const ch = requestedChanges(req)
+  // A move that is still `in_progress` after 10 minutes was left behind by a
+  // run that died, and it would lock its product for good. It is taken up like
+  // an `unknown` one: the stored record says what happened, nothing is sent
+  // blindly.
+  const died = ch.item_group_id && req.status === 'in_progress' && !!req.started_at &&
+    now().getTime() - Date.parse(req.started_at) >= DEFAULT_STALE_MINUTES * 60_000
+  if (req.status !== 'pending' && req.status !== 'unknown' && !died) {
     return { ok: false, error: `INV_BAD_STATUS:${req.status}`, request_id: requestId, status: req.status }
   }
+  const was: EditStatus = died ? 'unknown' : req.status
   const log = async (kind: string, detail: Record<string, unknown> = {}) => {
     try { await db.logEvent({ kind, product_id: req.product_id, detail: { mode, request_id: requestId, ...detail } }) } catch { /* */ }
   }
-  const claimed = await db.claimEdit(requestId, req.status, { status: 'in_progress', attempts: (req.attempts || 0) + 1 })
+  const claimed = await db.claimEdit(requestId, req.status, {
+    status: 'in_progress', attempts: (req.attempts || 0) + 1,
+    ...(ch.item_group_id ? { started_at: now().toISOString() } : {}),
+  }, died ? req.started_at! : undefined)
   if (!claimed) return { ok: false, error: 'INV_CONFLICT', request_id: requestId }
   const finish = async (status: EditStatus, last_error: string | null, extra: Partial<EditSummary> = {}): Promise<EditSummary> => {
     await db.setEdit(requestId, 'in_progress', {
@@ -973,13 +1014,15 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
     return { ok: true, request_id: requestId, status, message: last_error ?? undefined, ...extra }
   }
   const transient = (k: string) => k === 'rate_limited' || k === 'timeout' || k === 'network'
-  const ch = requestedChanges(req)
+  // A move names its field as the site does, like the refusals below.
+  const named = (keys: readonly string[]) => keys.map((k) => (ch.item_group_id && k === 'item_group_id' ? 'category' : k)).join(', ')
   if (!Object.values(ch).some(Boolean)) return finish('failed', 'הבקשה אינה משנה אף שדה')
 
   // (2) the full current record
   const g = await rivhit.itemGet(req.rivhit_id)
-  if (transient(g.kind)) return finish(req.status, errText(g as any)) // nothing written; back where it was
-  if (g.kind !== 'ok') return finish('failed', errText(g as any))
+  if (transient(g.kind)) return finish(was, errText(g as any)) // nothing written; back where it was
+  // An `unknown` move may have arrived: a question that is refused does not say that it did not.
+  if (g.kind !== 'ok') return finish(ch.item_group_id && was === 'unknown' ? 'unknown' : 'failed', errText(g as any))
   const cur = g.data
   if (!cur) return finish('failed', 'הפריט לא נמצא ברווחית')
 
@@ -997,24 +1040,32 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
       !sameValue(numOrNull(cur.sale_nis), numOrNull(req.new_price))) conflicts.push('price')
     if (ch.item_extended_description && !sameValue(cur.item_extended_description, req.old_description) &&
       !sameValue(cur.item_extended_description, req.new_description)) conflicts.push('description')
+    if (ch.item_group_id && !sameValue(cur.item_group_id, req.old_group_id) && !sameValue(cur.item_group_id, req.new_group_id)) conflicts.push('category')
     if (conflicts.length) return finish('failed', `הפריט שונה ברווחית מאז הבקשה (${conflicts.join(', ')}) — לא עודכן`)
     snap = { ...cur }
     const saved = await db.setEdit(requestId, 'in_progress', { rivhit_before: snap })
     if (!saved) return { ok: false, error: 'INV_CONFLICT', request_id: requestId }
   }
   const targets = intendedValues(req, snap)
+  const keys = targetKeys(targets)
 
   // Where does Rivhit stand relative to snapshot + targets?
-  const others = diffAgainstSnapshot(snap, targets, cur).filter((k) => !(TARGET_KEYS as readonly string[]).includes(k))
+  const others = diffAgainstSnapshot(snap, targets, cur).filter((k) => !(keys as readonly string[]).includes(k))
   if (others.length) {
     return finish('unknown', `שדות אחרים בפריט שונו ברווחית מאז הצילום (${others.join(', ')}) — לא נשלח עדכון`, { mismatched: others })
   }
-  const stray = TARGET_KEYS.filter((k) => !sameValue(cur[k], targets[k]) && !sameValue(cur[k], snap![k]))
+  const stray = keys.filter((k) => !sameValue(cur[k], targets[k]) && !sameValue(cur[k], snap![k]))
   if (stray.length) {
-    return finish('unknown', `ערך לא צפוי ברווחית (${stray.join(', ')}) — לא נשלח עדכון`, { mismatched: [...stray] })
+    return finish('unknown', `ערך לא צפוי ברווחית (${named(stray)}) — לא נשלח עדכון`, { mismatched: [...stray] })
   }
 
-  const localFields: LocalItemFields = {
+  const localFields: LocalItemFields = targets.item_group_id !== undefined ? {
+    // A move changes where the item stands, and nothing else. On the way back
+    // the triggers of the site still hide what was hidden there by hand.
+    group_id: targets.item_group_id,
+    category: req.new_category ?? '',
+    is_active: !isFinishedGroup(targets.item_group_id, req.new_category),
+  } : {
     name: targets.item_name,
     barcode: normStr(targets.barcode),
     sku: effectiveSku(targets) || null,
@@ -1030,7 +1081,7 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
     }
   }
 
-  if (TARGET_KEYS.every((k) => sameValue(cur[k], targets[k]))) return finish('done', await applyLocal())
+  if (keys.every((k) => sameValue(cur[k], targets[k]))) return finish('done', await applyLocal())
 
   // (R5) duplicates, re-checked in the DB right before the write
   const codes: string[] = []
@@ -1044,7 +1095,7 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   // (3) Item.Update with the full snapshot record
   const payload = buildItemUpdatePayload(snap, targets, requestId)
   const u = await rivhit.itemUpdate(payload)
-  if (u.kind === 'rate_limited') return finish(req.status, errText(u))
+  if (u.kind === 'rate_limited') return finish(was, errText(u))
   if (u.kind === 'timeout' || u.kind === 'network') return finish('unknown', errText(u))
   if (u.kind !== 'ok') return finish('failed', errText(u as any))
 
@@ -1053,7 +1104,7 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   if (b.kind !== 'ok' || !b.data) return finish('unknown', 'העדכון נשלח אך לא ניתן היה לקרוא את הפריט בחזרה')
   const mismatched = diffAgainstSnapshot(snap, targets, b.data)
   if (mismatched.length) {
-    return finish('unknown', `הקריאה החוזרת מרווחית אינה תואמת (${mismatched.join(', ')})`, { mismatched })
+    return finish('unknown', `הקריאה החוזרת מרווחית אינה תואמת (${named(mismatched)})`, { mismatched })
   }
   return finish('done', await applyLocal())
 }
