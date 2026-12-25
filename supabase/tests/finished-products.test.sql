@@ -12,16 +12,16 @@ set client_min_messages = warning;
 begin;
 
 -- ------------------------------------------------------------------ helpers --
-create temp table passed (n integer); insert into passed values (0);
+create temp sequence passed;      -- a rollback does not take its numbers back
 create function pg_temp.ok(p_name text, p_ok boolean) returns void language plpgsql as $$
 begin
   if p_ok is not true then raise exception 'FAIL: %', p_name; end if;
-  update passed set n = n + 1;
+  perform nextval('passed');
 end $$;
 create function pg_temp.eq(p_name text, p_got text, p_want text) returns void language plpgsql as $$
 begin
   if p_got is distinct from p_want then raise exception 'FAIL: % — got [%], want [%]', p_name, p_got, p_want; end if;
-  update passed set n = n + 1;
+  perform nextval('passed');
 end $$;
 -- 1 owner, 2 manager, 3 count_approve, 4 count_only, 5 viewer, 6 customer, 7 agent
 create function pg_temp.who(n integer) returns uuid language sql immutable as $$ select ('aaaaaaaa-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid $$;
@@ -164,8 +164,8 @@ insert into r values ('name', pg_temp.run(1, format('select public.inv_request_i
 select pg_temp.eq('and the other way round', pg_temp.ask(2), 'INV_EDIT_PENDING:' || (select id from r where k = 'name'));
 select pg_temp.ok('an edit of the name has no group', (select old_group_id is null and new_group_id is null and new_category is null from public.product_edit_requests where id::text = (select id from r where k = 'name')));
 select pg_temp.run(1, format('select public.inv_close_item_edit(%L, ''not needed'')', (select id from r where k = 'name')));
-select pg_temp.ok('a closed one is in nobody''s way', (select status = 'pending' and new_group_id = 999 from pg_temp.asked(2)));
-select pg_temp.ok('nulls are copied as they are', (select old_barcode is null and new_barcode is null and old_description = '' and new_description = '' from pg_temp.asked(3)));
+select pg_temp.ok('a closed one is in nobody''s way; no description is an empty one', (select status = 'pending' and new_group_id = 999 and old_description = '' and new_description = '' from pg_temp.asked(2)));
+select pg_temp.ok('no barcode stays no barcode', (select old_barcode is null and new_barcode is null and old_barcode is not distinct from new_barcode from pg_temp.asked(3)));
 select pg_temp.ok('one that is hidden on the site can be moved', (select new_group_id = 999 from pg_temp.asked(6)));
 select pg_temp.eq('no such product', pg_temp.ask(77), 'INV_NOT_FOUND');
 select pg_temp.eq('no product at all', pg_temp.run(1, 'select public.finished_request(null)'), 'INV_NOT_FOUND');
@@ -176,6 +176,7 @@ update public.products set category = 'נגמרים' where id = pg_temp.pid(4); 
 select pg_temp.ok('the group is called what its products say', (select new_group_id = 999 and new_category = 'נגמרים' from pg_temp.asked(9)));
 rollback to other_name;
 update public.products set category = '' where group_id = 999;
+select pg_temp.eq('its number is enough', pg_temp.ask(4), 'INV_ALREADY_FINISHED');
 select pg_temp.ok('and "ניגמרים" when none does', (select new_group_id = 999 and new_category = 'ניגמרים' from pg_temp.asked(9)));
 rollback to other_name;
 
@@ -194,9 +195,10 @@ select pg_temp.eq('it is on the site again', pg_temp.site(1) || ' ' || pg_temp.l
 select pg_temp.eq('nobody knows where it was before', pg_temp.ask(4, true) || '/' || pg_temp.ask(7, true), 'INV_NO_FORMER_GROUP/INV_NO_FORMER_GROUP');
 insert into public.rivhit_moves (product_id, from_group, from_category, to_group, to_category, detected_at, initial) values
   (pg_temp.pid(4), 7, 'מכוניות', 999, 'ניגמרים', now() - interval '90 days', true), (pg_temp.pid(4), 999, 'ניגמרים', 5, 'כדורים', now() - interval '80 days', false), (pg_temp.pid(4), 5, 'כדורים', 999, 'ניגמרים', now() - interval '70 days', false),
+  (pg_temp.pid(4), 999, 'ניגמרים', 8, 'בובות', now() - interval '60 days', false),
   (pg_temp.pid(5), 7, 'מכוניות', 999, 'ניגמרים', now() - interval '90 days', true), (pg_temp.pid(5), 61, 'נגמרים 2023', 999, 'ניגמרים', now() - interval '70 days', false),
   (pg_temp.pid(7), 5, 'כדורים', 999, 'ניגמרים', now() - interval '90 days', false), (pg_temp.pid(7), 7, 'מכוניות', 60, 'נגמרים 2024', now() - interval '70 days', false);
-select pg_temp.ok('it was there twice: the last time counts', (select new_group_id = 5 and new_category = 'כדורים' from pg_temp.asked(4, true)));
+select pg_temp.ok('it was there twice: the last move into the group counts, and no other', (select new_group_id = 5 and new_category = 'כדורים' from pg_temp.asked(4, true)));
 select pg_temp.ok('a finished group of another number: the move into that one counts', (select new_group_id = 7 and new_category = 'מכוניות' from pg_temp.asked(7, true)));
 select pg_temp.eq('it came from another finished group', pg_temp.ask(5, true), 'INV_NO_FORMER_GROUP');
 select pg_temp.engine(id::text) from public.product_edit_requests where product_id = pg_temp.pid(6) and status = 'pending';
@@ -236,6 +238,12 @@ select pg_temp.sync(pg_temp.rivhit('{"103": {"group": 999, "category": "ניגמ
 select pg_temp.pass('5 hours');
 select pg_temp.engine((select id from r where k = 'doll'));
 select pg_temp.eq('confirmed only later: it was him all the same', pg_temp.item('moved', 3)->>'by', 'Boss');
+-- Rivhit refused it here, and his father moved it a few minutes later.
+insert into r values ('by father', pg_temp.ask(9));
+update public.product_edit_requests set status = 'failed', finished_at = clock_timestamp() where id::text = (select id from r where k = 'by father');
+select pg_temp.sync(pg_temp.rivhit('{"109": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.ok('refused here and done in Rivhit: that was not him', pg_temp.item('moved', 9)->'by' = 'null');
+delete from public.rivhit_moves where product_id = pg_temp.pid(9); update public.products set group_id = 5, category = 'כדורים', is_active = true where id = pg_temp.pid(9); delete from public.rivhit_moves where product_id = pg_temp.pid(9);
 insert into public.products (id, name, price, rivhit_id, group_id, category, is_active) select pg_temp.pid(1000 + g), 'N' || g, 1, 1000 + g, 999, 'ניגמרים', false from generate_series(1, 70) g;
 insert into public.rivhit_moves (product_id, from_group, to_group, to_category, detected_at) select pg_temp.pid(1000 + g), 5, 999, 'ניגמרים', now() - g * interval '1 hour' from generate_series(1, 70) g;
 select pg_temp.eq('60 at the most, the newest', (select count(*) || ' ' || (min(x->>'moved_at')::timestamptz >= now() - interval '66 hours') from jsonb_array_elements(pg_temp.lists()->'moved') x), '60 true');
@@ -309,6 +317,10 @@ select pg_temp.eq('WITHOUT THE TRIGGER, on the way back: hidden again', pg_temp.
 rollback to back_now;
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
 select pg_temp.eq('with it: on the site', pg_temp.site(1) || ' ' || pg_temp.log(1), '5 כדורים shown 5>999 999>5');
+insert into r values ('new name', pg_temp.run(1, format('select public.inv_request_item_edit_v2(%L, ''Ball 3'', null, null)', pg_temp.pid(1))));
+update public.product_edit_requests set requested_at = clock_timestamp(), status = 'done', finished_at = clock_timestamp() where id::text = (select id from r where k = 'new name');
+select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
+select pg_temp.eq('and a new name in the same minute changes nothing about that', pg_temp.site(1), '5 כדורים shown');
 -- The run looked at the groups of the site before the way back was finished: then it only puts away what it did not write.
 update public.products set is_active = false where updated_at < clock_timestamp() and rivhit_id = 101;
 select pg_temp.eq('nor is it put away with those that the run did not write', pg_temp.site(1), '5 כדורים shown');
@@ -326,6 +338,8 @@ insert into r values ('refused', pg_temp.ask(1));
 update public.product_edit_requests set status = 'failed', finished_at = clock_timestamp() where id::text = (select id from r where k = 'refused');
 select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 999, "category": "ניגמרים"}}'));
 select pg_temp.eq('a request that was refused holds nothing', pg_temp.site(1), '999 ניגמרים hidden');
+select pg_temp.sync(pg_temp.rivhit('{"101": {"group": 8, "category": "בובות"}}'));
+select pg_temp.eq('nor when it was moved there by hand, and on', pg_temp.site(1), '8 בובות shown');
 rollback to quiet;
 insert into r values ('late', pg_temp.ask(1));
 update public.product_edit_requests set status = 'done', finished_at = clock_timestamp() where id::text = (select id from r where k = 'late');
@@ -334,7 +348,7 @@ select pg_temp.eq('Rivhit took it and the site did not: the sync brings it', pg_
 rollback to quiet;
 
 \o
-select n || ' checks of part 1 passed' as result from passed;
+select last_value || ' checks of part 1 passed' as result from passed;
 rollback;
 
 -- ============================================== two people, the same moment ==

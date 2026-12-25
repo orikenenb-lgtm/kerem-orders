@@ -1188,8 +1188,15 @@ t("an edit that is not a move sends byte for byte what it sent before there were
   f.rv.queue("itemUpdate", { kind: "timeout", message: "t" });
   await live(f);
   f.rv.st.items.get(101).item_group_id = 999;
-  const r = await live(f);
+  let r = await live(f);
   assert.equal(r.status, "unknown"); assert.equal(r.message, "שדות אחרים בפריט שונו ברווחית מאז הצילום (item_group_id) — לא נשלח עדכון");
+  f = editFixture({ new_name: "שם חדש" });
+  const update = f.rv.itemUpdate;
+  f.rv.itemUpdate = async (p) => { const x = await update(p); f.rv.st.items.get(101).item_group_id = 8; return x; };
+  assert.equal((await live(f)).message, "הקריאה החוזרת מרווחית אינה תואמת (item_group_id)");
+  f.rv.queue("itemGet", { kind: "rivhit_error", code: 500, message: "שגיאה כללית" });
+  r = await live(f);
+  assert.equal(r.status, "failed"); assert.equal(r.message, "שגיאה כללית");
 });
 
 t("what counts as finished: the same number and the same names in the sync, in the database and here", () => {
