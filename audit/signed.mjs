@@ -9,7 +9,7 @@ const lab = kit && await kit.open({ as: "guest", device: "phone" });
 const SITE = lab?.base ?? "https://orikenenb-lgtm.github.io/kerem-orders/";
 const PASS = kit ? "" : readFileSync(`${process.env.RUNNER_TEMP}/pass`, "utf8").trim();
 const CUSTOMER = kit ? ["person3@lab.invalid", "pass-3-word"] : ["live-check-customer@example.invalid", PASS], WORKER = kit ? ["person6@lab.invalid", "pass-6-word"] : ["live-check-worker@example.invalid", PASS], BOSS = kit ? ["person5@lab.invalid", "pass-5-word"] : ["live-check-manager@example.invalid", PASS];
-const N = Number(process.env.N_PRODUCTS || 674);
+const N = Number(process.env.N_PRODUCTS || 670);
 const out = new URL("./out/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
 const { id: build, db } = await (await fetch(`${SITE}build-id.json?t=${Date.now()}`)).json();
 const TRIES = kit ? 1 : 90;
@@ -162,6 +162,63 @@ await (async () => {
   }
   await m.context.close();
 })().catch(ended("manager"));
+await (async () => {
+  // ------------------------------------------------- what the owner agreed to on 24 December, late in the evening
+  const g = await open(PHONE);
+  await g.page.goto(SITE);
+  const tile = g.page.locator('section[aria-label="חדש במלאי ומבצעים"] a'); await tile.waitFor();
+  say("the tile of the sales is on the home page", /מבצעים/.test(await tile.innerText()), (await tile.innerText()).replace(/\s+/g, " "));
+  const names = (await g.page.locator("main").innerText()).replace(/\s+/g, " ");
+  say("one name for each thing", names.includes("התחברות") && names.includes("פתיחת חשבון") && !/כניסה לחשבון|חשבון לקוח|חשבון סיטונאי/.test(names));
+  await g.page.goto(`${SITE}login/?tab=express`); await g.page.waitForTimeout(700);
+  const form = (await g.page.locator("main").innerText()).replace(/\s+/g, " "), line = await g.page.locator("main input").first().evaluate((e) => getComputedStyle(e).borderTopColor);
+  say("the form has no word of the accounting program, and its fields have a line", !form.includes("רווחית") && line === "rgb(143, 130, 174)", line);
+  await g.context.close();
+
+  const a = await open(PHONE); let key = "", ref = "";
+  a.page.on("request", (r) => { const u = new URL(r.url()); if (/supabase\.co$/.test(u.host) && r.headers().apikey) { key = r.headers().apikey; ref = u.origin; } });
+  const outs = []; a.page.on("request", (r) => { if (r.url().includes("/auth/v1/logout")) outs.push(new URL(r.url()).search); });
+  await signIn(a.page, CUSTOMER);
+  const cards = a.page.locator("[data-pid]"); await cards.first().waitFor();
+  await a.page.evaluate(() => scrollTo(0, 1500)); await sleep(700);
+  const pinned = await a.page.evaluate(() => document.querySelector('[aria-label="סינון לפי קטגוריה"]').closest('[class*="sticky"]').getBoundingClientRect().bottom / innerHeight);
+  say("what stays at the top leaves the screen to the products", pinned < 0.34, `${Math.round(pinned * 100)} %`);
+  await a.page.evaluate(() => scrollTo(0, 0)); await sleep(400);
+  await cards.nth(1).locator("a").first().tap();
+  const enlarge = a.page.getByRole("button", { name: "הגדלת התמונה" }); await enlarge.waitFor();
+  const img = a.page.locator("#main-content img").first(), width = async () => Math.round((await img.boundingBox()).width);
+  await a.page.waitForTimeout(1500);
+  const small = await width(); await enlarge.tap(); await sleep(600); const big = await width();
+  say("a press enlarges the photo", big / small > 1.9 && await a.page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${small} -> ${big}`);
+  await a.page.getByRole("button", { name: "הקטנת התמונה" }).tap(); await sleep(300);
+  say("and the next one makes it small again", await width() === small);
+  if (kit) { await a.context.close(); return; }
+
+  // The phone and the computer of one customer.
+  const b = await open({ viewport: { width: 1280, height: 900 }, locale: "he-IL", timezoneId: "Asia/Jerusalem" });
+  await signIn(b.page, CUSTOMER);
+  const stored = (p) => p.evaluate(() => { const k = Object.keys(localStorage).find((x) => /^sb-.*-auth-token$/.test(x)); return k ? JSON.parse(localStorage.getItem(k)).refresh_token : null; });
+  /** Is this session still good on the server? Asked from outside the page, with its own refresh token, which is then used up. */
+  const alive = async (refresh_token) => { const r = await fetch(`${ref}/auth/v1/token?grant_type=refresh_token`, { method: "POST", headers: { apikey: key, "Content-Type": "application/json" }, body: JSON.stringify({ refresh_token }) }); return r.ok ? (await r.json()).refresh_token : null; };
+  const phoneToken = await stored(a.page);
+  await a.page.getByRole("button", { name: "תפריט" }).tap(); await a.page.getByRole("button", { name: "התנתקות" }).tap();
+  await sleep(2500);
+  say("signed out on the phone", !(await stored(a.page)) && outs.join() === "?scope=local", outs.join());
+  say("the session of the phone is over on the server", !(await alive(phoneToken)));
+  let computer = await alive(await stored(b.page));
+  say("the computer stays signed in", !!computer);
+  // A new password on the phone throws the computer out.
+  await signIn(a.page, CUSTOMER);
+  await a.page.goto(`${SITE}account/`); await a.page.getByRole("link", { name: "החלפת סיסמה" }).tap(); await a.page.waitForURL(/\/reset\//);
+  await a.page.getByLabel("סיסמה חדשה").fill(`${PASS}-2`); await a.page.getByLabel("אימות סיסמה").fill(`${PASS}-2`);
+  await a.page.getByRole("button", { name: "שמירת הסיסמה" }).tap();
+  const answer = await a.page.waitForFunction(() => /עודכנה|נשמרה|הוחלפה/.test(document.querySelector("main")?.innerText ?? ""), null, { timeout: 15_000 }).then(() => true, () => false);
+  say("a new password is accepted", answer, answer ? "" : (await a.page.locator("main").innerText()).replace(/\s+/g, " ").slice(0, 160));
+  computer = await alive(computer);
+  say("and it throws the other device out", !computer);
+  say("the phone where it was set stays signed in", !!(await alive(await stored(a.page))));
+  await a.context.close(); await b.context.close();
+})().catch(ended("what was agreed"));
 await browser?.close(); await kit?.done();
 report.badCount = report.bad.length; report.bad = [...new Set(report.bad)].slice(0, 30);
 writeFileSync(`${out}signed.json`, JSON.stringify(report, null, 1));
