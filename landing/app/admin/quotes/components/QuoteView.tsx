@@ -267,6 +267,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const pair = openPairText(quote);
   const firstConflict = lines?.find((l) => s.views.get(l.line)?.conflict);
   const noteWaits = s.note.conflict ? 1 : 0;
+  /** What waits does not go out by itself in a moment: there is no network, or he has to decide. */
+  const held = s.stuck || s.conflicts > 0;
   const openEdit = () => navigate({ q: number, view: "edit", c: c?.status === "draft" ? c.id : null });
   const unmarked = all.filter((l) => { const v = s.views.get(l.line); return !!v && (v.state === null || !!v.conflict); }).length;
   // A correction that is on its way: a manager knows already what is missing.
@@ -318,7 +320,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           </span>
         )}
         {quote.replaced_by && <Notice tone="info">ההצעה הוחלפה ב-{quote.replaced_by}. <button type="button" onClick={() => navigate({ q: quote.replaced_by })} style={smallBtn}>להצעה {quote.replaced_by}</button></Notice>}
-        {live === "loading" && <p role="status" style={muted}>בודק מול רווחית…</p>}
+        {/* The answer in the place of the question: without it everything below would jump, a second after he began to work. */}
+        {live !== "failed" && <p role="status" style={muted}>{live === "loading" ? "בודק מול רווחית…" : "✓ נבדק מול רווחית"}</p>}
         {live === "failed" && liveErr && !stale && lines && (
           <div style={{ ...toneBox("warn"), ...row }}>
             <span style={{ flex: "1 1 160px" }}>לא הצלחנו לבדוק מול רווחית. מוצג העותק {data.quote.details_at ? `מ-${formatWhen(data.quote.details_at)}` : "השמור"}. {liveErr.code === "NETWORK" ? "" : quoteErrorText(liveErr)}</span>
@@ -352,9 +355,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
           <div aria-hidden="true" style={{ flex: 1, height: 8, borderRadius: 99, background: tokens.surface, overflow: "hidden" }}>
             <div style={{ width: `${s.total ? (s.handled / s.total) * 100 : 0}%`, height: "100%", background: TONE.ok.fg }} />
           </div>
+          {/* A mark is on its way for a moment after every tap. In a row of its own it would push the lines down and up again. */}
+          {s.waiting > 0 && !held && <span data-testid="q-waiting" style={{ ...muted, whiteSpace: "nowrap" }}>שולח…</span>}
           {s.missing > 0 && <span style={{ ...muted, color: TONE.bad.fg, fontWeight: 700 }}>{countHe(s.missing, "מוצר אחד חסר", "מוצרים חסרים")}</span>}
         </div>
-        {s.waiting > 0 && (
+        {s.waiting > 0 && held && (
           <div role="status" data-testid="q-waiting" style={{ ...muted, color: s.conflicts || s.stuck ? TONE.bad.fg : TONE.warn.fg, fontWeight: 700 }}>
             {[
               s.waiting - s.conflicts > 0 && `${countHe(s.waiting - s.conflicts, "סימון אחד ממתין", "סימונים ממתינים")} לשליחה${s.stuck ? " (אין חיבור, ננסה שוב לבד)" : ""}`,
