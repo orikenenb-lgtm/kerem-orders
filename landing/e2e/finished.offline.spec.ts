@@ -679,6 +679,24 @@ test.describe("the search", () => {
     await done();
   });
 
+  test("a scan while he is far down in the lists: he sees what came of it", async ({ browser, baseURL }) => {
+    const many = Array.from({ length: 20 }, (_, i) => fin(20 + i, `מוצר ${i}`, "כדורים", -i));
+    for (const [width, height] of [[1366, 600], [390, 780]]) {
+      const { p, done } = await open(browser, baseURL, world([...many, ...PRODUCTS]), { width, height });
+      await expect(line(p, many[19])).toBeVisible();
+      for (const [delay, seen] of [[8, take(line(p, DOLL))], [120, p.getByText("הסריקה לא נקלטה. סרקו שוב.")]] as const) {
+        await p.evaluate(() => window.scrollTo(0, 1500));
+        await p.keyboard.type(DOLL.sku, { delay });
+        await p.keyboard.press("Enter");
+        await expect(seen).toBeInViewport({ ratio: 1 });
+        const head = await p.locator("header").first().evaluate((e) => e.getBoundingClientRect().bottom);
+        await expect.poll(async () => (await seen.boundingBox())!.y).toBeGreaterThan(head);
+        await btn(p, "סגירת החיפוש").click();
+      }
+      await done();
+    }
+  });
+
   test("by hand: Enter searches at once. On a phone the keyboard goes, at a desk the next letters take the place of the old ones", async ({ browser, baseURL }) => {
     for (const width of [390, 1280]) {
       const { p, done } = await open(browser, baseURL, world(), { width });

@@ -117,7 +117,9 @@ function Screen() {
       if (/^\d{6,}$/.test(typed.trim()) || !window.matchMedia("(pointer: coarse)").matches) f?.select(); else f?.blur();
     },
   });
-  useWedge(go, missed);
+  // He may be far down in the lists: what came of the scan stands at the top.
+  const up = () => window.scrollTo(0, 0);
+  useWedge((code) => { go(code); up(); }, () => { missed(); up(); });
 
   const { query, no } = wanted;
   useEffect(() => {
