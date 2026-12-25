@@ -531,6 +531,6 @@ Measured on the living site from a machine in the USA: first products 0.14 to 0.
 **What is left**
 - The function `move-files` and, on OLD, `move-captcha-key` are still deployed: delete them in the dashboard (there is no tool for it).
 - Until OLD is deleted, every change of a definition on NEW goes to OLD as well (part 6, "How long is it safe?"). On both since the evening of the move: `2026-12-walk-owner.sql`, `2026-12-walk-stock.sql`,
-  `2026-12-new-product-packs.sql`, `2026-12-walk-lists.sql`. The login for the way back is valid until 22 January 2027.
+  `2026-12-new-product-packs.sql`, `2026-12-walk-lists.sql`, and since 25 December `2026-12-discount-stays.sql`. (`2026-12-walk-stock.sql` was applied twice: the second version has a better order of the search.) The login for the way back is valid until 22 January 2027.
 - About 7 January 2027: part 7. Then `rivhit-hourly-sync.yml` and its two secrets go too; pg_cron does the same work every 15 minutes.
 - In the dashboard of NEW, Authentication, URL Configuration: part 9, step 2. Without it the link in the mail "forgot the password" leads nowhere.
