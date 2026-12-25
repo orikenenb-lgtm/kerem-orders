@@ -201,6 +201,20 @@ insert into public.rivhit_moves (product_id, from_group, from_category, to_group
 select pg_temp.ok('it was there twice: the last move into the group counts, and no other', (select new_group_id = 5 and new_category = 'כדורים' from pg_temp.asked(4, true)));
 select pg_temp.ok('a finished group of another number: the move into that one counts', (select new_group_id = 7 and new_category = 'מכוניות' from pg_temp.asked(7, true)));
 select pg_temp.eq('it came from another finished group', pg_temp.ask(5, true), 'INV_NO_FORMER_GROUP');
+-- Its category got another name in Rivhit after it left: the sync has written that one with the others that stand there.
+savepoint renamed;
+update public.product_edit_requests set status = 'cancelled' where product_id = pg_temp.pid(4);
+update public.products set category = 'כדורים וספורט', updated_at = now() where group_id = 5 and is_active; -- a hidden one keeps the old name
+select pg_temp.ok('the way back goes to the name of today', (select new_group_id = 5 and new_category = 'כדורים וספורט' from pg_temp.asked(4, true)));
+rollback to renamed;
+update public.product_edit_requests set status = 'cancelled' where product_id = pg_temp.pid(4);
+update public.products set category = 'שם ישן', updated_at = now() - interval '71 days' where group_id = 5;
+select pg_temp.ok('what nobody has written since it left is older than the log', (select new_group_id = 5 and new_category = 'כדורים' from pg_temp.asked(4, true)));
+rollback to renamed;
+update public.product_edit_requests set status = 'cancelled' where product_id = pg_temp.pid(4);
+update public.products set category = 'נגמרים קיץ', updated_at = now() where group_id = 5 and is_active;
+select pg_temp.eq('and it may be a finished one by now', pg_temp.ask(4, true), 'INV_NO_FORMER_GROUP');
+rollback to renamed;
 select pg_temp.engine(id::text) from public.product_edit_requests where product_id = pg_temp.pid(6) and status = 'pending';
 select pg_temp.engine(pg_temp.ask(6, true));
 select pg_temp.eq('hidden by hand before, and after the way back', pg_temp.site(6), '5 כדורים hidden');

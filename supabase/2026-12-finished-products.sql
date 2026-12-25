@@ -83,6 +83,7 @@ declare
   v_prod  public.products%rowtype;
   v_group integer;
   v_name  text;
+  v_left  timestamptz;
   v_open  uuid;
   v_id    uuid;
 begin
@@ -96,11 +97,15 @@ begin
   if v_back then
     if not public.is_finished_group(v_prod.group_id, v_prod.category) then raise exception 'INV_NOT_FINISHED'; end if;
     -- Where it came from when it came to where it is now.
-    select m.from_group, m.from_category into v_group, v_name
+    select m.from_group, m.from_category, m.detected_at into v_group, v_name, v_left
     from public.rivhit_moves m
     where m.product_id = p_product_id and m.to_group = v_prod.group_id
     order by m.detected_at desc, m.id desc
     limit 1;
+    -- Its name may be another one by now: the one that the sync has written with the others that stand there.
+    v_name := coalesce((select p.category from public.products p
+      where p.group_id = v_group and p.updated_at > v_left and p.category <> ''
+      order by p.updated_at desc limit 1), v_name);
     if v_group is null or public.is_finished_group(v_group, v_name) then raise exception 'INV_NO_FORMER_GROUP'; end if;
   else
     if public.is_finished_group(v_prod.group_id, v_prod.category) then raise exception 'INV_ALREADY_FINISHED'; end if;
