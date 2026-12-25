@@ -256,6 +256,21 @@ test.describe("one button, one question", () => {
     expect(sales(f)).not.toContain(SEA.name);
     await done();
   });
+
+  test("while it stood there its price went away in Rivhit, or is another one now: nobody buys it at the old one, and it says so", async ({ browser, baseURL }) => {
+    const f = world();
+    f.priceInRivhit.set(SEA.id, 0).set(RIFLE.id, 99);
+    const { p, done } = await open(browser, baseURL, f);
+    for (const [x, words] of [[SEA, "✓ חזר ל״כדורים״ ברווחית. לאתר הוא יחזור כשיהיו לו שם ומחיר ברווחית."], [RIFLE, "✓ חזר ל״רובים״ ברווחית. לאתר הוא חוזר תוך 15 דקות."]] as const) {
+      const l = line(part(p, "הועברו לאחרונה"), x);
+      await tap(back(l));
+      await answer(p);
+      await expect(l.getByRole("status")).toHaveText(words);
+      await expect(take(l)).toBeVisible();
+      expect(sales(f)).not.toContain(x.name);
+    }
+    await done();
+  });
 });
 
 test.describe("when it does not work", () => {

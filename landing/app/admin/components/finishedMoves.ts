@@ -6,7 +6,7 @@
 
 import { refreshCatalog } from "../../../lib/catalogStore";
 import {
-  alreadySay, doneSay, isThere, lostSay, otherSay, refusedSay, SIMULATED, statusSay, toRequest, wayOf,
+  alreadySay, doneBut, doneSay, isThere, lostSay, otherSay, refusedSay, SIMULATED, statusSay, toRequest, wayOf,
   type OpenItem, type RequestRow, type RequestStatus, type Say,
 } from "../../../lib/finished";
 import { whenWiped } from "../../../lib/identity";
@@ -149,12 +149,11 @@ async function settle(j: Job, id: string, first: RequestRow | null, simulated = 
   if (!row) return lost(j, id);
   if (row.status !== "done") return over(j, { at: "stop", say: statusSay(row.status, row.last_error, j.back), request: row.status === "cancelled" ? undefined : { id, status: row.status } });
   const category = j.back ? row.new_category : row.old_category;
-  const late = !!row.last_error; // done, and still a word: the site itself could not be written
-  const site = simulated || late ? null : await onSite(j.id);
+  const site = simulated || row.last_error ? null : await onSite(j.id);
   // In a simulation the request is done as well, and nothing was moved. Its answer says so, but that can get lost.
   if (simulated || (site && site.group_id !== row.new_group_id)) return over(j, { at: "stop", say: SIMULATED });
   const hidden = j.back && site?.is_active === false; // by hand: the product, or its whole category
-  over(j, { at: "done", say: doneSay(j.back, category, { late, hidden }), category, moved: true });
+  over(j, { at: "done", say: doneSay(j.back, category, { ...doneBut(row.last_error), hidden }), category, moved: true });
 }
 
 // ------------------------------------------------------- what he can do ---

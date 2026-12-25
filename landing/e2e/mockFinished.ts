@@ -69,6 +69,8 @@ export class Finished {
   forbidden = false;
   /** Rivhit has it, and the row of the site could not be written. */
   siteStuck = false;
+  /** What these cost in Rivhit now, when that is not what the site has. 0 = nothing: such a product is not sold. */
+  priceInRivhit = new Map<string, number>();
   calls: { name: string; args: Args }[] = [];
   private no = 0;
   /** How many are at Rivhit at the same moment, at the most. */
@@ -174,8 +176,10 @@ export class Finished {
     if (!this.live) return end("done");
     if (this.siteStuck) return end("done", "עודכן ברווחית; העדכון באתר ייכנס בסנכרון הבא");
     this.moves.push({ product_id: p.id, from_group: p.group_id, from_category: p.category, to_group: r.new_group_id!, to_category: r.new_category!, at: Date.now() });
-    Object.assign(p, { group_id: r.new_group_id, category: r.new_category, is_active: r.new_group_id !== 999 && !p.hidden_manually });
-    return end("done");
+    const price = this.priceInRivhit.get(p.id) ?? p.price, notShown = r.new_group_id === 999 || price === p.price ? null
+      : price ? "המחיר השתנה ברווחית. באתר הפריט יופיע בסנכרון הבא" : "אין לפריט שם או מחיר ברווחית, ולכן הוא לא מופיע באתר";
+    Object.assign(p, { group_id: r.new_group_id, category: r.new_category, is_active: r.new_group_id !== 999 && !p.hidden_manually && !notShown });
+    return end("done", notShown);
   }
 
   /** The search of the screen: PostgREST with one or=(…) for every word. */

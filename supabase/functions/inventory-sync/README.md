@@ -10,7 +10,7 @@ The binding spec is `docs/inventory/CONTRACT.md`. The schema is `supabase/2026-1
 | `db.ts` | The Supabase `Db`. It runs as the service role, and every status change is a conditional update. |
 | `index.ts` | `Deno.serve`: CORS, POST only, JWT plus `profiles.role = 'manager'` (otherwise 401/403), the mode decision, and the actions. `deno check index.ts` passes. |
 
-Tests: `cd landing && node tests/inventorySync.test.mjs` (74 tests, no network).
+Tests: `cd landing && node tests/inventorySync.test.mjs` (75 tests, no network).
 
 ## Environment
 
@@ -92,7 +92,7 @@ Errors come back as `{ok:false, error:CODE, message:<Hebrew>}`.
 - **A group: the move to "ניגמרים" and back** (`supabase/2026-12-finished-products.sql`, `finished_request`). The same way, with these differences:
   - A request moves the item only when `new_group_id` is set and differs from `old_group_id`. In every other request the group stays one of the fields that must not change, and what is sent is byte for byte what was sent before there were moves.
   - `Item.Update` gets the full snapshot with only `item_group_id` replaced. Rivhit already shows the target → `done` without an update. Neither the old nor the new group at the first attempt → `failed`, and the message names `category`.
-  - After `done`, live only, the site's row gets `group_id`, `category` and `is_active`, and nothing else. `is_active` is false for a finished group (999, or a name with נגמר: the rule of `rivhit-sync`) and true on the way back. The triggers on `products` may still keep it hidden, and `trg_aa_keep_new_move` keeps a run of `rivhit-sync` that had read Rivhit before the move from undoing it here.
+  - After `done`, live only, the site's row gets `group_id`, `category` and `is_active`, and nothing else. `is_active` is false for a finished group (999, or a name with נגמר: the rule of `rivhit-sync`). On the way back it is true only if the item has a name and a price in Rivhit, and that price is still the one of the site (`old_price`); otherwise the request is `done` with a word in `last_error`, and the item comes to the site with the run of `rivhit-sync` that brings its price. No price is ever written here. The triggers on `products` may still keep it hidden, and `trg_aa_keep_new_move` keeps a run of `rivhit-sync` that had read Rivhit before the move from undoing it here.
   - The claim writes `started_at`. A move that is still `in_progress` after 10 minutes belongs to a run that died; it is taken up like an `unknown` one. (Any other edit in that state is not: as before, only the database can free it.)
   - A recheck whose question Rivhit refuses leaves the move `unknown`: its update may have arrived.
   - An `unknown` move whose update may have been sent (`rivhit_before` is stored) is only looked at, never sent again: there → `done`, not there → `failed`. It may have arrived and been taken back in Rivhit since; whoever still wants it asks again.

@@ -6,7 +6,7 @@ import { loadTs } from "./parity/load-ts.mjs";
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("✓", name); };
-const { alreadySay, aloud, askHe, doneSay, isFinished, isThere, lostSay, mergeLists, otherSay, parseLists, refusedSay, SIMULATED, statusSay, toItem, toRequest, wayOf, whenHe } = await loadTs("finished");
+const { alreadySay, aloud, askHe, doneBut, doneSay, isFinished, isThere, lostSay, mergeLists, otherSay, parseLists, refusedSay, SIMULATED, statusSay, toItem, toRequest, wayOf, whenHe } = await loadTs("finished");
 const { parseRpcError } = await loadTs("inventory");
 const repo = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
 
@@ -88,7 +88,7 @@ const all = [
     ...["pending", "in_progress", "unknown", "failed", "cancelled"].flatMap((s) => [statusSay(s, null, back), statusSay(s, null, back, true)]),
     statusSay("unknown", "שדות אחרים בפריט שונו ברווחית מאז הצילום (sale_nis) — לא נשלח עדכון", back),
     ...["הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן", "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב", "הפריט לא נמצא ברווחית"].map((e) => statusSay("failed", e, back)),
-    doneSay(back, "כדורים"), doneSay(back, null), doneSay(back, "כדורים", { late: true }), doneSay(back, "כדורים", { hidden: true }), alreadySay(back), lostSay(back),
+    doneSay(back, "כדורים"), doneSay(back, null), doneSay(back, "כדורים", { late: true }), doneSay(back, "כדורים", { hidden: true }), doneSay(back, "כדורים", { bare: true }), alreadySay(back), lostSay(back),
     ...["להנהלה בלבד", "INV_NOT_FOUND", "INV_PRODUCT_UNAVAILABLE", "INV_NO_FORMER_GROUP", "boom", ""].map((m) => refusedSay(rpc(m), back)),
     refusedSay({ kind: "network" }, back), refusedSay({ kind: "missing_backend" }, back),
   ]),
@@ -112,6 +112,12 @@ t("done: what is true, in Rivhit and on the site", () => {
   assert.ok(/עדיין מוסתר/.test(hidden.text) && hidden.help === "hide");
   assert.ok(!SIMULATED.text.includes("✓"), "in a simulation nothing was moved");
 });
+t("back in Rivhit and not on the site: why, and what has to happen", () => {
+  const say = (word) => doneSay(true, "כדורים", doneBut(word)).text;
+  assert.equal(say(null), "✓ חזר ל״כדורים״ וחזר לאתר.");
+  assert.equal(say("אין לפריט שם או מחיר ברווחית, ולכן הוא לא מופיע באתר"), "✓ חזר ל״כדורים״ ברווחית. לאתר הוא יחזור כשיהיו לו שם ומחיר ברווחית.");
+  for (const word of ["המחיר השתנה ברווחית. באתר הפריט יופיע בסנכרון הבא", "עודכן ברווחית; העדכון באתר ייכנס בסנכרון הבא"]) assert.equal(say(word), "✓ חזר ל״כדורים״ ברווחית. לאתר הוא חוזר תוך 15 דקות.");
+});
 t("every status has the button that helps, and only a request that is over is asked for again", () => {
   const helps = Object.fromEntries(["pending", "in_progress", "unknown", "failed", "cancelled"].map((s) => [s, statusSay(s, null, false).help]));
   assert.deepEqual(helps, { pending: "go", in_progress: "go", unknown: "go", failed: "again", cancelled: "again" });
@@ -134,7 +140,7 @@ t("the answer was lost and Rivhit does not have it: it was not sent again, and h
 });
 t("the words of the engine that this file looks for are still its words", () => {
   const engine = repo("supabase/functions/inventory-sync/engine.ts");
-  for (const [word, times] of [["לא נשלח עדכון", 2], ["לא נשלח שוב", 1], ["הפריט שונה ברווחית מאז הבקשה", 1], ["עודכן ברווחית; העדכון באתר ייכנס בסנכרון הבא", 1]]) assert.ok(engine.split(word).length - 1 >= times, word);
+  for (const [word, times] of [["לא נשלח עדכון", 2], ["לא נשלח שוב", 1], ["הפריט שונה ברווחית מאז הבקשה", 1], ["'אין לפריט שם או מחיר ברווחית", 1], ["'המחיר השתנה ברווחית. באתר הפריט יופיע בסנכרון הבא'", 1], ["עודכן ברווחית; העדכון באתר ייכנס בסנכרון הבא", 1]]) assert.ok(engine.split(word).length - 1 >= times, word);
   assert.ok(/conflicts\.push\('category'\)/.test(engine), "the field of a conflict is called category");
 });
 t("refused by the database", () => {

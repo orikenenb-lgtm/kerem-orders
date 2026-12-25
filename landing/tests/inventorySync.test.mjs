@@ -981,7 +981,7 @@ t("apply_item_edit in simulation: no product writes, no network", async () => {
 
 // ---- a move to "ניגמרים", and back (finished_request): the same way, and nothing but the group is different
 const MOVE = { old_group_id: 3, new_group_id: 999, old_category: "כוסות", new_category: "ניגמרים" };
-const BACK = { old_group_id: 999, new_group_id: 3, old_category: "ניגמרים", new_category: "כוסות" };
+const BACK = { old_group_id: 999, new_group_id: 3, old_category: "ניגמרים", new_category: "כוסות", old_price: "4.90", new_price: "4.90" };
 const FINISHED_ITEM = { ...ITEM, item_group_id: 999 };
 const GONE = ["fields", "prod-1", { group_id: 999, category: "ניגמרים", is_active: false }];
 /** What Item.Update has to get for ITEM, key for key in this order. */
@@ -1019,6 +1019,29 @@ t("the way back: into the group it came from, and on the site again", async () =
   const g = editFixture({ ...BACK, new_category: null }, { items: [FINISHED_ITEM] });
   await live(g);
   assert.deepEqual(g.db.st.productWrites[0][2], { group_id: 3, category: "", is_active: true });
+});
+
+t("the way back of an item that the sync would not show like that: in Rivhit it is back, on the site it is not shown, and the reason is said", async () => {
+  const BARE = "אין לפריט שם או מחיר ברווחית, ולכן הוא לא מופיע באתר", DEARER = "המחיר השתנה ברווחית. באתר הפריט יופיע בסנכרון הבא";
+  for (const there of [false, true]) for (const [item, edit, message] of [
+    // the rule of rivhit-sync: nothing without a name or a price is sold
+    [{ sale_nis: 0 }, {}, BARE], [{ sale_nis: null }, {}, BARE], [{ item_name: "  " }, {}, BARE],
+    // the site still has the price of the day it left. The new one is not written here, it comes with the next run
+    [{ sale_nis: 25 }, {}, DEARER], [{ sale_nis: 4.89 }, {}, DEARER],
+    // the same price; the table of the requests keeps two decimals
+    [{}, {}, undefined], [{ sale_nis: 4.995 }, { old_price: "5.00", new_price: "5.00" }, undefined],
+  ]) {
+    const f = editFixture(BACK, { items: [{ ...FINISHED_ITEM, ...(there ? { item_group_id: 3 } : {}), ...item }] });
+    Object.assign(row(f), edit);
+    const r = await live(f);
+    assert.equal(r.status, "done", JSON.stringify(item)); assert.equal(r.message, message, JSON.stringify(item));
+    assert.equal(f.rv.st.updates.length, there ? 0 : 1);
+    assert.deepEqual(f.db.st.productWrites, [["fields", "prod-1", { group_id: 3, category: "כוסות", is_active: !message }]], "never a price");
+  }
+  // On the way out nobody asks for a name or a price.
+  const f = editFixture(MOVE, { items: [{ ...ITEM, sale_nis: 0, item_name: "" }] });
+  const r = await live(f);
+  assert.equal(r.status, "done"); assert.equal(r.message, undefined); assert.deepEqual(f.db.st.productWrites, [GONE]);
 });
 
 t("a move that somebody made in Rivhit already: nothing is sent, and the site follows", async () => {

@@ -131,10 +131,15 @@ const NOTHING = "שום דבר לא השתנה.";
 const deed = (back: boolean) => (back ? "ההחזרה" : "ההעברה");
 const sentence = (s: string) => `${s.trim().replace(/\.+$/, "")}.`;
 
-/** `late`: Rivhit has it, and the site did not take it over yet. `hidden`: it is back, and hidden on the site by hand. */
-export function doneSay(back: boolean, category: string | null, o: { late?: boolean; hidden?: boolean } = {}): Say {
+/** A request that is done, and has a word all the same: Rivhit has it, and the site does not show that. `bare`: not before
+ *  the product has a name and a price there. `late`: with the next update (the row could not be written, or the price is another one now). */
+export const doneBut = (lastError: string | null): { late?: boolean; bare?: boolean } =>
+  !lastError ? {} : /אין לפריט שם או מחיר/.test(lastError) ? { bare: true } : { late: true };
+/** `hidden`: it is back, and hidden on the site by hand. */
+export function doneSay(back: boolean, category: string | null, o: { late?: boolean; bare?: boolean; hidden?: boolean } = {}): Say {
   if (!back) return { tone: "ok", text: o.late ? "✓ עבר ל״ניגמרים״ ברווחית. מהאתר הוא יורד תוך 15 דקות." : "✓ עבר ל״ניגמרים״ וירד מהאתר." };
   const to = category ? `ל״${category}״` : "לקטגוריה הקודמת";
+  if (o.bare) return { tone: "warn", text: `✓ חזר ${to} ברווחית. לאתר הוא יחזור כשיהיו לו שם ומחיר ברווחית.` };
   if (o.hidden) return { tone: "warn", text: `✓ חזר ${to} ברווחית. באתר הוא עדיין מוסתר.`, help: "hide", label: "הסתרה מהאתר" };
   return { tone: "ok", text: o.late ? `✓ חזר ${to} ברווחית. לאתר הוא חוזר תוך 15 דקות.` : `✓ חזר ${to} וחזר לאתר.` };
 }

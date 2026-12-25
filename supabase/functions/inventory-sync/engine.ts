@@ -1068,12 +1068,24 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
     return finish('unknown', `ערך לא צפוי ברווחית (${named(stray)}) — לא נשלח עדכון`, { mismatched: [...stray] })
   }
 
+  // The way back puts the item on the site at once only if its row there is
+  // what rivhit-sync would write: with a name and a price in Rivhit, and at the
+  // price that the site has. (The sync does not refresh what stands in
+  // "ניגמרים".) A new price is not written here: it comes with the next run,
+  // and the item with it.
+  const back = targets.item_group_id !== undefined && !isFinishedGroup(targets.item_group_id, req.new_category)
+  const notShown = !back ? null
+    : !normStr(cur.item_name) || !(Number(cur.sale_nis) > 0) ? 'אין לפריט שם או מחיר ברווחית, ולכן הוא לא מופיע באתר'
+    // old_price has two decimals, and Rivhit may have more
+    : Math.abs(Number(cur.sale_nis) - Number(req.old_price)) > 0.0051 ? 'המחיר השתנה ברווחית. באתר הפריט יופיע בסנכרון הבא'
+    : null
+
   const localFields: LocalItemFields = targets.item_group_id !== undefined ? {
     // A move changes where the item stands, and nothing else. On the way back
     // the triggers of the site still hide what was hidden there by hand.
     group_id: targets.item_group_id,
     category: req.new_category ?? '',
-    is_active: !isFinishedGroup(targets.item_group_id, req.new_category),
+    is_active: back && !notShown,
   } : {
     name: targets.item_name,
     barcode: normStr(targets.barcode),
@@ -1083,7 +1095,7 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   }
   const applyLocal = async () => {
     if (mode !== 'live') return null
-    try { await db.updateProductFields(req.product_id, localFields); return null } catch {
+    try { await db.updateProductFields(req.product_id, localFields); return notShown } catch {
       // Rivhit is the source of truth and rivhit-sync copies these fields
       // every 15 min, so a failed local copy heals itself.
       return 'עודכן ברווחית; העדכון באתר ייכנס בסנכרון הבא'
