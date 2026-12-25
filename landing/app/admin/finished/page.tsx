@@ -176,8 +176,8 @@ function Screen() {
           שום דבר לא נמחק, ואפשר להחזיר בלחיצה.
         </p>
 
-        {!!view?.open.length && (
-          <Part title="העברות שלא הסתיימו" count={view.open.length} note="התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל.">
+        {!!view?.open.length && lists && (
+          <Part title="העברות שלא הסתיימו" count={lists.open.length} note={lists.open.length ? "התחילו ונעצרו באמצע. אפשר להמשיך אותן, או לבטל." : "הכול הסתיים."}>
             {view.open.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} finished={p.back} />)}
           </Part>
         )}
@@ -209,7 +209,7 @@ function Screen() {
           </section>
         ) : state === "wait" ? (
           <p role="status" style={{ ...body, color: tokens.dim, marginTop: "1.4rem" }}>טוען…</p>
-        ) : state !== "ok" || !view ? (
+        ) : state !== "ok" || !view || !lists ? (
           <div style={{ marginTop: "1.4rem" }}>
             <p role="alert" style={{ ...body, color: RED, marginBottom: "0.5rem" }}>
               {state === "missing" ? "הרשימות של המסך הזה עוד לא הופעלו בשרת. החיפוש עובד." : "טעינת הרשימות נכשלה. בדקו את החיבור ונסו שוב."}
@@ -218,10 +218,10 @@ function Screen() {
           </div>
         ) : (
           <>
-            <Part title="כנראה נגמרו" count={view.likely.length} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
+            <Part title="כנראה נגמרו" count={lists.likely.length} note="לפי המלאי שרשום ברווחית: 0 או פחות. כדאי להציץ במדף לפני שמעבירים." none="אין עכשיו באתר מוצרים עם מלאי 0 או פחות ברווחית.">
               {view.likely.map((p) => <Line key={p.id} item={p} meta={stockHe(p)} />)}
             </Part>
-            <Part title="הועברו לאחרונה" count={view.moved.length} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
+            <Part title="הועברו לאחרונה" count={lists.moved.length} note="המוצרים האחרונים שעברו ל״ניגמרים״, מכאן או ברווחית. ״להחזיר״ מחזיר לקטגוריה הקודמת ולאתר. מה שעבר לפני כן מוצאים בחיפוש." none="ב־30 הימים האחרונים לא עבר שום מוצר ל״ניגמרים״.">
               {view.moved.map((p) => (
                 <Line key={p.id} item={p} finished category={p.from_category || null}
                   meta={[whenHe(p.moved_at), p.from_category && `מ״${p.from_category}״`, p.by ? `על ידי ${p.by}` : "ברווחית"].filter(Boolean).join(" · ")} />
@@ -240,14 +240,15 @@ function Screen() {
 const stockHe = (p: Item, where = p.category || "בלי קטגוריה"): string =>
   [where, p.stock_quantity === null ? "" : `מלאי ברווחית: ${num(p.stock_quantity)}`].filter(Boolean).join(" · ");
 
+/** `count` as the server has it. A row that he has just dealt with still stands here, and is not one of them any more. */
 function Part({ title, count, note, none, children }: { title: string; count: number; note: string; none?: string; children: ReactNode[] }) {
   const [all, setAll] = useState(false);
   return (
     <section aria-label={title} style={{ marginTop: "1.6rem" }}>
       <h2 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text, marginBottom: "0.2rem" }}>{title}{count > 0 ? ` (${num(count)})` : ""}</h2>
-      <p style={{ ...body, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.6rem" }}>{count > 0 || !none ? note : none}</p>
+      <p style={{ ...body, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.6rem" }}>{children.length ? note : none}</p>
       <div style={rows}>{all ? children : children.slice(0, FIRST)}</div>
-      {!all && count > FIRST && <button type="button" onClick={() => setAll(true)} style={{ ...plainBtn, marginTop: "0.6rem" }}>עוד {countHe(count - FIRST, "מוצר אחד", "מוצרים")}</button>}
+      {!all && children.length > FIRST && <button type="button" onClick={() => setAll(true)} style={{ ...plainBtn, marginTop: "0.6rem" }}>עוד {countHe(children.length - FIRST, "מוצר אחד", "מוצרים")}</button>}
     </section>
   );
 }
@@ -255,6 +256,7 @@ function Part({ title, count, note, none, children }: { title: string; count: nu
 /** One product. On a phone its button has a line of its own, wide enough for what will stand there afterwards: so the line stays as tall as it is. */
 function Line({ item, meta, tag, finished, category }: { item: Item; meta: string; tag?: string; finished?: boolean; category?: string | null }) {
   const { id, name, sku, barcode, picture_link, rotation_override } = item;
+  const now = stepOf(id)?.at === "done" ? "" : tag; // where it is by now, its button says
   return (
     <div data-product={id} style={{ display: "flex", alignItems: "center", flexWrap: "wrap", gap: "0.35rem 0.8rem", border: `1px solid ${tokens.border}`, borderRadius: 12, background: "#fff", padding: "0.6rem 0.8rem" }}>
       <div style={{ flex: "1 1 250px", minWidth: 0, display: "flex", alignItems: "center", gap: "0.7rem" }}>
@@ -265,7 +267,7 @@ function Line({ item, meta, tag, finished, category }: { item: Item; meta: strin
           <span style={{ display: "block", fontFamily: tokens.assistant, fontWeight: 700, fontSize: "0.95rem", lineHeight: 1.3, color: tokens.text, overflowWrap: "anywhere", textWrap: "pretty" }}>{name}</span>
           <span style={{ display: "block", fontFamily: tokens.assistant, fontSize: "0.82rem", lineHeight: 1.45, color: tokens.body, overflowWrap: "anywhere" }}>{meta}</span>
           <span style={{ display: "block", fontFamily: tokens.assistant, fontSize: "0.78rem", color: tokens.dim }}>
-            קוד <bdi dir="ltr">{sku || barcode || "אין"}</bdi>{tag && <strong style={{ color: AMBER, fontWeight: 700 }}> · {tag}</strong>}
+            קוד <bdi dir="ltr">{sku || barcode || "אין"}</bdi>{now && <strong style={{ color: AMBER, fontWeight: 700 }}> · {now}</strong>}
           </span>
         </span>
       </div>

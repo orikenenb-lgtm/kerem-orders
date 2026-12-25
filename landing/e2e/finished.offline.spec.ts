@@ -160,6 +160,7 @@ test.describe("one button, one question", () => {
     await expect.poll(shopAsked).toBeGreaterThan(was); // this very phone forgets it too
     // It stands where it stood, as tall as it was, and in the other list with who and when.
     await expect(part(p, "הועברו לאחרונה").getByRole("heading")).toHaveText("הועברו לאחרונה (3)");
+    await expect(part(p, "כנראה נגמרו").getByRole("heading")).toHaveText("כנראה נגמרו (3)"); // four lines, and one of them is done
     await expect(line(part(p, "הועברו לאחרונה"), JELLY)).toContainText(/היום, \d\d:\d\d · מ״כדורים״ · על ידי מנהלת בדיקה/);
     expect((await places()).slice(0, 4)).toEqual(before.slice(0, 4));
     await done();
@@ -378,7 +379,10 @@ test.describe("when it does not work", () => {
     const { p, done } = await open(browser, baseURL, f);
     await finish(p, line(p, GUN));
     await expect(line(p, GUN).getByRole("status")).toHaveText("מצב סימולציה: שום דבר לא השתנה ברווחית או באתר.");
-    expect(sales(f)).toContain(GUN.name);
+    f.lost.set("apply", 1); // the request is "done", and nobody told this phone that it was only a simulation
+    await finish(p, line(p, BALL));
+    await expect(line(p, BALL).getByRole("status")).toHaveText("מצב סימולציה: שום דבר לא השתנה ברווחית או באתר.");
+    expect(sales(f)).toEqual(expect.arrayContaining([GUN.name, BALL.name]));
     await done();
   });
 
@@ -407,11 +411,12 @@ test.describe("a page that was closed in the middle", () => {
     await expect(line(top, SOAP).getByRole("alert")).toContainText("הפריט חסום לעדכון");
     // The server goes on alone, and the page hears of it.
     await expect(line(top, DOLL).getByRole("status")).toHaveText("מעביר…");
-    Object.assign(running, { status: "done", finished_at: Date.now() });
+    running.status = "pending";
+    await f.apply(running);
     await expect(line(top, DOLL).getByRole("status")).toHaveText(GONE, { timeout: 10_000 });
     await tap(btn(line(top, GUN), "להמשיך"));
     await expect(line(top, GUN).getByRole("status")).toHaveText(GONE);
-    expect(f.updates).toEqual([{ product: GUN.name, group: 999 }]);
+    expect(f.updates).toEqual([DOLL, GUN].map((x) => ({ product: x.name, group: 999 })));
     // Given up: with a question, because Rivhit may have it.
     await tap(btn(line(top, SEA), "סגירה"));
     await expect(question(p)).toContainText("לסגור בלי לבדוק? אם רווחית כבר קלטה את השינוי של ״כדור ים ישן״, האתר יתעדכן לבד תוך 15 דקות.");
@@ -440,6 +445,7 @@ test.describe("a page that was closed in the middle", () => {
     await expect(line(top, JELLY).getByRole("status")).toHaveText(GONE, { timeout: 10_000 });
     await tap(btn(line(top, GUN), "להמשיך"));
     await expect(line(top, GUN).getByRole("status")).toHaveText(GONE);
+    await expect(top).toContainText("הכול הסתיים.");
     expect(f.updates.map((u) => u.product)).toEqual([JELLY.name, GUN.name]);
     await done();
   });
@@ -512,8 +518,13 @@ test.describe("the search", () => {
     await expect(back(line(found, SEA))).toBeVisible();
     await expect(line(found, TENNIS)).toContainText("לא מוצג באתר");
     await expect(take(line(found, TENNIS))).toBeVisible();
+    // Back from there: the line does not say any more that it is in "ניגמרים".
+    await tap(back(line(found, SEA)));
+    await answer(p);
+    await expect(line(found, SEA).getByRole("status")).toHaveText("✓ חזר ל״כדורים״ וחזר לאתר.");
+    await expect(line(found, SEA)).not.toContainText("כבר ב״ניגמרים״");
     await field.fill("אין כזה דבר");
-    await expect(found.getByRole("status")).toHaveText("לא נמצא מוצר עבור ״אין כזה דבר״.");
+    await expect(found.getByRole("status").first()).toHaveText("לא נמצא מוצר עבור ״אין כזה דבר״.");
     await tap(btn(p, "סגירת החיפוש"));
     await expect(field).toHaveValue("");
     await expect(part(p, "כנראה נגמרו")).toBeVisible();
