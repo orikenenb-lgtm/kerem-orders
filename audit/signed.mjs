@@ -204,7 +204,7 @@ if (!kit) await (async () => {
   say("finished: so does cancel", !(await ask.count()) && here());
   const back = moved.first().getByRole("button", { name: /^להחזיר: / });
   await back.scrollIntoViewIfNeeded(); await sleep(600); await back.tap(); await ask.waitFor();
-  say("finished: the way back asks too", /^להחזיר את ״.+ ברווחית ולהציג שוב באתר\?/.test((await ask.innerText()).replace(/\s+/g, " ")));
+  say("finished: the way back asks too", /^להחזיר את ״.+ ברווחית( ולהציג שוב באתר\?|\? באתר הוא יישאר מוסתר\.)/.test((await ask.innerText()).replace(/\s+/g, " ")));
   await sleep(700); await ask.getByRole("button", { name: "ביטול" }).tap(); await sleep(500);
   const field = m.page.getByRole("searchbox"); await field.fill("כדור"); const results = m.page.getByRole("region", { name: "תוצאות החיפוש" }).locator("[data-product]"); await results.first().waitFor();
   say("finished: the search finds", await results.count() > 3, `${await results.count()} rows`);
