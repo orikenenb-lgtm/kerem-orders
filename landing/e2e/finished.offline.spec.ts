@@ -1,4 +1,8 @@
 import { devices, expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import ts from "typescript";
 import { staffAccessFor } from "./mockInventory";
 import { fin, Finished, mockFinished, type FinProduct } from "./mockFinished";
 import { mockSupabase, newShop, PROFILE, seedSession } from "./mockSupabase";
@@ -886,6 +890,64 @@ test.describe("the back button of the phone", () => {
     await expect(p).toHaveURL(/\/catalog\/$/);
     await expect(p.locator(`[data-pid="${DOLL.id}"]`)).toBeVisible();
     await done();
+  });
+});
+
+// ------------------------------------------- the button alone, in somebody else's screen --
+
+const REACT = { react: "react/cjs/react.production.js", "react/jsx-runtime": "react/cjs/react-jsx-runtime.production.js", "react-dom": "react-dom/cjs/react-dom.production.js", "react-dom/client": "react-dom/cjs/react-dom-client.production.js", scheduler: "scheduler/cjs/scheduler.production.js" };
+const OURS = ["app/admin/components/FinishedButton.tsx", "app/admin/components/finishedMoves.ts", "app/admin/components/backCloses.ts", "lib/finished.ts", "lib/inventory.ts", "lib/ui.ts"];
+/** What stands around them: a manager, and a server that does what it is asked. */
+const AROUND = {
+  link: "exports.default = (p) => require('react').createElement('a', p);", auth: "exports.useAuth = () => ({ isManager: true });",
+  catalogStore: "exports.refreshCatalog = async () => {};", identity: "exports.whenWiped = () => {};", api: "exports.invokeSync = async () => ({ ok: true, data: { status: 'done', mode: 'live' } }); exports.closeItemEdit = async () => ({ ok: true, data: null });",
+  supabaseClient: `exports.supabase = { rpc: async (_name, a) => { window.asked.push(a.p_product_id); return { data: 'request', error: null, status: 200 }; }, from: (table) => ({ select: () => ({ eq: (_k, id) => ({ maybeSingle: async () => ({
+    data: table === 'products' ? { group_id: 999, is_active: false } : { id, status: 'done', last_error: null, old_group_id: 11, new_group_id: 999, old_category: 'כדורים', new_category: 'ניגמרים' } }) }) }) }) };`,
+};
+type Card = { id: string; name: string };
+declare global { interface Window { asked: string[]; told: string[]; card: (product: Card) => void } }
+
+/** Runs in the page: draws <FinishedButton> on a card whose product changes, as after the next scan. (The same way as in photos.offline.spec.ts.) */
+function hostOf(sources: Record<string, string>) {
+  const made: Record<string, { exports: Record<string, unknown> }> = {};
+  const load = (name: string): Record<string, unknown> => {
+    const key = sources[name] ? name : name.split("/").pop()!;
+    if (!made[key]) { made[key] = { exports: {} }; new Function("require", "module", "exports", "process", sources[key])(load, made[key], made[key].exports, { env: {} }); }
+    return made[key].exports;
+  };
+  window.asked = []; window.told = [];
+  const { createElement } = load("react") as unknown as typeof import("react");
+  const root = (load("react-dom/client") as unknown as typeof import("react-dom/client")).createRoot(document.getElementById("root")!);
+  const Button = load("FinishedButton").default as React.ComponentType<{ product: Card; onMoved: (back: boolean) => void }>;
+  window.card = (product) => root.render(createElement(Button, { product, onMoved: (back) => window.told.push(`${product.name} ${back ? "back" : "gone"}`) }));
+}
+
+test.describe("in somebody else's screen", () => {
+  test("a card that shows the next product: an open question is gone, and its \"yes\" can move nobody else", async ({ browser }) => {
+    const context = await browser.newContext(PHONE), p = await context.newPage(), errors: string[] = [];
+    p.on("pageerror", (e) => errors.push(e.message));
+    await p.route("http://card.test/", (r) => r.fulfill({ contentType: "text/html", body: '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><div id="root"></div>' }));
+    await p.goto("http://card.test/");
+    const { resolve } = createRequire(__filename), libs = join(resolve("react/package.json"), "../..");
+    const ours = OURS.map((file) => [file.replace(/^.*\/|\.tsx?$/g, ""), ts.transpileModule(readFileSync(join(__dirname, "..", file), "utf8"), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText]);
+    await p.evaluate(hostOf, { ...Object.fromEntries(Object.entries(REACT).map(([name, file]) => [name, readFileSync(join(libs, file), "utf8")])), ...Object.fromEntries(ours), ...AROUND });
+    const card = async (x: FinProduct) => { await p.evaluate((y) => window.card(y), { id: x.id, name: x.name }); await expect(p.getByRole("button", { name: `נגמר: ${show(x)}` })).toBeVisible(); };
+    const button = take(p.locator("body"));
+    await card(DOLL);
+    await button.click();
+    await expect(question(p)).toContainText(DOLL.name);
+    await card(BALL);
+    await expect(question(p)).toHaveCount(0);
+    expect(await p.evaluate(() => window.asked)).toEqual([]);
+    // One that was moved is told once, and not again when its card comes back.
+    await finish(p, p.locator("body"));
+    await expect(p.getByRole("status")).toHaveText(GONE);
+    await card(DOLL);
+    await p.evaluate((y) => window.card(y), { id: BALL.id, name: BALL.name });
+    await expect(p.getByRole("status")).toHaveText(GONE);
+    expect(await p.evaluate(() => [window.asked, window.told])).toEqual([[BALL.id], [`${BALL.name} gone`]]);
+    expect(errors).toEqual([]);
+    await context.close();
   });
 });
 

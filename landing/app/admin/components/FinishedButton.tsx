@@ -21,7 +21,7 @@ const RED = "#C0143C", GREEN = "#1A7A4D";
 const TONE: Record<Say["tone"], string> = { ok: GREEN, warn: "#B45309", bad: RED };
 const nothing = () => undefined;
 
-export default function FinishedButton({ product, finished = false, category = null, onMoved }: {
+type Props = {
   product: Product;
   /** It is in "ניגמרים" already: the button brings it back. */
   finished?: boolean;
@@ -29,7 +29,14 @@ export default function FinishedButton({ product, finished = false, category = n
   category?: string | null;
   /** It was moved, in Rivhit and on the site. */
   onMoved?: (back: boolean) => void;
-}) {
+};
+
+/** One button for one product. A card that shows the next one gets a new button: an open question would be about that one, and "yes" would move it. */
+export default function FinishedButton(props: Props) {
+  return <Finished key={props.product.id} {...props} />;
+}
+
+function Finished({ product, finished = false, category = null, onMoved }: Props) {
   const { isManager } = useAuth();
   const { id, name } = product;
   const step = useSyncExternalStore(subscribe, () => stepOf(id), nothing);
