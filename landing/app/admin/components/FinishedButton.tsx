@@ -40,7 +40,7 @@ function Finished({ product, finished = false, category = null, onMoved }: Props
   const { isManager } = useAuth();
   const { id, name } = product;
   const step = useSyncExternalStore(subscribe, () => stepOf(id), nothing);
-  const [asked, setAsked] = useState<{ q: Question; by: HTMLElement } | null>(null);
+  const [asked, setAsked] = useState<{ q: Question; by: HTMLElement; at: Place } | null>(null);
   const box = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => hold(id), [id]);
@@ -56,7 +56,7 @@ function Finished({ product, finished = false, category = null, onMoved }: Props
 
   const busy = step?.at === "busy";
   const back = step?.at === "done" ? !step.back : finished; // after "נגמר" comes "להחזיר", and the other way round
-  const ask = (q: Question) => (e: React.MouseEvent<HTMLElement>) => setAsked({ q, by: e.currentTarget });
+  const ask = (q: Question) => (e: React.MouseEvent<HTMLElement>) => setAsked({ q, by: e.currentTarget, at: { clientX: e.clientX, clientY: e.clientY } });
   const answer = (yes: boolean) => {
     const q = asked?.q;
     setAsked(null);
@@ -98,24 +98,27 @@ function Finished({ product, finished = false, category = null, onMoved }: Props
           )}
         </span>
       )}
-      {asked && words && createPortal(<Ask by={asked.by} name={name} words={words} color={asked.q === "back" ? GREEN : RED} answer={answer} />, asked.by.closest(".kt-scope-classic") ?? document.body)}
+      {asked && words && createPortal(<Ask by={asked.by} at={asked.at} name={name} words={words} color={asked.q === "back" ? GREEN : RED} answer={answer} />, asked.by.closest(".kt-scope-classic") ?? document.body)}
     </span>
   );
 }
 
 const GUARD_MS = 400;
-/** The second half of a double tap lands on what was under the question: on the button of the next product, whose question would then stand where this one stood. */
-function onlyOneTap() {
+type Place = { clientX: number; clientY: number };
+/** The second half of a double tap comes down where the first one did. Whoever taps somewhere else means it, however quick he is. */
+const samePlace = (a: Place, b: Place): boolean => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) < 24;
+/** It lands on what was under the question: on the button of the next product, whose question would then stand where this one stood. */
+function onlyOneTap(at: Place) {
   const until = performance.now() + GUARD_MS;
-  const stop = (e: MouseEvent) => { if (e.detail > 0 && e.timeStamp < until) { e.preventDefault(); e.stopPropagation(); } };
+  const stop = (e: MouseEvent) => { if (e.detail > 0 && e.timeStamp < until && samePlace(e, at)) { e.preventDefault(); e.stopPropagation(); } };
   window.addEventListener("click", stop, true);
   setTimeout(() => window.removeEventListener("click", stop, true), GUARD_MS + 100);
 }
 
 const EDGE = 12;
 /** Beside its button and over everything else, but outside of every list: some lists cut off what sticks out of a line. */
-function Ask({ by, name, words, color, answer }: {
-  by: HTMLElement; name: string; words: ReturnType<typeof askHe>; color: string; answer: (yes: boolean) => void;
+function Ask({ by, at, name, words, color, answer }: {
+  by: HTMLElement; at: Place; name: string; words: ReturnType<typeof askHe>; color: string; answer: (yes: boolean) => void;
 }) {
   const card = useRef<HTMLDivElement | null>(null);
   const openedAt = useRef(0);
@@ -161,9 +164,9 @@ function Ask({ by, name, words, color, answer }: {
   }, [by]);
 
   const press = (yes: boolean) => (e: React.MouseEvent) => {
-    // The second half of the tap that opened it.
-    if (e.detail > 0 && performance.now() - openedAt.current < GUARD_MS) return;
-    onlyOneTap();
+    // The second half of the tap that opened it. (The page may have moved the question under the finger.)
+    if (e.detail > 0 && performance.now() - openedAt.current < GUARD_MS && samePlace(e, at)) return;
+    onlyOneTap(e);
     answer(yes);
   };
   return (

@@ -153,6 +153,8 @@ function Screen() {
   // and not guessed from what changed: when it is only further down, his next tap counts.
   const guard = useTapGuard(null);
   const page = useRef<HTMLElement | null>(null);
+  // The question of a product lies over the page and does not move with the lines: a tap on it counts.
+  const onClickCapture = (e: React.MouseEvent) => { if (page.current?.contains(e.target as Node)) guard.onClickCapture(e); };
   const was = useRef(new Map<Element, { top: number; bottom: number }>());
   useLayoutEffect(() => {
     const { scrollY, innerHeight } = window;
@@ -168,7 +170,7 @@ function Screen() {
   return (
     <>
       <SiteHeader />
-      <main ref={page} id="main-content" tabIndex={-1} onClickCapture={guard.onClickCapture} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
+      <main ref={page} id="main-content" tabIndex={-1} onClickCapture={onClickCapture} style={{ maxWidth: 1000, margin: "0 auto", padding: "clamp(1.25rem,4vw,2.5rem) clamp(1rem,4vw,2.5rem) 5rem" }}>
         <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.dim, marginBottom: "0.8rem" }}>
           <Link href="/admin/?tab=products" style={crumbLink}>ניהול</Link> · {TITLE}
         </div>

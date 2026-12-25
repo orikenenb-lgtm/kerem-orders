@@ -200,6 +200,38 @@ test.describe("one button, one question", () => {
     await done();
   });
 
+  test("a quick thumb: \"yes\" counts as soon as the question is there, and also in the moment when another line changes", async ({ browser, baseURL }) => {
+    const { p, f, done } = await open(browser, baseURL);
+    const middle = async (b: Locator) => { const at = (await b.boundingBox())!; return [at.x + at.width / 2, at.y + at.height / 2] as const; };
+    const yes = question(p).getByRole("button", { name: "כן, להעביר" });
+    const d = door();
+    f.slow.rivhit = d.shut;
+    f.rivhitWill = ["refuses"]; // the line of this one gets taller
+    await take(line(p, JELLY)).scrollIntoViewIfNeeded();
+    const at = await middle(take(line(p, JELLY)));
+    // The page moved, and "yes" is right under the finger: the second half of the same tap is no answer.
+    await p.mouse.click(...at);
+    await question(p).evaluate((card, [x, y]) => { const b = card.querySelector("button")!.getBoundingClientRect(); card.style.transform = `translate(${x - b.left - b.width / 2}px, ${y - b.top - b.height / 2}px)`; }, at);
+    await p.mouse.click(...at, { clickCount: 2 });
+    await p.waitForTimeout(100);
+    await expect(question(p)).toBeVisible();
+    expect(f.requests).toEqual([]);
+    await p.keyboard.press("Escape");
+    // Anywhere else it is one, however quick.
+    await p.mouse.click(...at);
+    await p.mouse.click(...(await middle(yes)));
+    await expect(line(p, JELLY).getByRole("status")).toHaveText("מעביר…");
+    await tap(take(line(p, BALL)));
+    const there = await middle(yes);
+    await p.waitForTimeout(GUARD);
+    d.open();
+    await expect(line(p, JELLY).getByRole("alert")).toBeVisible();
+    await p.mouse.click(...there);
+    await expect(line(p, BALL).getByRole("status")).toHaveText(GONE);
+    expect(f.requests).toHaveLength(2);
+    await done();
+  });
+
   test("one question at a time: a tap beside it closes it, and Escape does", async ({ browser, baseURL }) => {
     const { p, f, done } = await open(browser, baseURL);
     await take(line(p, GUN)).click();
