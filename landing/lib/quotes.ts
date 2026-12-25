@@ -682,6 +682,8 @@ export type ScanOutcome =
   | { kind: "full"; code: string; line: QuoteLine }
   /** Only with one scan for the whole line: he wrote how many he took of it. The scan does not say how many it is now. */
   | { kind: "begun"; code: string; line: QuoteLine; picked: number }
+  /** Two marks that differ stand on this line, and he has to say which one is right. */
+  | { kind: "differs"; code: string; line: QuoteLine }
   | { kind: "choose"; code: string; count: number }
   /** `extra` = scans that had no room left on any line of the item. */
   | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number };
@@ -914,6 +916,7 @@ export class PickStore {
       this.emit();
       return { kind: "choose", code: n.code, count: asked.count + 1 };
     }
+    if (matches.length === 1 && this.entryFor(matches[0].line)?.conflict) return this.count(matches[0], 1, n.code);
     const free = matches.filter((l) => !this.isFull(l));
     if (!free.length) { this.setActive(matches[0].line); return { kind: "full", code: n.code, line: matches[0] }; }
     // With one scan for the whole line, a line of which he wrote how many he took waits for no more scans: the next one is for the other line.
@@ -954,6 +957,7 @@ export class PickStore {
   }
 
   private count(l: QuoteLine, n: number, code: string, siblings: number[] = []): ScanOutcome {
+    if (this.entryFor(l.line)?.conflict) { this.setActive(l.line); return { kind: "differs", code, line: l }; }
     if (this.whole) {
       const { state, picked_qty } = this.valueOf(l.line);
       this.setActive(l.line);

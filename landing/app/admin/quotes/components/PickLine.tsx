@@ -68,7 +68,8 @@ function PickLine({ l, product, view, active, canPick, actions, slim = false }: 
     return (
       <li id={lineDomId(l.line)} data-line={l.line} className="kt-q-line kt-q-slim" data-testid={`q-line-${l.line}`} data-state={view.state} data-slim="" data-pending={view.pending || undefined}
         style={{ ...shell, borderColor: line, background: bg, padding: "0.35rem 0.6rem" }}>
-        <button type="button" onClick={() => actions.toggle(l.line)} aria-expanded={false} aria-label={`${l.description}, ${MARK_LABEL[view.state]}, כמות ${formatQty(l.quantity)}`} style={{ ...bodyBtn, minHeight: 48 }}>
+        <button type="button" onClick={() => actions.toggle(l.line)} aria-expanded={false} style={{ ...bodyBtn, minHeight: 48 }}
+          aria-label={[l.description, MARK_LABEL[view.state], view.marked_name, view.pending && "ממתין לשליחה", view.note, `כמות ${formatQty(l.quantity)}`].filter(Boolean).join(", ")}>
           <Tick state={view.state} />
           <span style={{ width: 44, height: 44, flex: "0 0 auto", borderRadius: 8, overflow: "hidden", background: "#fff", display: "block" }}>
             <ProductImage pictureLink={product?.picture_link} name={l.description} width={480} rotation={product?.rotation_override}

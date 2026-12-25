@@ -233,6 +233,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         goTo(o.line.line);
         return;
       }
+      case "differs": feedback("bad"); show("bad", `יש כאן שני סימונים שונים: ${o.line.description}. קודם בוחרים מה נכון.`); goTo(o.line.line); return;
       case "begun": feedback("bad"); show("warn", `כבר לוקטו ${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)}: ${o.line.description}. נכנסו עוד? מעדכנים את הכמות.`); goTo(o.line.line); return;
       case "choose": feedback("ok"); show("warn", "הפריט נמצא בכמה שורות. בחרו שורה."); return;
       case "counted":
@@ -322,7 +323,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const noteWaits = s.note.conflict ? 1 : 0;
   /** What waits does not go out by itself in a moment: there is no network, or he has to decide. */
   const held = s.stuck || s.conflicts > 0;
-  const openEdit = () => navigate({ q: number, view: "edit", c: c?.status === "draft" ? c.id : null });
+  const openEdit = () => { if (leaveLine()) navigate({ q: number, view: "edit", c: c?.status === "draft" ? c.id : null }); };
   const unmarkedIn = (views: ReadonlyMap<number, LineView>) => [...views.values()].filter((v) => v.state === null || !!v.conflict).length;
   const unmarked = unmarkedIn(s.views);
   // A correction that is on its way: a manager knows already what is missing.
@@ -440,7 +441,8 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
               <div className="kt-q-scan" style={{ flex: 1, minWidth: 0 }}><WedgeInput ref={wedge} onScan={onScan} onMissed={onMissed} /></div>
               <button type="button" onClick={() => setCamera(true)} aria-label="סריקה במצלמה" style={{ ...smallBtn, minHeight: 48, padding: "0.4rem 0.7rem", flex: "0 0 auto" }}>מצלמה</button>
             </div>
-            {scanMsg && (
+            {/* A green "it is in" over "it was in already" would be two answers. */}
+            {scanMsg && !(scanMsg.tone === "ok" && s.twice.length > 0) && (
               <div key={scanMsg.no} className="kt-q-msg" role={scanMsg.tone === "bad" ? "alert" : "status"} data-testid="q-scan-msg"
                 style={{ ...toneBox(scanMsg.tone), padding: "0.45rem 0.7rem", fontWeight: 700, ...(scanMsg.tone === "ok" ? { whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" } : {}), ...(scanMsg.tone === "bad" ? { background: TONE.bad.fg, color: "#fff" } : {}) }}>
                 {scanMsg.text}

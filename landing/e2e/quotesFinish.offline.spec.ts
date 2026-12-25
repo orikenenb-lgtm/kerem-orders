@@ -168,6 +168,56 @@ test("the same product on two lines: one scan is one line, and the second is ask
   await x.done();
 });
 
+test("no network in the middle of an order, and the phone is closed: every product that was scanned arrives, whole", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  x.net.offline = true;
+  await scan(page, ROBOT);
+  await scan(page, CAR);
+  await expect(t(page, "q-waiting")).toContainText("2 סימונים ממתינים לשליחה (אין חיבור, ננסה שוב לבד)");
+  expect(s.marks).toEqual([]);
+  x.net.offline = false;
+  await page.reload();
+  await expect.poll(() => marksOf(s)).toEqual([[1, "picked", 24], [4, "picked", 1]]);
+  await expect(t(page, "q-left")).toHaveText("נשארו 3 מוצרים");
+  await expect(t(page, "q-twice")).toHaveCount(0); // sent once, and nobody else was there
+  await scan(page, ROBOT);
+  await expect(said(page)).toContainText("כבר לוקטו כל ה־24, לא לשים שוב");
+  await x.done();
+});
+
+test("a colleague wrote 8 of 24 a moment ago: the scan asks which one is right, and the next scan does not answer for him", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await expect(t(page, "q-left")).toHaveText("נשארו 5 מוצרים");
+  s.rpc("worker2", "quote_mark_line", { p_number: 7741, p_line: 1, p_item_id: 101, p_line_quantity: 24, p_state: "partial", p_picked_qty: 8, p_note: null, p_expected_version: 0 });
+  await scan(page, ROBOT);
+  await expect(line(page, 1).getByTestId("q-conflict")).toBeVisible();
+  await scan(page, ROBOT);
+  await expect(said(page)).toHaveText("יש כאן שני סימונים שונים: רובוט מכונית צהוב בקופסה 72 יח. קודם בוחרים מה נכון.");
+  await still(page);
+  await btn(line(page, 1), /הסימון של משה פרץ נכון/).tap();
+  await expect(line(page, 1)).toContainText("לוקטו 8 מתוך 24");
+  await expect.poll(() => marksOf(s)).toEqual([[1, "partial", 8]]);
+  // Missing for him, in for the colleague: a scan does not make the two marks one.
+  x.net.offline = true;
+  await still(page);
+  await btn(line(page, 4), "חסר").tap();
+  s.rpc("worker2", "quote_mark_line", { p_number: 7741, p_line: 4, p_item_id: 103, p_line_quantity: 1, p_state: "picked", p_picked_qty: 1, p_note: null, p_expected_version: 0 });
+  x.net.offline = false;
+  await lookAgain(page);
+  await expect(line(page, 4).getByTestId("q-conflict")).toBeVisible();
+  await scan(page, CAR);
+  await expect(said(page)).toContainText("יש כאן שני סימונים שונים: מכונית שלט מרוצים.");
+  await expect(line(page, 4).getByTestId("q-conflict")).toBeInViewport();
+  await x.done();
+});
+
 test("the scanner reads the same box twice: nothing is wrong, and nothing is said; a second box is", async ({ browser, baseURL }) => {
   const s = new QuotesState();
   const x = await open(browser, baseURL, s, "worker");
@@ -436,6 +486,7 @@ test("two workers, one order: whoever puts the same product in second is told at
   await scan(b.page, ROBOT); // his phone did not ask yet
   await expect(twice).toHaveText(`זה כבר סומן במכשיר אחר. לבדוק שלא נכנס פעמיים:רובוט מכונית צהוב בקופסה 72 יח · 24 יח׳ (${s.marks[0].marked_name})הבנתי`);
   await expect(twice).toHaveRole("alert");
+  await expect(said(b.page)).toHaveCount(0); // no green "it is in" over it
   await reachable(btn(twice, "הבנתי"));
   await expect(line(b.page, 1)).toBeInViewport();
   await layout(b, "taken twice");

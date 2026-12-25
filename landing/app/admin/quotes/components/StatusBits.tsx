@@ -8,7 +8,7 @@ import {
   type CorrectionStatus, type FailedMark, type Mark, type PickStatus, type Products, type Tone, type Twice,
 } from "../../../../lib/quotes";
 import type { SendingStatus } from "./api";
-import { smallBtn, toneBox, tonePill } from "./styles";
+import { smallBtn, TONE, toneBox, tonePill } from "./styles";
 
 const PICK_TONE: Record<PickStatus, Tone> = { new: "neutral", picking: "warn", picked: "ok", packed: "ok", delivered: "info" };
 
@@ -84,7 +84,7 @@ export function DroppedMarks({ marks, products, onDismiss }: { marks: readonly M
 export function TwiceMarks({ marks, onDismiss }: { marks: readonly Twice[]; onDismiss: () => void }) {
   if (!marks.length) return null;
   return (
-    <section role="alert" data-testid="q-twice" style={{ ...toneBox("bad"), padding: "0.5rem 0.7rem", display: "grid", gap: "0.35rem" }}>
+    <section role="alert" data-testid="q-twice" style={{ ...toneBox("bad"), background: TONE.bad.fg, color: "#fff", padding: "0.5rem 0.7rem", display: "grid", gap: "0.35rem" }}>
       <strong>{marks.length === 1 ? "זה כבר סומן" : "אלה כבר סומנו"} במכשיר אחר. לבדוק שלא נכנס פעמיים:</strong>
       <ul style={{ margin: 0, padding: 0, listStyle: "none", maxHeight: 96, overflowY: "auto" }}>
         {marks.map((m) => <li key={m.line} style={{ overflowWrap: "anywhere" }}>{m.description} · {m.state === "partial" ? `${formatQty(m.picked_qty)} מתוך ` : ""}{formatQty(m.line_quantity)} יח׳{m.name ? ` (${m.name})` : ""}</li>)}
