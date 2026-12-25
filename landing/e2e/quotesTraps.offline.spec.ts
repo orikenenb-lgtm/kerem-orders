@@ -204,8 +204,7 @@ test.describe("a scanner and a thumb", () => {
     await expect(t(page, "q-scan-msg")).toContainText("הסריקה לא נקלטה. סרקו שוב.");
     await shot(x, "67-broken-scan", false);
     // A label with a space in it: its tail is the barcode of another product here.
-    await page.keyboard.type("KT 6943484452030", { delay: 5 });
-    await page.keyboard.press("Enter");
+    await keys(page, "KT 6943484452030");
     await expect(t(page, "q-scan-msg")).toContainText("הברקוד מכיל תווים לא חוקיים");
     await expect(t(page, "q-waiting")).toHaveCount(0);
     expect(marksOf(s)).toEqual([[1, "partial", 1], [4, "picked", 1], [5, "partial", 1]]);
