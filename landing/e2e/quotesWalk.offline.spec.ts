@@ -732,6 +732,7 @@ test.describe("what the worker has to see", () => {
     await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(t(page, "q-waiting")).toContainText("ההערה להצעה מחכה להחלטה שלכם");
     await expect(t(page, "q-waiting")).not.toContainText("סימון");
+    await still(page);
     await btn(t(page, "q-waiting"), "להצגת ההערה").click();
     await expect(box).toContainText("ההערה שלכם: לארוז בקרטון");
     await expect(btn(box, "לשמור את ההערה שלי")).toBeInViewport();

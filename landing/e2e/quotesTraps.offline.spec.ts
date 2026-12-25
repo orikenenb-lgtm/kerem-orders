@@ -459,6 +459,7 @@ test.describe("what the worker and the manager have to know", () => {
     await expect(line(page, 1)).toContainText("כמות 6".slice(5));
     await expect(t(page, "q-failed-marks")).toContainText("השורה השתנתה ברווחית");
     expect(marksOf(s)).toEqual([[3, "picked", 3]]);
+    await still(page);
     await btn(line(page, 1), "לוקט").click();
     await expect.poll(() => s.mark(7741, 1)).toMatchObject({ state: "picked", picked_qty: 6 });
 

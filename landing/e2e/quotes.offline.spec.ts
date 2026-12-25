@@ -322,6 +322,7 @@ for (const device of DEVICES) {
       await still(page);
       await btn(line(6), "לוקט").click();
       for (const [label, value, how] of [["לוקטה", "picked", "לסיים את ההזמנה בלי לתקן"], ["נארזה", "packed", 'לסמן "נארזה" בלי לתקן'], ["נמסרה", "delivered", 'לסמן "נמסרה" בלי לתקן']] as const) {
+        await still(page);
         await btn(states, label).click();
         await expect(ask.getByRole("heading")).toHaveText("לא הכול נכנס להזמנה");
         await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
@@ -905,7 +906,9 @@ test.describe("picking without a network, and with other people", () => {
     await layout(x, "conflict");
     await shot(x, "36-mark-conflict");
     expect(s.mark(7741, 1)!.picked_qty).toBe(10); // nothing was overwritten yet
+    await still(page);
     await btn(one, "הסימון שלי נכון").click();
+    await still(page); // the question goes, and the next card comes up under his finger
     await btn(t(page, "q-line-3"), "הסימון של משה פרץ נכון").click();
     await expect.poll(() => s.mark(7741, 1)).toMatchObject({ state: "picked", picked_qty: 24, version: 2 });
     await expect(t(page, "q-line-3")).toHaveAttribute("data-state", "missing");
