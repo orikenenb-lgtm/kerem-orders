@@ -127,18 +127,18 @@ async function go(j: Job, id: string, tried: boolean): Promise<void> {
   going(j, { id, status: "in_progress" });
   let row = tried ? await read(id) : null;
   if (tried && !row) return lost(j, id);
-  let simulated = false;
+  let simulated: boolean | undefined; // its answer says which. Not known: that got lost
   // Also when somebody seems to be at it: the server knows whether that one is still alive, and refuses if he is.
   if (!row || !["done", "failed", "cancelled"].includes(row.status)) {
     const r = await within<Result<{ status?: string; message?: string; mode?: string } | null>>(APPLY_MS, invokeSync({ action: "apply_item_edit", request_id: id }), NO_LINE);
-    simulated = r.ok && r.data?.mode === "simulation";
+    simulated = r.ok && r.data?.mode ? r.data.mode === "simulation" : undefined;
     // The request itself knows best, also when the answer was lost on its way here.
     row = (await read(id)) ?? (r.ok ? toRequest({ id, status: r.data?.status, last_error: r.data?.message }) : null);
   }
   void settle(j, id, row, simulated); // the next one in the line does not wait for that
 }
 
-async function settle(j: Job, id: string, first: RequestRow | null, simulated = false): Promise<void> {
+async function settle(j: Job, id: string, first: RequestRow | null, simulated?: boolean): Promise<void> {
   let row = first;
   // The line was cut and the server went on alone, or another tab or another manager is at it.
   for (let i = 0; row?.status === "in_progress" && i < POLLS; i++) {
@@ -150,8 +150,8 @@ async function settle(j: Job, id: string, first: RequestRow | null, simulated = 
   if (row.status !== "done") return over(j, { at: "stop", say: statusSay(row.status, row.last_error, j.back), request: row.status === "cancelled" ? undefined : { id, status: row.status } });
   const category = j.back ? row.new_category : row.old_category;
   const site = simulated || row.last_error ? null : await onSite(j.id);
-  // In a simulation the request is done as well, and nothing was moved. Its answer says so, but that can get lost.
-  if (simulated || (site && site.group_id !== row.new_group_id)) return over(j, { at: "stop", say: SIMULATED });
+  // In a simulation the request is done as well, and nothing was moved. When the answer that says so got lost, the site shows it.
+  if (simulated ?? (site && site.group_id !== row.new_group_id)) return over(j, { at: "stop", say: SIMULATED });
   const hidden = j.back && site?.is_active === false; // by hand: the product, or its whole category
   over(j, { at: "done", say: doneSay(j.back, category, { ...doneBut(row.last_error), hidden }), category, moved: true });
 }

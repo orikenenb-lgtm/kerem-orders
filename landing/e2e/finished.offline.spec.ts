@@ -401,6 +401,20 @@ test.describe("when it does not work", () => {
     await done();
   });
 
+  test("Rivhit has it, and then the request cannot be read for some seconds: moved is moved, both ways, and no simulation", async ({ browser, baseURL }) => {
+    const { p, f, done } = await open(browser, baseURL);
+    f.cut.set("read", DEAD);
+    await finish(p, line(p, GUN));
+    await expect(line(p, GUN).getByRole("status")).toHaveText(GONE, LATER);
+    const l = line(part(p, "הועברו לאחרונה"), RIFLE);
+    f.cut.set("read", DEAD);
+    await tap(back(l));
+    await answer(p);
+    await expect(l.getByRole("status")).toHaveText("✓ חזר לקטגוריה הקודמת וחזר לאתר.", LATER);
+    expect(f.updates).toEqual([{ product: GUN.name, group: 999 }, { product: RIFLE.name, group: 12 }]);
+    await done();
+  });
+
   test("Rivhit has it and the site could not be written: it leaves the site with the next update", async ({ browser, baseURL }) => {
     const f = world();
     f.siteStuck = true;
