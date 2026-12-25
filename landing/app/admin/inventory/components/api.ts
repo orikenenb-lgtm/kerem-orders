@@ -96,7 +96,12 @@ export type EventRow = {
   detail: Record<string, unknown> | null;
 };
 
-export type EditRequest = { id: string; status: string; last_error: string | null; finished_at: string | null };
+export type EditRequest = {
+  id: string; status: string; last_error: string | null; finished_at: string | null;
+  /** A move to "ניגמרים" or back (finished_request) is such a request too. In every other one these are empty. */
+  old_group_id?: number | null; new_group_id?: number | null; new_category?: string | null;
+};
+export const isMove = (r: EditRequest | null): boolean => r?.new_group_id != null && r.new_group_id !== r.old_group_id;
 
 export type Result<T> = { ok: true; data: T } | { ok: false; err: RpcError };
 
@@ -255,6 +260,14 @@ export async function fetchProduct(productId: string): Promise<Product | null> {
   return data[0] as Product;
 }
 
+/** Whoever finds a request that is not his: is it a move? Asked apart, so that the form works as before where those columns
+ *  cannot be read (2026-12-finished-products.sql). */
+export async function withMove(r: EditRequest | null | undefined): Promise<EditRequest | null> {
+  if (!r) return null;
+  const { data } = await supabase.from("product_edit_requests").select("old_group_id,new_group_id,new_category").eq("id", r.id).maybeSingle();
+  return { ...r, ...(data as Partial<EditRequest> | null) };
+}
+
 export async function fetchEditRequest(id: string): Promise<EditRequest | null> {
   const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at").eq("id", id).maybeSingle();
   return (data as EditRequest | null) ?? null;
@@ -263,7 +276,7 @@ export async function fetchEditRequest(id: string): Promise<EditRequest | null> 
 export async function fetchOpenEditRequest(productId: string): Promise<EditRequest | null> {
   const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at")
     .eq("product_id", productId).in("status", ["pending", "in_progress", "unknown"]).limit(1);
-  return ((data ?? []) as EditRequest[])[0] ?? null;
+  return withMove(((data ?? []) as EditRequest[])[0]);
 }
 
 // ------------------------------------------------------------------ RPCs ---

@@ -6,9 +6,10 @@
 // to Rivhit, reads it back, and only then updates the site.
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { tokens } from "../../../../lib/ui";
 import { buildItemEdit, canCloseEdit, CLOSE_EDIT_WARNING, editErrorHe, editStatusLabel, rpcErrorText, validateSkipNote } from "../../../../lib/inventory";
-import { closeItemEdit, fetchEditRequest, fetchItemDetails, fetchOpenEditRequest, invokeSync, requestItemEdit, type EditRequest, type ItemDetails, type Product } from "./api";
+import { closeItemEdit, fetchEditRequest, fetchItemDetails, fetchOpenEditRequest, invokeSync, isMove, requestItemEdit, withMove, type EditRequest, type ItemDetails, type Product } from "./api";
 import ItemPhoto from "./ItemPhoto";
 import Said from "./Said";
 import { card, ERR, field, h2, labelStyle, note, pill, secondaryBtn, bigBtn, WARN } from "./styles";
@@ -126,7 +127,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
     if (!r.ok) {
       if (r.err.kind === "edit_pending" || r.err.kind === "unique") {
         const pendingId = r.err.kind === "edit_pending" ? r.err.requestId : null;
-        const open = pendingId ? await fetchEditRequest(pendingId) : await fetchOpenEditRequest(product.product_id);
+        const open = pendingId ? await withMove(await fetchEditRequest(pendingId)) : await fetchOpenEditRequest(product.product_id);
         if (!mountedRef.current) return;
         setBusy(false);
         if (open) setReq(open);
@@ -149,7 +150,9 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
   };
 
   const label = req ? editStatusLabel(req.status) : null;
-  const open = req && (req.status === "pending" || req.status === "unknown");
+  // Somebody pressed "נגמר" for this product. The buttons of this form would finish that, and call it an edit.
+  const moving = isMove(req);
+  const open = req && !moving && (req.status === "pending" || req.status === "unknown");
   // Read by the count screen: a scan does not throw this away.
   const unsent = busy || !!open || (!req && (name !== product.name || barcode !== (product.barcode ?? "") || sku !== (product.sku ?? "")
     || (!!details && (price !== fmtPrice(details.price) || description !== details.description))));
@@ -198,14 +201,20 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
         <p style={note}>{built.error}</p>
       )}
 
-      {label && (
+      {moving && (
+        <p role="note" style={{ ...note, color: WARN, fontSize: "0.92rem" }}>
+          יש למוצר הזה העברה ל״{req?.new_category || "ניגמרים"}״ שעוד לא הסתיימה, ולכן אי אפשר לשנות אותו עכשיו.
+          ממשיכים אותה או מבטלים אותה במסך <Link href="/admin/finished" style={{ color: tokens.accent, display: "inline-block", padding: "0.7rem 0", margin: "-0.7rem 0" }}>״מוצרים שנגמרו״</Link>.
+        </p>
+      )}
+      {label && !moving && (
         <div role="status" style={{ fontFamily: tokens.assistant, fontSize: "0.92rem", color: tokens.text }}>
           מצב הבקשה: <span style={pill(label)}>{label}</span>
         </div>
       )}
-      {msg && <Said m={msg} />}
+      {msg && !moving && <Said m={msg} />}
 
-      {!req ? (
+      {moving ? null : !req ? (
         <button type="button" onClick={() => void submit()} disabled={!built.ok || busy} style={bigBtn(!built.ok || busy)}>
           {busy ? "שולח…" : "שליחת השינוי לרווחית"}
         </button>
@@ -217,7 +226,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
         <button type="button" onClick={() => { setReq(null); setMsg(null); }} disabled={busy} style={secondaryBtn}>בקשה חדשה</button>
       ) : null}
       {/* A refused one is over already. */}
-      {req && req.status !== "failed" && canCloseEdit(req.status) && closing === null && (
+      {req && !moving && req.status !== "failed" && canCloseEdit(req.status) && closing === null && (
         <button type="button" onClick={() => { setClosing(""); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, color: ERR }}>סגירת הבקשה</button>
       )}
       {req && closing !== null && (
