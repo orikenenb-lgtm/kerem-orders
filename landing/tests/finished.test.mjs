@@ -87,7 +87,7 @@ const all = [
   ...[false, true].flatMap((back) => [
     ...["pending", "in_progress", "unknown", "failed", "cancelled"].flatMap((s) => [statusSay(s, null, back), statusSay(s, null, back, true)]),
     statusSay("unknown", "שדות אחרים בפריט שונו ברווחית מאז הצילום (sale_nis) — לא נשלח עדכון", back),
-    ...["הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן", "הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב", "הפריט לא נמצא ברווחית"].map((e) => statusSay("failed", e, back)),
+    ...["הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן", "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב", "הפריט לא נמצא ברווחית"].map((e) => statusSay("failed", e, back)),
     doneSay(back, "כדורים"), doneSay(back, null), doneSay(back, "כדורים", { late: true }), doneSay(back, "כדורים", { hidden: true }), alreadySay(back), lostSay(back),
     ...["להנהלה בלבד", "INV_NOT_FOUND", "INV_PRODUCT_UNAVAILABLE", "INV_NO_FORMER_GROUP", "boom", ""].map((m) => refusedSay(rpc(m), back)),
     refusedSay({ kind: "network" }, back), refusedSay({ kind: "missing_backend" }, back),
@@ -126,6 +126,11 @@ t("refused by Rivhit: its reason in Hebrew, and nothing of a program", () => {
   assert.equal(statusSay("failed", "Item.Update error_code -24", true).text, "רווחית לא קיבלה את ההחזרה. שום דבר לא השתנה.");
   assert.equal(statusSay("failed", null, false).text, "רווחית לא קיבלה את ההעברה. שום דבר לא השתנה.");
   for (const e of ["הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן", "הפריט שונה ברווחית מאז הבקשה (item_name, category) — לא עודכן"]) assert.ok(statusSay("failed", e, false).text.startsWith("בינתיים המוצר עבר ברווחית לקטגוריה אחרת"), e);
+});
+t("the answer was lost and Rivhit does not have it: it was not sent again, and he decides", () => {
+  const say = statusSay("failed", "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב", false);
+  assert.deepEqual([say.tone, say.help, say.label], ["warn", "again", "נסו שוב"]);
+  assert.ok(say.text.includes("לא נשלחה שוב") && !say.text.includes("שום דבר לא השתנה"), "somebody may have been there");
 });
 t("the words of the engine that this file looks for are still its words", () => {
   const engine = repo("supabase/functions/inventory-sync/engine.ts");

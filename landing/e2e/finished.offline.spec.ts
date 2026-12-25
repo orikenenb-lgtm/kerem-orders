@@ -478,27 +478,31 @@ test.describe("a page that was closed in the middle", () => {
     const l = line(p, GUN);
     f.rivhitWill = ["mute"];
     await finish(p, l);
-    f.rivhit.delete(GUN.id); // Rivhit did not take it after all
-    f.touched.add(GUN.id); // and his father changed its price there
+    f.touched.add(GUN.id); // his father changed its price there meanwhile
     await tap(btn(l, "בדיקה חוזרת"));
     await expect(l.getByRole("status")).toHaveText("המוצר השתנה ברווחית באמצע, ולכן ההעברה נעצרה.");
     await tap(btn(l, "להתחיל מחדש"));
     await expect(l.getByRole("status")).toHaveText(GONE);
     expect(f.requests.map((r) => r.status)).toEqual(["cancelled", "done"]);
+    expect(f.updates).toHaveLength(1);
     await done();
   });
 
-  test("one from hours ago that Rivhit does not have is not sent by itself: he decides again", async ({ browser, baseURL }) => {
-    const f = world();
-    f.leftOver(GUN.id, "unknown", false, "Item.Update: timeout after 20000 ms").requested_at -= 2 * 3_600_000;
-    const { p, done } = await open(browser, baseURL, f);
-    const l = line(part(p, "העברות שלא הסתיימו"), GUN);
+  test("the answer was lost, and his father took it back in Rivhit a minute later: looking again does not send it over his head", async ({ browser, baseURL }) => {
+    const { p, f, done } = await open(browser, baseURL);
+    const l = line(p, GUN);
+    f.rivhitWill = ["mute"];
+    await finish(p, l);
+    await expect(l.getByRole("status")).toContainText("לא ידוע אם רווחית קלטה את ההעברה.");
+    f.rivhit.set(GUN.id, GUN.group_id);
     await tap(btn(l, "בדיקה חוזרת"));
-    await expect(l.getByRole("status")).toHaveText("ההעברה לא מופיעה ברווחית, ומאז הבקשה עברה יותר משעה, ולכן היא לא נשלחה שוב.");
-    expect(f.updates).toEqual([]);
-    await tap(btn(l, "נסו שוב"));
-    await expect(l.getByRole("status")).toHaveText(GONE);
+    await expect(l.getByRole("status")).toHaveText("ההעברה לא מופיעה ברווחית: היא לא הגיעה, או שמישהו ביטל אותה שם. היא לא נשלחה שוב.");
     expect(f.updates).toHaveLength(1);
+    expect(sales(f)).toContain(GUN.name);
+    await tap(btn(l, "נסו שוב")); // he still wants it: a new request, and the second one that somebody asked for
+    await expect(l.getByRole("status")).toHaveText(GONE);
+    expect(f.requests.map((r) => r.status)).toEqual(["failed", "done"]);
+    expect(f.updates).toHaveLength(2);
     await done();
   });
 

@@ -33,7 +33,7 @@ const LINE_COLS =
 const EDIT_COLS =
   'id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,' +
   'old_price,new_price,old_description,new_description,old_group_id,new_group_id,old_category,new_category,' +
-  'status,attempts,last_error,rivhit_before,requested_at,started_at'
+  'status,attempts,last_error,rivhit_before,started_at'
 
 const DEFAULT_SETTINGS: Settings = {
   rivhit_writes_enabled: false,

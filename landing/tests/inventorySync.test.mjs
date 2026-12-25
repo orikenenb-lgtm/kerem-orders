@@ -1047,12 +1047,6 @@ t("a move whose answer was lost: looked up first, and never written twice", asyn
   assert.equal(f.db.st.productWrites.length, 0, "the site waits until it is certain"); assert.equal(row(f).finished_at, null);
   assert.equal((await live(f)).status, "done");
   assert.equal(calls(f), "itemGet itemUpdate itemGet"); assert.deepEqual(f.db.st.productWrites, [GONE]);
-  // it did not: the same record once more
-  f = editFixture(MOVE);
-  f.rv.queue("itemUpdate", { kind: "network", message: "reset" });
-  assert.equal((await live(f)).status, "unknown");
-  assert.equal((await live(f)).status, "done");
-  assert.equal(JSON.stringify(f.rv.st.updates), JSON.stringify([updateOf(999), updateOf(999)]));
   // it took it, and only the reading back was lost
   f = editFixture(MOVE);
   f.rv.queue("itemGet", null, { kind: "timeout", message: "t" });
@@ -1073,43 +1067,33 @@ t("a move whose answer was lost: looked up first, and never written twice", asyn
   assert.equal(r.status, "failed"); assert.equal(f.rv.st.updates.length, 0);
 });
 
-t("a move that is looked at again when somebody was in Rivhit meanwhile: still not known, nothing is sent", async () => {
-  for (const [change, named, keys] of [[{ item_group_id: 7 }, "category", ["item_group_id"]], [{ sale_nis: 6 }, "sale_nis", ["sale_nis"]]]) {
+t("a move whose answer was lost and that is not there: it is not sent again, whoever looks and however soon", async () => {
+  const NOT_AGAIN = "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב";
+  const second = async (effect, change = {}) => { // what the second look finds, a moment later
     const f = editFixture(MOVE);
-    f.rv.queue("itemUpdate", { kind: "timeout", message: "t" });
-    await live(f);
-    Object.assign(f.rv.st.items.get(101), change);
-    const r = await live(f);
-    assert.equal(r.status, "unknown"); assert.deepEqual(r.mismatched, keys); assert.ok(r.message.includes(`(${named})`), r.message);
-    assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0);
-  }
-});
-
-t("a move that is looked at again more than an hour after it was asked for: only looked at", async () => {
-  const asked = "2026-12-25T08:00:00.000Z";
-  const lost = async (effect, after, change = {}) => { // what the second look finds, `after` minutes later
-    const f = editFixture({ ...MOVE, requested_at: asked });
-    f.deps.now = () => new Date(Date.parse(asked) + 60_000);
     f.rv.queue("itemUpdate", { kind: "timeout", message: "t", effect });
     assert.equal((await live(f)).status, "unknown");
     Object.assign(f.rv.st.items.get(101), change);
-    f.deps.now = () => new Date(Date.parse(asked) + after * 60_000);
     return [f, await live(f)];
   };
-  let [f, r] = await lost(true, 600); // it had arrived
-  assert.equal(r.status, "done"); assert.deepEqual(f.db.st.productWrites, [GONE]); assert.equal(f.rv.st.updates.length, 1);
-  // It is not there: it never arrived, or it did and somebody took it back in Rivhit. Then it is not sent over his head.
-  [f, r] = await lost(true, 61, { item_group_id: 3, sale_nis: 6 });
-  assert.equal(r.status, "failed"); assert.equal(r.message, "הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב");
-  assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0); assert.ok(row(f).finished_at, "it is over, and he can ask again");
-  [f, r] = await lost(false, 60);
-  assert.equal(r.status, "done", "within the hour the same request goes on"); assert.equal(f.rv.st.updates.length, 2);
-  // One that was never sent waits as long as it has to, and an edit of a name goes on as before.
-  f = editFixture({ ...MOVE, requested_at: asked });
-  f.deps.now = () => new Date(Date.parse(asked) + 600 * 60_000);
-  assert.equal((await live(f)).status, "done");
-  f = editFixture({ new_name: "שם חדש", status: "unknown", requested_at: asked, rivhit_before: { ...ITEM } });
-  assert.equal((await live(f)).status, "done"); assert.equal(f.rv.st.updates.length, 1);
+  // It arrived, and somebody took it back in Rivhit since, or moved it on. Or it never arrived. Nobody can tell which.
+  for (const [effect, change] of [[true, { item_group_id: 3 }], [true, { item_group_id: 7, sale_nis: 6 }], [false, {}], [false, { sale_nis: 6 }]]) {
+    const [f, r] = await second(effect, change);
+    assert.equal(r.status, "failed"); assert.equal(r.message, NOT_AGAIN);
+    assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0); assert.ok(row(f).finished_at, "it is over, and he can ask again");
+  }
+  // It arrived, and somebody changed something else since: still not known, and nothing is sent.
+  const [f, r] = await second(true, { sale_nis: 6 });
+  assert.equal(r.status, "unknown"); assert.deepEqual(r.mismatched, ["sale_nis"]); assert.ok(/\(sale_nis\) — לא נשלח עדכון$/.test(r.message), r.message);
+  assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0);
+  // Rivhit said "too many questions" to the update itself: that one was not taken, and the same request goes on.
+  const g = editFixture(MOVE);
+  g.rv.queue("itemUpdate", { kind: "rate_limited", message: "429" });
+  assert.equal((await live(g)).status, "pending"); assert.ok(row(g).rivhit_before);
+  assert.equal((await live(g)).status, "done");
+  // An edit of a name goes on as before.
+  const h = editFixture({ new_name: "שם חדש", status: "unknown", rivhit_before: { ...ITEM } });
+  assert.equal((await live(h)).status, "done"); assert.equal(h.rv.st.updates.length, 1);
 });
 
 t("a move that reads back differently: not known, the field is named, the site is not touched", async () => {
@@ -1118,8 +1102,6 @@ t("a move that reads back differently: not known, the field is named, the site i
   let r = await live(f);
   assert.equal(r.status, "unknown"); assert.deepEqual(r.mismatched, ["item_group_id"]);
   assert.equal(r.message, "הקריאה החוזרת מרווחית אינה תואמת (category)"); assert.equal(f.db.st.productWrites.length, 0);
-  f.rv.st.dropOnUpdate = [];
-  assert.equal((await live(f)).status, "done");
   const g = editFixture(MOVE); // Rivhit moved it, and lost the price on the way
   const update = g.rv.itemUpdate;
   g.rv.itemUpdate = async (p) => { const x = await update(p); g.rv.st.items.get(101).sale_nis = 0; return x; };
@@ -1178,6 +1160,8 @@ t("a move whose run died in the middle is taken up again after 10 minutes, by on
   const both = await Promise.all([live(f), live(f)]);
   assert.deepEqual(both.map((r) => r.error ?? r.status).sort(), ["INV_CONFLICT", "done"]);
   assert.equal(f.rv.st.updates.length, 1); assert.equal(row(f).attempts, 2); assert.equal(row(f).started_at, now().toISOString());
+  f = left({}); // it may have sent it, and it is not there: like every other one whose answer was lost
+  assert.equal((await live(f)).status, "failed"); assert.equal(f.rv.st.updates.length, 0);
   f = left({});
   f.rv.queue("itemGet", { kind: "network", message: "x" });
   assert.equal((await live(f)).status, "unknown", "nobody knows yet what the dead one did: not back to in_progress, and not to pending");
@@ -1250,7 +1234,7 @@ t("db.ts: the columns that are read, and the ones that a move writes", async () 
   const db = D.supabaseDb(admin, null);
   await db.getEdit("e");
   assert.equal(log.at(-1).select, "id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,old_price,new_price,old_description,new_description," +
-    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,requested_at,started_at");
+    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,started_at");
   await db.updateProductFields("p", GONE[2]);
   assert.deepEqual([log.at(-1).table, log.at(-1).update, log.at(-1).eq], ["products", GONE[2], [["id", "p"]]]);
   await db.updateProductFields("p", { name: "ש", barcode: "", sku: "S", price: 5 });

@@ -21,9 +21,8 @@
 //     documents — each line succeeds or fails on its own, a resend can never
 //     duplicate a neighbour, and the payload is far below 64 KB.
 //   * A move of an item to another group (apply_item_edit) sends the stored
-//     record with nothing but the group replaced, never over a change that
-//     somebody made in Rivhit since. When its answer was lost it is looked up
-//     first, and an hour after it was asked for it is only looked up.
+//     record with nothing but the group replaced, once. When its answer was
+//     lost it is only looked up from then on, and never sent again.
 //   * Simulation mode never writes `products` (the engine never calls
 //     updateProductStock / updateProductFields unless mode === 'live'); the
 //     caller hands in a fake Rivhit so nothing leaves the server.
@@ -111,7 +110,6 @@ export interface EditRow {
   last_error: string | null
   /** The COMPLETE Item.List record read before the first Item.Update (R6). */
   rivhit_before: RivhitItem | null
-  requested_at?: string
   /** When a run took it last. Written for moves only. */
   started_at?: string | null
 }
@@ -257,9 +255,6 @@ export interface SyncOpts {
 }
 
 export const DEFAULT_STALE_MINUTES = 10
-/** For so long after it was asked for, a move whose answer was lost is sent
- *  again when Rivhit still shows the old group. */
-export const RESEND_MOVE_MINUTES = 60
 export const MAX_PAYLOAD_BYTES = 65_536
 export const RIVHIT_ALREADY_PROCESSED = -107
 
@@ -1033,17 +1028,16 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   if (g.kind !== 'ok') return finish(ch.item_group_id && was === 'unknown' ? 'unknown' : 'failed', errText(g as any))
   const cur = g.data
   if (!cur) return finish('failed', 'הפריט לא נמצא ברווחית')
-  // A move that may have been sent, more than an hour ago, and is not there:
-  // it never arrived, or somebody took it back in Rivhit since. That is not
-  // ours to undo, so it is only looked at. Whoever still wants it asks again.
-  if (ch.item_group_id && was === 'unknown' && !sameValue(cur.item_group_id, req.new_group_id) &&
-    now().getTime() - Date.parse(req.requested_at ?? '') > RESEND_MOVE_MINUTES * 60_000) {
-    return finish('failed', 'הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב')
-  }
-
   // (R6) The snapshot is taken ONCE, before the first Item.Update, and every
   // later check (read-back, recheck of an `unknown`) compares against it.
   let snap = claimed.rivhit_before ?? req.rivhit_before ?? null
+  // A move that may have been sent, and is not there: it never arrived, or
+  // somebody took it back in Rivhit since. Nobody can tell the two apart, and
+  // the second is not ours to undo: a second look never sends. Whoever still
+  // wants the move asks again. (Without a snapshot nothing was sent yet.)
+  if (ch.item_group_id && was === 'unknown' && snap && !sameValue(cur.item_group_id, req.new_group_id)) {
+    return finish('failed', 'הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב')
+  }
   if (!snap) {
     // First attempt. Someone changed a field in Rivhit after the request:
     // do not overwrite their change.

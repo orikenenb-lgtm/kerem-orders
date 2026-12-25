@@ -117,7 +117,7 @@ export function askHe(q: Question, category?: string | null): { before: string; 
 export type Say = {
   tone: "ok" | "warn" | "bad";
   text: string;
-  /** The button that helps. again = a new request. go = the same request goes on: safe, nothing is ever written twice.
+  /** The button that helps. again = a new request. go = the same request goes on, or is looked up: nothing is ever written twice.
    *  anew = this one can never be finished: it is closed, and a new one is asked for. hide = the screen that hides a
    *  product on the site only. */
   help?: "again" | "go" | "anew" | "hide";
@@ -182,8 +182,8 @@ export function statusSay(status: RequestStatus, lastError: string | null, back:
       if (/\((?:[^)]*\W)?(category|item_group_id)\b/.test(lastError ?? "")) {
         return { tone: "bad", text: `בינתיים המוצר עבר ברווחית לקטגוריה אחרת, ולכן ${NOTHING} אפשר לנסות שוב אחרי העדכון הבא של האתר, תוך 15 דקות.`, ...AGAIN };
       }
-      // A second look, more than an hour later: somebody may have taken it back in Rivhit since. Only he knows whether it is still wanted.
-      if (/לא נשלח שוב/.test(lastError ?? "")) return { tone: "warn", text: `${deed(back)} לא מופיעה ברווחית, ומאז הבקשה עברה יותר משעה, ולכן היא לא נשלחה שוב.`, ...AGAIN };
+      // The answer was lost, and a second look did not find it there. Which of the two it was nobody knows, and only he knows whether it is still wanted.
+      if (/לא נשלח שוב/.test(lastError ?? "")) return { tone: "warn", text: `${deed(back)} לא מופיעה ברווחית: היא לא הגיעה, או שמישהו ביטל אותה שם. היא לא נשלחה שוב.`, ...AGAIN };
       const why = editErrorHe(lastError);
       return { tone: "bad", text: `רווחית לא קיבלה את ${deed(back)}${/[א-ת]/.test(why) ? `: ${sentence(why)}` : "."} ${NOTHING}`, ...AGAIN };
     }

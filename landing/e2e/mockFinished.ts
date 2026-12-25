@@ -96,7 +96,7 @@ export class Finished {
     const p = this.the(id), last = this.moves.filter((m) => m.product_id === id).at(-1);
     const to = back ? { g: last!.from_group!, c: last!.from_category! } : { g: 999, c: "ניגמרים" };
     const r: Req = { id: uuid(++this.no, "6666aaaa"), product_id: id, status, last_error: error, requested_at: Date.now() - 60_000, finished_at: status === "failed" ? Date.now() - 50_000 : null, by: "מנהלת בדיקה",
-      old_group_id: p.group_id, new_group_id: to.g, old_category: p.category, new_category: to.c };
+      old_group_id: p.group_id, new_group_id: to.g, old_category: p.category, new_category: to.c, tried: status === "unknown" };
     this.requests.push(r);
     return r;
   }
@@ -162,7 +162,7 @@ export class Finished {
     };
     if (will === "silent") return end(before, "Item.List: timeout after 20000 ms");
     const p = this.the(r.product_id), now = this.rivhit.get(p.id) ?? p.group_id;
-    if (before === "unknown" && now !== r.new_group_id && Date.now() - r.requested_at > HOUR) return end("failed", "הפריט לא נמצא בקטגוריה המבוקשת, ומאז הבקשה עברה יותר משעה. לא נשלח שוב");
+    if (before === "unknown" && r.tried && now !== r.new_group_id) return end("failed", "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב");
     if (r.tried && this.touched.has(p.id)) return end("unknown", "שדות אחרים בפריט שונו ברווחית מאז הצילום (sale_nis) — לא נשלח עדכון");
     if (now !== r.new_group_id) {
       if (now !== r.old_group_id && !r.tried) return end("failed", "הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן");
