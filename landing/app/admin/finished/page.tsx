@@ -7,13 +7,14 @@
 // Rivhit is 0 or less) and moved with one button: in Rivhit first, and then off the site. The way back is the same.
 // All of that is components/FinishedButton.tsx; this file is the search and the lists around it.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../../components/SiteHeader";
 import SiteFooter from "../../components/SiteFooter";
 import ProductImage from "../../components/ProductImage";
 import AdminFrame, { crumbLink } from "../components/AdminFrame";
+import { useBackCloses } from "../components/backCloses";
 import FinishedButton from "../components/FinishedButton";
 import { adopt, movedNo, onTheWay, stepOf, stepsNo, subscribe, type Step } from "../components/finishedMoves";
 import Scanner from "../inventory/components/Scanner";
@@ -231,10 +232,16 @@ function Screen() {
           </>
         )}
       </main>
-      {camera && <Scanner onDetected={go} onClose={(e) => { setCamera(false); if (e) setNote(e); }} />}
+      {camera && <Camera onDetected={go} onClose={(e) => { setCamera(false); if (e) setNote(e); }} />}
       <SiteFooter />
     </>
   );
+}
+
+/** The camera of the stock count. It lies over the whole screen, so "back" closes it. */
+function Camera(props: ComponentProps<typeof Scanner>) {
+  useBackCloses(() => props.onClose());
+  return <Scanner {...props} />;
 }
 
 /** "כדורים · מלאי ברווחית: -3". */

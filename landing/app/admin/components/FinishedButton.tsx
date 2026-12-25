@@ -14,6 +14,7 @@ import Link from "next/link";
 import { useAuth } from "../../../lib/auth";
 import { aloud, askHe, type Question, type Say } from "../../../lib/finished";
 import { tokens } from "../../../lib/ui";
+import { useBackCloses } from "./backCloses";
 import { anew, drop, goOn, hold, move, stepOf, subscribe, whenUnseen, type Product } from "./finishedMoves";
 
 const RED = "#C0143C", GREEN = "#1A7A4D";
@@ -112,6 +113,7 @@ function Ask({ by, name, words, color, answer }: {
   const card = useRef<HTMLDivElement | null>(null);
   const openedAt = useRef(0);
   const away = useEffectEvent(() => answer(false));
+  useBackCloses(() => answer(false));
 
   useLayoutEffect(() => {
     const c = card.current;
@@ -133,7 +135,13 @@ function Ask({ by, name, words, color, answer }: {
     // The card itself takes the focus and none of its buttons, so the Enter of a scanner answers nothing.
     c.focus({ preventScroll: true });
     c.scrollIntoView({ block: "nearest" });
-    const outside = (e: MouseEvent) => { if (!c.contains(e.target as Node)) away(); };
+    const outside = (e: MouseEvent) => {
+      const { target } = e;
+      if (!(target instanceof Element) || c.contains(target)) return;
+      // The question takes its step out of the history now, and a page that is on its way would be lost by that. So this tap only closes it.
+      if (target.closest("a[href]")) { e.preventDefault(); e.stopPropagation(); }
+      away();
+    };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") away(); };
     window.addEventListener("resize", place);
     document.addEventListener("click", outside, true);

@@ -67,6 +67,14 @@ const finish = async (p: Page, l: Locator) => { await tap(take(l)); await answer
 /** The library asks three times more when a question that changes nothing gets no answer (1, 2 and 4 seconds later). */
 const DEAD = 4, LATER = { timeout: 12_000 };
 const GONE = "✓ עבר ל״ניגמרים״ וירד מהאתר.";
+/** A camera that sees this code from the moment of `window.look`. */
+const camera = (p: Page, code: string, look = true) => p.evaluate(([code, look]) => {
+  class Reader { static async getSupportedFormats() { return ["ean_13"]; } async detect() { return (window as { look?: boolean }).look ? [{ rawValue: code }] : []; } }
+  Object.assign(window, { BarcodeDetector: Reader, look });
+  const stream = () => { const c = document.createElement("canvas"); c.getContext("2d")!.fillRect(0, 0, 9, 9); return c.captureStream(10); };
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => stream() } });
+  Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 });
+}, [code, look] as const);
 const sales = (f: Finished) => f.products.filter((x) => x.is_active).map((x) => x.name);
 
 test.describe("the screen", () => {
@@ -654,13 +662,7 @@ test.describe("the search", () => {
 
   test("the camera of the stock count reads a code into the field", async ({ browser, baseURL }) => {
     const { p, done } = await open(browser, baseURL);
-    await p.evaluate((code) => {
-      class Reader { static async getSupportedFormats() { return ["ean_13"]; } async detect() { return [{ rawValue: code }]; } }
-      Object.assign(window, { BarcodeDetector: Reader });
-      const stream = () => { const c = document.createElement("canvas"); c.getContext("2d")!.fillRect(0, 0, 9, 9); return c.captureStream(10); };
-      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => stream() } });
-      Object.defineProperty(HTMLMediaElement.prototype, "readyState", { configurable: true, get: () => 4 });
-    }, DOLL.sku);
+    await camera(p, DOLL.sku);
     await btn(p, "סריקת ברקוד במצלמה").click();
     await expect(line(part(p, "תוצאות החיפוש"), DOLL)).toBeVisible();
     await expect(p.getByRole("dialog", { name: "סריקת ברקוד במצלמה" })).toHaveCount(0);
@@ -757,6 +759,133 @@ test.describe("on the page of a product", () => {
     expect(js(his).filter((f) => !js(boss).includes(f))).toEqual([]);
     expect(js(boss).length).toBeGreaterThan(js(his).length);
     expect(his.filter((f) => /finished|product_edit|inventory/.test(f))).toEqual([]);
+  });
+});
+
+test.describe("the back button of the phone", () => {
+  const HERE = /\/admin\/finished\/$/, DASH = /\/admin\/\?tab=products$/;
+  /** From the dashboard, as he comes. */
+  const come = async (browser: Browser, baseURL: string | undefined) => {
+    const x = await open(browser, baseURL, world(), { url: "admin/?tab=products" });
+    await x.p.getByRole("link", { name: "מוצרים שנגמרו ←" }).click();
+    await expect(part(x.p, "כנראה נגמרו")).toBeVisible();
+    return x;
+  };
+
+  test("closes the question and changes nothing; the next one leaves the screen. An answer leaves no step behind", async ({ browser, baseURL }) => {
+    const { p, f, done } = await come(browser, baseURL);
+    const l = line(p, GUN);
+    await take(l).click();
+    await expect(question(p)).toBeVisible();
+    await p.goBack();
+    await expect(question(p)).toHaveCount(0);
+    await expect(p).toHaveURL(HERE);
+    expect(f.requests).toEqual([]);
+    await tap(take(l));
+    await answer(p, false);
+    await finish(p, l);
+    await expect(l.getByRole("status")).toHaveText(GONE);
+    await p.goBack();
+    await expect(p).toHaveURL(DASH);
+    await done();
+  });
+
+  test("the question of the next product takes the place of this one and stays, and there is still one step", async ({ browser, baseURL }) => {
+    const { p, done } = await come(browser, baseURL);
+    for (const x of [GUN, SCOOTER, SCOOTER]) await take(line(p, x)).click(); // the last tap is on the button of the open question itself
+    await p.waitForTimeout(400);
+    await expect(question(p)).toHaveCount(1);
+    await expect(question(p)).toContainText(SCOOTER.name);
+    await p.goBack();
+    await expect(question(p)).toHaveCount(0);
+    await expect(p).toHaveURL(HERE);
+    await p.goBack();
+    await expect(p).toHaveURL(DASH);
+    await done();
+  });
+
+  test("a thumb that is quicker than the browser: the next question comes while the step of the last one is still on its way back", async ({ browser, baseURL }) => {
+    const { p, done } = await come(browser, baseURL);
+    await take(line(p, GUN)).click();
+    await expect(question(p)).toBeVisible();
+    // As on a phone that is busy: both taps are waiting, and the browser gets to its own work after them.
+    await p.evaluate((next) => {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      const { back } = window.history;
+      window.history.back = function () { back.call(this); document.querySelector<HTMLButtonElement>(`[data-product="${next}"] button`)!.click(); };
+    }, SCOOTER.id);
+    await p.waitForTimeout(600);
+    await expect(question(p)).toContainText(SCOOTER.name);
+    await p.goBack();
+    await expect(question(p)).toHaveCount(0);
+    await expect(p).toHaveURL(HERE);
+    await p.goBack();
+    await expect(p).toHaveURL(DASH);
+    await done();
+  });
+
+  test("a tap on a link beside the question closes it, and the next one goes there; nothing jumps", async ({ browser, baseURL }) => {
+    const { p, done } = await come(browser, baseURL);
+    const away = p.getByRole("link", { name: "ניהול", exact: true }).first();
+    // On a phone that is busy the step of the question goes back late, and the next page could be there before that.
+    await p.evaluate(() => { const soon = window.setTimeout; window.setTimeout = ((run: () => void, ms?: number) => soon(run, ms || 250)) as typeof window.setTimeout; });
+    await take(line(p, JELLY)).click();
+    await away.click();
+    await expect(question(p)).toHaveCount(0);
+    await p.waitForTimeout(400);
+    await expect(p).toHaveURL(HERE);
+    // He moves the page while he thinks about it: it stays where he has it.
+    for (const [close, y] of [[() => p.keyboard.press("Escape"), 260], [() => p.goBack(), 140]] as const) {
+      await take(line(p, JELLY)).click();
+      await p.evaluate((to) => window.scrollTo(0, to), y);
+      await close();
+      await expect(question(p)).toHaveCount(0);
+      await p.waitForTimeout(400);
+      expect(await p.evaluate(() => Math.round(scrollY))).toBe(y);
+    }
+    await away.click();
+    await expect(p).toHaveURL(/\/admin\/(\?tab=products)?$/);
+    await p.goBack();
+    await expect(p).toHaveURL(HERE);
+    await expect(part(p, "כנראה נגמרו")).toBeVisible();
+    await p.goBack();
+    await expect(p).toHaveURL(DASH);
+    await done();
+  });
+
+  test("closes the camera, and a code that was read leaves no step behind", async ({ browser, baseURL }) => {
+    const { p, done } = await come(browser, baseURL);
+    const eye = p.getByRole("dialog", { name: "סריקת ברקוד במצלמה" });
+    await camera(p, DOLL.sku, false);
+    await btn(p, "סריקת ברקוד במצלמה").click();
+    await expect(eye).toContainText("כוונו את הברקוד למסגרת.");
+    await p.goBack();
+    await expect(eye).toHaveCount(0);
+    await expect(p).toHaveURL(HERE);
+    await btn(p, "סריקת ברקוד במצלמה").click();
+    await expect(eye).toBeVisible();
+    await p.evaluate(() => { (window as { look?: boolean }).look = true; });
+    await expect(line(part(p, "תוצאות החיפוש"), DOLL)).toBeVisible();
+    await p.waitForTimeout(300);
+    await expect(p.getByRole("searchbox")).toHaveValue(DOLL.sku);
+    await p.goBack();
+    await expect(p).toHaveURL(DASH);
+    await done();
+  });
+
+  test("on the page of a product it closes the question, and then it goes back to the catalogue", async ({ browser, baseURL }) => {
+    const { p, done } = await open(browser, baseURL, world(), { url: "catalog/" });
+    await p.locator(`[data-pid="${DOLL.id}"] a`).first().click();
+    const title = p.getByRole("heading", { level: 1, name: DOLL.name });
+    await take(p.getByRole("group", { name: "להנהלה" })).click();
+    await expect(question(p)).toBeVisible();
+    await p.goBack();
+    await expect(question(p)).toHaveCount(0);
+    await expect(title).toBeVisible();
+    await p.goBack();
+    await expect(p).toHaveURL(/\/catalog\/$/);
+    await expect(p.locator(`[data-pid="${DOLL.id}"]`)).toBeVisible();
+    await done();
   });
 });
 
