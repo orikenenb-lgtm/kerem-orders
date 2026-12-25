@@ -494,7 +494,7 @@ the mark queue reducer, and error translation. `lib/quotesDevice.ts` (no imports
     tap in its first 0.7 seconds (it comes up under the finger that pressed "finish"), and none lands on the list when it goes. A partial line has no `חסר` there: he would mean the rest, and the 8 that are in would be gone.
   - `תיקונים קודמים`: who corrected, who approved, and the before/after table. A replaced quote opens as it is with `&old=1`; without it the user is moved to the new one.
   - A reversal opens read-only: `מסמך ביטול`, `זו לא הצעת מחיר`, the lines, and no marks, scan, note, status or correction.
-  - Scan: matched locally. One scan marks the whole line (→ `picked`), and its panel opens for whoever took fewer (D-031). Already full → loud `כבר לוקט, לא לשים שוב`. He wrote before how many he took →
+  - Scan: matched locally. One scan marks the whole line (→ `picked`), and its panel opens for whoever took fewer (D-031). Already full → loud `כבר לוקטו כל ה־24, לא לשים שוב`, but not within 2 seconds: a scanner reads a box twice. He wrote before how many he took →
     nothing is changed, and it says so (`כבר לוקטו 8 מתוך 24`). Several matching lines → chooser, unfinished first; one answer is one line. No match → loud "הפריט לא בהצעה".
     `לסרוק יחידה־יחידה` (remembered on the device, `kt-pick-one-by-one`): the scan counts 1, and every further scan of the item adds 1 until the line is full.
   - A scanner types with 60 ms per key or less, measured by the time of the key press. Its Enter never reaches a button: a barcode that came too slowly or with a hole is not used and says loudly

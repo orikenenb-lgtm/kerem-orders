@@ -33,6 +33,8 @@ const POLL_MS = 20_000;
 const LIVE_AGAIN_MS = 5 * 60_000;
 const showOnPage = (id: string) => document.getElementById(id)?.scrollIntoView({ block: "center" });
 type ScanMsg = { tone: "ok" | "warn" | "bad"; text: string; no: number };
+/** A scanner that read the same box twice, or a trigger that was pulled twice. For a second box he has to turn round first. */
+const SAME_BOX_MS = 2_000;
 /** What stands on the screen stays there when something above it goes. Safari learned it late. */
 const anchors = () => window.CSS.supports("overflow-anchor", "auto");
 
@@ -216,7 +218,9 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
   const msgNow = useRef(scanMsg);
   useEffect(() => { msgNow.current = scanMsg; });
   const show = useCallback((tone: ScanMsg["tone"], text: string) => setScanMsg({ tone, text, no: ++said.current }), []);
+  const justIn = useRef({ line: -1, at: 0 });
   const say = useCallback((o: ScanOutcome) => {
+    if (o.kind === "full" && justIn.current.line === o.line.line && performance.now() - justIn.current.at < SAME_BOX_MS) return;
     if (o.kind === "counted" || o.kind === "begun" || o.kind === "full") tidy(o.kind === "full" ? undefined : o.line.line);
     switch (o.kind) {
       case "invalid": feedback("bad"); show("bad", o.error); return;
@@ -225,18 +229,19 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       case "full": {
         const who = store.getSnapshot().views.get(o.line.line)?.marked_name;
         feedback("bad");
-        show("bad", `כבר לוקט${who && who !== user.name ? ` (${who})` : ""}, לא לשים שוב: ${o.line.description}`);
+        show("bad", `${o.line.quantity > 1 ? `כבר לוקטו כל ה־${formatQty(o.line.quantity)}` : "כבר לוקט"}${who && who !== user.name ? ` (${who})` : ""}, לא לשים שוב: ${o.line.description}`);
         goTo(o.line.line);
         return;
       }
       case "begun": feedback("bad"); show("warn", `כבר לוקטו ${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)}: ${o.line.description}. נכנסו עוד? מעדכנים את הכמות.`); goTo(o.line.line); return;
       case "choose": feedback("ok"); show("warn", "הפריט נמצא בכמה שורות. בחרו שורה."); return;
       case "counted":
+        if (whole) justIn.current = { line: o.line.line, at: performance.now() }; // piece by piece the 25th of 24 is one too many
         if (o.extra > 0) { feedback("bad"); show("bad", `${o.line.description}: השורה מלאה. ${o.extra} סריקות לא נספרו.`); }
         else { feedback(o.done ? "done" : "ok"); show("ok", `${o.done ? "✓ " : ""}${o.line.quantity > 0 ? `${formatQty(o.picked)} מתוך ${formatQty(o.line.quantity)} · ` : ""}${o.line.description}`); }
         goTo(o.line.line);
     }
-  }, [goTo, tidy, show, store, user.name]);
+  }, [goTo, tidy, show, store, user.name, whole]);
   // Also while the camera is open: the scanner was quicker, and the camera goes. Unheard, its Enter would press "close the camera".
   const onScan = useCallback((code: string) => {
     setCamera(false);
@@ -627,8 +632,8 @@ function usePickStatus(store: PickStore, number: number, status: PickStatus) {
     let r = await setPickStatus(number, next, version());
     if (!r.ok && r.err.code === "QUOTE_CONFLICT") {
       // The version also moves with a note or a first mark: ask again only if the status itself changed.
-      const f = await store.refresh();
-      if (f.ok && f.data.quote.pick_status === status) r = await setPickStatus(number, next, version());
+      const f = await store.refresh(), now = f.ok ? f.data.quote.pick_status : null;
+      if (now === status || (status === "new" && now === "picking")) r = await setPickStatus(number, next, version()); // "picking" comes with his own first mark
       else if (f.ok) { setBusy(null); setErr(`מישהו כבר שינה את המצב ל"${PICK_LABEL[f.data.quote.pick_status]}".`); return false; }
     }
     setBusy(null);

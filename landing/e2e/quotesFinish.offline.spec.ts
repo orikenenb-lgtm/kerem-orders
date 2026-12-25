@@ -29,7 +29,7 @@ for (const device of DEVICES) {
       await shot(x, "80-one-scan", false);
 
       await scan(page, ROBOT);
-      await expect(said(page)).toHaveText("כבר לוקט, לא לשים שוב: רובוט מכונית צהוב בקופסה 72 יח");
+      await expect(said(page)).toHaveText("כבר לוקטו כל ה־24, לא לשים שוב: רובוט מכונית צהוב בקופסה 72 יח");
       await expect(said(page)).toHaveRole("alert");
       await reachable(said(page));
       await expect(line(page, 1)).toBeInViewport();
@@ -164,7 +164,42 @@ test("the same product on two lines: one scan is one line, and the second is ask
     await expect.poll(() => s.mark(7741, n)).toMatchObject({ state: "picked", picked_qty: qty });
   }
   await scan(page, BALL);
-  await expect(said(page)).toContainText("כבר לוקט, לא לשים שוב");
+  await expect(said(page)).toContainText("לא לשים שוב");
+  await x.done();
+});
+
+test("the scanner reads the same box twice: nothing is wrong, and nothing is said; a second box is", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto(QUOTE);
+  await scan(page, CAR);
+  await scan(page, CAR);
+  await page.waitForTimeout(300);
+  await expect(said(page)).toHaveText("✓ 1 מתוך 1 · מכונית שלט מרוצים");
+  await page.waitForTimeout(2_000);
+  await scan(page, CAR);
+  await expect(said(page)).toHaveText("כבר לוקט, לא לשים שוב: מכונית שלט מרוצים");
+  expect(marksOf(s)).toEqual([[4, "picked", 1]]);
+  // Piece by piece every scan is one more, however fast.
+  await t(page, "q-one-by-one").tap();
+  await scan(page, CAR);
+  await expect(said(page)).toHaveText("כבר לוקט, לא לשים שוב: מכונית שלט מרוצים");
+  await x.done();
+});
+
+test("one product, marked and finished in one go on a slow network: his own first mark is not 'somebody changed it'", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await open(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto("admin/quotes/?q=7739");
+  await expect(page.getByText("✓ נבדק מול רווחית")).toBeVisible();
+  x.net.delay = 500;
+  await btn(line(page, 1), "לוקט").tap();
+  await btn(page, "✓ הכול סומן. לסיים את ההזמנה").tap();
+  await expect(t(page, "q-finished")).toContainText('✓ סומנה "לוקטה"');
+  await expect(page.getByText("מישהו כבר שינה")).toHaveCount(0);
+  expect(s.quotes.get(7739)!.pick_status).toBe("picked");
   await x.done();
 });
 

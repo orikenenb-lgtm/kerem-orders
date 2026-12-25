@@ -356,7 +356,7 @@ for (const device of DEVICES) {
       await expect(line(4)).toHaveAttribute("data-state", "picked");
       await expect(said).toContainText("1 מתוך 1");
       await scan(page, "6900260202012");
-      await expect(said).toContainText("כבר לוקט, לא לשים שוב");
+      await expect(said).toContainText("לא לשים שוב");
 
       // 24 units: a scan is one unit.
       await scan(page, "6928810168960");
@@ -1245,7 +1245,7 @@ test.describe("odd data, small screens and impatient fingers", () => {
       await layout(x, `320 px: ${url}`);
     }
     // 2.5 units take three scans, and not a fourth.
-    for (const want of ["1 מתוך 2.5", "2 מתוך 2.5", "2.5 מתוך 2.5", "כבר לוקט, לא לשים שוב"]) {
+    for (const want of ["1 מתוך 2.5", "2 מתוך 2.5", "2.5 מתוך 2.5", "כבר לוקטו כל ה־2.5, לא לשים שוב"]) {
       await scan(page, "012345678905");
       await expect(t(page, "q-scan-msg")).toContainText(want);
     }

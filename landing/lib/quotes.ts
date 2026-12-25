@@ -916,7 +916,9 @@ export class PickStore {
     }
     const free = matches.filter((l) => !this.isFull(l));
     if (!free.length) { this.setActive(matches[0].line); return { kind: "full", code: n.code, line: matches[0] }; }
-    const target = matches.length === 1 ? matches[0] : free.find((l) => l.line === this.active);
+    // With one scan for the whole line, a line of which he wrote how many he took waits for no more scans: the next one is for the other line.
+    const written = (l: QuoteLine) => this.whole && free.length > 1 && this.valueOf(l.line).state === "partial";
+    const target = matches.length === 1 ? matches[0] : free.find((l) => l.line === this.active && !written(l));
     if (!target) return this.ask(n.code, matches, 1);
     return this.count(target, 1, n.code);
   }
@@ -937,6 +939,7 @@ export class PickStore {
     const c = this.choices.find((x) => x.code === code);
     const l = this.lineOf(line);
     if (!c || !l) return { kind: "none", code };
+    if (!this.open) return { kind: "blocked" }; // the question stays until the new lines are here
     this.choices = this.choices.filter((x) => x !== c);
     if (this.isFull(l)) { this.setActive(line); return { kind: "full", code, line: l }; }
     return this.count(l, c.count, code, c.lines);
@@ -955,7 +958,7 @@ export class PickStore {
       const { state, picked_qty } = this.valueOf(l.line);
       this.setActive(l.line);
       if (state === "partial") return { kind: "begun", code, line: l, picked: picked_qty };
-      this.mark(l.line, "picked");
+      if (!this.mark(l.line, "picked")) return { kind: "blocked" };
       return { kind: "counted", line: l, picked: this.valueOf(l.line).picked_qty, done: true, extra: 0 };
     }
     const left = this.addUnits(l.line, n);

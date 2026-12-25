@@ -396,6 +396,30 @@ await t("store: one scan marks the whole line; the next one says that it is done
   assert.deepEqual([1, 2, 3, 4].map((n) => { const m = srv.marks.get(n); return [m.state, m.picked_qty]; }), [["picked", 24], ["picked", 6], ["partial", 1], ["picked", 5]]);
 });
 
+await t("store: the same item on two lines, one scan for a line: what he wrote is left alone, and an answer that cannot count says so", async () => {
+  const srv = new Server([L(1, 13, 12, 3), L(2, 13, 5, 3)], prods);
+  const { store } = await open(srv);
+  store.setWhole(true);
+  assert.equal(store.scan(code(13)).kind, "choose");
+  store.choose(code(13), 1);
+  store.mark(1, "partial", 8); // he took fewer
+  assert.equal(store.scan(code(13)).kind, "choose", "the next one is for the other line, or he says so");
+  assert.equal(store.choose(code(13), 2).picked, 5);
+  assert.deepEqual([store.valueOf(1).picked_qty, store.valueOf(2).picked_qty], [8, 5]);
+  assert.equal(store.scan(code(13)).kind, "choose");
+  assert.equal(store.choose(code(13), 1).kind, "begun", "8 of 12, and what it is now he has to write");
+  await settled(store);
+  // The question is open, and the quote changes in Rivhit: the answer counts nothing, and the question stays.
+  store.mark(2, null);
+  await settled(store);
+  assert.equal(store.scan(code(13)).kind, "choose");
+  store.setCanPick(false);
+  assert.equal(store.choose(code(13), 2).kind, "blocked");
+  assert.equal(store.getSnapshot().choices.length, 1);
+  store.setCanPick(true);
+  assert.equal(store.choose(code(13), 2).kind, "counted");
+});
+
 await t("store: two phones take the same product: the second is told; an answer that was lost is no second person", async () => {
   const srv = new Server([L(1, 11, 12, 2), L(2, 12, 6, 3), L(3, 13, 4, 3)], prods);
   let lose = 0;
