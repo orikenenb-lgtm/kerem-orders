@@ -107,7 +107,7 @@ insert into auth.users (id, email) select pg_temp.who(i), 'p' || i || '@test' fr
 insert into public.profiles (id, role, full_name) values (pg_temp.who(1), 'manager', ' Boss '), (pg_temp.who(2), 'manager', ''), (pg_temp.who(3), 'customer', 'Approver'),
   (pg_temp.who(4), 'customer', 'Counter'), (pg_temp.who(5), 'customer', 'Viewer'), (pg_temp.who(6), 'customer', 'Shop'), (pg_temp.who(7), 'agent', 'Agent');
 insert into public.staff_access (user_id, level) values (pg_temp.who(1), 'owner'), (pg_temp.who(3), 'count_approve'), (pg_temp.who(4), 'count_only'), (pg_temp.who(5), 'viewer');
--- As they are while the sync runs: the products of 999 were put away by hand, months ago, and are not in the log.
+-- What stands in 999 went there before there was a log.
 insert into public.products (id, name, description, price, sku, barcode, rivhit_id, group_id, category, stock_quantity, picture_link, rotation_override, is_active, hidden_manually, updated_at)
   select pg_temp.pid(n), name, descr, price, sku, barcode, rivhit, grp, cat, stock, 'pic' || n, rot, true, hidden, now() - interval '3 minutes'
   from (values
@@ -165,7 +165,7 @@ select pg_temp.eq('and the other way round', pg_temp.ask(2), 'INV_EDIT_PENDING:'
 select pg_temp.ok('an edit of the name has no group', (select old_group_id is null and new_group_id is null and new_category is null from public.product_edit_requests where id::text = (select id from r where k = 'name')));
 select pg_temp.run(1, format('select public.inv_close_item_edit(%L, ''not needed'')', (select id from r where k = 'name')));
 select pg_temp.ok('a closed one is in nobody''s way; no description is an empty one', (select status = 'pending' and new_group_id = 999 and old_description = '' and new_description = '' from pg_temp.asked(2)));
-select pg_temp.ok('no barcode stays no barcode', (select old_barcode is null and new_barcode is null and old_barcode is not distinct from new_barcode from pg_temp.asked(3)));
+select pg_temp.ok('no barcode stays no barcode', (select old_barcode is null and new_barcode is null from pg_temp.asked(3)));
 select pg_temp.ok('one that is hidden on the site can be moved', (select new_group_id = 999 from pg_temp.asked(6)));
 select pg_temp.eq('no such product', pg_temp.ask(77), 'INV_NOT_FOUND');
 select pg_temp.eq('no product at all', pg_temp.run(1, 'select public.finished_request(null)'), 'INV_NOT_FOUND');
@@ -371,7 +371,7 @@ insert into public.products (id, name, price, rivhit_id, group_id, category, upd
   ('22222222-0000-4000-8000-000000000001', 'First', 1, 900001, 5, 'כדורים', now()), ('22222222-0000-4000-8000-000000000002', 'Second', 1, 900002, 5, 'כדורים', now());
 select t.link('s1'), t.link('s2');
 do $$
-declare a text; b text; v_id uuid;
+declare a text; b text;
 begin
   perform extensions.dblink_exec('s1', 'begin');
   select x into a from extensions.dblink('s1', $q$select t.ask('22222222-0000-4000-8000-000000000002')$q$) d(x text);
@@ -385,7 +385,6 @@ begin
 end $$;
 -- The sync is in the middle of writing 500 products (it waits at the first one) when the move of the second is finished.
 do $$
-declare v text;
 begin
   perform extensions.dblink_exec('s1', 'begin');
   perform extensions.dblink_exec('s1', $q$update public.products set emoji = emoji where rivhit_id = 900001$q$);
