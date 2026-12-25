@@ -156,7 +156,7 @@ function Ask({ by, name, words, color, answer }: {
   return (
     <div ref={card} role="alertdialog" tabIndex={-1} aria-label={`${words.before}${name}${words.after}`} data-testid="finished-ask" style={{ ...cardStyle, borderColor: color }}>
       <p style={{ margin: 0, overflowWrap: "anywhere", textWrap: "pretty" }}>{words.before}<strong>{name}</strong>{words.after}</p>
-      <span style={{ display: "flex", gap: "0.5rem" }}>
+      <span style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
         <button type="button" onClick={press(true)} style={{ ...btn, flex: 1, color: "#fff", background: color, borderColor: color }}>{words.yes}</button>
         <button type="button" onClick={press(false)} style={{ ...btn, flex: 1 }}>{words.no}</button>
       </span>
