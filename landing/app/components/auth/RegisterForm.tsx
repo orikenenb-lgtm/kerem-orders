@@ -18,6 +18,8 @@ import s from "./auth.module.css";
 import type { AuthTab } from "./AuthShell";
 import { fillEmpty, showAnswer, shown, toSight } from "./shown";
 import { isTurnstileConfigured, canSubmitSignup } from "../../../lib/turnstile";
+import { currentUid } from "../../../lib/identity";
+import { afterLogin } from "../../../lib/wanted";
 
 // Wave 4: address fields in the registration form. With the flag OFF the page
 // renders and behaves exactly as before — none of the new code paths run.
@@ -183,9 +185,9 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
     if (again) setPassword2(again);
   }, []);
 
-  // Already signed in → go to catalog.
+  // Already signed in: to the screen that he asked for, or the catalogue.
   useEffect(() => {
-    if (session) router.replace("/catalog");
+    if (session) router.replace(afterLogin(currentUid()));
   }, [session, router]);
 
   // Restore a saved draft on first load (flag-on only; password never saved).
@@ -380,7 +382,7 @@ export default function RegisterForm({ onSwitch }: { onSwitch: (t: AuthTab) => v
       try {
         const { error: signInErr } = await supabase.auth.signInWithPassword({ email, password: f.password });
         if (!signInErr) {
-          router.replace("/catalog");
+          router.replace(afterLogin(currentUid()));
           return; // stay "busy" until the redirect lands
         }
       } catch {

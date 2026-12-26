@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { LINK_PICTURE } from "../../lib/share";
 
 // Pass-through server layout: route title for the client page (root template
 // appends the brand).
@@ -20,7 +21,7 @@ export const metadata: Metadata = {
   title: "קטלוג ומחירון",
   description,
   // What the link says in WhatsApp: it must not be taken for the one without prices.
-  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג ומחירון — כרם טויס", description, url: "prices/" },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג ומחירון — כרם טויס", description, url: "prices/", images: LINK_PICTURE },
   robots: { index: false, follow: false },
 };
 

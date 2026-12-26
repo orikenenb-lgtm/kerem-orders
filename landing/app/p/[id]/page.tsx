@@ -9,6 +9,7 @@ import CatalogLink from "../CatalogLink";
 import ui from "../p.module.css";
 import { rivhitImg } from "../../../lib/images";
 import { categoryAnchor, getPublicCatalog, PLACEHOLDER_ID } from "../../../lib/publicProducts";
+import { LINK_PICTURE } from "../../../lib/share";
 
 // One public, indexable page per product — static HTML built at deploy from
 // the public catalogue (see lib/publicProducts.ts for exactly what is read and
@@ -50,7 +51,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
       title: product.name,
       description,
       url: `p/${product.id}/`,
-      ...(image ? { images: [{ url: image, alt: product.name }] } : {}),
+      images: image ? [{ url: image, alt: product.name }] : LINK_PICTURE,
     },
   };
 }

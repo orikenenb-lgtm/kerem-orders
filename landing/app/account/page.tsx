@@ -18,6 +18,7 @@ import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pr
 import { resolveQuantity } from "../../lib/quantity";
 import { featureFlags } from "../../lib/featureFlags";
 import s from "./account.module.css";
+import { toLogin } from "../../lib/wanted";
 
 const ffReorder = featureFlags.ff_reorder;
 const ffQty = featureFlags.ff_display_quantities;
@@ -54,7 +55,7 @@ export default function AccountPage() {
   const wasIn = useRef(false);
   useEffect(() => {
     if (session) wasIn.current = true;
-    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
+    else if (!loading) toLogin(router, wasIn.current ? "?ended=1" : "");
   }, [loading, session, router]);
 
   return (

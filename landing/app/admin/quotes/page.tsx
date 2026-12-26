@@ -35,6 +35,7 @@ import NewView from "./components/NewView";
 import { ErrorBox, Notice, SendingNotice } from "./components/StatusBits";
 import { onWindowStep } from "../components/backCloses";
 import { choiceBtn, note, row, smallBtn, stack } from "./components/styles";
+import { toLogin } from "../../../lib/wanted";
 
 // Few people need these two, so their code is not a part of the page. For them it comes right after the list.
 const loadApprovals = () => import("./components/ApprovalsView");
@@ -124,7 +125,7 @@ export default function QuotesPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!uid) { router.replace("/login"); return; }
+    if (!uid) { toLogin(router); return; }
     if (!ff) { router.replace("/catalog"); return; }
     if (!ask) return;
     let live = true;

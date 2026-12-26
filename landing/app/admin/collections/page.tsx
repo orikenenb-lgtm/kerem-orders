@@ -24,6 +24,7 @@ import { useAuth } from "../../../lib/auth";
 import { ils, num, tokens } from "../../../lib/ui";
 import { rivhitImg } from "../../../lib/images";
 import { featureFlags } from "../../../lib/featureFlags";
+import { toLogin } from "../../../lib/wanted";
 
 // "Everything at once": add all the products the browser is showing in one
 // click, and fill every price in the pricing screen from one rule. Both are
@@ -176,7 +177,7 @@ export default function CollectionsAdminPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
     else if (!isManager && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, confirmed, router]);

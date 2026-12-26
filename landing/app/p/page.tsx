@@ -6,6 +6,7 @@ import CatalogLink from "./CatalogLink";
 import ui from "./p.module.css";
 import { categoryAnchor, getPublicCatalog } from "../../lib/publicProducts";
 import { featureFlags } from "../../lib/featureFlags";
+import { LINK_PICTURE } from "../../lib/share";
 
 // Every public product as a plain, crawlable list of links, grouped by
 // category in the Rivhit group order — the page that leads Google (and anyone
@@ -16,7 +17,7 @@ export const metadata: Metadata = {
   title: "כל המוצרים",
   description,
   alternates: { canonical: "p/" },
-  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "כל המוצרים — כרם טויס", description, url: "p/" },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "כל המוצרים — כרם טויס", description, url: "p/", images: LINK_PICTURE },
   // Flag off → the page is an empty shell pointing at /view: keep it out of Google.
   ...(featureFlags.ff_public_product_pages ? {} : { robots: { index: false, follow: true } }),
 };

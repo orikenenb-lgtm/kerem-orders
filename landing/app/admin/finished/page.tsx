@@ -26,6 +26,7 @@ import { isMissingBackend } from "../../../lib/inventory";
 import { sanitizeQuery } from "../../../lib/searchRank";
 import { supabase } from "../../../lib/supabaseClient";
 import { num, tokens } from "../../../lib/ui";
+import { toLogin } from "../../../lib/wanted";
 
 const TITLE = "מוצרים שנגמרו";
 /** So many rows of a list at first. */
@@ -42,7 +43,7 @@ export default function FinishedAdminPage() {
   const { session, isManager, loading, confirmed } = useAuth();
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
     else if (!isManager && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, confirmed, router]);

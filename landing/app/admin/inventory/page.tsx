@@ -36,6 +36,7 @@ import ReviewView from "./components/ReviewView";
 import HistoryView from "./components/HistoryView";
 import { SCAN_MISSED, useWedge } from "./components/WedgeInput";
 import { msgStyle, note, pill, secondaryBtn, WARN } from "./components/styles";
+import { toLogin } from "../../../lib/wanted";
 
 const ff = featureFlags.ff_inventory_count;
 const ffFast = featureFlags.ff_staff_fast;
@@ -84,7 +85,7 @@ export default function InventoryPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever had no access on his last visit may have it now: he is sent away only by the server's answer.
     else if ((!canView && confirmed) || !ff) router.replace(isManager ? "/admin" : "/catalog");
   }, [loading, session, isManager, canView, confirmed, router]);

@@ -22,6 +22,7 @@ import ExpressForm from "./ExpressForm";
 import { featureFlags } from "../../../lib/featureFlags";
 import { useShopSettings } from "../../../lib/siteSettings";
 import { num } from "../../../lib/ui";
+import { wanted } from "../../../lib/wanted";
 import { BUSINESS_NAME, BUSINESS_TAGLINE, PHONE_DISPLAY, PHONE_TEL } from "../../../lib/config";
 import s from "./auth.module.css";
 import { toTitle } from "./shown";
@@ -46,7 +47,7 @@ export default function AuthShell({ initial = "login" }: { initial?: AuthTab }) 
   const { minOrder } = useShopSettings();
   // Where every tab leads: loaded while he types, so that it opens at once.
   const router = useRouter();
-  useEffect(() => { router.prefetch("/catalog"); }, [router]);
+  useEffect(() => { router.prefetch(wanted()); }, [router]);
 
   // ?tab=register on the single link, so one URL can still open on any tab.
   useEffect(() => {
