@@ -45,6 +45,8 @@ export type Mark = {
   marked_name: string | null; marked_at: string | null; version: number;
 };
 export type ProductInfo = {
+  /** products.id. A server of before 25.12.2026 does not send it (supabase/2026-12-finished-products.sql). */
+  id?: string;
   rivhit_id: number; name: string; sku: string | null; barcode: string | null; price: number | null;
   stock_quantity: number | null; picture_link: string | null; rotation_override: number | null; is_active: boolean;
 };
@@ -108,7 +110,11 @@ export type QuoteSettings = {
 
 /** What an RPC that changes a correction returns. */
 export type CorrectionAck = { id: string; status: CorrectionStatus; version: number };
-export type MarkAck = { version: number; pick_status: PickStatus; quote_version: number };
+export type MarkAck = {
+  version: number; pick_status: PickStatus; quote_version: number;
+  /** Exactly this mark was there before this call. `mine` = the same account made it. A server of before does not say it. */
+  already?: { name: string | null; mine: boolean };
+};
 
 export const NO_QUOTE_ACCESS: QuoteAccess = {
   level: null, view: false, pick: false, correct: false, approve: false, prices: false, stop: false, settings: false,
@@ -669,26 +675,35 @@ export type LineView = MarkValue & {
 export const UNMARKED: LineView = { state: null, picked_qty: 0, note: "", marked_name: null, pending: false, conflict: null };
 
 export type ScanChoice = { code: string; lines: number[]; count: number };
+/** Marked here, and at the same moment (or while this phone had no network) on another device: it may lie in the box twice. */
+export type Twice = { line: number; description: string; state: MarkState; picked_qty: number; line_quantity: number; name: string | null };
 export type ScanOutcome =
   | { kind: "invalid"; error: string }
   | { kind: "blocked" }
   | { kind: "none"; code: string }
   | { kind: "full"; code: string; line: QuoteLine }
+  /** Only with one scan for the whole line: he wrote how many he took of it. The scan does not say how many it is now. */
+  | { kind: "begun"; code: string; line: QuoteLine; picked: number }
+  /** Two marks that differ stand on this line, and he has to say which one is right. */
+  | { kind: "differs"; code: string; line: QuoteLine }
   | { kind: "choose"; code: string; count: number }
-  /** `extra` = scans that had no room left on any line of the item. */
-  | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number };
+  /** `extra` = scans that had no room left on any line of the item. `more` = the units of another line of the item that is still open. */
+  | { kind: "counted"; line: QuoteLine; picked: number; done: boolean; extra: number; more?: number };
 
 export type PickSnapshot = {
   data: QuoteGet | null;
   views: ReadonlyMap<number, LineView>;
   note: { text: string; pending: boolean; conflict: QueueEntry["conflict"] };
-  /** Item lines, and how many of them are fully picked or reported missing. */
+  /** Item lines, and how many of them were dealt with: in, or reported missing. With one scan for a line also those of which he wrote how many he took. */
   total: number; handled: number;
+  /** The lines with which nothing more is to be done. Two marks that differ are something. */
+  settled: ReadonlySet<number>;
   missing: number; partial: number;
   /** The quote changed in Rivhit and these are still the old lines: nothing is marked on them. */
   stale: boolean;
   /** Marks the server dropped because the quote changed in Rivhit. */
   dropped: readonly Mark[];
+  twice: readonly Twice[];
   waiting: number; conflicts: number; failed: FailedMark[];
   /** The last attempt did not reach the server; it is tried again by itself. */
   stuck: boolean;
@@ -735,12 +750,15 @@ export class PickStore {
   private tick = 0;
   private ackTick = new Map<number, number>();
   private running = false;
+  private sending: Promise<void> | null = null;
   private stopped = false;
   private failures = 0;
   private timer: unknown = null;
   private stuck = false;
   private canPick = false;
+  private whole = false;
   private dropped: Mark[] = [];
+  private twice: Twice[] = [];
   private asking: Promise<QuoteResult<LiveQuote>> | null = null;
   private looked: { answer: Promise<QuoteResult<QuoteGet>>; until: number } | null = null;
   private active: number | null = null;
@@ -821,6 +839,7 @@ export class PickStore {
     return r;
   }
   dismissDropped(): void { this.dropped = []; this.emit(); }
+  dismissTwice(): void { this.twice = []; this.emit(); }
 
   /** After a pick status change of our own. */
   patchQuote(p: { pick_status?: PickStatus; version: number }): void {
@@ -830,6 +849,8 @@ export class PickStore {
   }
 
   setCanPick(v: boolean): void { this.canPick = v; }
+  /** True: one scan marks the line with all its units. False: every scan is one unit. */
+  setWhole(v: boolean): void { if (this.whole !== v) { this.whole = v; this.emit(); } }
   private get stale(): boolean { return !!this.data?.lines && this.data.quote.details_at === null; }
   private get open(): boolean {
     const q = this.data?.quote;
@@ -900,9 +921,12 @@ export class PickStore {
       this.emit();
       return { kind: "choose", code: n.code, count: asked.count + 1 };
     }
+    if (matches.length === 1 && this.entryFor(matches[0].line)?.conflict) return this.count(matches[0], 1, n.code);
     const free = matches.filter((l) => !this.isFull(l));
     if (!free.length) { this.setActive(matches[0].line); return { kind: "full", code: n.code, line: matches[0] }; }
-    const target = matches.length === 1 ? matches[0] : free.find((l) => l.line === this.active);
+    // With one scan for the whole line, a line of which he wrote how many he took waits for no more scans: the next one is for the other line.
+    const written = (l: QuoteLine) => this.whole && free.length > 1 && this.valueOf(l.line).state === "partial";
+    const target = matches.length === 1 ? matches[0] : free.find((l) => l.line === this.active && !written(l));
     if (!target) return this.ask(n.code, matches, 1);
     return this.count(target, 1, n.code);
   }
@@ -923,6 +947,7 @@ export class PickStore {
     const c = this.choices.find((x) => x.code === code);
     const l = this.lineOf(line);
     if (!c || !l) return { kind: "none", code };
+    if (!this.open) return { kind: "blocked" }; // the question stays until the new lines are here
     this.choices = this.choices.filter((x) => x !== c);
     if (this.isFull(l)) { this.setActive(line); return { kind: "full", code, line: l }; }
     return this.count(l, c.count, code, c.lines);
@@ -937,6 +962,15 @@ export class PickStore {
   }
 
   private count(l: QuoteLine, n: number, code: string, siblings: number[] = []): ScanOutcome {
+    if (this.entryFor(l.line)?.conflict) { this.setActive(l.line); return { kind: "differs", code, line: l }; }
+    if (this.whole) {
+      const { state, picked_qty } = this.valueOf(l.line);
+      this.setActive(l.line);
+      if (state === "partial") return { kind: "begun", code, line: l, picked: picked_qty };
+      if (!this.mark(l.line, "picked")) return { kind: "blocked" };
+      const more = this.data?.lines?.find((x) => x.item_id === l.item_id && isItemLine(x) && this.valueOf(x.line).state === null)?.quantity ?? 0;
+      return { kind: "counted", line: l, picked: this.valueOf(l.line).picked_qty, done: true, extra: 0, more };
+    }
     const left = this.addUnits(l.line, n);
     this.setActive(l.line);
     if (left > 0) {
@@ -961,7 +995,20 @@ export class PickStore {
   // -- sending
 
   /** Try now: a new mark, the network is back, the tab is visible again. */
-  kick(): void { void this.run(); }
+  kick(): void { void this.send(); }
+  private send(): Promise<void> {
+    if (this.sending) return this.sending;
+    const round = this.run();
+    if (this.running) this.sending = round; // with nothing to send it is over already
+    return round;
+  }
+  /** Before the order is called finished: everything that waits here is on the server. False = it did not get there. What waits for his decision does not count. */
+  async flush(): Promise<boolean> {
+    const waits = () => this.queue.entries.some((e) => !e.conflict);
+    // One round may have begun before the last mark, or be the one that is just failing.
+    for (let i = 0; i < 2 && waits(); i++) await this.send();
+    return !waits();
+  }
   stop(): void { this.stopped = true; this.clear(); }
 
   /** Another tab changed the stored queue. */
@@ -993,7 +1040,7 @@ export class PickStore {
   }
 
   private async run(): Promise<void> {
-    if (this.running || this.stopped) return;
+    if (this.stopped) return;
     this.running = true;
     this.clear();
     let reloads = 0;
@@ -1002,6 +1049,7 @@ export class PickStore {
         const e = this.queue.entries.find((x) => !x.conflict);
         if (!e) { this.stuck = false; this.failures = 0; break; }
         const sent = e.want;
+        const again = !!this.load().entries.find((x) => x.line === e.line)?.sent.some((s) => sameMark(e.line, s, sent)); // from here or from another tab
         // Recorded first: if the answer is lost, we still know this value was ours.
         this.dispatch({ type: "sending", line: e.line, seq: e.seq });
         const r = e.line === NOTE_LINE
@@ -1009,7 +1057,7 @@ export class PickStore {
           : await this.deps.sendMark(e).catch(lost);
         if (r.ok) {
           this.stuck = false; this.failures = 0;
-          this.confirmed(e, sent, r.data);
+          this.confirmed(e, sent, r.data, again);
           continue;
         }
         if (r.err.code === "QUOTE_CONFLICT") {
@@ -1031,19 +1079,25 @@ export class PickStore {
       }
     } finally {
       this.running = false;
+      this.sending = null;
       this.emit();
     }
   }
 
-  private confirmed(e: QueueEntry, sent: MarkValue, ack: { version: number; pick_status?: PickStatus; quote_version?: number }): void {
+  /** `again` = it was sent before, and no answer came: then the mark that the server had already may be that one. */
+  private confirmed(e: QueueEntry, sent: MarkValue, ack: Pick<MarkAck, "version"> & Partial<MarkAck>, again: boolean): void {
     this.tick++;
     const q = this.data?.quote;
     if (e.line === NOTE_LINE) {
       if (this.data && q && ack.version >= q.version) this.data = { ...this.data, quote: { ...q, note: sent.note, version: ack.version } };
     } else {
       this.ackTick.set(e.line, this.tick);
+      const had = ack.already;
+      if (had && (!had.mine || !again) && (sent.state === "picked" || sent.state === "partial")) {
+        this.twice = [...this.twice.filter((x) => x.line !== e.line), { line: e.line, description: e.description, state: sent.state, picked_qty: sent.picked_qty, line_quantity: e.line_quantity, name: had.name }];
+      }
       if (sent.state === null) this.marks.delete(e.line);
-      else this.marks.set(e.line, { line: e.line, item_id: e.item_id, state: sent.state, picked_qty: sent.picked_qty, note: sent.note || null, marked_name: this.deps.userName, marked_at: null, version: ack.version });
+      else this.marks.set(e.line, { line: e.line, item_id: e.item_id, state: sent.state, picked_qty: sent.picked_qty, note: sent.note || null, marked_name: had ? had.name : this.deps.userName, marked_at: null, version: ack.version });
       if (this.data && q && ack.pick_status && (ack.quote_version ?? 0) >= q.version) {
         this.data = { ...this.data, quote: { ...q, pick_status: ack.pick_status, version: ack.quote_version! } };
       }
@@ -1096,7 +1150,7 @@ export class PickStore {
     for (const fn of this.listeners) fn();
   }
   private build(): PickSnapshot {
-    const views = new Map<number, LineView>();
+    const views = new Map<number, LineView>(), settled = new Set<number>();
     let total = 0;
     let handled = 0;
     let missing = 0;
@@ -1114,14 +1168,17 @@ export class PickStore {
         c = { m, e, v: c && sameJson(c.v, v) ? c.v : v };
         this.viewCache.set(l.line, c);
       }
-      if (c.v.state === "picked" || c.v.state === "missing") handled++;
+      if (c.v.state === "picked" || c.v.state === "missing" || (this.whole && c.v.state === "partial")) {
+        handled++;
+        if (!c.v.conflict) settled.add(l.line);
+      }
       if (c.v.state === "missing") missing++;
       if (c.v.state === "partial") partial++;
       views.set(l.line, c.v);
     }
     const ne = waitingBy.get(NOTE_LINE);
     return {
-      data: this.data, views, total, handled, missing, partial, stale: this.stale, dropped: this.dropped,
+      data: this.data, views, total, handled, settled, missing, partial, stale: this.stale, dropped: this.dropped, twice: this.twice,
       note: { text: ne ? ne.want.note : this.data?.quote.note ?? "", pending: !!ne, conflict: ne?.conflict ?? null },
       waiting: this.queue.entries.length, conflicts: this.queue.entries.filter((e) => e.conflict).length, failed: this.queue.failed,
       stuck: this.stuck, unsaved: (this.memOnly || !this.deps.storage) && this.queue.entries.length > 0,

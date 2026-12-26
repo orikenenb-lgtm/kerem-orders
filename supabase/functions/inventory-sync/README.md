@@ -10,7 +10,7 @@ The binding spec is `docs/inventory/CONTRACT.md`. The schema is `supabase/2026-1
 | `db.ts` | The Supabase `Db`. It runs as the service role, and every status change is a conditional update. |
 | `index.ts` | `Deno.serve`: CORS, POST only, JWT plus `profiles.role = 'manager'` (otherwise 401/403), the mode decision, and the actions. `deno check index.ts` passes. |
 
-Tests: `cd landing && node tests/inventorySync.test.mjs` (50 tests, no network).
+Tests: `cd landing && node tests/inventorySync.test.mjs` (75 tests, no network).
 
 ## Environment
 
@@ -42,7 +42,7 @@ A count keeps the mode of its first sync. A simulated count can never continue l
   - `retry_failed` (an extension) retries `failed` lines with a fresh reference. This is safe because a failed line is certain to have no document.
   - `max_lines` limits how many lines one call processes.
   - `check_only` (an extension) sends `Document.New` with `check_only:true` for the first `max_lines` pending lines (default 1). It is read-only and also works on a `draft` count, so it can run before approval.
-- `apply_item_edit {request_id}`
+- `apply_item_edit {request_id}` sends one row of `product_edit_requests`: a new name, code, price or description, or a move to "ניגמרים" and back.
 - `capture_baseline {line_id, expected_version}` returns `{ok, rivhit_baseline_qty, rivhit_baseline_at}`.
   - The line's `version` must equal `expected_version`.
   - The count must be `draft`, or `needs_attention` with this line `pending` after a recount.
@@ -88,11 +88,21 @@ Errors come back as `{ok:false, error:CODE, message:<Hebrew>}`.
   - The first attempt refuses (`failed`) when a changed field in Rivhit is neither old nor new.
   - Right before `Item.Update`, it re-checks the DB for duplicate codes: another active product, or another open request → `failed` `INV_DUPLICATE_CODE:<name>` (R5).
   - Read-back and every recheck compare EVERY snapshot field. Intended fields must equal their targets; all others must be unchanged. A difference → `unknown` with the field names. Only `quantity` is excluded, because sales move it.
+  - The run is finished even when the phone closes the page (`EdgeRuntime.waitUntil`).
+- **A group: the move to "ניגמרים" and back** (`supabase/2026-12-finished-products.sql`, `finished_request`). The same way, with these differences:
+  - A request moves the item only when `new_group_id` is set and differs from `old_group_id`. In every other request the group stays one of the fields that must not change, and what is sent is byte for byte what was sent before there were moves.
+  - `Item.Update` gets the full snapshot with only `item_group_id` replaced. Rivhit already shows the target → `done` without an update. Neither the old nor the new group at the first attempt → `failed`, and the message names `category`.
+  - After `done`, live only, the site's row gets `group_id`, `category` and `is_active`, and nothing else. `is_active` is false for a finished group (999, or a name with נגמר: the rule of `rivhit-sync`). On the way back it is true only if the item has a name and a price in Rivhit, and that price is still the one of the site (`old_price`); otherwise the request is `done` with a word in `last_error`, and the item comes to the site with the run of `rivhit-sync` that brings its price. No price is ever written here. The triggers on `products` may still keep it hidden, and `trg_aa_keep_new_move` keeps a run of `rivhit-sync` that had read Rivhit before the move from undoing it here.
+  - The claim writes `started_at`. A move that is still `in_progress` after 10 minutes belongs to a run that died; it is taken up like an `unknown` one.
+  - Any other edit in that state is not: as before, only the database can free it, and until then its product can be neither edited nor moved. Not while somebody is at it (a run lives 400 seconds at the most): `update public.product_edit_requests set status = 'unknown', last_error = 'הריצה נקטעה באמצע' where status = 'in_progress' and new_group_id is null and requested_at < now() - interval '1 hour';`. After that "בדיקה חוזרת" and "סגירת הבקשה" in the item form of the stock count work for it.
+  - A recheck whose question Rivhit refuses leaves the move `unknown`: its update may have arrived.
+  - An `unknown` move whose update may have been sent (`rivhit_before` is stored) is only looked at, never sent again: there → `done`, not there → `failed`. It may have arrived and been taken back in Rivhit since; whoever still wants it asks again.
 - **Events.** Written with `actor = null` (the system) and `detail.triggered_by = <manager uid>`.
 
 ## Deploy (do NOT run without the owner)
 
 ```
+# first supabase/2026-12-finished-products.sql: the function reads its columns in every request
 supabase functions deploy inventory-sync --project-ref <ref>      # verify_jwt stays ON
 supabase secrets set INVENTORY_RIVHIT_MODE=simulation --project-ref <ref>
 ```

@@ -225,6 +225,7 @@ t("lineAttention: one full stop at the end, and what was and what is now in word
 });
 t("editErrorHe: why a change was refused, in the words of the form", () => {
   assert.equal(inv.editErrorHe("הפריט שונה ברווחית מאז הבקשה (item_name, price) — לא עודכן"), "הפריט שונה ברווחית מאז הבקשה (שם הפריט, מחיר) — לא עודכן");
+  assert.equal(inv.editErrorHe("הפריט שונה ברווחית מאז הבקשה (category) — לא עודכן"), "הפריט שונה ברווחית מאז הבקשה (קטגוריה) — לא עודכן");
   assert.equal(inv.editErrorHe("INV_DUPLICATE_CODE:רובוט צהוב 72 יח"), "הקוד כבר שייך למוצר אחר: רובוט צהוב 72 יח");
   assert.equal(inv.editErrorHe("ערך לא צפוי ברווחית (item_part_num, sale_nis) — לא נשלח עדכון"), "ערך לא צפוי ברווחית (מק״ט, מחיר) — לא נשלח עדכון");
   assert.equal(inv.editErrorHe("שדות אחרים בפריט שונו ברווחית מאז הצילום (item_group_id, barcode) — לא נשלח עדכון"), "שדות אחרים בפריט שונו ברווחית מאז הצילום (ברקוד נוסף) — לא נשלח עדכון");

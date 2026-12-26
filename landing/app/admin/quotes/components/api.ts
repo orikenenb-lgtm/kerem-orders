@@ -225,6 +225,14 @@ export const browserStorage = (): Storage | null => {
   try { return typeof window === "undefined" ? null : window.localStorage; } catch { return null; }
 };
 
+/** What one scan marks while picking. All of the line: he takes a product once, and the lines are of 12 and 24. Whoever
+ *  scans piece by piece turns that on, and this device remembers it. */
+const ONE_BY_ONE = "kt-pick-one-by-one";
+export const scansWhole = (): boolean => { try { return browserStorage()?.getItem(ONE_BY_ONE) !== "1"; } catch { return true; } };
+export const keepScanWhole = (whole: boolean): void => {
+  try { if (whole) browserStorage()?.removeItem(ONE_BY_ONE); else browserStorage()?.setItem(ONE_BY_ONE, "1"); } catch { /* it holds for this visit */ }
+};
+
 const stores = new Map<string, PickStore>();
 
 /** One store per user and quote. It lives as long as the page, so marks keep
@@ -243,6 +251,7 @@ export function getPickStore(user: { id: string; name: string }, number: number)
       fetchQuote: () => fetchQuote(number),
       fetchLive: () => fetchDetails(number),
     });
+    s.setWhole(scansWhole());
     stores.set(key, s);
   }
   return s;

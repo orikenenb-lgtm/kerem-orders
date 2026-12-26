@@ -1,8 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import { item, PEOPLE, PRODUCTS, QuotesState, raiseAlert, ROCKET, type Who } from "./mockQuotes";
-import {
-  btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, prepared, qty, QUOTE, scan, shot, still, submit, t, toReview, writeNote,
-} from "./quotesHarness";
+import { btn, DEVICES, drafts, EDIT, itemUrl, keys, layout, LIST, lookAgain, newDocs, open, openEditor, pieceByPiece, prepared, qty, QUOTE, read, scan, shot, still, submit, t, toReview, writeNote } from "./quotesHarness";
 
 // Price quotes for workers (הצעות מחיר), proved OFFLINE in a real browser, on a
 // phone and on a desktop. The database is a port of the migration, the edge
@@ -254,17 +252,18 @@ for (const device of DEVICES) {
       await expect(t(page, "q-progress")).toHaveText("1/5");
       await expect(page.getByLabel("מצב ההצעה").getByRole("button", { name: "בליקוט" })).toHaveAttribute("aria-pressed", "true");
       await btn(line(3), "חסר").click();
-      await expect(page.getByText("שורה אחת חסרה")).toBeVisible();
+      await expect(page.getByText("מוצר אחד חסר")).toBeVisible();
       await expect(btn(line(4), "חלקי")).toBeDisabled(); // one unit is never partial
 
       await btn(line(5), "חלקי").click();
       const panel = line(5).getByTestId("q-panel");
+      await still(page); // on a low screen the card moves up, until its field can be seen
       await t(page, "q-qty").fill("13");
       await btn(panel, "שמירה").click();
       await expect(panel.getByRole("alert")).toContainText("בהצעה יש רק 12");
       await t(page, "q-qty").fill("0");
       await btn(panel, "שמירה").click();
-      await expect(panel.getByRole("alert")).toContainText("מספר גדול מ-0");
+      await expect(panel.getByRole("alert")).toContainText('לא נכנס כלום? לוחצים למעלה על "חסר".');
       await t(page, "q-qty").fill("7");
       await btn(panel, "שמירה").click();
       await expect(line(5)).toContainText("לוקטו 7 מתוך 12");
@@ -279,8 +278,11 @@ for (const device of DEVICES) {
       await expect.poll(() => s.mark(7741, 5)).toMatchObject({ state: "partial", picked_qty: 8, note: "השאר במחסן ב'", marked_name: "דנה לוי" });
 
       // A tap by mistake: the mark can be cleared, and made again.
+      await still(page); // the whole page was photographed: what was dealt with was off the screen meanwhile, and went down
       await btn(line(4), "חסר").click();
+      await expect(line(4)).toHaveAttribute("data-state", "missing");
       await line(4).getByRole("button", { name: /כמות 1/ }).click();
+      await still(page);
       await btn(line(4), "ניקוי הסימון").click();
       await expect(line(4)).toHaveAttribute("data-state", "none");
       await expect.poll(() => s.mark(7741, 4)).toBeUndefined();
@@ -288,31 +290,49 @@ for (const device of DEVICES) {
       await expect.poll(() => s.mark(7741, 4)?.state).toBe("picked");
       await expect(t(page, "q-waiting")).toHaveCount(0);
 
-      // Only what is left.
-      await btn(page, "רק מה שנשאר").click();
-      await expect(line(1)).toHaveCount(0);
-      await expect(line(6)).toBeVisible();
+      // What was dealt with goes down by itself; the other order is the one of the paper.
+      const place = () => page.locator('[data-testid^="q-line-"]').evaluateAll((es) => es.map((e) => Number(e.getAttribute("data-line")))); // without line 2, a text
+      await page.reload();
+      await expect(line(1)).toHaveAttribute("data-state", "picked");
+      expect(await place()).toEqual([6, 3, 5, 1, 4]);
+      await expect(t(page, "q-left")).toHaveText("נשאר מוצר אחד");
+      await expect(t(page, "q-missing").getByRole("listitem")).toHaveCount(1);
+      await expect(t(page, "q-fewer").getByRole("listitem")).toHaveCount(1);
+      await expect(t(page, "q-picked").getByRole("listitem")).toHaveCount(2);
+      await layout(x, "what is left first");
+      await shot(x, "05-left-first");
+      await btn(page, "לפי הסדר בהצעה").click();
+      expect(await place()).toEqual([1, 3, 4, 5, 6]);
       await still(page);
-      await btn(page, "להציג את כל השורות").click();
+      await btn(page, "לפי הסדר בהצעה").click();
       await still(page);
 
       await writeNote(page, "לארוז בשני קרטונים");
       await expect.poll(() => s.quotes.get(7741)!.note).toBe("לארוז בשני קרטונים");
 
-      // Two lines are not finished, and goods are missing: it asks first, and offers the correction.
+      // One line is not marked, and goods are missing: it says so first, and offers the correction once everything is marked.
       const states = page.getByLabel("מצב ההצעה");
       const ask = t(page, "q-status-ask");
       await btn(states, "לוקטה").click();
-      await expect(ask).toContainText("נשארה שורה אחת שלא סומנה.");
-      await expect(ask).toContainText("שורה אחת חסרה ושורה אחת חלקית. ההצעה עדיין בכמויות המלאות.");
-      await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
+      await expect(ask.getByRole("heading")).toHaveText("רגע, נשאר מוצר אחד שלא סומן");
+      await expect(t(page, "q-left-5")).toContainText("לוקטו 8 מתוך 12");
+      await expect(ask).toContainText("מוצר אחד סומן כחסר");
       await layout(x, "picked with missing goods");
       await shot(x, "05-status-question", false);
-      await btn(ask, "חזרה").click();
+      await read(page);
+      await btn(ask, "להמשיך ללקט").click();
+      await expect(ask).toHaveCount(0);
+      await expect(line(6)).toBeInViewport();
       expect(s.quotes.get(7741)!.pick_status).toBe("picking");
-      for (const [label, value] of [["לוקטה", "picked"], ["נארזה", "packed"], ["נמסרה", "delivered"]] as const) {
+      await still(page);
+      await btn(line(6), "לוקט").click();
+      for (const [label, value, how] of [["לוקטה", "picked", "לסיים את ההזמנה בלי לתקן"], ["נארזה", "packed", 'לסמן "נארזה" בלי לתקן'], ["נמסרה", "delivered", 'לסמן "נמסרה" בלי לתקן']] as const) {
+        await still(page);
         await btn(states, label).click();
-        await btn(ask, `לסמן "${label}" בלי לתקן`).click();
+        await expect(ask.getByRole("heading")).toHaveText("לא הכול נכנס להזמנה");
+        await expect(btn(ask, "לתקן את ההצעה עכשיו")).toBeVisible();
+        await read(page);
+        await btn(ask, how).click();
         await expect(btn(states, label)).toHaveAttribute("aria-pressed", "true");
         expect(s.quotes.get(7741)!.pick_status).toBe(value);
       }
@@ -327,9 +347,10 @@ for (const device of DEVICES) {
       await x.done();
     });
 
-    test("scan: one unit, many units, full, not in the quote, zero rule, several lines", async ({ browser, baseURL }) => {
+    test("scan piece by piece: one unit, many units, full, not in the quote, zero rule, several lines", async ({ browser, baseURL }) => {
       const s = new QuotesState();
       const x = await open(browser, baseURL, s, "worker", device);
+      await pieceByPiece(x);
       const { page } = x;
       await page.goto(QUOTE);
       const line = (n: number) => t(page, `q-line-${n}`);
@@ -340,9 +361,9 @@ for (const device of DEVICES) {
       await expect(line(4)).toHaveAttribute("data-state", "picked");
       await expect(said).toContainText("1 מתוך 1");
       await scan(page, "6900260202012");
-      await expect(said).toContainText("השורה כבר לוקטה במלואה");
+      await expect(said).toContainText("לא לשים שוב");
 
-      // 24 units: a scan is one unit, never the whole line.
+      // 24 units: a scan is one unit.
       await scan(page, "6928810168960");
       await expect(line(1)).toHaveAttribute("data-state", "partial");
       await expect(line(1).getByTestId("q-panel")).toContainText("לוקטו 1 מתוך 24");
@@ -458,6 +479,15 @@ for (const device of DEVICES) {
       await layout(w, "review");
       await shot(w, "11-review");
       expect(s.last().status).toBe("draft");
+      // More is marked as picked than what the quote will hold. What is really in the box only he knows.
+      const taken = t(page, "q-taken");
+      await expect(taken).toContainText("סומן שנכנס לקופסה יותר ממה שכתוב כאן");
+      await expect(taken.getByRole("listitem")).toHaveText([`${PRODUCTS[0].name}: סומנו 24, כאן 20`, `${PRODUCTS[2].name}: סומנו 1, וכאן השורה הוסרה`]);
+      await expect(t(page, "q-submit")).toBeDisabled();
+      await still(page);
+      await btn(taken, "הכול, וצריך להחזיר למדף").click();
+      await expect(taken).toContainText("בהצעה החדשה ייכתב מה להחזיר למדף");
+      await still(page);
       await t(page, "q-submit").click();
       await expect(t(page, "q-done")).toContainText("נשלח לאישור");
       await shot(w, "12-done", false);
@@ -826,6 +856,7 @@ test.describe("picking without a network, and with other people", () => {
   test("offline: marks, scans and a note wait on the phone, survive a refresh, and go out once", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     const x = await open(browser, baseURL, s, "worker");
+    await pieceByPiece(x);
     const { page } = x;
     await page.goto(QUOTE);
     await expect(t(page, "q-line-1")).toBeVisible();
@@ -889,7 +920,9 @@ test.describe("picking without a network, and with other people", () => {
     await layout(x, "conflict");
     await shot(x, "36-mark-conflict");
     expect(s.mark(7741, 1)!.picked_qty).toBe(10); // nothing was overwritten yet
+    await still(page);
     await btn(one, "הסימון שלי נכון").click();
+    await still(page); // the question goes, and the next card comes up under his finger
     await btn(t(page, "q-line-3"), "הסימון של משה פרץ נכון").click();
     await expect.poll(() => s.mark(7741, 1)).toMatchObject({ state: "picked", picked_qty: 24, version: 2 });
     await expect(t(page, "q-line-3")).toHaveAttribute("data-state", "missing");
@@ -1217,6 +1250,7 @@ test.describe("odd data, small screens and impatient fingers", () => {
       d.items[3].quantity = 100_000;
     });
     const x = await open(browser, baseURL, s, "owner");
+    await pieceByPiece(x);
     const { page } = x;
     await page.setViewportSize({ width: 320, height: 568 });
     for (const [url, ready] of [[LIST, "q-card-7741"], [EDIT, "q-e-1"], ["admin/quotes/?view=new", "q-editor"], ["admin/quotes/?view=approvals", "q-group-waiting"], ["admin/quotes/?view=settings", "q-allowed-367"], [QUOTE, "q-line-1"]]) {
@@ -1225,7 +1259,7 @@ test.describe("odd data, small screens and impatient fingers", () => {
       await layout(x, `320 px: ${url}`);
     }
     // 2.5 units take three scans, and not a fourth.
-    for (const want of ["1 מתוך 2.5", "2 מתוך 2.5", "2.5 מתוך 2.5", "השורה כבר לוקטה במלואה"]) {
+    for (const want of ["1 מתוך 2.5", "2 מתוך 2.5", "2.5 מתוך 2.5", "כבר לוקטו כל ה־2.5, לא לשים שוב"]) {
       await scan(page, "012345678905");
       await expect(t(page, "q-scan-msg")).toContainText(want);
     }

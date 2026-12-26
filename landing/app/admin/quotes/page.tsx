@@ -33,6 +33,7 @@ import QuoteView from "./components/QuoteView";
 import EditView from "./components/EditView";
 import NewView from "./components/NewView";
 import { ErrorBox, Notice, SendingNotice } from "./components/StatusBits";
+import { onWindowStep } from "../components/backCloses";
 import { choiceBtn, note, row, smallBtn, stack } from "./components/styles";
 import { toLogin } from "../../../lib/wanted";
 
@@ -69,8 +70,8 @@ function hrefOf(to: NavTarget): string {
   return s ? `?${s}` : window.location.pathname;
 }
 function navigate(to: NavTarget): void {
-  // A replaced quote leaves no entry behind: "back" must not bounce forward again.
-  if (to.from) window.history.replaceState(null, "", hrefOf(to));
+  // A replaced quote leaves no entry behind: "back" must not bounce forward again. Neither does a window that led here.
+  if (to.from || onWindowStep()) window.history.replaceState(null, "", hrefOf(to));
   else window.history.pushState(null, "", hrefOf(to));
   window.dispatchEvent(new Event(NAV_EVT));
   window.scrollTo({ top: 0 });

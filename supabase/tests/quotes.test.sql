@@ -43,6 +43,8 @@ do $$ begin
   end if;
 end $$;
 \ir ../2026-12-quotes.sql
+\ir ../2026-12-quotes-already-marked.sql
+\ir ../2026-12-quotes-already-marked.sql
 
 -- ------------------------------------------------------------------ helpers --
 create schema t;
@@ -271,6 +273,10 @@ begin
   select count(*) into n from public.quote_events;
   perform t.eq('lost answer: same again, stale version', t.mark('worker', 7001, 1, 101, 10, 'picked', 10, '', 0), '1/picking/2');
   perform t.eq('and no event', (select count(*) from public.quote_events)::text, n::text);
+  -- 2026-12-quotes-already-marked.sql: a mark that was there already is not one that was made now
+  perform t.eq('there already: my own', t.run('worker', $q$select r->>'already' from public.quote_mark_line(7001,1,101,10,'picked',null,null,0) r$q$), '{"mine": true, "name": "Worker"}');
+  perform t.eq('there already: of somebody else, whose phone did not know', t.run('worker2', $q$select r->>'already' || (r->>'version') from public.quote_mark_line(7001,1,101,10,'picked',null,null,0) r$q$), '{"mine": false, "name": "Worker"}1');
+  perform t.eq('and it stays the mark of the first', (select marked_name || version from public.quote_line_marks where quote_number = 7001 and line = 1), 'Worker1');
   perform t.markerr('other content, stale version', 7001, 1, 101, 10, 'missing', null, 0, 'QUOTE_CONFLICT:1');
   perform t.markerr('no mark yet, wrong version', 7001, 2, 101, 10, 'picked', null, 4, 'QUOTE_CONFLICT:0');
   perform t.markerr('null version', 7001, 2, 101, 10, 'picked', null, null, 'QUOTE_CONFLICT:0');
@@ -1234,6 +1240,7 @@ select t.ok('same new quote twice', r like 'waited {%' and split_part(r, ' | ', 
   select t.race('worker', s, 'worker', s) as r from (select t.new(t.u(83), 367, jsonb_build_array(t.ln(null, 101, 5)), 0) as s) x offset 0) y;
 select t.ok('two marks on one line', t.race('worker', 'select public.quote_mark_line(7800,1,101,10,''picked'',null,null,0)',
   'approver', 'select public.quote_mark_line(7800,1,101,10,''missing'',null,null,0)') like 'waited {% | QUOTE_CONFLICT:1');
+select t.eq('a mark that is new says nothing of being there already', t.run('approver', 'select (r ? ''already'')::text || (r->>''version'') from public.quote_mark_line(7800,1,101,10,''missing'',null,null,1) r'), 'false2');
 select t.run('worker', format('select public.quote_submit(%L,1)', t.u(81)));
 select t.ok('approve against an edit: what was approved is what was seen', t.race('approver', t.save(t.u(81), 7800, jsonb_build_array(t.ln(1, 101, 7)), 2),
   'owner', format('select public.quote_approve(%L,2)', t.u(81))) like 'waited {%submitted% | QUOTE_CONFLICT:3');
