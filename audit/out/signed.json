@@ -1,0 +1,441 @@
+{
+ "at": "2026-12-26T16:37:09.106Z",
+ "build": "d7dd0f381168642efe738d34023b478d1db13e24",
+ "db": "https://vpfyrbkczmdkbzezwwpb.supabase.co",
+ "checks": [
+  {
+   "what": "signed in as a customer, the products are there",
+   "ok": true,
+   "more": "96 cards"
+  },
+  {
+   "what": "all products are counted",
+   "ok": true,
+   "more": "670"
+  },
+  {
+   "what": "cards have prices",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the first photos are there",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the search finds",
+   "ok": true,
+   "more": "6 cards"
+  },
+  {
+   "what": "a corrected name is found",
+   "ok": true,
+   "more": "8 cards"
+  },
+  {
+   "what": "the K-pop dolls have their name",
+   "ok": true,
+   "more": "17 cards"
+  },
+  {
+   "what": "the products without a name are gone",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a product out of a closed display is sold by the display",
+   "ok": true,
+   "more": "12"
+  },
+  {
+   "what": "50 is 50",
+   "ok": true,
+   "more": "50"
+  },
+  {
+   "what": "a category shows its products",
+   "ok": true,
+   "more": "22"
+  },
+  {
+   "what": "the product opens with the same price as on its card",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the big photo is there",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a product goes into the cart",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the cart adds up",
+   "ok": true,
+   "more": "quantity 1"
+  },
+  {
+   "what": "the phone's back button closes the cart and stays in the catalogue",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "my orders: none yet",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the second visit, still signed in",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a customer does not see the quotes",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the list of quotes",
+   "ok": true,
+   "more": "50 quotes"
+  },
+  {
+   "what": "a quote opens with its lines",
+   "ok": true,
+   "more": "113 lines"
+  },
+  {
+   "what": "no error on the quote",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the products of a quote come with their id",
+   "ok": true,
+   "more": "true"
+  },
+  {
+   "what": "a worker is not asked whether a product is finished",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the quote says how many products are left",
+   "ok": true,
+   "more": "113 of 113"
+  },
+  {
+   "what": "one scan marks the whole product unless he wants it piece by piece",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the end of an order shows what is not in it",
+   "ok": true,
+   "more": "113 products, \"רגע, נשארו # מוצרים שלא סומנו\""
+  },
+  {
+   "what": "with their photos",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "it is still there",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "and leads back to the picking",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "nothing was marked by looking",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the stock count screen opens without an error",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the stock count is not empty",
+   "ok": true,
+   "more": "538 letters"
+  },
+  {
+   "what": "the page prices/",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the page p/",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the page accessibility/",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a quote is found by the words of the name turned round",
+   "ok": true,
+   "more": "22 quotes"
+  },
+  {
+   "what": "manager: admin/",
+   "ok": true,
+   "more": "7192 letters"
+  },
+  {
+   "what": "manager: admin/?tab=products",
+   "ok": true,
+   "more": "6545 letters"
+  },
+  {
+   "what": "manager: admin/customers/",
+   "ok": true,
+   "more": "1292 letters"
+  },
+  {
+   "what": "manager: admin/agents/",
+   "ok": true,
+   "more": "613 letters"
+  },
+  {
+   "what": "manager: admin/team/",
+   "ok": true,
+   "more": "7192 letters"
+  },
+  {
+   "what": "manager: admin/prices/",
+   "ok": true,
+   "more": "2078 letters"
+  },
+  {
+   "what": "manager: admin/hidden/",
+   "ok": true,
+   "more": "3781 letters"
+  },
+  {
+   "what": "manager: admin/finished/",
+   "ok": true,
+   "more": "3100 letters"
+  },
+  {
+   "what": "manager: admin/collections/",
+   "ok": true,
+   "more": "1246 letters"
+  },
+  {
+   "what": "manager: admin/fix-images/",
+   "ok": true,
+   "more": "1333 letters"
+  },
+  {
+   "what": "manager: admin/images-review/",
+   "ok": true,
+   "more": "2693 letters"
+  },
+  {
+   "what": "manager: admin/quotes/",
+   "ok": true,
+   "more": "3183 letters"
+  },
+  {
+   "what": "manager: admin/inventory/",
+   "ok": true,
+   "more": "532 letters"
+  },
+  {
+   "what": "finished: the lists of the server are there",
+   "ok": true,
+   "more": "9 likely, 20 moved"
+  },
+  {
+   "what": "finished: nothing hangs in the middle",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the question says what will happen",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the back button closes the question, and he stays",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: so does cancel",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the way back asks too",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the search finds",
+   "ok": true,
+   "more": "30 rows"
+  },
+  {
+   "what": "finished: the page of a product has the button for a manager",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the way there from the hidden products",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: nothing was moved by looking",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: a customer sees nothing of it on the page of a product",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: a customer who opens the address is led away",
+   "ok": true,
+   "more": "/kerem-orders/catalog/"
+  },
+  {
+   "what": "finished: a worker sees nothing of it on the page of a product",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: a worker who opens the address is led away",
+   "ok": true,
+   "more": "/kerem-orders/catalog/"
+  },
+  {
+   "what": "after signing in: a manager who asked for admin/finished/",
+   "ok": true,
+   "more": "/kerem-orders/admin/finished/"
+  },
+  {
+   "what": "after signing in: a worker who asked for admin/quotes/",
+   "ok": true,
+   "more": "/kerem-orders/admin/quotes/"
+  },
+  {
+   "what": "after signing in: a customer who asked for account/",
+   "ok": true,
+   "more": "/kerem-orders/account/"
+  },
+  {
+   "what": "after signing in: a customer who asked for admin/finished/",
+   "ok": true,
+   "more": "/kerem-orders/catalog/"
+  },
+  {
+   "what": "a link to the site has a picture",
+   "ok": true,
+   "more": "https://orikenenb-lgtm.github.io/kerem-orders/link.jpg 200 39861"
+  },
+  {
+   "what": "the tile of the sales is on the home page",
+   "ok": true,
+   "more": "🏷️ מבצעים 142 מוצרים בקטגוריה ״מבצעים נטו״ ←"
+  },
+  {
+   "what": "one name for each thing",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the form has no word of the accounting program, and its fields have a line",
+   "ok": true,
+   "more": "rgb(143, 130, 174)"
+  },
+  {
+   "what": "what stays at the top leaves the screen to the products",
+   "ok": true,
+   "more": "27 %"
+  },
+  {
+   "what": "a press enlarges the photo",
+   "ok": true,
+   "more": "324 -> 712"
+  },
+  {
+   "what": "and the next one makes it small again",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "signed out on the phone",
+   "ok": true,
+   "more": "?scope=local"
+  },
+  {
+   "what": "the session of the phone is over on the server",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the computer stays signed in",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a new password is accepted",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "and it throws the other device out",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the phone where it was set stays signed in",
+   "ok": true,
+   "more": ""
+  }
+ ],
+ "times": {
+  "sign in, until the products stand there": 1510,
+  "search": 35,
+  "category": 195,
+  "product": 133,
+  "big photo": 179,
+  "catalogue, second visit": 109,
+  "quotes list": 1412,
+  "one quote with its lines": 817,
+  "quotes list, second visit": 118,
+  "stock count": 128,
+  "manager admin/": 818,
+  "manager admin/?tab=products": 150,
+  "manager admin/customers/": 196,
+  "manager admin/agents/": 180,
+  "manager admin/team/": 355,
+  "manager admin/prices/": 214,
+  "manager admin/hidden/": 208,
+  "manager admin/finished/": 88,
+  "manager admin/collections/": 193,
+  "manager admin/fix-images/": 216,
+  "manager admin/images-review/": 200,
+  "manager admin/quotes/": 261,
+  "manager admin/inventory/": 378,
+  "finished: the lists": 1503
+ },
+ "bad": [],
+ "errors": [],
+ "badCount": 0
+}
