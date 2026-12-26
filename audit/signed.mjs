@@ -228,6 +228,21 @@ if (!kit) await (async () => {
     await c.context.close();
   }
 })().catch(ended("finished"));
+if (!kit) await (async () => {
+  // ------------------------------------------------- a link that needs a sign-in leads back to where it led (26 December)
+  for (const [who, person, wish, there] of [["a manager", BOSS, "admin/finished/", /\/admin\/finished\/$/], ["a worker", WORKER, "admin/quotes/", /\/admin\/quotes\/$/], ["a customer", CUSTOMER, "account/", /\/account\/$/], ["a customer", CUSTOMER, "admin/finished/", /\/catalog\/$/]]) {
+    const c = await open(PHONE);
+    await c.page.goto(`${SITE}${wish}`); await c.page.waitForURL(/\/login\//);
+    await c.page.locator('input[autocomplete="username"], input[autocomplete="email"]').first().fill(person[0]);
+    await c.page.locator("#login-password").fill(person[1]);
+    await c.page.locator('button[type="submit"]').first().click();
+    const ok = await c.page.waitForURL(there, { timeout: 15_000 }).then(() => true, () => false); await sleep(1500);
+    say(`after signing in: ${who} who asked for ${wish}`, ok && there.test(c.page.url()), new URL(c.page.url()).pathname);
+    await c.context.close();
+  }
+  const html = await (await fetch(SITE)).text(), pic = html.match(/<meta property="og:image" content="([^"]+)"/)?.[1] ?? "", r = pic ? await fetch(pic) : null;
+  say("a link to the site has a picture", r?.ok && /image\/jpeg/.test(r.headers.get("content-type")), `${pic} ${r?.status} ${r?.headers.get("content-length")}`);
+})().catch(ended("the way back after signing in"));
 await (async () => {
   // ------------------------------------------------- what the owner agreed to on 24 December, late in the evening
   const g = await open(PHONE);
