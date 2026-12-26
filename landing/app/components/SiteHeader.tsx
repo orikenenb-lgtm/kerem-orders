@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { UpdateButton } from "./AutoUpdate";
 import { noteRoute } from "../../lib/catalogReturn";
+import { wentTo } from "../../lib/wanted";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
 import { num, tokens } from "../../lib/ui";
@@ -94,7 +95,7 @@ export default function SiteHeader() {
   const pathname = norm(usePathname());
   const onQuotes = pathname === "/admin/quotes";
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
-  useEffect(() => { noteRoute(pathname); }, [pathname]);
+  useEffect(() => { noteRoute(pathname); wentTo(pathname); }, [pathname]);
 
   // The minimum shown in the top strip must be the SAME number the cart
   // enforces. It lived here as a hardcoded ₪500 and went stale the moment the

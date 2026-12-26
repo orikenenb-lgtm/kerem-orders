@@ -20,6 +20,7 @@ import { kvDrop } from "./kv";
 import { isPhoneLoginEmail } from "./phoneLogin";
 import { supabase, type Profile } from "./supabaseClient";
 import { adoptFormerSession, SESSION_KEY, SUPABASE_KEY, SUPABASE_URL } from "./supabaseUrl";
+import { leftOnPurpose, wasHere } from "./wanted";
 
 export type Identity = {
   /** unknown: the HTML of the build, nobody has looked yet. guest: no session.
@@ -181,7 +182,7 @@ function enter(session: Session): void {
 function leave(): void {
   if (state === GUEST) return;
   const uid = currentUid();
-  if (uid) left = { uid, at: Date.now() };
+  if (uid) { left = { uid, at: Date.now() }; wasHere(uid); }
   wipe();
   state = GUEST;
   onUser(null);
@@ -252,6 +253,7 @@ async function revoke(s: Session): Promise<void> {
 
 /** Signs out: this phone first, at once and in any case; the server after it. */
 export function signOut(): void {
+  leftOnPurpose();
   const s = storedSession();
   forgetSession();
   leave();

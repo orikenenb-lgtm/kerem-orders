@@ -22,6 +22,7 @@ import Browse, { hold, spotOf, type Spot } from "./Browse";
 import CartDrawer from "./CartDrawer";
 import type { OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
+import { toLogin } from "../../lib/wanted";
 
 /** The code of the product view: not part of the first load, but here before the
  *  first tap. null = still on its way. */
@@ -46,7 +47,7 @@ export default function Catalog() {
   const wasIn = useRef(false);
   useEffect(() => {
     if (session) wasIn.current = true;
-    else if (!loading) router.replace(wasIn.current ? "/login?ended=1" : "/login");
+    else if (!loading) toLogin(router, wasIn.current ? "?ended=1" : "");
   }, [loading, session, router]);
   useEffect(() => { whenIdle(() => { void fetchProductView().catch(() => { /* asked again at the tap */ }); }); }, []);
 

@@ -11,6 +11,7 @@ import { supabase, type Profile } from "./supabaseClient";
 import { isPhoneLoginEmail } from "./phoneLogin";
 import { parseStaffAccess } from "./staffAccess";
 import { featureFlags } from "./featureFlags";
+import { leftOnPurpose } from "./wanted";
 import type { AuthValue } from "./auth";
 
 /** The answer of my_quote_access().view, once per user and page load. */
@@ -180,6 +181,7 @@ export default function LegacyAuthProvider({ children, context: AuthContext }: {
     quotesRaw: undefined, // the quotes screens ask by themselves, as before
     refreshProfile: () => loadProfile(session?.user?.id),
     signOut: async () => {
+      leftOnPurpose();
       await supabase.auth.signOut({ scope: "local" }); // this phone, as in lib/identity.ts
       // The catalogue's saved view (filters / search text) never outlives the account.
       clearCatalogReturn();

@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { LINK_PICTURE } from "../../lib/share";
 
 // The page itself is a client component and cannot export metadata — this
 // pass-through server layout carries the route title (root template appends
@@ -11,7 +12,7 @@ export const metadata: Metadata = {
   // /view/?cat=… (twenty links on the home page) are all this one page.
   alternates: { canonical: "view/" },
   // What a link in WhatsApp says. Without it every link of the site said the same, with or without prices.
-  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג המוצרים — כרם טויס", description, url: "view/" },
+  openGraph: { type: "website", siteName: "כרם טויס", locale: "he_IL", title: "קטלוג המוצרים — כרם טויס", description, url: "view/", images: LINK_PICTURE },
 };
 
 export default function ViewLayout({ children }: { children: ReactNode }) {

@@ -92,6 +92,7 @@ useShopSettings(): { minOrder: number; vatIncluded: boolean };  getMinOrderTotal
 | `rows:` / `meta:` `public`, `prices` | same | 7 days |
 | `last:<uid>:<name>`, at most 300 KB each | same | sign-out, another user, 7 days, a right was taken away |
 | `kt_settings_v1`, `kt_norpc` | localStorage | overwritten; 10 minutes |
+| `kt_wanted` (sessionStorage) | the screen that was asked for without being signed in, and whose it was | signing in, any other page, sign-out, 10 minutes |
 | old `kt_quotes_menu:*`, `kt_quotes_access:*` (localStorage), `kt_quotes_asked:*`, `kt-catalog-return-v1` (sessionStorage) | | sign-out |
 | **Must survive a sign-out**: `kt_cart_v2`, `kt_quote_marks_v1:*`, `kt_quote_draft_v1:*`, `kt_inv_pending_v1`, `kt_grid_cols`, `kt_a11y`, `kt_reg_draft`, `kt_last_email` | localStorage | work that is only on this phone. Never `localStorage.clear()`, never wipe by the prefix `kt_` |
 
@@ -190,7 +191,7 @@ Nothing that is drawn may read the address, storage or the session in a `useStat
 right, also after a `<Link>`) and removes the mark. An empty build list = load as today.
 
 **Also**: `/catalog` is exported with its real frame (hero, search, 8 skeleton cards) instead of "טוען…"; `/account` shows `readLast("orders")` until the answer; the header takes the quotes link from `seesQuotes`, header, footer,
-home and login the minimum from `useShopSettings`; login prefetches `/catalog`; `/collection` keeps its calls. Inputs whose value is stored (steppers) get `data-autoupdate="ignore"`.
+home and login the minimum from `useShopSettings`; login prefetches `/catalog`, or the screen that was asked for (`lib/wanted.ts`); `/collection` keeps its calls. Inputs whose value is stored (steppers) get `data-autoupdate="ignore"`.
 
 **Hooks the specs and speedLab need**: `.kt-card` with `h3`, and the first `₪` in it is the price he pays; `[data-pid]`; `aria-label` "פרטים על …", "כמות — …", "עוד — …", "סינון לפי קטגוריה", "סינון לפי מחיר";
 `#kt-catalog-search`, `#kt-public-search`; the first `₪` inside the first `main` is the product's price.

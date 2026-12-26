@@ -26,6 +26,7 @@ import { useAuth } from "../../../lib/auth";
 import { tokens } from "../../../lib/ui";
 import { featureFlags } from "../../../lib/featureFlags";
 import { isPhoneLoginEmail } from "../../../lib/phoneLogin";
+import { toLogin } from "../../../lib/wanted";
 
 const ffAgentCustomers = featureFlags.ff_agent_customers;
 
@@ -84,7 +85,7 @@ export default function AgentsAdminPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit. Not by way of
     // /admin: that one would only send him on.
     else if ((!isManager && confirmed) || !ffAgentCustomers) router.replace(isManager ? "/admin" : "/catalog");

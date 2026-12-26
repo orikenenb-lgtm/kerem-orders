@@ -1,0 +1,48 @@
+# Temporary, never merged: all offline browser tests on GitHub's machines, each
+# file on a machine of its own. "Offline" = every answer is made up by the tests.
+name: Browser tests (once)
+on:
+  pull_request:
+    types: [opened, synchronize]
+permissions:
+  contents: read
+concurrency:
+  group: e2e-once-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  e2e:
+    name: ${{ matrix.spec }} (${{ matrix.sql }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        sql: [old calls, new functions]
+        spec: [admin, adminLists, auth, finished, formerSession, inventory, inventoryEdge, photoTurn, photos, platform, public, quotes, quotesFinish, quotesSlips, quotesTraps, quotesWalk, shop, shopFast, shopWalk, staffAccess, staffFast, stockWalk]
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: landing/package-lock.json
+      - run: npm ci
+      - name: Chrome of this machine, where the config looks for it
+        run: sudo mkdir -p /opt/pw-browsers && sudo ln -s "$(which google-chrome)" /opt/pw-browsers/chromium && google-chrome --version
+      - name: Build without a build id, with an empty product list
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://ahptrtlnrpmevlpgqeac.supabase.co
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: sb_publishable_OUA6ExlgitE1YOKkxjj4wQ_UlWuxZRb
+        run: |
+          echo '{"categories":[],"products":[]}' > "$RUNNER_TEMP/pubfix.json"
+          env -u GITHUB_SHA KEREM_PUBLIC_PRODUCTS_FIXTURE="$RUNNER_TEMP/pubfix.json" npm run build
+      - name: Tests
+        env:
+          E2E_REUSE_BUILD: "1"
+          E2E_ROCKET: ${{ matrix.sql == 'new functions' && '1' || '' }}
+        run: npx playwright test "e2e/${{ matrix.spec }}.offline.spec.ts" --project chromium --trace off --reporter list

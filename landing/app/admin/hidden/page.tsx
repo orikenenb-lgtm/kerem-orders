@@ -26,6 +26,7 @@ import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { tokens, ils, num } from "../../../lib/ui";
 import { sanitizeQuery } from "../../../lib/searchRank";
+import { toLogin } from "../../../lib/wanted";
 
 type Row = { id: string; name: string; category: string | null; sku: string | null; price: number | string | null };
 type Cat = { category: string; n: number };
@@ -61,7 +62,7 @@ export default function HiddenAdminPage() {
 
   useEffect(() => {
     if (loading) return;
-    if (!session) router.replace("/login");
+    if (!session) toLogin(router);
     // Whoever may not be here is sent away by the server's answer, not by the memory of his last visit.
     else if (!isManager && confirmed) router.replace("/catalog");
   }, [loading, session, isManager, confirmed, router]);
