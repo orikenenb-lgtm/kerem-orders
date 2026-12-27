@@ -20,6 +20,7 @@ import { FreshList } from "./components/freshList";
 import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
+import BackupButton from "./components/BackupButton";
 import OrderPush, { type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
@@ -1005,6 +1006,13 @@ function ProductsTab() {
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>כל מי שרשום במערכת — חיפוש לפי שם עסק, איש קשר, טלפון, אימייל או ח״פ, עם כתובת המשלוח וההזמנות של כל אחד.</div>
           </div>
           <Link href="/admin/customers" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>רשימת הלקוחות ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>גיבוי</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>הזמנות, לקוחות, מוצרים עם מחירים ומלאי, והצעות מחיר, בקובץ אקסל אחד. עובד גם כשרווחית לא עונה.</div>
+          </div>
+          <BackupButton style={ghostBtn} />
         </div>
         {featureFlags.ff_agent_customers && (
           <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
