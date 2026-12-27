@@ -456,6 +456,9 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush, onCust
         <span>סה״כ</span>
         <span>{ils(o.total)}</span>
       </div>
+      {!!o.order_items?.length && (
+        <Link href={`/admin/print/?order=${o.id}`} prefetch={false} aria-label={`הדפסת הזמנה ${o.id.slice(0, 8)}`} style={{ ...ghostBtn, display: "inline-flex", alignItems: "center", minHeight: 44, marginTop: "0.7rem", textDecoration: "none" }}>🖨 הדפסה</Link>
+      )}
     </div>
   );
 });
