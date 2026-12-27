@@ -417,7 +417,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       <header style={{ ...card, padding: "0.8rem", ...stack("0.4rem") }}>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.3rem", color: tokens.text, margin: 0, overflowWrap: "anywhere" }}>{quote.customer_name || "ללא שם"}</h1>
         <span style={muted}>{quote.is_reversal ? "מסמך ביטול" : "הצעה"} {quote.number} · {formatQuoteDate(quote.doc_date)} {quote.doc_time?.slice(0, 5)} · <strong>{quote.amount === null ? "" : ils(quote.amount)}</strong></span>
-        {quote.phone && <a href={`tel:${quote.phone}`} style={{ color: tokens.accent, fontFamily: tokens.assistant, minHeight: 44, display: "inline-flex", alignItems: "center", width: "fit-content" }}><bdi dir="ltr">{quote.phone}</bdi></a>}
+        {/* One row: the list of what has to be picked stays as high on the screen as it was. */}
+        <div style={{ ...row, justifyContent: "space-between" }}>
+          {quote.phone && <a href={`tel:${quote.phone}`} style={{ color: tokens.accent, fontFamily: tokens.assistant, minHeight: 44, display: "inline-flex", alignItems: "center", width: "fit-content" }}><bdi dir="ltr">{quote.phone}</bdi></a>}
+          {!!lines?.length && !quote.is_reversal && <Link href={`/admin/print/?quote=${quote.number}`} prefetch={false} data-testid="q-print" style={{ ...smallBtn, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>🖨 הדפסה</Link>}
+        </div>
         {quote.comments && <p style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{quote.comments}</p>}
         <div style={{ ...row, gap: "0.35rem" }}>
           {quote.is_reversal ? <Pill tone="bad">מסמך ביטול</Pill> : <PickPill status={quote.pick_status} />}
@@ -445,9 +449,6 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
             <span style={muted}>תיקון{c.created_name ? ` של ${c.created_name}` : ""}: <CorrectionPill status={c.status} /></span>
             {access.approve && !["draft", "done", "cancelled"].includes(c.status) && <button type="button" onClick={() => navigate({ view: "approvals", c: c.id })} style={smallBtn}>לאישורים</button>}
           </div>
-        )}
-        {!!lines?.length && !quote.is_reversal && (
-          <Link href={`/admin/print/?quote=${quote.number}`} prefetch={false} data-testid="q-print" style={{ ...choiceBtn(false), minHeight: 50, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>🖨 הדפסת ההצעה</Link>
         )}
         {canCorrect && (
           <>
