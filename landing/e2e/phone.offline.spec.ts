@@ -212,11 +212,12 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
 
 test("the menu of a manager: on every screen of his, one row of 44 px, the page he is on in view", async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
-  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"], ["admin/collect/", "גבייה"], ["admin/reports/", "דוחות"],
+  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/print/", "חשבוניות"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"], ["admin/collect/", "גבייה"], ["admin/reports/", "דוחות"],
     ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
     await page.goto(path);
+    if (name === "חשבוניות") await expect(page.getByRole("heading", { name: "חשבוניות מהאתר" })).toBeVisible();
     const links = menu(page).getByRole("link"), here = menu(page).locator("[aria-current]");
-    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "לקוחות", "פריטים ומחירים", "מלאי", "גבייה", "דוחות"]);
+    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "חשבוניות", "לקוחות", "פריטים ומחירים", "מלאי", "גבייה", "דוחות"]);
     expect((await box(menu(page))).height, path).toBe(44);
     for (const x of await links.all()) expect((await box(x)).height).toBeGreaterThanOrEqual(44);
     await expect(here, path).toHaveCount(name ? 1 : 0);
