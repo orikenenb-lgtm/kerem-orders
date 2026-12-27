@@ -1,0 +1,88 @@
+import { test, expect, devices, type Browser } from "@playwright/test";
+import { mockSupabase, newShop, PROFILE, seedSession, USER } from "./mockSupabase";
+
+// An order on paper, from this site alone: Rivhit is never asked. 71 lines, as the longest real one.
+
+const ID = "abcdef12-2222-4333-8444-555555555555";
+const lines = Array.from({ length: 71 }, (_, i) => ({
+  id: `i${String(i).padStart(3, "0")}`, product_name: `מוצר מספר ${i + 1} בקופסה A${i} 72 יח`, product_sku: `69288103${10000 + i}`, unit_price: 5.6, quantity: i ? 12 : 13,
+  products: { barcode: "", category: i % 2 ? "כדורים" : "בובות", display_qty: 12, display_name: "מארז" },
+}));
+const ORDER = { id: ID, user_id: USER.id, status: "new", total: 4776.8, created_at: "2026-12-27T10:00:00Z", note: "למסור עד 14:00", business_name: "ישן", customer_name: "צעצועי הצפון", contact_name: "דנה", contact_phone: "050-7654321", rivhit_doc_id: null, rivhit_error: null, push_state: "waiting", order_items: lines };
+
+async function open(browser: Browser, baseURL: string | undefined, path: string, { role = "manager", answer = (): unknown => ORDER, phone = true } = {}) {
+  const { defaultBrowserType: _, ...pixel } = devices["Pixel 7"];
+  const context = await browser.newContext({ ...(phone ? pixel : { viewport: { width: 1200, height: 900 } }), baseURL, locale: "he-IL" });
+  await mockSupabase(context, { rocket: true, shop: newShop({ profile: { ...PROFILE, role } }) });
+  await context.route(/\/rest\/v1\/orders/, (route) => { const a = answer(); return a === "dead" ? route.abort() : route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(route.request().url().includes("id=eq.") ? a : [a]) }); });
+  const rivhit: string[] = [];
+  context.on("request", (r) => { if (/rivhit-(push|sync|express|audit)|api\.rivhit/.test(r.url())) rivhit.push(r.url()); });
+  await seedSession(context, {});
+  const page = await context.newPage();
+  await page.addInitScript(() => { window.print = () => { (window as unknown as { printed: number }).printed = ((window as unknown as { printed?: number }).printed ?? 0) + 1; }; });
+  await page.goto(path);
+  return { page, rivhit, close: () => context.close() };
+}
+
+test("from the order to the paper: every line, the right sum, and it says that it is no invoice", async ({ browser, baseURL }) => {
+  const { page, rivhit, close } = await open(browser, baseURL, "admin/");
+  await page.getByRole("link", { name: "הדפסת הזמנה abcdef12" }).tap();
+  const sheet = page.locator("article");
+  await expect(sheet).toContainText("הזמנה abcdef12");
+  await expect(sheet).toContainText("לכבוד: צעצועי הצפון");
+  await expect(sheet).toContainText("למסור עד 14:00");
+  await expect(sheet.locator("tbody tr")).toHaveCount(71);
+  // 13 × 5.60 + 70 × 12 × 5.60 = 4,776.80
+  await expect(sheet).toContainText("סה״כ₪4,776.80");
+  await expect(sheet).toContainText("לפני מע״מ₪4,048.14");
+  await expect(sheet).toContainText("מע״מ 18%₪728.66");
+  await expect(sheet).toContainText("אינו חשבונית מס ואינו קבלה");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await page.getByRole("button", { name: /הדפסה או שמירה/ }).tap();
+  expect(await page.evaluate(() => (window as unknown as { printed: number }).printed)).toBe(1);
+  expect(await page.title()).toBe("הזמנה abcdef12 צעצועי הצפון");
+  expect(rivhit).toEqual([]);
+  await close();
+});
+
+test("the sheet for packing has no prices and goes by category", async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, `admin/print/?order=${ID}`);
+  await page.getByRole("button", { name: "ליקוט, בלי מחירים" }).tap();
+  const sheet = page.locator("article");
+  await expect(sheet).toContainText("דף ליקוט");
+  await expect(sheet).not.toContainText("₪");
+  const all = await sheet.locator("tbody tr").allInnerTexts();
+  expect(all).toHaveLength(71);
+  expect(all.findIndex((x) => x.includes("כדורים"))).toBe(36);
+  expect(all.slice(36).every((x) => x.includes("כדורים"))).toBe(true);
+  expect(all[1]).toContain("1 × מארז של 12");
+  await close();
+});
+
+test("on paper only the sheet is left", async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, `admin/print/?order=${ID}`, { phone: false });
+  await expect(page.locator("tbody tr")).toHaveCount(71);
+  await page.emulateMedia({ media: "print" });
+  const seen = await page.evaluate(() => {
+    const sheet = document.querySelector("article")!;
+    return [...document.querySelectorAll("body *")].filter((e) => !sheet.contains(e) && !e.contains(sheet) && !["SCRIPT", "STYLE", "TEMPLATE"].includes(e.tagName) && (e as HTMLElement).offsetHeight > 2 && getComputedStyle(e).visibility !== "hidden").map((e) => `${e.tagName} ${(e as HTMLElement).innerText?.slice(0, 40)}`);
+  });
+  expect(seen).toEqual([]);
+  await close();
+});
+
+test("no order, no connection, and not a manager", async ({ browser, baseURL }) => {
+  const none = await open(browser, baseURL, "admin/print/?order=x");
+  await expect(none.page.locator("main").getByRole("alert")).toHaveText("ההזמנה לא נמצאה.");
+  await none.close();
+  let dead = true;
+  const lost = await open(browser, baseURL, `admin/print/?order=${ID}`, { answer: () => (dead ? "dead" : ORDER) });
+  await expect(lost.page.locator("main").getByRole("alert")).toContainText("ההזמנה לא נטענה", { timeout: 20_000 });
+  dead = false;
+  await lost.page.getByRole("button", { name: "נסו שוב" }).tap();
+  await expect(lost.page.locator("tbody tr")).toHaveCount(71);
+  await lost.close();
+  const customer = await open(browser, baseURL, `admin/print/?order=${ID}`, { role: "customer" });
+  await customer.page.waitForURL(/\/catalog\//);
+  await customer.close();
+});

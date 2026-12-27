@@ -1,0 +1,46 @@
+/* One order on A4 (page.tsx). On the screen the sheet looks as it will on paper, and slides sideways on a narrow phone. */
+.page { max-width: 860px; margin: 0 auto; padding: 1rem 1rem 6rem; font-family: var(--font-assistant), Assistant, Arial, sans-serif; color: #111; }
+.tools { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-bottom: 1rem; }
+.main, .back, .kinds button { min-height: 48px; padding: 0 1.2rem; border-radius: 999px; font: inherit; font-weight: 700; font-size: 1rem; cursor: pointer; }
+.main { border: none; background: #C2410C; color: #fff; }
+.kinds { display: flex; gap: 0.3rem; }
+.kinds button { border: 1.5px solid #D9C3AE; background: #fff; color: #3A2A1C; }
+.kinds button[aria-pressed="true"] { background: #FFF0E0; border-color: #C2410C; }
+.back { display: inline-flex; align-items: center; color: #9A3412; text-decoration: underline; padding: 0 0.4rem; }
+.page :is(button, a):focus-visible { outline: 3px solid #111; outline-offset: 2px; }
+.sheet { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: clamp(0.8rem, 4vw, 2rem); font-size: 0.95rem; line-height: 1.4; overflow-x: auto; }
+.sheet p, .sheet h1, .sheet dl, .sheet dd { margin: 0; }
+.head { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 2px solid #111; padding-bottom: 0.6rem; }
+.brand { font-weight: 800; font-size: 1.5rem; line-height: 1.2; }
+.number { text-align: end; }
+.number h1 { font-size: 1.25rem; line-height: 1.3; font-weight: 800; }
+.who { padding: 0.7rem 0; }
+.who strong { font-size: 1.1rem; }
+.note { border: 1px solid #111; border-radius: 4px; padding: 0.4rem 0.6rem; margin-bottom: 0.7rem !important; white-space: pre-line; }
+.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.table th { text-align: start; font-weight: 700; border-bottom: 1.5px solid #111; padding: 0.35rem 0.3rem; white-space: nowrap; }
+.table td { border-bottom: 1px solid #bbb; padding: 0.35rem 0.3rem; vertical-align: top; white-space: nowrap; }
+.table .name { white-space: normal; width: 100%; overflow-wrap: anywhere; }
+.name small { display: block; color: #444; font-size: 0.82em; }
+.code { font-size: 0.88em; }
+.qty { font-weight: 800; }
+.tick { display: inline-block; width: 1.05em; height: 1.05em; border: 1.5px solid #111; border-radius: 3px; vertical-align: -0.15em; }
+.end { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.8rem 2rem; padding-top: 0.8rem; }
+.end dl { min-width: 220px; margin-inline-start: auto; }
+.end dl div { display: flex; justify-content: space-between; gap: 1.5rem; }
+.total { font-weight: 800; font-size: 1.2rem; border-top: 1.5px solid #111; margin-top: 0.2rem; padding-top: 0.2rem; }
+.law { margin-top: 1.2rem !important; font-size: 0.85rem; color: #333; }
+@media (max-width: 520px) {
+  .sheet { font-size: 0.86rem; }
+  .code { display: inline-block; max-width: 7.5em; white-space: normal; overflow-wrap: anywhere; }
+}
+@page { size: A4; margin: 12mm; }
+@media print {
+  .page { max-width: none; padding: 0; }
+  .tools { display: none; }
+  .sheet { border: none; border-radius: 0; padding: 0; overflow: visible; font-size: 10.5pt; color: #000; }
+  .code { max-width: none; white-space: nowrap; }
+  /* The heads stand on every page, and no line and no sum is cut in two. */
+  .table thead { display: table-header-group; }
+  .table tr, .end, .head, .note { break-inside: avoid; }
+}
