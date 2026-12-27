@@ -5,13 +5,19 @@
 // 1. Reads the PUBLIC product list (catalog_public: the same anon RPC the
 //    public /view catalogue and the /p/ pages already use; nothing private).
 // 2. .pimg-cache/ (kept between deploys by actions/cache) holds what earlier
-//    runs fetched:
+//    runs fetched. GitHub may drop that cache whenever it likes, and a proxy that
+//    is down cannot make the photos again: what is missing here and stands on the
+//    live site is taken from there first (MIRROR_LIVE_BASE).
 //      480/<key>.jpg    the proxy's own small picture, byte for byte
 //      480/<key>.webp   the same picture, made here; about half the bytes
 //      960/<key>.webp   made here from the proxy's big picture
 //      480/index.json   when each one was fetched, and what failed
 //    Only what is missing is asked for: new small photos first, then missing
 //    big ones, then a second look at a few old ones.
+//    The small copy of a product that left the public list stays for a year, in
+//    a list of its own (lib/imageMirror.off.data.ts): managers go on meeting it
+//    (finished products, old orders), and a group that is shown again has its
+//    photos at once.
 // 3. Publishes to public/pimg/ and writes the list lib/imageMirror.data.ts:
 //    once before the first download, so a run that is cut off still ships
 //    everything it had, and once at the end.
@@ -24,12 +30,18 @@
 // Photos the manager uploaded (Supabase Storage) are fetched once, as they are.
 //
 // Gentle on the proxy, which serves customers at the same time: 2 requests at
-// a time, at most 3 tries per photo, a total time budget, and it stops asking
-// when the proxy itself is in trouble. A photo that failed rests for a day,
-// then two, up to a week, so a dead link does not cost time in every deploy.
+// a time, at most 3 tries per photo, a total time budget. When two photos in a
+// row fail, it asks for photos that worked before: if those fail too, the proxy
+// (or Rivhit behind it) is down, and the run goes on without it, in less than a
+// minute. That is not the fault of the photos: they are asked for again in the
+// next deploy. A photo that failed by itself rests for a day, then two, up to a
+// week, so a dead link does not cost time in every deploy.
 //
 // NEVER fails the deploy: whatever goes wrong, it publishes the photos it has.
 // Every photo without a static copy keeps using the proxy exactly as before.
+// One case it reports to the workflow (at_risk=yes): the cache is gone and the
+// live site did not answer. A site built then would replace the only copies that
+// are left, so the workflow stops before the build.
 //
 // Env (all optional):
 //   MIRROR_BUDGET_SEC   everything stops after this              (default 720)
@@ -42,13 +54,14 @@
 //       3 weeks, so a photo replaced there under the same id is current again
 //       within that time.
 //   MIRROR_MAX_MB       no big photos past this total size       (default 250)
+//   MIRROR_LIVE_BASE    address of the live site; without it nothing is taken from there
 //   MIRROR_SAMPLE=N     only the first N products, writes nothing (CI smoke test)
 //   KEREM_PUBLIC_PRODUCTS_FIXTURE  read products from a JSON file (local tests)
-//   MIRROR_ROOT, MIRROR_PROXY_BASE, MIRROR_RETRY_MS  local tests only
+//   MIRROR_ROOT, MIRROR_PROXY_BASE, MIRROR_RETRY_MS, MIRROR_QUIET_MS  local tests only
 //
 // The Pages limit is 1 GB for the whole site.
 
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -61,6 +74,8 @@ const ROOT = process.env.MIRROR_ROOT || join(dirname(fileURLToPath(import.meta.u
 const SMALL = 480;
 const BIG = 960;
 const QUALITY = { [SMALL]: 75, [BIG]: 78 };
+/** Copies of products that left the public list: how many, and how long (the big ones only in the cache, for a group that comes back). */
+const OFF_MOST = 1500, OFF_DAYS = 365, OFF_BIG_DAYS = 30;
 const MAX_BYTES = 12 * 1024 * 1024; // the proxy refuses originals over 10 MB
 const RIVHIT_PREFIX = "https://api.rivhit.co.il/online/FileService.svc/getItemPic/";
 const SITE_PHOTO = /^\/storage\/v1\/object\/public\/product-photos\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/([0-9]{10,16})\.jpg$/;
@@ -138,10 +153,10 @@ async function publicProducts(stop) {
 class Miss extends Error {
   constructor(why, again = false) { super(why); this.again = again; }
 }
-async function ask(url, stop) {
+async function ask(url, stop, patience = 25_000) {
   let r;
   try {
-    r = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(25_000), stop]) });
+    r = await fetch(url, { signal: AbortSignal.any([AbortSignal.timeout(patience), stop]) });
     // 546 is how a proxy worker dies of its memory limit: worth another try.
     if (!r.ok) throw new Miss(`http-${r.status}`, r.status >= 500 || r.status === 429);
     const parts = [];
@@ -215,11 +230,13 @@ export async function main() {
   const refreshMax = Number(process.env.MIRROR_REFRESH_MAX || 40);
   const maxBytes = Number(process.env.MIRROR_MAX_MB || 250) * 1024 * 1024;
   const retryMs = Number(process.env.MIRROR_RETRY_MS || 3000);
+  const quietMs = Number(process.env.MIRROR_QUIET_MS || 45_000);
   // Any non-empty MIRROR_SAMPLE means "smoke test, write nothing": even a
   // malformed value can never fall through to a full run that writes files.
   const sampleRaw = (process.env.MIRROR_SAMPLE || "").trim();
   const sample = sampleRaw ? Math.max(1, Math.floor(Number(sampleRaw)) || 12) : 0;
   const base = process.env.MIRROR_PROXY_BASE || SUPABASE_URL;
+  const live = sample ? "" : (process.env.MIRROR_LIVE_BASE || "").replace(/\/+$/, "");
   const stop = AbortSignal.timeout(budgetSec * 1000);
   const now = Date.now();
 
@@ -239,6 +256,7 @@ export async function main() {
   }
 
   // ---- what earlier runs left
+  const KEPT = join(ROOT, "scripts", "kept-photos");
   const cache = sample ? mkdtempSync(join(tmpdir(), "mirror-sample-")) : join(ROOT, ".pimg-cache");
   const file = (width, key, ext = "webp") => join(cache, String(width), `${key}.${ext}`);
   for (const width of [SMALL, BIG]) mkdirSync(join(cache, String(width)), { recursive: true });
@@ -254,7 +272,7 @@ export async function main() {
 
   const stats = {
     products: products.length, mirrorable: wanted.size, notMirrorable, alreadyCached: [...wanted.keys()].filter(hasSmall).length,
-    converted: 0, downloaded: 0, big: 0, refreshed: 0, replaced: 0, failed: {}, downloadMs: {}, downloadedKB: 0,
+    fromLiveSite: 0, atRisk: false, proxyDown: false, converted: 0, downloaded: 0, big: 0, refreshed: 0, replaced: 0, failed: {}, downloadMs: {}, downloadedKB: 0,
   };
   const times = [];
 
@@ -287,10 +305,11 @@ export async function main() {
     const { buf, own } = await take(key, SMALL);
     const small = sharp ? await encode(buf, SMALL) : null;
     const big = sharp && wanted.get(key).site ? await encode(buf, BIG) : null;
-    const [path, content] = own ? [file(SMALL, key, "jpg"), buf] : [file(SMALL, key), small];
+    const same = (path, content) => !!content && existsSync(path) && readFileSync(path).equals(content);
     // Other bytes than before = replaced in Rivhit under the same id. The big
     // copy shows the old photo then, and must go together with the small one.
-    const replaced = hasSmall(key) && !(existsSync(path) && readFileSync(path).equals(content));
+    // (A copy that came back from the live site has no JPEG to compare with.)
+    const replaced = hasSmall(key) && !same(file(SMALL, key, "jpg"), own ? buf : null) && !same(file(SMALL, key), small);
     if (replaced) { stats.replaced++; drop(file(BIG, key)); }
     if (own) save(file(SMALL, key, "jpg"), buf); else drop(file(SMALL, key, "jpg"));
     if (small) save(file(SMALL, key), small); else drop(file(SMALL, key));
@@ -312,6 +331,60 @@ export async function main() {
     delete index[key].missedAt;
   }
 
+  // ---- what the live site has and this machine has not
+  /** Photos of which nobody can say whether the live site has them. */
+  const unsure = new Set();
+  async function takeFromLive() {
+    const jobs = [...wanted.keys()].filter((key) => !hasSmall(key) || (sharp && !hasBig(key)));
+    // Not all evening for a site that does not answer.
+    const enough = AbortSignal.any([stop, AbortSignal.timeout(150_000)]);
+    let silent = 0;
+    /** The file, null = the live site does not have it. */
+    const get = async (width, key) => {
+      for (let attempt = 1; ; attempt++) {
+        try {
+          const { buf } = await ask(`${live}/pimg/${width}/${key}.${sharp ? "webp" : "jpg"}`, enough, 15_000);
+          silent = 0;
+          return buf;
+        } catch (e) {
+          if (e.message === "http-404") { silent = 0; return null; }
+          if (!e.again || attempt === 3 || enough.aborted || ++silent >= 24) throw e;
+          await sleep(retryMs * attempt);
+        }
+      }
+    };
+    const whole = (buf) => (sharp ? sharp(buf, { failOn: "error" }).stats().then(() => true, () => false) : isGoodJpeg(buf, "image/jpeg"));
+    await inParallel(jobs, 8, async (key) => {
+      const had = hasSmall(key);
+      try {
+        if (enough.aborted || silent >= 24) throw new Miss("no-answer");
+        if (!had) {
+          if (existsSync(join(KEPT, `${key}.webp`))) return; // what the live site has may be just that old picture
+          const small = await get(SMALL, key);
+          if (!small || !(await whole(small))) return;
+          save(file(SMALL, key, sharp ? "webp" : "jpg"), small);
+          index[key] = { at: new Date().toISOString(), bytes: small.length };
+          stats.fromLiveSite++;
+        }
+        const big = sharp && !hasBig(key) ? await get(BIG, key) : null;
+        // The live site can be older than the small copy here, and show the toy that was there before.
+        if (big && (await alike(sharp, big, smallCopy(key)).catch(() => false))) {
+          save(file(BIG, key), big);
+          delete index[key].misses;
+          delete index[key].missedAt;
+        }
+      } catch {
+        if (!hasSmall(key)) unsure.add(key);
+      }
+    });
+    if (stats.fromLiveSite) save(indexFile, JSON.stringify(index));
+  }
+  /** Would this build take copies off the live site that exist nowhere else? */
+  const tellRisk = () => {
+    stats.atRisk = [...unsure].filter((key) => !hasSmall(key)).length > wanted.size / 4;
+    sayRisk(stats.atRisk);
+  };
+
   // ---- publishing
   function publish() {
     const out = (width) => join(ROOT, "public", "pimg", String(width));
@@ -327,7 +400,7 @@ export async function main() {
       return true;
     };
     for (const width of [SMALL, BIG]) mkdirSync(out(width), { recursive: true });
-    const mark = new Map();
+    const mark = new Map(), off = [];
     for (const key of [...wanted.keys()].filter(hasSmall).sort()) {
       const webp = sharp && existsSync(file(SMALL, key));
       if (!webp && !existsSync(file(SMALL, key, "jpg"))) continue;
@@ -336,24 +409,41 @@ export async function main() {
       if (webp && existsSync(file(SMALL, key, "jpg"))) put(SMALL, `${key}.jpg`);
       mark.set(key, webp ? "-" : "*");
     }
+    // A photo that we have no copy of: a small old picture of it is better than none (KEPT, scripts/kept-photos/README.md).
+    let old = 0;
+    if (sharp) for (const key of wanted.keys()) if (!mark.has(key) && existsSync(join(KEPT, `${key}.webp`))) {
+      copyFileSync(join(KEPT, `${key}.webp`), join(out(SMALL), `${key}.webp`));
+      kept[SMALL].add(`${key}.webp`);
+      mark.set(key, "-");
+      old++;
+    }
     let left = 0;
-    for (const key of wanted.keys()) if (mark.get(key) === "-" && hasBig(key)) { if (put(BIG, `${key}.webp`)) mark.set(key, ""); else left++; }
+    for (const key of wanted.keys()) if (hasSmall(key) && mark.get(key) === "-" && hasBig(key)) { if (put(BIG, `${key}.webp`)) mark.set(key, ""); else left++; }
     if (left) console.warn(`::warning::the photos reached ${Math.round(maxBytes / 1024 / 1024)} MB: ${left} big ones stay on the proxy`);
-    // The list first and the clean-up last: at no moment does it name a file that is not there.
-    writeDataFile(join(ROOT, "lib", "imageMirror.data.ts"), [...mark].map(([key, m]) => key + m));
+    // Last, so that they never take the place of a photo that customers see.
+    for (const key of Object.keys(index).filter((k) => index[k].gone && !wanted.has(k) && hasSmall(k)).sort()) {
+      const webp = sharp && existsSync(file(SMALL, key));
+      if ((!webp && !existsSync(file(SMALL, key, "jpg"))) || total > maxBytes) continue;
+      put(SMALL, `${key}.${webp ? "webp" : "jpg"}`);
+      off.push(key + (webp ? "-" : "*"));
+    }
+    // The lists first and the clean-up last: at no moment do they name a file that is not there.
+    writeDataFile(join(ROOT, "lib", "imageMirror.data.ts"), "MIRRORED_480", [...mark].map(([key, m]) => key + m));
+    writeDataFile(join(ROOT, "lib", "imageMirror.off.data.ts"), "MIRRORED_OFF", off);
     for (const width of [SMALL, BIG]) for (const f of readdirSync(out(width))) if (!kept[width].has(f)) drop(join(out(width), f));
-    return { published: mark.size, publishedBig: kept[BIG].size, publishedMB: Math.round((total / 1024 / 1024) * 10) / 10 };
+    return { published: mark.size, publishedKept: old, publishedBig: kept[BIG].size, publishedOff: off.length, publishedMB: Math.round((total / 1024 / 1024) * 10) / 10 };
   }
 
   // ---- the work
   /** A photo that failed in the last runs: a day after the first time, up to a week (four hours less, the nightly build is not on the minute).
-   *  A card photo that is still missing: half an hour the first time, because often the proxy was ill and not the photo. */
-  const resting = (key) => index[key]?.misses > 0 && now - Date.parse(index[key].missedAt) < (index[key].misses === 1 && !hasSmall(key) ? 0.5 : Math.min(index[key].misses, 7) * 24 - 4) * 3_600_000;
+   *  A card photo that is still missing: half an hour the first three times, because often the proxy was ill and not the photo. */
+  const resting = (key) => index[key]?.misses > 0 && now - Date.parse(index[key].missedAt) < (index[key].misses <= 3 && !hasSmall(key) ? 0.5 : Math.min(index[key].misses, 7) * 24 - 4) * 3_600_000;
 
   // No list, or an empty one (the build stops then): publish what is here, ask for nothing, forget nothing.
   if (!products.length && !sample) {
-    for (const key of Object.keys(index)) wanted.set(key, {});
+    for (const key of Object.keys(index)) if (!index[key].gone) wanted.set(key, {});
     Object.assign(stats, publish());
+    sayRisk(!stats.published);
     console.warn(`::warning::no product list (${why}): the ${stats.published} photos of the last deploy are published again`);
     return stats;
   }
@@ -373,7 +463,26 @@ export async function main() {
         }
       });
     }
-    if (!sample) publish();
+    if (!sample) {
+      publish();
+      if (live) await takeFromLive();
+      if (stats.fromLiveSite) publish();
+      tellRisk();
+    }
+
+    /** Does the proxy still give photos that it gave before? Two at a time, twice: a single one dies now and then. */
+    async function proxyAnswers() {
+      const good = [...wanted.keys()].filter((key) => !wanted.get(key).site && hasSmall(key) && !index[key].misses);
+      if (good.length < 2) return null; // nothing to compare with
+      for (let round = 0; round < 2; round++) {
+        if (round) await sleep(retryMs);
+        const at = Math.floor(Math.random() * good.length);
+        const answers = await Promise.all([good[at], good[(at + 1) % good.length]].map((key) =>
+          ask(proxyUrlFor(wanted.get(key).link, wanted.get(key).rot, base), stop, 12_000).then(() => true, (e) => !e.again)));
+        if (answers.includes(true)) return true;
+      }
+      return false;
+    }
 
     const keys = [...wanted.keys()].filter((key) => !resting(key));
     const age = (key) => now - Date.parse(index[key].at);
@@ -391,13 +500,34 @@ export async function main() {
     if (!sample) console.log(`mirror-images: ${wanted.size} photos, ${stats.alreadyCached} small and ${[...wanted.keys()].filter(hasBig).length} big ones from earlier; ${jobs.length} to fetch, at most ${bigSec} s (${budgetSec} s for missing small ones)`);
 
     let done = 0;
-    /** Photos that failed since the last good answer. 20 of them: it is the proxy and not a photo. */
+    const began = Date.now();
+    /** Photos that failed since the last good answer. 20 of them: it is the proxy and not a photo (when there is no good photo to ask). */
     const sick = new Set();
+    /** The question to the proxy that is on its way. Everybody waits for the answer. */
+    let checking = null;
+    let answeredAt = 0;
+    let down = false;
+    async function check() {
+      // A few dead links together: do not ask for the good photos again and again.
+      let answers = Date.now() - answeredAt < 30_000 || (await proxyAnswers());
+      // No good photo to ask for. Then: not one answer in 45 s is a proxy that is down.
+      const silence = answers === null && !times.length && sick.size >= 4 && Date.now() - began > quietMs;
+      if (silence) answers = false;
+      if (answers) { sick.clear(); if (Date.now() - answeredAt >= 30_000) answeredAt = Date.now(); }
+      if (answers !== false || stop.aborted) return;
+      down = stats.proxyDown = true;
+      // Not their fault: the next deploy asks for them again. (After a mere silence nobody knows: they rest half an hour and let others go first.)
+      for (const key of sick) if (silence) missed.add(key); else missed.delete(key);
+      sick.clear();
+    }
     /** Photos that used up their tries. */
     const missed = new Set();
+    /** Is there time for it? And when the proxy is down: only an uploaded photo, which does not come through it. */
+    const may = (j) => (j.rank === 0 || Date.now() < now + bigSec * 1000) && (!down || wanted.get(j.key).site);
     await Promise.all(Array.from({ length: workers }, async () => {
       while (!stop.aborted && sick.size < 20) {
-        const allowed = Date.now() < now + bigSec * 1000 ? jobs : jobs.filter((j) => j.rank === 0);
+        if (checking) await checking;
+        const allowed = jobs.filter(may);
         if (!allowed.length) return;
         const job = allowed.find((j) => !(j.after > Date.now()));
         if (!job) { await sleep(Math.min(200, retryMs)); continue; }
@@ -414,13 +544,16 @@ export async function main() {
           const why = e instanceof Miss ? e.message : `error: ${e?.message ?? e}`;
           if (why === "budget") { add(job); return; }
           stats.failed[why] = (stats.failed[why] || 0) + 1;
+          if (down && !wanted.get(key).site) { add(job); continue; }
           if (e.again) sick.add(key); else sick.clear();
           const failures = (job.failures ?? 0) + 1;
           if (e.again && failures < 3) add({ ...job, failures, after: Date.now() + retryMs * failures });
           else missed.add(key);
+          if (sick.size && sick.size % 2 === 0 && !checking && jobs.some((j) => may(j) && !wanted.get(j.key).site)) checking = check().finally(() => { checking = null; });
         }
       }
     }));
+    if (down) console.warn(`::warning::the photo proxy does not answer, Rivhit is probably down: ${jobs.length} photos wait for the next deploy, all copies stay`);
     if (sick.size >= 20) {
       console.warn("::warning::the photo proxy failed for 20 photos in a row: no more photos in this run");
       // They rest as well: if it was 20 dead links and not the proxy, the next run gets past them.
@@ -440,13 +573,28 @@ export async function main() {
       return stats;
     }
 
-    // Forget the photos of products that are gone.
-    for (const key of Object.keys(index)) if (!wanted.has(key)) delete index[key];
+    // A product that left the public list keeps its copy for a while. Not a photo
+    // that was only turned or replaced: its product has another one now.
+    const photoOf = (key) => key.replace(/_r[0-9]+$/, "").replace(/^(site_[^_]+)_.*/, "$1");
+    const photos = new Set([...wanted.keys()].map(photoOf));
+    for (const key of wanted.keys()) if (index[key]) delete index[key].gone;
+    const off = Object.keys(index).filter((key) => !wanted.has(key) && hasSmall(key) && !photos.has(photoOf(key)));
+    for (const key of off) index[key].gone ??= new Date().toISOString();
+    const days = (key) => (now - Date.parse(index[key].gone)) / 86_400_000;
+    const stay = new Set(off.filter((key) => days(key) < OFF_DAYS).sort((a, b) => days(a) - days(b)).slice(0, OFF_MOST));
+    for (const key of Object.keys(index)) if (!wanted.has(key) && !stay.has(key)) delete index[key];
     save(indexFile, JSON.stringify(index));
-    for (const width of [SMALL, BIG]) for (const f of readdirSync(join(cache, String(width)))) if (f !== "index.json" && !wanted.has(f.replace(/\.(webp|jpg)$/, ""))) drop(join(cache, String(width), f));
+    for (const width of [SMALL, BIG]) for (const f of readdirSync(join(cache, String(width)))) {
+      const key = f.replace(/\.(webp|jpg)$/, "");
+      if (f !== "index.json" && !wanted.has(key) && !(stay.has(key) && (width === SMALL || days(key) < OFF_BIG_DAYS))) drop(join(cache, String(width), f));
+    }
 
     Object.assign(stats, publish());
-    console.log(`mirror-images: ${stats.published} of ${wanted.size} photos published as static files, ${stats.publishedBig} of them also big, ${stats.publishedMB} MB. ${JSON.stringify(stats)}`);
+    tellRisk();
+    // Which ones, so that nobody has to guess it from a count.
+    const without = [...wanted.keys()].filter((key) => !hasSmall(key));
+    if (without.length) console.log(`mirror-images: no copy yet: ${without.slice(0, 100).join(" ")}${without.length > 100 ? ` and ${without.length - 100} more` : ""}`);
+    console.log(`mirror-images: ${stats.published} of ${wanted.size} photos published as static files, ${stats.publishedBig} of them also big, ${stats.publishedOff} of products that left the list, ${stats.publishedMB} MB. ${JSON.stringify(stats)}`);
     return stats;
   } finally {
     if (sample) rmSync(cache, { recursive: true, force: true });
@@ -461,10 +609,15 @@ async function inParallel(items, n, fn) {
 }
 
 /** entries: "<key>" both sizes, "<key>-" only the small WebP, "<key>*" only the small JPEG. */
-export function writeDataFile(dataFile, entries) {
+export function writeDataFile(dataFile, name, entries) {
   const head = readFileSync(dataFile, "utf8").split("\n").filter((l) => l.startsWith("//")).join("\n");
-  writeFileSync(`${dataFile}.tmp`, `${head}\nexport const MIRRORED_480: string = ${JSON.stringify(entries.join(","))};\n`);
+  writeFileSync(`${dataFile}.tmp`, `${head}\nexport const ${name}: string = ${JSON.stringify(entries.join(","))};\n`);
   renameSync(`${dataFile}.tmp`, dataFile);
+}
+
+/** For the workflow: "yes" = do not build a site out of this. The last word counts. */
+function sayRisk(risk) {
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `at_risk=${risk ? "yes" : "no"}\n`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || "").href) {

@@ -7,6 +7,7 @@
 // the background, so neither a fast scanner nor a slow network loses a mark.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import Link from "next/link";
 import { useAuth } from "../../../../lib/auth";
 import { ils, tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
@@ -444,6 +445,9 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
             <span style={muted}>תיקון{c.created_name ? ` של ${c.created_name}` : ""}: <CorrectionPill status={c.status} /></span>
             {access.approve && !["draft", "done", "cancelled"].includes(c.status) && <button type="button" onClick={() => navigate({ view: "approvals", c: c.id })} style={smallBtn}>לאישורים</button>}
           </div>
+        )}
+        {!!lines?.length && !quote.is_reversal && (
+          <Link href={`/admin/print/?quote=${quote.number}`} prefetch={false} data-testid="q-print" style={{ ...choiceBtn(false), minHeight: 50, display: "flex", alignItems: "center", justifyContent: "center", textDecoration: "none" }}>🖨 הדפסת ההצעה</Link>
         )}
         {canCorrect && (
           <>

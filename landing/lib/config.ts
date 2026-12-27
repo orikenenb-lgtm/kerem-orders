@@ -14,4 +14,8 @@ export const PHONE_DISPLAY = "050-852-4448";
 export const PHONE_TEL = "0508524448";
 
 export const BUSINESS_NAME = "כרם טויס";
+/** As on the papers of the bookkeeping (app/admin/print). */
+export const BUSINESS_LEGAL_NAME = 'כרם טויס בע"מ';
+export const BUSINESS_ID = "512481045";
+export const BUSINESS_ADDRESS = 'הירדן 3, ת"ד 246, א"ת צפוני, יבנה';
 export const BUSINESS_TAGLINE = "סיטונאות צעצועים ומתנות";

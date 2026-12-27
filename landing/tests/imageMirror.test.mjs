@@ -94,6 +94,24 @@ await test("browser: an empty list (local build, CI) has no copies at all", asyn
   assert.equal(none.mirrorSrc(LINK, 960, 0), "");
 });
 
+await test("browser: the copies that only managers load are added, and change nothing in the main list", async () => {
+  const m = await browserModules("512481045_jom4r4xl");
+  assert.equal(m.mirrorSrc(`${ACCOUNT}gone`, 480, 180), "");
+  m.addCopies("512481045_gone_r180-,512481045_jom4r4xl-");
+  assert.equal(m.mirrorSrc(`${ACCOUNT}gone`, 480, 180), "/pimg/480/512481045_gone_r180.webp");
+  assert.equal(m.mirrorSrc(`${ACCOUNT}gone`, 960, 180), "");
+  assert.equal(m.mirrorSrc(LINK, 960, 0), "/pimg/960/512481045_jom4r4xl.webp");
+  m.addCopies("");
+});
+
+await test("only the two screens that repair photos look past the copies, and the list for managers is loaded by the management alone", () => {
+  const files = readdirSync(join(landing, "app"), { recursive: true }).filter((f) => f.endsWith(".tsx"));
+  const where = (what) => files.filter((f) => what.test(readFileSync(join(landing, "app", f), "utf8"))).map((f) => f.replaceAll("\\", "/")).sort();
+  assert.deepEqual(where(/<ProductImage\b[^>]*\bonStatus=/), ["admin/fix-images/page.tsx", "admin/images-review/page.tsx"]);
+  assert.deepEqual(where(/imageMirror\.off\.data/), ["admin/components/OffCopies.tsx"]);
+  assert.deepEqual(where(/components\/OffCopies/), ["admin/layout.tsx"]);
+});
+
 await test("finger on a card: fetches the big static copy once, and never the proxy", () => {
   warmBigPhoto(LINK, 0); // the server has no Image: nothing happens, no error
   const asked = [];
@@ -140,10 +158,13 @@ function makeSite(products, { flag = true } = {}) {
   writeFileSync(join(root, "lib", "featureFlags.ts"), flags);
   writeFileSync(join(root, "lib", "imageMirror.data.ts"), "// header\nexport const MIRRORED_480: string = \"\";\n");
   symlinkSync(join(landing, "node_modules"), join(root, "node_modules"));
+  writeFileSync(join(root, "lib", "imageMirror.off.data.ts"), "// off\nexport const MIRRORED_OFF: string = \"\";\n");
+  const listed = (file, name) => new RegExp(`${name}: string = "(.*)";`).exec(readFileSync(join(root, "lib", file), "utf8"))[1].split(",").filter(Boolean).map((k) => k.replace("512481045_", ""));
   const site = {
     root,
     sell: (list) => writeFileSync(join(root, "products.json"), JSON.stringify({ categories: [], products: list })),
-    list: () => /MIRRORED_480: string = "(.*)";/.exec(readFileSync(join(root, "lib", "imageMirror.data.ts"), "utf8"))[1].split(",").filter(Boolean).map((k) => k.replace("512481045_", "")),
+    list: () => listed("imageMirror.data.ts", "MIRRORED_480"),
+    offList: () => listed("imageMirror.off.data.ts", "MIRRORED_OFF"),
     files: (dir) => (existsSync(join(root, dir)) ? readdirSync(join(root, dir)).filter((f, _, all) => f !== "index.json" && !(dir.startsWith("public/") && all.includes(f.replace(".jpg", ".webp")) && f.endsWith(".jpg"))).map((f) => f.replace("512481045_", "")).sort() : []),
     pub: (width, name) => join(root, "public", "pimg", String(width), name.startsWith("site_") ? name : `512481045_${name}`),
     index: (change) => { const f = join(root, ".pimg-cache", "480", "index.json"); const i = JSON.parse(readFileSync(f, "utf8")); if (change) { change(i); writeFileSync(f, JSON.stringify(i)); } return i; },
@@ -162,6 +183,12 @@ function makeSite(products, { flag = true } = {}) {
 const proxy = { asked: [], answer: null, most: 0, now: 0 };
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, "http://x");
+  if (url.pathname.startsWith("/live/")) {
+    const a = proxy.live(url.pathname);
+    res.writeHead(typeof a === "number" ? a : 200, { "content-type": "image/webp" });
+    res.end(typeof a === "number" ? "" : a);
+    return;
+  }
   const upload = url.pathname.startsWith("/storage/");
   const id = (upload ? url.pathname : url.searchParams.get("u")).split("/").pop();
   const width = Number(url.searchParams.get("w"));
@@ -207,7 +234,8 @@ await test("first run: good photos in both sizes, everything else refused, nothi
   const times = (what) => asked.filter((a) => a === what).length;
   assert.deepEqual([times("dead 480"), times("gone 480"), times("cut 480"), times("smallonly 960")], [3, 3, 3, 3], "what may get better is tried 3 times");
   assert.deepEqual([times("html 480"), times("liar 480"), times("huge 480"), times("passedturned 480 rot 180")], [1, 1, 1, 1], "what cannot get better is asked once");
-  assert.deepEqual([times("dead 960"), times("ok2 480 rot 180"), times("ok2 960 rot 180")], [0, 1, 1], "no small copy, no question for the big one");
+  assert.deepEqual([times("dead 960"), times("ok2 960 rot 180")], [0, 1], "no small copy, no question for the big one");
+  assert.ok(times("ok2 480 rot 180") <= 2, "once for the copy, and perhaps once to see whether the proxy still answers");
   assert.deepEqual([times("upload 1795700000000.jpg"), asked.some((a) => a.startsWith("1795"))], [1, false], "an uploaded photo is fetched once, from its own place and not through the proxy");
   assert.equal(result.notMirrorable, 2);
   assert.equal(result.published, 5);
@@ -234,8 +262,12 @@ await test("second run: nothing that is here is asked again, and failed photos r
   shop.index((i) => { for (const e of Object.values(i)) if (e.missedAt) e.missedAt = new Date(Date.now() - 21 * 3_600_000).toISOString(); });
   const later = await during(mixed, () => shop.run());
   assert.ok(later.asked.includes("dead 480") && later.asked.includes("smallonly 960"));
-  assert.ok(!later.asked.some((a) => a.startsWith("ok1")));
+  assert.ok(!later.asked.some((a) => a.startsWith("ok1 960")));
+  // A small one that is missing is asked for in three deploys before it has to wait that long.
   shop.index((i) => { assert.equal(i["512481045_dead"].misses, 2); for (const e of Object.values(i)) if (e.missedAt) e.missedAt = new Date(Date.now() - 21 * 3_600_000).toISOString(); });
+  const third = await during(mixed, () => shop.run());
+  assert.deepEqual([third.asked.includes("dead 480"), third.asked.includes("smallonly 960")], [true, false]);
+  shop.index((i) => { for (const e of Object.values(i)) if (e.missedAt) { e.misses = 4; e.missedAt = new Date(Date.now() - 21 * 3_600_000).toISOString(); } });
   assert.deepEqual((await during(mixed, () => shop.run())).asked, []);
 });
 
@@ -247,12 +279,38 @@ await test("a photo that recovers is taken, and its bad record is gone", async (
   assert.deepEqual([index["512481045_dead"].misses, index["512481045_smallonly"].misses], [undefined, undefined]);
 });
 
-await test("a product that is gone takes its files along, also out of the cache", async () => {
+await test("a product that left the list keeps its small copy, in the list for managers, for a year", async () => {
+  const before = shop.list();
   shop.sell([P("ok1")]);
   const { asked } = await during(() => 546, () => shop.run());
   assert.deepEqual(asked, []);
-  assert.deepEqual([shop.files("public/pimg/480"), shop.files("public/pimg/960"), shop.list()], [["ok1.webp"], ["ok1.webp"], ["ok1"]]);
-  assert.deepEqual([shop.files(".pimg-cache/480"), shop.files(".pimg-cache/960")], [["ok1.jpg", "ok1.webp"], ["ok1.webp"]]);
+  assert.deepEqual([shop.list(), shop.files("public/pimg/960")], [["ok1"], ["ok1.webp"]]);
+  assert.deepEqual(shop.offList(), before.filter((k) => k !== "ok1").map((k) => `${k.replace(/-$/, "")}-`), "only small ones");
+  assert.ok(existsSync(shop.pub(480, "flaky.webp")));
+  // On sale again: both sizes at once, without a question. (This is how 56 products had no photo on 27 December.)
+  shop.sell([P("ok1"), P("flaky")]);
+  const back = await during(() => 502, () => shop.run());
+  assert.deepEqual([back.asked, shop.list()], [[], ["flaky", "ok1"]]);
+  assert.equal(shop.index()["512481045_flaky"].gone, undefined);
+  // The big one goes after a month, everything after a year.
+  shop.sell([P("ok1")]);
+  await during(well, () => shop.run());
+  const ago = (days) => shop.index((i) => { for (const e of Object.values(i)) if (e.gone) e.gone = new Date(Date.now() - days * 86_400_000).toISOString(); });
+  ago(31);
+  await during(well, () => shop.run());
+  assert.ok(shop.offList().includes("flaky-"));
+  assert.deepEqual(shop.files(".pimg-cache/960"), ["ok1.webp"]);
+  ago(366);
+  await during(well, () => shop.run());
+  assert.deepEqual([shop.offList(), shop.files("public/pimg/480"), shop.files(".pimg-cache/480"), shop.files(".pimg-cache/960")], [[], ["ok1.webp"], ["ok1.jpg", "ok1.webp"], ["ok1.webp"]]);
+});
+
+await test("a photo that was turned or replaced leaves no old copy behind", async () => {
+  const site = makeSite([P("a"), { id: "up", picture_link: UPLOAD }]);
+  await during(mixed, () => site.run());
+  site.sell([P("a", 180), { id: "up", picture_link: UPLOAD.replace("1795700000000", "1795800000000") }]);
+  await during(mixed, () => site.run());
+  assert.deepEqual([site.list(), site.offList()], [["a_r180", `site_${UPLOAD_ID}_1795800000000`], []]);
 });
 
 await test("old copies: the same bytes cost one request, a replaced photo changes in both sizes", async () => {
@@ -307,12 +365,111 @@ await test("a proxy that is down is left alone, and what we have is still publis
   await during(well, () => site.run());
   site.sell(many);
   const { asked, said } = await during(() => 546, () => site.run());
-  assert.ok([20, 21].includes(new Set(asked).size), "it stops at the 20th photo; one more can be on its way");
-  assert.match(said, /warning::the photo proxy failed for 20 photos in a row/);
+  assert.ok(asked.length <= 10, `${asked.length} questions`); // it was 53 on 27 December, 15 s each
+  assert.match(said, /warning::the photo proxy does not answer, Rivhit is probably down: 5[0-9] photos wait for the next deploy, all copies stay/);
   assert.deepEqual(site.list(), ["p0", "p1"]);
-  // If it was not the proxy but 20 dead links, the next run gets past them.
-  await during((id, width) => (Number(id.slice(1)) < 22 ? 546 : picture(width, 1)), () => site.run());
-  assert.ok(site.list().length >= 39, `${site.list().length} photos`); // 60 less the 20 dead ones, less the one that was on its way
+  assert.ok(Object.values(site.index()).every((e) => !e.misses), "not the fault of the photos");
+  // 20 dead links are not a dead proxy: photos that worked before still do.
+  await during((id, width) => (Number(id.slice(1)) > 1 && Number(id.slice(1)) < 22 ? 546 : picture(width, 1)), () => site.run());
+  assert.equal(site.list().length, 40);
+});
+
+await test("a dead proxy that answers slowly: noticed after two rounds, uploaded photos still come", async () => {
+  const site = makeSite([P("a"), P("b")]);
+  await during(well, () => site.run());
+  site.sell([P("a"), P("b"), ...Array.from({ length: 30 }, (_, i) => P(`n${i}`)), { id: "up", picture_link: UPLOAD }]);
+  const slow = async (id) => { if (id.endsWith(".jpg")) return draw(7).jpeg().toBuffer(); await new Promise((ok) => setTimeout(ok, 300)); return 502; };
+  const { result, asked } = await during(slow, () => site.run());
+  assert.equal(result.proxyDown, true);
+  // First photos, twice the known good ones, and what was on its way: with 15 s per answer about 45 s.
+  assert.ok(asked.filter((a) => a.startsWith("n")).length <= 5, asked.join());
+  assert.deepEqual(site.list(), ["a", "b", `site_${UPLOAD_ID}_1795700000000`]);
+  const next = await during(well, () => site.run());
+  assert.equal(next.result.published, 33, "the next deploy asks for all of them again");
+});
+
+await test("without one good photo to compare with, 20 failures in a row end the run", async () => {
+  const site = makeSite(Array.from({ length: 60 }, (_, i) => P(`p${i}`)));
+  const { asked, said } = await during(() => 546, () => site.run());
+  assert.ok([20, 21].includes(new Set(asked).size), "one more can be on its way");
+  assert.match(said, /warning::the photo proxy failed for 20 photos in a row/);
+});
+
+await test("no good photo to compare with, and not one answer: the run ends after a while of silence", async () => {
+  const site = makeSite(Array.from({ length: 60 }, (_, i) => P(`p${i}`)));
+  const { asked, result } = await during(async () => { await new Promise((ok) => setTimeout(ok, 100)); return 502; }, () => site.run({ MIRROR_QUIET_MS: "250" }));
+  assert.equal(result.proxyDown, true);
+  assert.ok(new Set(asked).size <= 9, `${new Set(asked).size} photos`);
+});
+
+/** The live site: what another machine published. Its address is under the fake server. */
+const liveOf = (site, id) => {
+  const f = /^\/live\/pimg\/(480|960)\/(.+)$/.exec(id);
+  const path = f && join(site.root, "public", "pimg", f[1], f[2]);
+  return path && existsSync(path) ? readFileSync(path) : 404;
+};
+await test("the cache is gone and Rivhit is down: every copy comes back from the live site", async () => {
+  const goods = [P("a"), P("b", 180), P("c"), { id: "up", picture_link: UPLOAD }];
+  const old = makeSite(goods);
+  await during(mixed, () => old.run());
+  const site = makeSite([...goods, P("new1"), P("new2"), P("new3")]);
+  proxy.live = (path) => liveOf(old, path);
+  const output = join(site.root, "output");
+  const { result, asked } = await during(() => 502, () => site.run({ MIRROR_LIVE_BASE: `${proxy.base}/live/`, GITHUB_OUTPUT: output }));
+  assert.deepEqual([site.list(), result.fromLiveSite, result.published, result.publishedBig], [old.list(), 4, 4, 4]);
+  for (const width of [480, 960]) for (const f of old.files(`public/pimg/${width}`)) assert.ok(readFileSync(site.pub(width, f)).equals(readFileSync(old.pub(width, f))), f);
+  assert.ok(asked.length <= 12, `${asked.length} questions to the dead proxy`);
+  assert.equal(readFileSync(output, "utf8").trim().split("\n").pop(), "at_risk=no", "new photos that nobody has are no risk");
+  // A second look finds the same bytes: the big copy stays.
+  site.index((i) => { for (const e of Object.values(i)) e.at = "2020-01-01T00:00:00Z"; });
+  site.sell(goods);
+  const again = await during(mixed, () => site.run({ MIRROR_LIVE_BASE: `${proxy.base}/live` }));
+  assert.deepEqual([again.result.refreshed, again.result.replaced, again.result.fromLiveSite], [3, 0, 0]);
+});
+
+await test("a photo that only Rivhit has, and Rivhit is down: its small old picture is shown, until the real one comes", async () => {
+  const site = makeSite([P("a"), P("old", 180), P("none")]);
+  mkdirSync(join(site.root, "scripts", "kept-photos"));
+  const small = await sharp(await draw(5).jpeg().toBuffer()).resize(120).webp().toBuffer();
+  writeFileSync(join(site.root, "scripts", "kept-photos", "512481045_old_r180.webp"), small);
+  proxy.live = () => small; // the site that is live shows the same old picture: it must not come back as a real copy
+  const first = await during((id, width) => (id === "a" ? picture(width, 1) : 502), () => site.run({ MIRROR_LIVE_BASE: `${proxy.base}/live` }));
+  assert.ok(site.list().includes("old_r180-"), String(site.list()));
+  assert.equal(first.result.publishedKept, 1);
+  assert.ok(readFileSync(site.pub(480, "old_r180.webp")).equals(small));
+  site.index((i) => { for (const k of Object.keys(i)) { delete i[k].misses; delete i[k].missedAt; } });
+  const then = await during(well, () => site.run());
+  assert.equal(then.result.publishedKept, 0);
+  assert.ok(site.list().includes("old_r180"), String(site.list()));
+  assert.ok(!readFileSync(site.pub(480, "old_r180.webp")).equals(small));
+});
+
+await test("the live site gives an older toy, half a file or a web page: not taken", async () => {
+  const old = makeSite([P("a"), P("b"), P("c")]);
+  await during(well, () => old.run());
+  const site = makeSite([P("a"), P("b"), P("c")]);
+  await during((id, width) => (width === 960 ? 546 : picture(width, 5)), () => site.run()); // the photos were replaced
+  site.index((i) => { delete i["512481045_b"]; delete i["512481045_c"]; });
+  proxy.live = (path) => (path.endsWith("b.webp") ? readFileSync(old.pub(480, "b.webp")).subarray(0, 900) : path.endsWith("c.webp") ? Buffer.from("<html></html>") : liveOf(old, path));
+  const { result } = await during(() => 502, () => site.run({ MIRROR_LIVE_BASE: `${proxy.base}/live` }));
+  assert.deepEqual([site.list(), result.fromLiveSite], [["a-"], 0]);
+});
+
+await test("cache gone and the live site silent: the workflow is told not to publish; one missing photo is no reason", async () => {
+  const goods = Array.from({ length: 8 }, (_, i) => P(`p${i}`));
+  const last = (file) => readFileSync(file, "utf8").trim().split("\n").pop();
+  proxy.live = () => 503;
+  const empty = makeSite(goods);
+  const risky = await during(() => 502, () => empty.run({ MIRROR_LIVE_BASE: `${proxy.base}/live`, GITHUB_OUTPUT: join(empty.root, "output") }));
+  assert.deepEqual([risky.result.atRisk, last(join(empty.root, "output"))], [true, "at_risk=yes"]);
+  // The proxy makes them all again: nothing is lost.
+  empty.index((i) => { for (const e of Object.values(i)) e.missedAt = "2020-01-01T00:00:00Z"; });
+  const healed = await during(well, () => empty.run({ MIRROR_LIVE_BASE: `${proxy.base}/live`, GITHUB_OUTPUT: join(empty.root, "output") }));
+  assert.deepEqual([healed.result.published, last(join(empty.root, "output"))], [8, "at_risk=no"]);
+  empty.sell([...goods, P("new")]);
+  await during(() => 502, () => empty.run({ MIRROR_LIVE_BASE: `${proxy.base}/live`, GITHUB_OUTPUT: join(empty.root, "output") }));
+  assert.equal(last(join(empty.root, "output")), "at_risk=no");
+  proxy.live = null;
 });
 
 await test("a few dead links in a row are not a dead proxy", async () => {
