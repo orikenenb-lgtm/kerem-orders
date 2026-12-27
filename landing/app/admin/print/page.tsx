@@ -1,29 +1,32 @@
 "use client";
 
-// An order or a price quote on paper, laid out like the papers of Rivhit. An order also as a price quote, or for whoever packs it
-// (without prices). ?order=<id> · ?quote=<number>
+// An order or a price quote on paper, one to one as Rivhit prints it (Paper.tsx). An order also as a price quote, or for whoever
+// packs it (without prices). ?order=<id> · ?quote=<number>
 //
 // Everything comes from this site's own database, so it prints also while Rivhit does not answer. Only the lines of a quote that
-// nobody has opened here yet are fetched from there. No sheet is a tax invoice or a receipt, and each of them says so.
+// nobody has opened here yet are fetched from there. None of them is a tax invoice.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import AdminFrame from "../components/AdminFrame";
 import { useAuth } from "../../../lib/auth";
-import { BUSINESS_ADDRESS, BUSINESS_ID, BUSINESS_LEGAL_NAME, PHONE_DISPLAY, VAT_RATE } from "../../../lib/config";
+import { BUSINESS_LEGAL_NAME, VAT_RATE } from "../../../lib/config";
 import { formatQuoteDate, quoteErrorText, type QuoteGet } from "../../../lib/quotes";
 import { supabase } from "../../../lib/supabaseClient";
-import { ils, num } from "../../../lib/ui";
+import { num } from "../../../lib/ui";
 import { toLogin } from "../../../lib/wanted";
+import Paper, { type Head, type PaperDoc } from "./Paper";
 import css from "./print.module.css";
 
-type Line = { id: string; product_name: string; product_sku: string | null; unit_price: number; quantity: number; products: { barcode: string | null; category: string | null; display_qty: number | null; display_name: string | null } | null };
-type Order = { id: string; created_at: string; note: string | null; business_name: string | null; customer_name: string | null; contact_name: string | null; contact_phone: string | null; rivhit_doc_id: number | null; order_items: Line[] };
+type Line = { id: string; product_name: string; product_sku: string | null; unit_price: number; quantity: number; products: { barcode: string | null; category: string | null; display_qty: number | null; display_name: string | null; price: number | null } | null };
+type Order = { id: string; created_at: string; note: string | null; business_name: string | null; customer_name: string | null; contact_name: string | null; contact_phone: string | null; rivhit_doc_id: number | null; rivhit_customer_id: number | null; order_items: Line[] };
 
 type SheetLine = { key: string; name: string; code: string; quantity: number; price: number; /** before the discount of the line */ full: number; total: number; category: string; packs: string };
 type Sheet = {
   kind: "order" | "quote"; number: string; day: string; name: string; contact: string; phone: string; place: string; note: string; cancelled: boolean;
+  /** What only Rivhit's paper has. */
+  docNo: string; stamp: string; time: string; payDay: string; agent: string; ref: string; customer: number | null; discountPercent: number; discount: number;
   lines: SheetLine[]; /** agorot */ sum: number; beforeVat: number; vat: number; vatPercent: number;
 };
 type Kind = "order" | "quote" | "pick";
@@ -33,11 +36,15 @@ const text = (s: unknown) => (typeof s === "string" ? s : "").trim();
 const byName = (a: string, b: string) => a.localeCompare(b, "he", { numeric: true });
 const cents = (n: unknown) => Math.round(Number(n) * 100) || 0;
 
+const slashes = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
+/** Kind 06 = price quote, as Rivhit writes it. */
+const docNo = (n: number) => `06/${String(n).padStart(6, "0")}`;
+
 function fromOrder(o: Order): Sheet {
   const lines = o.order_items.map((l): SheetLine => {
     const n = Number(l.products?.display_qty) || 0, quantity = Number(l.quantity);
     return {
-      key: l.id, name: l.product_name, code: text(l.product_sku) || text(l.products?.barcode) || "—", quantity, price: Number(l.unit_price), full: Number(l.unit_price),
+      key: l.id, name: l.product_name, code: text(l.product_sku) || text(l.products?.barcode) || "—", quantity, price: Number(l.unit_price), full: Number(l.products?.price) || Number(l.unit_price),
       total: cents(Number(l.unit_price) * quantity), category: text(l.products?.category),
       // How many whole packs, when it is sold in packs.
       packs: n > 1 && quantity % n === 0 ? `${num(quantity / n)} × ${text(l.products?.display_name) || "מארז"} של ${num(n)}` : "",
@@ -47,6 +54,8 @@ function fromOrder(o: Order): Sheet {
   const name = text(o.customer_name) || text(o.business_name) || text(o.contact_name) || "לקוח";
   return {
     kind: "order", number: o.rivhit_doc_id ? String(o.rivhit_doc_id) : o.id.slice(0, 8), day: new Date(o.created_at).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    docNo: o.rivhit_doc_id ? docNo(o.rivhit_doc_id) : o.id.slice(0, 8), stamp: o.rivhit_doc_id ? "העתק" : "מקור", payDay: slashes(new Date(o.created_at)), agent: "", ref: "", customer: o.rivhit_customer_id, discountPercent: 0, discount: 0,
+    time: new Date(o.created_at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
     name, contact: text(o.contact_name) === name ? "" : text(o.contact_name), phone: text(o.contact_phone), place: "", note: text(o.note), cancelled: false,
     lines, sum, beforeVat, vat: sum - beforeVat, vatPercent: Math.round(VAT_RATE * 100),
   };
@@ -62,15 +71,34 @@ function fromQuote(q: QuoteGet): Sheet | null {
   const sum = cents(d.document_total ?? row.amount) || lines.reduce((s, l) => s + l.total, 0);
   const beforeVat = cents(d.total_without_vat) || Math.round(sum / (1 + VAT_RATE)), vat = d.total_without_vat && d.total_vat ? cents(d.total_vat) : sum - beforeVat;
   return {
+    docNo: text(d.document_number) || docNo(row.number), stamp: "העתק", time: (row.doc_time ?? "").slice(0, 5), payDay: text(d.document_due_date) || slashes(row.doc_date ? new Date(row.doc_date) : new Date()),
+    agent: Number(d.agent_id) ? String(d.agent_id) : "", ref: Number(d.reference) ? String(d.reference).padStart(5, "0") : "", customer: row.customer_id,
+    discountPercent: Number(d.discount_percent) || 0, discount: cents(d.discount_amount),
     kind: "quote", number: String(row.number), day: formatQuoteDate(row.doc_date), name: text(row.customer_name) || "לקוח", contact: "", phone: text(row.phone), place: text(d.customer_city), note: text(row.comments),
     cancelled: !!row.is_cancelled, lines, sum, beforeVat, vat, vatPercent: parseFloat(text(d.vat_percent)) || Math.round(VAT_RATE * 100),
+  };
+}
+
+type Card = { address?: string | null; city?: string | null; phone?: string | null; vat?: string | null; agent?: string | null };
+/** Of the business and of the customer, for the head of the paper. Without them it prints too: a line is just missing. */
+async function readHead(quote: number | null, customer: number | null): Promise<{ head: Head; card: Card }> {
+  const { data } = await supabase.rpc("paper_head", { p_quote: quote, p_customer: customer });
+  const x = (data ?? {}) as { email?: string; motto?: string; card?: Card };
+  return { head: { email: text(x.email), motto: text(x.motto) }, card: x.card ?? {} };
+}
+function onPaper(o: Sheet, title: string, card: Card, maker: string): PaperDoc {
+  return {
+    title, number: o.docNo, stamp: o.cancelled ? "מבוטלת" : o.stamp, name: o.name, address: text(card.address), city: o.place || text(card.city), agent: text(card.agent) || o.agent, phone: o.phone || text(card.phone), vatId: text(card.vat),
+    ref: o.ref, day: o.day.replaceAll(".", "/"), time: o.time, balance: "", payDay: o.payDay, note: o.note, maker, allocation: "",
+    lines: o.lines.map((l) => ({ key: l.key, code: l.code, name: l.name, quantity: l.quantity, gross: l.full, discount: l.full ? (1 - l.price / l.full) * 100 : 0, net: l.price, total: l.total })),
+    sum: o.sum + o.discount, discountPercent: o.discountPercent, discount: o.discount, pay: o.sum, beforeVat: o.beforeVat, vat: o.vat, vatPercent: o.vatPercent,
   };
 }
 
 type Got = Sheet | { none: string; again: boolean };
 async function readOrder(id: string): Promise<Got> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { none: "ההזמנה לא נמצאה.", again: false };
-  const { data, error } = await supabase.from("orders").select("*, order_items(*, products(barcode,category,display_qty,display_name))").eq("id", id).maybeSingle();
+  const { data, error } = await supabase.from("orders").select("*, order_items(*, products(barcode,category,display_qty,display_name,price))").eq("id", id).maybeSingle();
   if (error) return { none: "ההזמנה לא נטענה. בדקו את החיבור ונסו שוב.", again: true };
   return data ? fromOrder(data as Order) : { none: "ההזמנה לא נמצאה.", again: false };
 }
@@ -89,9 +117,10 @@ async function readQuote(number: number): Promise<Got> {
 
 export default function PrintPage() {
   const router = useRouter();
-  const { session, isManager, loading, confirmed } = useAuth();
+  const { session, profile, isManager, loading, confirmed } = useAuth();
   const uid = session?.user.id;
   const [got, setGot] = useState<Got | null>(null);
+  const [head, setHead] = useState<{ head: Head; card: Card }>({ head: { email: "", motto: "" }, card: {} });
   const [kind, setKind] = useState<Kind | null>(null);
   const [back, setBack] = useState("/admin");
   const [tryNo, setTryNo] = useState(0);
@@ -114,6 +143,16 @@ export default function PrintPage() {
   const as: Kind = kind ?? o?.kind ?? "order", pick = as === "pick";
   useEffect(() => { if (o) document.title = `${pick ? "ליקוט" : TITLE[as]} ${o.number} ${o.name}`; }, [o, pick, as]);
 
+  const quote = o?.kind === "quote" ? Number(o.number) : null, customer = o?.customer ?? null;
+  useEffect(() => {
+    if (!o) return;
+    let live = true;
+    readHead(quote, customer).then((x) => { if (live) setHead(x); }, () => { /* it prints without them */ });
+    return () => { live = false; };
+  }, [o, quote, customer]);
+  const maker = profile?.full_name ?? "";
+  const paper = useMemo(() => (o && !pick ? onPaper(o, TITLE[as], head.card, maker) : null), [o, pick, as, head.card, maker]);
+
   // Whoever packs walks along the shelves: by category. The customer reads by name, and a quote as it was written.
   const lines = useMemo(() => (o ? (pick ? [...o.lines].sort((a, b) => byName(a.category, b.category)) : o.lines) : []), [o, pick]);
 
@@ -132,7 +171,6 @@ export default function PrintPage() {
   }
 
   const units = lines.reduce((s, l) => s + l.quantity, 0);
-  const cut = !pick && lines.some((l) => cents(l.full) > cents(l.price));
   const kinds: [Kind, string][] = o.kind === "order" ? [["order", "הזמנה"], ["quote", "הצעת מחיר"], ["pick", "ליקוט, בלי מחירים"]] : [["quote", "הצעת מחיר"], ["pick", "ליקוט, בלי מחירים"]];
 
   return (
@@ -145,58 +183,42 @@ export default function PrintPage() {
         <Link href={back} className={css.back}>חזרה</Link>
       </div>
 
-      <article className={css.sheet}>
-        <header className={css.head}>
-          <p className={css.brand}>{BUSINESS_LEGAL_NAME}</p>
-          <p>ח.פ. <bdi dir="ltr">{BUSINESS_ID}</bdi> · {BUSINESS_ADDRESS} · טלפון <bdi dir="ltr" className={css.phone}>{PHONE_DISPLAY}</bdi></p>
-        </header>
-        <div className={css.top}>
-          <div className={css.who}>
-            <p><strong>לכבוד: {o.name}</strong></p>
-            {o.contact && <p>איש קשר: {o.contact}</p>}
-            {o.place && <p>{o.place}</p>}
-            {o.phone && <p>טלפון: <bdi dir="ltr">{o.phone}</bdi></p>}
+      {paper ? <Paper d={paper} head={head.head} /> : (
+        <article className={css.sheet}>
+          <header className={css.head}>
+            <div>
+              <h1>{TITLE.pick} <bdi dir="ltr">{o.number}</bdi></h1>
+              <p>{BUSINESS_LEGAL_NAME} · {o.day}</p>
+            </div>
+            <div>
+              <p><strong>{o.name}</strong></p>
+              {o.phone && <p><bdi dir="ltr">{o.phone}</bdi></p>}
+            </div>
+          </header>
+          {o.note && <p className={css.note}><strong>הערה:</strong> {o.note}</p>}
+          <table className={css.table}>
+            <thead><tr><th scope="col">✓</th><th scope="col">#</th><th scope="col" className={css.wide}>קוד פריט</th><th scope="col">תיאור</th><th scope="col">כמות</th></tr></thead>
+            <tbody>
+              {lines.map((l, i) => {
+                const more = [l.category, l.packs].filter(Boolean).join(" · ");
+                return (
+                  <tr key={l.key}>
+                    <td><span className={css.tick} /></td>
+                    <td>{i + 1}</td>
+                    <td className={css.wide}><bdi dir="ltr" className={css.code}>{l.code}</bdi></td>
+                    <td className={css.name}><bdi>{l.name}</bdi><small className={css.narrow} dir="ltr">{l.code}</small>{more ? <small>{more}</small> : null}</td>
+                    <td className={css.qty}>{num(l.quantity)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className={css.end}>
+            <p>{lines.length === 1 ? "מוצר אחד" : `${num(lines.length)} מוצרים`} · {num(units)} יחידות</p>
+            <p className={css.sign}>לוקט על ידי: ________________ &nbsp; קרטונים: ______</p>
           </div>
-          <div className={css.number}>
-            <h1>{TITLE[as]} <bdi dir="ltr">{o.number}</bdi></h1>
-            <p>תאריך: {o.day}</p>
-            {o.cancelled && <p className={css.cancelled}>מבוטלת</p>}
-          </div>
-        </div>
-        {o.note && <p className={css.note}><strong>הערה:</strong> {o.note}</p>}
-
-        <table className={css.table}>
-          <thead><tr>{pick && <th scope="col">✓</th>}<th scope="col">#</th><th scope="col" className={css.wide}>קוד פריט</th><th scope="col">תיאור</th><th scope="col">כמות</th>{!pick && <><th scope="col">מחיר</th>{cut && <th scope="col">הנחה</th>}<th scope="col">סה״כ</th></>}</tr></thead>
-          <tbody>
-            {lines.map((l, i) => {
-              const more = [pick && l.category, l.packs].filter(Boolean).join(" · ");
-              return (
-                <tr key={l.key}>
-                  {pick && <td><span className={css.tick} /></td>}
-                  <td>{i + 1}</td>
-                  <td className={css.wide}><bdi dir="ltr" className={css.code}>{l.code}</bdi></td>
-                  <td className={css.name}><bdi>{l.name}</bdi><small className={css.narrow} dir="ltr">{l.code}</small>{more ? <small>{more}</small> : null}</td>
-                  <td className={css.qty}>{num(l.quantity)}</td>
-                  {!pick && <><td>{ils(cut ? l.full : l.price)}</td>{cut && <td>{cents(l.full) > cents(l.price) ? `${num(Math.round((1 - l.price / l.full) * 1000) / 10)}%` : ""}</td>}<td>{ils(l.total / 100)}</td></>}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-
-        <div className={css.end}>
-          <p>{lines.length === 1 ? "מוצר אחד" : `${num(lines.length)} מוצרים`} · {num(units)} יחידות{!pick && <><br />המחירים כוללים מע״מ.</>}</p>
-          {!pick && (
-            <dl>
-              <div><dt>לפני מע״מ</dt><dd>{ils(o.beforeVat / 100)}</dd></div>
-              <div><dt>מע״מ {num(o.vatPercent)}%</dt><dd>{ils(o.vat / 100)}</dd></div>
-              <div className={css.total}><dt>סה״כ</dt><dd>{ils(o.sum / 100)}</dd></div>
-            </dl>
-          )}
-          {pick && <p className={css.sign}>לוקט על ידי: ________________ &nbsp; קרטונים: ______</p>}
-        </div>
-        {!pick && <p className={css.law}>מסמך זה הוא {TITLE[as]}. הוא אינו חשבונית מס ואינו קבלה.</p>}
-      </article>
+        </article>
+      )}
     </main>
   );
 }

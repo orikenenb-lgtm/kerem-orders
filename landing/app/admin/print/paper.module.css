@@ -1,0 +1,73 @@
+/* Paper.tsx. Points on A4 (595 x 842), as measured on the sample. */
+.wrap { --david: var(--paper-david-h), var(--paper-david-l), David, serif; --arial: var(--paper-arial-h), var(--paper-arial-l), Arial, sans-serif; position: relative; color: #000; }
+.wrap p, .wrap h1 { margin: 0; }
+.measure { position: absolute; top: 0; inset-inline-start: 0; width: 540pt; visibility: hidden; pointer-events: none; height: 0; overflow: hidden; font-family: var(--arial); }
+.pages { zoom: var(--zoom); display: grid; gap: 12pt; justify-content: center; }
+.page { position: relative; box-sizing: border-box; width: 595pt; height: 841.8pt; overflow: hidden; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25); font-family: var(--arial); direction: rtl; }
+
+.box { position: absolute; top: 20pt; left: 20pt; width: 558.5pt; height: 91pt; box-sizing: border-box; border: 0.8pt solid #000; }
+.firm { position: absolute; top: 8.5pt; font: 700 13.5pt/14.6pt var(--david); white-space: nowrap; text-align: start; }
+.firm:first-child { right: 8pt; }
+.firm:last-child { left: 9.5pt; text-align: end; }
+.wrap .mail { text-align: left; font-family: "Times New Roman", var(--david); }
+.logo { position: absolute; top: 3pt; left: 224pt; width: 110pt; height: 68.75pt; }
+
+.title { position: absolute; top: 126pt; left: 20pt; width: 558.5pt; height: 30.5pt; box-sizing: border-box; border-block: 1.6pt solid #000; font: 700 17pt/26pt var(--david); }
+.title > * { position: absolute; top: 0; font: inherit; white-space: nowrap; }
+.title > h1 { right: 8.5pt; }
+.title > p { left: 217.5pt; }
+.title > p:last-child { left: 5pt; }
+
+.info { position: absolute; top: 156.5pt; left: 20pt; width: 558.5pt; height: 114pt; box-sizing: border-box; border-bottom: 1.6pt solid #000; font-size: 11pt; line-height: 16.5pt; }
+.info p { min-height: 16.5pt; overflow-wrap: anywhere; }
+.to { position: absolute; top: 1.5pt; right: 8.5pt; width: 145pt; }
+.ref { position: absolute; top: 1.5pt; right: 290.5pt; white-space: nowrap; }
+.mid { position: absolute; top: 34.5pt; right: 156.5pt; width: 175pt; }
+.when { position: absolute; top: 18pt; right: 424.5pt; width: 129pt; }
+
+.body { position: absolute; top: 291pt; left: 28pt; width: 540pt; }
+.bodyNext { position: absolute; top: 291pt; left: 28pt; width: 540pt; }
+/* Every column begins at its right edge, the numbers too. */
+.heads, .row { display: flex; align-items: flex-start; padding-inline-start: 4pt; text-align: right; }
+.heads { font-weight: 700; font-size: 10pt; line-height: 11.5pt; height: 38pt; border-bottom: 0.8pt solid #000; box-sizing: border-box; margin-bottom: 1pt; }
+.row { font-size: 10pt; line-height: 11.5pt; padding-bottom: 4.1pt; }
+.heads > *, .row > * { flex: none; }
+.no { width: 20pt; }
+.code { width: 80pt; }
+.row .code { font-size: 8pt; }
+.name { width: 142pt; overflow-wrap: anywhere; }
+.row .name { letter-spacing: -0.1pt; }
+.qty { width: 42pt; margin-inline-start: -3pt; }
+.gross { width: 68pt; }
+.off { width: 52pt; }
+.net { width: 67.4pt; }
+.heads .net { letter-spacing: -0.2pt; }
+.sum { width: 67.6pt; }
+
+.end { position: relative; border-top: 0.8pt solid #000; margin-top: -1pt; font-size: 8.5pt; padding-bottom: 6pt; }
+.pieces { position: absolute; top: 4pt; right: 244pt; min-width: 28pt; text-align: center; font-weight: 700; font-size: 9pt; border-bottom: 0.8pt solid #000; padding-bottom: 2pt; }
+.sums, .parts { margin-inline-start: auto; width: 137pt; }
+.sums p, .parts p { display: flex; justify-content: space-between; align-items: center; height: 15.5pt; }
+.sums b:last-child { width: 68pt; align-self: stretch; box-sizing: border-box; border-inline: 0.8pt solid #000; font-size: 9pt; text-align: right; padding: 2pt 2pt 0 2pt; }
+.sums p:nth-child(2) b:last-child { border-bottom: 0.8pt solid #000; }
+.sums p.pay { height: 45pt; align-items: stretch; }
+.pay b:first-child { padding-top: 30pt; }
+.sums .pay b:last-child { padding-top: 32pt; border-bottom: 0.8pt solid #000; position: relative; }
+.pay b:last-child::before { content: ""; position: absolute; inset-inline: 0; top: 28.5pt; border-top: 0.8pt solid #000; }
+.wrap .partsHead { margin-inline-start: auto; width: 137pt; font-weight: 700; padding: 4pt 0 3pt; }
+.parts { border: 0.4pt solid #aaa; box-sizing: border-box; }
+.parts p { height: 14pt; }
+.parts b:last-child { width: 67pt; text-align: right; }
+.wrap .note { margin-top: 8pt; font-size: 9.5pt; line-height: 12pt; white-space: pre-line; overflow-wrap: anywhere; max-width: 380pt; }
+.wrap .payDay { width: 121pt; margin: 38pt auto 0 -8pt; margin-inline-start: auto; font-weight: 700; font-size: 9pt; border-bottom: 0.8pt solid #000; text-align: center; }
+.sign { display: flex; justify-content: space-between; font-weight: 700; font-size: 9pt; line-height: 15.5pt; margin: 18pt -10pt 0 42pt; white-space: nowrap; }
+
+.foot { position: absolute; bottom: 14pt; left: 0; right: 0; text-align: center; font-size: 8pt; line-height: 11pt; }
+
+@page paper { size: A4; margin: 0; }
+@media print {
+  .pages { zoom: 1; display: block; }
+  .page { page: paper; box-shadow: none; break-after: page; break-inside: avoid; margin: 0; }
+  .page:last-child { break-after: auto; }
+  .measure { display: none; }
+}
