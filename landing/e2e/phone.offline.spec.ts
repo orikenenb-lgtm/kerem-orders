@@ -129,10 +129,11 @@ for (const [width, height] of [[360, 640], [667, 375]]) test(`${width}×${height
 test("the longest sums fit into both bars", async ({ browser, baseURL }) => {
   const dear = { ...PRODUCTS[6], price: 1234.56, name: "משאית מיכלית גדולה עם שלט רחוק, אורות, צלילים וסוללות נטענות בקופסת מתנה מהודרת 1/12 קרטון 144 יח" };
   const cart = { [dear.id]: { qty: 100, name: dear.name, price: dear.price, sku: dear.sku, picture_link: "", display_qty: 4, display_name: "מארז" } };
-  const shop = { products: [dear, ...PRODUCTS.filter((p) => p.id !== dear.id)], quotes: [{ level: "manager", can_view: true }] };
-  const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager", width: 360, height: 640, cart, shop });
+  const shop = { products: [dear, ...PRODUCTS.filter((p) => p.id !== dear.id)] };
+  const { page, close } = await open(browser, baseURL, "catalog/", { width: 360, height: 640, cart, shop });
+  // A manager has no sum there (D-035).
   await expect(bar(page)).toContainText("₪123,456.00");
-  await expect(bar(page).locator("a, button")).toHaveCount(4);
+  await expect(bar(page).locator("a, button")).toHaveCount(3);
   const fits = (l: ReturnType<Page["locator"]>) => l.evaluateAll((all) => all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.textContent));
   expect(await fits(bar(page).locator("a, button"))).toEqual([]);
   await noSideways(page);
@@ -211,11 +212,11 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
 
 test("the menu of a manager: on every screen of his, one row of 44 px, the page he is on in view", async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
-  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"],
+  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"], ["admin/collect/", "גבייה"], ["admin/reports/", "דוחות"],
     ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
     await page.goto(path);
     const links = menu(page).getByRole("link"), here = menu(page).locator("[aria-current]");
-    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "לקוחות", "פריטים ומחירים", "מלאי"]);
+    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "לקוחות", "פריטים ומחירים", "מלאי", "גבייה", "דוחות"]);
     expect((await box(menu(page))).height, path).toBe(44);
     for (const x of await links.all()) expect((await box(x)).height).toBeGreaterThanOrEqual(44);
     await expect(here, path).toHaveCount(name ? 1 : 0);

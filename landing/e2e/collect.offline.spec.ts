@@ -209,6 +209,8 @@ test("one customer: his debt, what he bought, the last price of each product, an
   page.once("dialog", (x) => void x.accept());
   await page.getByRole("button", { name: "הזמנה חדשה עבורו" }).tap();
   await expect(page).toHaveURL(/catalog/);
+  // The name stands at the end of the order, not above the products (D-035).
+  await page.getByRole("navigation", { name: "הסרגל התחתון" }).getByRole("button", { name: /סיום הזמנה/ }).tap();
   await expect(page.getByRole("region", { name: "לקוח ההזמנה" })).toContainText("צעצועי הצפון");
   await done();
 });
