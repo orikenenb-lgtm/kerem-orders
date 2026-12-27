@@ -14,10 +14,11 @@ import ProductImage from "../components/ProductImage";
 import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
 import { useAuth } from "../../lib/auth";
 import { putInCart, wantCart } from "../../lib/cartStore";
-import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
+import { refreshCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
 import { warmBigPhoto } from "../../lib/imageMirror";
+import { useShopCatalog } from "../../lib/orderFor";
 import { MAX_UNITS, pluralPack, resolveQuantity, roundedNote, stepOf, typedQuantity } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
 import { ils, num, tokens } from "../../lib/ui";
@@ -40,7 +41,7 @@ function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> 
 }
 
 export default function ProductView({ id, onBack }: Props) {
-  const now = useCatalog("member");
+  const now = useShopCatalog();
   const { isManager } = useAuth();
   // On this page a manager takes a finished product off the shop (Staff, below). The list does not have it any more then,
   // and the page stays as it was, similar products and all: it goes on with the last list that had it.

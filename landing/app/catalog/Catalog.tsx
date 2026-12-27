@@ -19,7 +19,7 @@ import { currentUid } from "../../lib/identity";
 import { leaveProducts, openProduct, opensHere, productHref, productInAddress, useOpenProduct } from "../product/address";
 import type ProductViewType from "../product/ProductView";
 import Browse, { hold, spotOf, type Spot } from "./Browse";
-import CartDrawer from "./CartDrawer";
+import CartDrawer, { type Placed, type Pushed } from "./CartDrawer";
 import type { OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
 import { toLogin } from "../../lib/wanted";
@@ -40,6 +40,20 @@ function readReturn(): CatalogReturn | null {
   return r?.uid === currentUid() ? r : null;
 }
 
+/** For a manager: is it in Rivhit? He must never type an order twice because he was not told. */
+function InRivhit({ pushed }: { pushed: Promise<Pushed> }) {
+  const [r, setR] = useState<Pushed | null>(null);
+  useEffect(() => { let live = true; void pushed.then((x) => { if (live) setR(x); }); return () => { live = false; }; }, [pushed]);
+  return (
+    <p role="status" className={css.placedText}>
+      {!r ? "שולח לרווחית…"
+        : r.doc ? <>✓ נכנסה לרווחית, הצעת מחיר <b dir="ltr">{r.doc}</b></>
+        : r.problem ? `רווחית לא קיבלה את ההזמנה: ${r.problem}. היא מחכה לכם במסך ההזמנות.`
+        : "רווחית לא עונה כרגע. ההזמנה שמורה ותיכנס לשם לבד. אין צורך להקליד אותה שוב."}
+    </p>
+  );
+}
+
 export default function Catalog() {
   const router = useRouter();
   const { session, loading } = useAuth();
@@ -51,7 +65,7 @@ export default function Catalog() {
   }, [loading, session, router]);
   useEffect(() => { whenIdle(() => { void fetchProductView().catch(() => { /* asked again at the tap */ }); }); }, []);
 
-  const [placed, setPlaced] = useState<string | null>(null);
+  const [placed, setPlaced] = useState<Placed | null>(null);
   const [restored] = useState(readReturn);
   const list = useRef<HTMLElement>(null);
   /** Where the card was that he opened. */
@@ -134,10 +148,11 @@ export default function Catalog() {
           <div className={css.placedCard}>
             <div aria-hidden="true" className={css.placedBand} />
             <div aria-hidden="true" className={css.placedIcon}>🎉</div>
-            <h1 id="kt-placed" className={css.placedTitle}>ההזמנה נשלחה!</h1>
+            <h1 id="kt-placed" className={css.placedTitle}>{placed.forWhom ? "ההזמנה נשמרה!" : "ההזמנה נשלחה!"}</h1>
             <p className={css.placedText}>
-              ההזמנה התקבלה ונשלחה למנהל. מספר הזמנה: <b dir="ltr" className={css.orderNo}>{placed.slice(0, 8)}</b>
+              {placed.forWhom ? <>ההזמנה של <b>{placed.forWhom}</b> שמורה.</> : "ההזמנה התקבלה ונשלחה למנהל."} מספר הזמנה: <b dir="ltr" className={css.orderNo}>{placed.id.slice(0, 8)}</b>
             </p>
+            {placed.pushed && <InRivhit pushed={placed.pushed} />}
             <div className={css.placedActions}>
               <button onClick={() => setPlaced(null)} className={css.btnGhost}>להזמנה נוספת</button>
               <button onClick={() => router.push("/account")} className={css.btnPrimary}>ההזמנות שלי</button>

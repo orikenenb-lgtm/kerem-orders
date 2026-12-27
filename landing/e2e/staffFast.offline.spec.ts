@@ -1193,7 +1193,7 @@ test.describe("admin", () => {
     await expect(x.page.getByText("עסק 3")).toBeVisible();
     await expect(x.page.getByText("טוען הזמנות…")).toBeVisible();
     await expect(status(3)).toBeDisabled();
-    await expect(btn(x.page, "שליחה לרווחית ↗").first()).toBeDisabled();
+    await expect(btn(x.page, "שליחה עכשיו").first()).toBeDisabled();
     await expect(x.page.getByText("עסק 4")).toHaveCount(0);
     d.open();
     await expect(x.page.getByText("4 הזמנות · 3 התקבלו")).toBeVisible();
