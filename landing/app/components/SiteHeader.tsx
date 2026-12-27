@@ -91,10 +91,10 @@ const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : 
 
 /** The menu of a manager. Nobody else downloads it. */
 let Menu: ComponentType | null = null;
-function ManagerMenu({ wanted }: { wanted: boolean }) {
+function ManagerMenu() {
   const [, setHere] = useState(!!Menu);
-  useEffect(() => { if (wanted && !Menu) void import("./ManagerMenu").then((m) => { Menu = m.default; setHere(true); }, () => { /* the page is whole without it */ }); }, [wanted]);
-  return wanted && Menu ? <Menu /> : <div aria-hidden="true" style={{ height: 44 }} />;
+  useEffect(() => { if (!Menu) void import("./ManagerMenu").then((m) => { Menu = m.default; setHere(true); }, () => { /* the page is whole without it */ }); }, []);
+  return Menu ? <Menu /> : <div aria-hidden="true" style={{ height: 44 }} />;
 }
 
 export default function SiteHeader() {
@@ -103,9 +103,10 @@ export default function SiteHeader() {
   const pathname = norm(usePathname());
   const onQuotes = pathname === "/admin/quotes";
   const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-  // On a management page its place is kept from the first moment, as long as nobody knows who is here.
-  // In the catalogue it stands there on a phone instead of the strip, which speaks to customers.
-  const menu = isManager ? inAdmin || pathname === "/catalog" || pathname === "/product" : loading && inAdmin;
+  // The menu of a manager. In the catalogue it stands there on a phone instead of the strip, which speaks to customers. As long
+  // as nobody knows who is here, lib/headGuard.ts does: the place is kept for a manager, and nobody else sees the page move.
+  const inShop = pathname === "/catalog" || pathname === "/product";
+  const menu = (inAdmin || inShop) && (isManager || loading);
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); wentTo(pathname); }, [pathname]);
 
@@ -209,7 +210,7 @@ export default function SiteHeader() {
     <>
     <header ref={headerRef} className={styles.header}>
       {/* רצועת אמון עליונה — מסר שירות + פרטי קשר (אם הוזנו) */}
-      <div className={menu && !inAdmin ? `${styles.strip} ${styles.notOnPhone}` : styles.strip}>
+      <div className={menu && inShop ? `${styles.strip} ${isManager ? styles.notOnPhone : styles.notForManager}` : styles.strip}>
         <div className={styles.stripInner}>
           <p className={styles.stripMsg}>
             <span className={styles.stripPart}>
@@ -315,7 +316,7 @@ export default function SiteHeader() {
         </div>
       </div>
     </header>
-    {menu && <ManagerMenu wanted={isManager} />}
+    {menu && (isManager ? <ManagerMenu /> : <div aria-hidden="true" className={styles.menuPlace} />)}
     </>
   );
 }
