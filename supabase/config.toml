@@ -29,3 +29,8 @@ verify_jwt = false
 # deploy can never open the function by accident.
 [functions.quotes]
 verify_jwt = true
+
+# collect-sync reads the money side of Rivhit. Its caller is a signed-in manager, or pg_cron with the anon key plus a
+# secret header. Written down for the same reason as quotes.
+[functions.collect-sync]
+verify_jwt = true
