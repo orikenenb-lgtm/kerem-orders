@@ -1,4 +1,6 @@
 import { test, expect, devices, type Browser } from "@playwright/test";
+import { open as openQuotes, t } from "./quotesHarness";
+import { QuotesState } from "./mockQuotes";
 import { mockSupabase, newShop, PROFILE, seedSession, USER } from "./mockSupabase";
 
 // An order on paper, from this site alone: Rivhit is never asked. 71 lines, as the longest real one.
@@ -41,8 +43,38 @@ test("from the order to the paper: every line, the right sum, and it says that i
   await page.getByRole("button", { name: /הדפסה או שמירה/ }).tap();
   expect(await page.evaluate(() => (window as unknown as { printed: number }).printed)).toBe(1);
   expect(await page.title()).toBe("הזמנה abcdef12 צעצועי הצפון");
+  // The same order as a price quote.
+  await page.getByRole("button", { name: "הצעת מחיר", exact: true }).tap();
+  await expect(sheet).toContainText("הצעת מחיר abcdef12");
+  await expect(sheet).toContainText("מסמך זה הוא הצעת מחיר. הוא אינו חשבונית מס ואינו קבלה.");
+  await expect(sheet).toContainText("ח.פ. 512481045");
   expect(rivhit).toEqual([]);
   await close();
+});
+
+test("a price quote on paper: a worker prints it from its screen, with the sums of Rivhit, and Rivhit is down", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  const x = await openQuotes(browser, baseURL, s, "worker");
+  const { page } = x;
+  await page.goto("admin/quotes/?q=7741");
+  await expect(t(page, "q-line-1")).toBeVisible();
+  const doc = s.quotes.get(7741)!.details!;
+  await page.route(/functions\/v1\/quotes/, (r) => r.abort());
+  await t(page, "q-print").click();
+  const sheet = page.locator("article");
+  await expect(sheet).toContainText("הצעת מחיר 7741");
+  await expect(sheet.locator("tbody tr")).toHaveCount(doc.items.length);
+  await expect(sheet).toContainText(`לכבוד: ${s.quotes.get(7741)!.customer_name}`);
+  await expect(sheet).toContainText(`סה״כ₪${doc.document_total.toLocaleString("he-IL", { minimumFractionDigits: 2 })}`);
+  await expect(sheet).toContainText("אינו חשבונית מס");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  // One that nobody has opened here: its lines are only in Rivhit, and the page says so.
+  s.quotes.get(7739)!.details = null;
+  await page.goto("admin/print/?quote=7739");
+  await expect(page.locator("main").getByRole("alert")).toContainText("נמצאים רק ברווחית", { timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "נסו שוב" })).toBeVisible();
+  await page.goto("admin/print/?quote=99");
+  await expect(page.locator("main").getByRole("alert")).toHaveText("ההצעה לא נמצאה.");
 });
 
 test("the sheet for packing has no prices and goes by category", async ({ browser, baseURL }) => {

@@ -256,6 +256,7 @@ export async function main() {
   }
 
   // ---- what earlier runs left
+  const KEPT = join(ROOT, "scripts", "kept-photos");
   const cache = sample ? mkdtempSync(join(tmpdir(), "mirror-sample-")) : join(ROOT, ".pimg-cache");
   const file = (width, key, ext = "webp") => join(cache, String(width), `${key}.${ext}`);
   for (const width of [SMALL, BIG]) mkdirSync(join(cache, String(width)), { recursive: true });
@@ -358,6 +359,7 @@ export async function main() {
       try {
         if (enough.aborted || silent >= 24) throw new Miss("no-answer");
         if (!had) {
+          if (existsSync(join(KEPT, `${key}.webp`))) return; // what the live site has may be just that old picture
           const small = await get(SMALL, key);
           if (!small || !(await whole(small))) return;
           save(file(SMALL, key, sharp ? "webp" : "jpg"), small);
@@ -407,8 +409,16 @@ export async function main() {
       if (webp && existsSync(file(SMALL, key, "jpg"))) put(SMALL, `${key}.jpg`);
       mark.set(key, webp ? "-" : "*");
     }
+    // A photo that we have no copy of: a small old picture of it is better than none (KEPT, scripts/kept-photos/README.md).
+    let old = 0;
+    if (sharp) for (const key of wanted.keys()) if (!mark.has(key) && existsSync(join(KEPT, `${key}.webp`))) {
+      copyFileSync(join(KEPT, `${key}.webp`), join(out(SMALL), `${key}.webp`));
+      kept[SMALL].add(`${key}.webp`);
+      mark.set(key, "-");
+      old++;
+    }
     let left = 0;
-    for (const key of wanted.keys()) if (mark.get(key) === "-" && hasBig(key)) { if (put(BIG, `${key}.webp`)) mark.set(key, ""); else left++; }
+    for (const key of wanted.keys()) if (hasSmall(key) && mark.get(key) === "-" && hasBig(key)) { if (put(BIG, `${key}.webp`)) mark.set(key, ""); else left++; }
     if (left) console.warn(`::warning::the photos reached ${Math.round(maxBytes / 1024 / 1024)} MB: ${left} big ones stay on the proxy`);
     // Last, so that they never take the place of a photo that customers see.
     for (const key of Object.keys(index).filter((k) => index[k].gone && !wanted.has(k) && hasSmall(k)).sort()) {
@@ -421,7 +431,7 @@ export async function main() {
     writeDataFile(join(ROOT, "lib", "imageMirror.data.ts"), "MIRRORED_480", [...mark].map(([key, m]) => key + m));
     writeDataFile(join(ROOT, "lib", "imageMirror.off.data.ts"), "MIRRORED_OFF", off);
     for (const width of [SMALL, BIG]) for (const f of readdirSync(out(width))) if (!kept[width].has(f)) drop(join(out(width), f));
-    return { published: mark.size, publishedBig: kept[BIG].size, publishedOff: off.length, publishedMB: Math.round((total / 1024 / 1024) * 10) / 10 };
+    return { published: mark.size, publishedKept: old, publishedBig: kept[BIG].size, publishedOff: off.length, publishedMB: Math.round((total / 1024 / 1024) * 10) / 10 };
   }
 
   // ---- the work

@@ -427,6 +427,23 @@ await test("the cache is gone and Rivhit is down: every copy comes back from the
   assert.deepEqual([again.result.refreshed, again.result.replaced, again.result.fromLiveSite], [3, 0, 0]);
 });
 
+await test("a photo that only Rivhit has, and Rivhit is down: its small old picture is shown, until the real one comes", async () => {
+  const site = makeSite([P("a"), P("old", 180), P("none")]);
+  mkdirSync(join(site.root, "scripts", "kept-photos"));
+  const small = await sharp(await draw(5).jpeg().toBuffer()).resize(120).webp().toBuffer();
+  writeFileSync(join(site.root, "scripts", "kept-photos", "512481045_old_r180.webp"), small);
+  proxy.live = () => small; // the site that is live shows the same old picture: it must not come back as a real copy
+  const first = await during((id, width) => (id === "a" ? picture(width, 1) : 502), () => site.run({ MIRROR_LIVE_BASE: `${proxy.base}/live` }));
+  assert.ok(site.list().includes("old_r180-"), String(site.list()));
+  assert.equal(first.result.publishedKept, 1);
+  assert.ok(readFileSync(site.pub(480, "old_r180.webp")).equals(small));
+  site.index((i) => { for (const k of Object.keys(i)) { delete i[k].misses; delete i[k].missedAt; } });
+  const then = await during(well, () => site.run());
+  assert.equal(then.result.publishedKept, 0);
+  assert.ok(site.list().includes("old_r180"), String(site.list()));
+  assert.ok(!readFileSync(site.pub(480, "old_r180.webp")).equals(small));
+});
+
 await test("the live site gives an older toy, half a file or a web page: not taken", async () => {
   const old = makeSite([P("a"), P("b"), P("c")]);
   await during(well, () => old.run());
