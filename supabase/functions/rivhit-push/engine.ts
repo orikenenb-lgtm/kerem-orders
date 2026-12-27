@@ -23,6 +23,7 @@ import {
   type ListQuery, type RivhitListRow, type RivhitResult,
   NEW_QUOTE_SORT_CODE, QUOTE_DOC_TYPE, hundredths, israelDate, isReversal, lineTotalAgorot, normText, parseDocNumber,
 } from '../quotes/engine.ts'
+import type { NewCustomer } from './lib.ts'
 
 export const SETTLE_MS = 10 * 60_000
 export const COMMENT = 'הזמנה מאתר כרם טויס'
@@ -34,7 +35,7 @@ const MAX_LOST = 4
 
 export type OrderItem = { name: string | null; sku: string | null; quantity: number; price: number | string; item_id: number | null }
 export type OrderRow = {
-  id: string; user_id: string | null; customer_id: number | null; customer_name: string | null; total: number | string; note: string | null; created_at: string
+  id: string; user_id: string | null; customer_id: number | null; customer_name: string | null; new_customer?: NewCustomer | null; total: number | string; note: string | null; created_at: string
   state: string; marker: string; legacy: boolean; ref_no: number; attempts: number
   first_at: string | null; last_at: string | null; customer_at: string | null; told_at: string | null; agent_id: number | null
   items: OrderItem[]
@@ -42,10 +43,13 @@ export type OrderRow = {
 export type Patch = Partial<{
   state: 'waiting' | 'unsure' | 'refused' | 'stuck' | 'sent'
   ref_no: number; attempts: number; first_at: string | null; last_at: string | null; next_at: string; customer_at: string | null; told_at: string
-  note: string | null; error: string | null; doc_id: number; doc_link: string
+  note: string | null; error: string | null; doc_id: number; doc_link: string; customer_id: number
 }>
-/** What came of looking for his customer card. `wait`: Rivhit is needed and does not answer. */
-export type Card = { kind: 'ok'; id: number; agent_id?: number | null } | { kind: 'wait'; why: string } | { kind: 'refused'; why: string }
+/** What came of looking for his customer card. `down`: Rivhit does not answer, so the other orders need not try. `nothingMade`: Rivhit
+ *  said clearly that it opened no card, so nobody has to wait for one. */
+export type Card = { kind: 'ok'; id: number; agent_id?: number | null } | { kind: 'wait'; why: string; down?: boolean } | { kind: 'refused'; why: string; nothingMade?: boolean }
+/** Right before a new card is asked for: the time and who it is for are saved then, as with a document (R1). */
+export type BeginCard = (keys: string[], readAt: string) => Promise<'go' | 'wait' | 'lost'>
 
 export type Deps = {
   db: {
@@ -53,13 +57,14 @@ export type Deps = {
     claim(id: string, token: string, person: boolean): Promise<OrderRow | null>
     save(id: string, token: string, patch: Patch, release: boolean): Promise<boolean>
     taken(numbers: number[], but: string): Promise<number[]>
+    beginCard(id: string, token: string, keys: string[], readAt: string): Promise<'go' | 'wait' | 'lost'>
   }
   rivhit: {
     documentNew(body: Record<string, unknown>): Promise<RivhitResult<{ document_number?: unknown; document_link?: unknown } | null>>
     documentList(q: ListQuery): Promise<RivhitResult<RivhitListRow[]>>
   }
-  /** `began` is called right before a new card is asked for: the time is saved then, as with a document (R1). */
-  card(o: OrderRow, began: () => Promise<boolean>): Promise<Card>
+  /** card.ts has the rules. */
+  card(o: OrderRow, begin: BeginCard): Promise<Card>
   now?: () => Date
   uuid?: () => string
 }
@@ -139,13 +144,19 @@ export async function pushOrder(deps: Deps, id: string, person: boolean): Promis
     if (now().getTime() - since < SETTLE_MS) return wait('unsure', UNCLEAR, Math.max(1, Math.ceil((since + SETTLE_MS - now().getTime()) / MINUTE)))
   }
 
+  // Before a card is opened for an order that cannot go out.
+  const whole = buildDoc(o, 0, 0)
+  if (!whole.ok) return end({ state: 'refused', error: whole.why }, { outcome: 'refused', error: whole.why })
+
   let customerId = o.customer_id, agentId = Number(o.agent_id) || 0
   if (customerId === null) {
-    const c = await deps.card(o, () => deps.db.save(id, token, { customer_at: now().toISOString() }, false))
-    if (c.kind === 'wait') return wait('waiting', c.why, pause, true)
-    if (c.kind === 'refused') return end({ state: 'refused', error: c.why }, { outcome: 'refused', error: c.why })
+    const c = await deps.card(o, (keys, readAt) => deps.db.beginCard(id, token, keys, readAt))
+    if (c.kind === 'wait') return wait('waiting', c.why, pause, !!c.down)
+    if (c.kind === 'refused') return end({ state: 'refused', error: c.why, ...(c.nothingMade ? { customer_at: null } : {}) }, { outcome: 'refused', error: c.why })
     customerId = c.id
     agentId = Number(c.agent_id) || 0
+    // Before the document leaves: from here on it is an order for this card like any other.
+    if (o.new_customer && !(await deps.db.save(id, token, { customer_id: c.id }, false))) return { id, outcome: 'busy' }
   }
   const doc = buildDoc(o, customerId, agentId)
   if (!doc.ok) return end({ state: 'refused', error: doc.why }, { outcome: 'refused', error: doc.why })
@@ -177,7 +188,7 @@ export async function pushOrder(deps: Deps, id: string, person: boolean): Promis
 export async function runDue(deps: Deps, deadline: number): Promise<PushResult[]> {
   const out: PushResult[] = []
   for (const id of await deps.db.due()) {
-    // One order takes at most about 100 seconds: search, card, document, search.
+    // One order takes about 100 seconds at the worst: search, cards, new card, document, search. A call that is cut off ends it.
     if ((deps.now ? deps.now().getTime() : Date.now()) > deadline) break
     const r = await pushOrder(deps, id, false)
     out.push(r)
