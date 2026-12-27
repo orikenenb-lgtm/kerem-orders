@@ -192,7 +192,7 @@ await (async () => {
   const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
   await box.locator("li button").nth(list.indexOf(pick)).tap();
   say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
-  await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500);
+  await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   await p.locator('button[aria-haspopup="dialog"]:visible').first().tap();
   const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'); await cart.waitFor(); await p.waitForTimeout(800);
   say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
