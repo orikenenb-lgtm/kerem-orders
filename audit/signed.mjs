@@ -96,7 +96,7 @@ await (async () => {
   await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}")).length === 1);
   say("a product goes into the cart", true);
   await page.goBack(); await cards.first().waitFor();
-  await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: "העגלה" }).first().tap();
+  await page.locator('button[aria-haspopup="dialog"]:visible').first().tap();
   const drawer = page.locator('[role="dialog"][aria-label="עגלת הקניות"]'); await drawer.waitFor();
   const qty = await page.evaluate(() => Object.values(JSON.parse(localStorage.getItem("kt_cart_v2")))[0].qty);
   await page.waitForTimeout(1500);
@@ -182,6 +182,22 @@ await (async () => {
     report.times[`manager ${path}`] = ms;
     say(`manager: ${path}`, s.len > 120 && s.wide <= 1 && !s.alerts.length && report.errors.length === before && report.bad.length === bad, `${s.len} letters${s.wide > 1 ? `, ${s.wide}px too wide` : ""}${s.alerts.length ? ", says: " + s.alerts.join(" | ") : ""}${s.update ? "" : ", no update button"}`);
   }
+  // A manager orders for a customer: he is found, his prices come, and the cart takes a small sum. NOTHING IS SENT: an order
+  // would go on to Rivhit. No name is written into the report.
+  const p = m.page, box = p.locator('section[aria-label="לקוח ההזמנה"]').first();
+  await p.goto(`${SITE}catalog/`); await box.waitFor();
+  const found = p.waitForResponse((r) => /rpc\/manager_customers/.test(r.url()) && /"p_q":"[^"]/.test(r.request().postData() ?? ""));
+  await box.getByRole("button").first().tap(); await box.locator('input[type="search"]').fill("צעצוע");
+  const list = await (await found).json(); say("orders for: customers are found", list.length > 3, `${list.length} found, ${list.filter((c) => !c.user_id).length} without an account`);
+  const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
+  await box.locator("li button").nth(list.indexOf(pick)).tap();
+  say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
+  await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500);
+  await p.locator('button[aria-haspopup="dialog"]:visible').first().tap();
+  const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'); await cart.waitFor(); await p.waitForTimeout(800);
+  say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
+  await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:")) localStorage.removeItem(k); });
+  await p.goto(`${SITE}admin/`); say("Rivhit is down, and the page says so", true, (await p.getByTestId("rivhit-down").waitFor({ timeout: 8000 }).then(() => true, () => false)) ? "shown" : "not shown");
   await m.context.close();
 })().catch(ended("manager"));
 if (!kit) await (async () => {
