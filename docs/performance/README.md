@@ -174,7 +174,15 @@ Realtime and storage, noted here as unused, were dropped in December: part C abo
     normal deploy only asks for **new** photos plus at most 40 of the oldest
     (older than 14 days), so every copy is re-made about every 3 weeks.
   * The script runs two at a time, with bounded retries and a time budget.
-  * It never fails a deploy: on any error the site uses the proxy as before.
+  * When the proxy is down (Rivhit), the script notices it within a minute: two
+    failures, then photos that worked before. It goes on with the copies it has.
+  * What the cache does not have (GitHub may drop it) comes from the live site itself.
+  * The small copy of a product that left the public list stays for a year, in a
+    second list that only the management screens load (`lib/imageMirror.off.data.ts`).
+  * It fails a deploy in one case: the cache is gone **and** the live site does not
+    answer. The new build would replace the only copies that are left. The site
+    that is up stays up; run the workflow again (or `[urgent]`: without photos).
+    On any other error the site uses the proxy as before. Decision D-037.
 * **Return to the same place** (`lib/catalogReturn.ts`, `/catalog`).
   * Opening a product saves the catalogue's *view state only* (filters, number
     of pages, where the card was) in `sessionStorage`. This tab only, one user,

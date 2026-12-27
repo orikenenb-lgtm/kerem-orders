@@ -104,6 +104,14 @@ await test("browser: the copies that only managers load are added, and change no
   m.addCopies("");
 });
 
+await test("only the two screens that repair photos look past the copies, and the list for managers is loaded by the management alone", () => {
+  const files = readdirSync(join(landing, "app"), { recursive: true }).filter((f) => f.endsWith(".tsx"));
+  const where = (what) => files.filter((f) => what.test(readFileSync(join(landing, "app", f), "utf8"))).map((f) => f.replaceAll("\\", "/")).sort();
+  assert.deepEqual(where(/<ProductImage\b[^>]*\bonStatus=/), ["admin/fix-images/page.tsx", "admin/images-review/page.tsx"]);
+  assert.deepEqual(where(/imageMirror\.off\.data/), ["admin/components/OffCopies.tsx"]);
+  assert.deepEqual(where(/components\/OffCopies/), ["admin/layout.tsx"]);
+});
+
 await test("finger on a card: fetches the big static copy once, and never the proxy", () => {
   warmBigPhoto(LINK, 0); // the server has no Image: nothing happens, no error
   const asked = [];
