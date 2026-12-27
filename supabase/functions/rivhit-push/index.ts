@@ -3,16 +3,19 @@
 //   people    a signed-in user: push_order (his own order, or a manager's any).
 //             Managers only: create_customer, resolve_test, notify_test, send_doc.
 //   pg_cron   header x-inventory-cron with the secret that lives only in the
-//             database. It opens run_due and nothing else.
+//             database. It opens run_due and rivhit_alert and nothing else.
 //
-// How an order is sent without ever being doubled: engine.ts.
+// How an order is sent without ever being doubled: engine.ts. A customer card: card.ts.
+// Needs supabase/2026-12-order-prices-and-new-customers.sql.
 // Writes to Rivhit, create only: Customer.New, Document.New (type 6), Document.Send.
 // Logs: one JSON line per request, without names, texts, tokens or addresses.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { fetchRivhitToken, liveRivhit } from '../quotes/rivhit.ts'
-import { type Card, type Deps, type OrderRow, type PushResult, pushOrder, runDue } from './engine.ts'
-import { matchCard, orderMail, validVat, type CardRow, type Person } from './lib.ts'
+import type { RivhitResult } from '../quotes/engine.ts'
+import { classify, fetchRivhitToken, liveRivhit } from '../quotes/rivhit.ts'
+import { type CardDeps, cardRows, findCard } from './card.ts'
+import { type Deps, type PushResult, pushOrder, runDue } from './engine.ts'
+import { type Alert, alertMail, type CardRow, matchCard, orderMail, type Person } from './lib.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -66,54 +69,66 @@ Deno.serve(async (req) => {
     try { return JSON.parse(t) } catch { throw new Error(`${path}: HTTP ${r.status}`) }
   }
 
-  async function mail(subject: string, message: string): Promise<boolean> {
+  /** One question about a customer card, with the same strictness as a document: only a clear answer counts. */
+  async function ask<T>(token: string, path: string, payload: Record<string, unknown>): Promise<RivhitResult<T>> {
+    try {
+      const r = await fetch(`${BASE}/${path}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ api_token: token, ...payload }), signal: AbortSignal.timeout(CALL_MS),
+      })
+      return classify<T>(r.status, await r.text(), (t) => t.split(token).join('***'))
+    } catch { return { kind: 'unsure', why: 'network', message: path } }
+  }
+
+  /** no = it certainly did not leave. unclear = it may have. */
+  async function mail(subject: string, message: string): Promise<'sent' | 'no' | 'unclear'> {
     try {
       const { data } = await admin.from('order_push_settings').select('notify_email').maybeSingle()
       const to = String(data?.notify_email ?? '')
-      if (!to.includes('@')) return false
+      if (!to.includes('@')) return 'no'
       const r = await fetch(`https://formsubmit.co/ajax/${to}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify({ _subject: subject, הודעה: message, _template: 'box' }), signal: AbortSignal.timeout(10_000),
       })
-      return r.ok
-    } catch { return false } // never holds up an order
+      return r.ok ? 'sent' : r.status >= 400 && r.status < 500 ? 'no' : 'unclear'
+    } catch { return 'unclear' } // never holds up an order
   }
 
-  /** The card of whoever ordered for himself: linked, found by VAT number, phone, mail or name, or a new one. */
-  async function card(token: string, o: Pick<OrderRow, 'user_id' | 'customer_at'>, began: () => Promise<boolean>, dry = false): Promise<Card & { how?: string }> {
-    const { data: who } = await admin.from('profiles')
-      .select('rivhit_customer_id,business_name,full_name,phone,email,vat_number').eq('id', o.user_id).maybeSingle()
-    if (!who) return { kind: 'refused', why: 'לא נמצא חשבון הלקוח' }
-    const agentOf = async (id: number) => Number((await admin.from('customers').select('agent_id').eq('rivhit_id', id).limit(1).maybeSingle()).data?.agent_id) || 0
-    if (who.rivhit_customer_id) return { kind: 'ok', id: who.rivhit_customer_id, agent_id: await agentOf(who.rivhit_customer_id), how: 'linked' }
-    const list: CardRow[] = []
-    for (let from = 0; ; from += 1000) {
-      const { data, error } = await admin.from('customers').select('rivhit_id,name,phone,email,vat_number,agent_id').eq('is_active', true).order('rivhit_id').range(from, from + 999)
-      if (error) return { kind: 'wait', why: 'לא הצלחנו לקרוא את רשימת הלקוחות' }
-      list.push(...((data ?? []) as CardRow[]))
-      if ((data ?? []).length < 1000) break
+  /** What card.ts needs. */
+  function cardDeps(token: string): CardDeps {
+    return {
+      now: () => new Date(),
+      account: async (id) => {
+        const { data, error } = await admin.from('profiles').select('rivhit_customer_id,business_name,full_name,phone,email,vat_number').eq('id', id).maybeSingle()
+        if (error) throw new Error('profiles: failed')
+        return data as (Person & { rivhit_customer_id: number | null }) | null
+      },
+      agentOf: async (id) => Number((await admin.from('customers').select('agent_id').eq('rivhit_id', id).limit(1).maybeSingle()).data?.agent_id) || 0,
+      stored: async () => {
+        const list: CardRow[] = []
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await admin.from('customers').select('rivhit_id,name,phone,email,vat_number,agent_id').eq('is_active', true).order('rivhit_id').range(from, from + 999)
+          if (error) return null
+          list.push(...((data ?? []) as CardRow[]))
+          if ((data ?? []).length < 1000) return list
+        }
+      },
+      live: async () => {
+        const r = await ask<unknown>(token, 'Customer.List', {})
+        if (r.kind !== 'ok') return r
+        const rows = cardRows(r.data)
+        return rows ? { kind: 'ok', data: rows } : { kind: 'unsure', why: 'bad_json', message: 'Customer.List: no list in the answer' }
+      },
+      customerNew: (b) => ask(token, 'Customer.New', b),
+      learn: async (c) => {
+        const { error } = await admin.from('customers').upsert({
+          rivhit_id: c.rivhit_id, name: c.name, phone: c.phone, email: c.email, vat_number: c.vat_number, city: c.city ?? '', agent_id: c.agent_id ?? null, is_active: true, updated_at: new Date().toISOString(),
+        }, { onConflict: 'rivhit_id' })
+        // Not lost: the order keeps the number, and the next sync brings the card.
+        if (error) log({ action: 'learn_card', failed: error.code ?? true })
+      },
+      link: async (user, id) => { await admin.from('profiles').update({ rivhit_customer_id: id }).eq('id', user) },
     }
-    const hit = matchCard(who as Person, list)
-    if (hit) {
-      if (!dry) await admin.from('profiles').update({ rivhit_customer_id: hit.row.rivhit_id }).eq('id', o.user_id)
-      return { kind: 'ok', id: hit.row.rivhit_id, agent_id: hit.row.agent_id, how: hit.how }
-    }
-    if (dry) return { kind: 'refused', why: 'would_create' }
-    // Asked before, without a clear answer: the card may exist. The nightly list brings it, and then it is found above.
-    if (o.customer_at && !(await rpc<boolean>('orders_cards_since', { p_at: o.customer_at }))) return { kind: 'wait', why: 'מחכים לעדכון הלקוחות מרווחית, כדי לא לפתוח כרטיס כפול' }
-    if (!(await began())) return { kind: 'wait', why: 'ההזמנה כבר בטיפול' }
-    const biz = String(who.business_name ?? '').trim(), full = String(who.full_name ?? '').trim(), vat = validVat(who.vat_number)
-    try {
-      const j = await rivhit(token, 'Customer.New', {
-        last_name: biz || full || who.email || 'לקוח אתר', first_name: biz && full ? full : '', address: '', city: '',
-        phone: who.phone || '', email: who.email || '', vat_number: vat ? Number(vat) : undefined, comments: 'נוצר אוטומטית מאתר כרם טויס',
-      })
-      const id = Number(j?.data?.customer_id)
-      if (j?.error_code !== 0 || !id) return { kind: 'refused', why: `רווחית לא פתחה כרטיס לקוח: ${String(j?.client_message || j?.error_code || '').slice(0, 120)}` }
-      await admin.from('customers').upsert({ rivhit_id: id, name: biz || full, phone: who.phone || '', email: String(who.email ?? '').toLowerCase(), vat_number: vat, is_active: true }, { onConflict: 'rivhit_id' })
-      await admin.from('profiles').update({ rivhit_customer_id: id }).eq('id', o.user_id)
-      return { kind: 'ok', id, agent_id: 0, how: 'created' }
-    } catch { return { kind: 'wait', why: 'רווחית לא עונה כרגע' } }
   }
 
   function deps(token: string): Deps {
@@ -121,11 +136,12 @@ Deno.serve(async (req) => {
       rivhit: liveRivhit({ token, timeoutMs: CALL_MS }) as unknown as Deps['rivhit'],
       db: {
         due: async () => ((await rpc<unknown[]>('orders_push_due')) ?? []).map((x) => (typeof x === 'string' ? x : String((x as { orders_push_due?: unknown })?.orders_push_due ?? ''))).filter(Boolean),
-        claim: (id, t, person) => rpc('orders_push_claim', { p_id: id, p_token: t, p_person: person }),
+        claim: (id, t, person) => rpc('orders_push_claim', { p_id: id, p_token: t, p_person: person, p_new: true }),
         save: (id, t, patch, release) => rpc('orders_push_save', { p_id: id, p_token: t, p_patch: patch, p_release: release }),
         taken: async (numbers, but) => ((await rpc<unknown[]>('orders_docs_taken', { p_numbers: numbers, p_but: but })) ?? []).map(Number),
+        beginCard: (id, t, keys, readAt) => rpc('orders_card_begin', { p_id: id, p_token: t, p_keys: keys, p_read_at: readAt }),
       },
-      card: (o, began) => card(token, o, began),
+      card: (o, begin) => findCard(cardDeps(token), o, begin),
     }
   }
 
@@ -138,13 +154,28 @@ Deno.serve(async (req) => {
     const { data: o } = await admin.from('orders').select('business_name,contact_name,contact_phone,contact_email,customer_name,note,total').eq('id', r.id).maybeSingle()
     if (!o) return
     const { subject, text } = orderMail(o, r.order.items, r, late)
-    if (await mail(subject, text)) await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
+    if (await mail(subject, text) === 'sent') await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
+  }
+
+  /** Rivhit went away or came back: one mail. Taken from the database before it leaves, so a second call finds nothing. */
+  async function alert(): Promise<string> {
+    const a = await rpc<Alert | null>('rivhit_alert_take')
+    if (!a) return 'nothing'
+    const { subject, text } = alertMail(a)
+    const r = await mail(subject, text)
+    if (r === 'no') await rpc('rivhit_alert_undo', { p_id: a.id })
+    return `${a.kind} ${r}`
   }
 
   try {
     if (cron !== null) {
       const secret = await rpc<string>('_get_inventory_cron_secret')
-      if (action !== 'run_due' || typeof secret !== 'string' || secret.length < 32 || !sameSecret(secret, cron)) return json({ error: 'forbidden' }, 403)
+      if (!['run_due', 'rivhit_alert'].includes(action) || typeof secret !== 'string' || secret.length < 32 || !sameSecret(secret, cron)) return json({ error: 'forbidden' }, 403)
+      if (action === 'rivhit_alert') {
+        const result = await alert()
+        log({ action, result })
+        return json({ result })
+      }
       const token = await fetchRivhitToken(admin)
       if (!token) return json({ error: 'no Rivhit token' }, 500)
       const done = await runDue(deps(token), started + START_UNTIL_MS)
@@ -190,10 +221,14 @@ Deno.serve(async (req) => {
       return json({ ok: true, customer_id: j?.data?.customer_id ?? null, raw: j?.data })
     }
     if (action === 'resolve_test') {
-      const r = await card(token, { user_id: String(body.user_id ?? ''), customer_at: null }, () => Promise.resolve(false), true)
-      return json(r.kind === 'ok' ? { ok: true, id: r.id, how: r.how } : { ok: true, id: null, how: r.why })
+      const user = String(body.user_id ?? ''), d = cardDeps(token)
+      const who = UUID.test(user) ? await d.account(user) : null
+      if (!who) return json({ ok: true, id: null, how: 'לא נמצא חשבון הלקוח' })
+      if (who.rivhit_customer_id) return json({ ok: true, id: who.rivhit_customer_id, how: 'linked' })
+      const hit = matchCard(who, (await d.stored()) ?? [])
+      return json({ ok: true, id: hit?.row.rivhit_id ?? null, how: hit?.how ?? 'would_create' })
     }
-    if (action === 'notify_test') return json({ ok: await mail('בדיקת התראות — כרם טויס', 'זוהי הודעת בדיקה. אם קיבלת — ההתראות עובדות!') })
+    if (action === 'notify_test') return json({ ok: 'sent' === await mail('בדיקת התראות — כרם טויס', 'זוהי הודעת בדיקה. אם קיבלת — ההתראות עובדות!') })
     if (action === 'send_doc') {
       const { data } = await admin.from('order_push_settings').select('notify_email').maybeSingle()
       const j = await rivhit(token, 'Document.Send', {
