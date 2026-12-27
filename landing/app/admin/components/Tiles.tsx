@@ -14,6 +14,8 @@ const MAIN: Tile[] = [
   { href: "/admin/inventory", icon: "🔢", name: "ספירת מלאי", what: "ספירה ועדכון ברווחית", on: ff.ff_inventory_count },
   { href: "/admin/finished", icon: "🚫", name: "מוצרים שנגמרו", what: "להוריד או להחזיר" },
   { href: "/admin/customers", icon: "👥", name: "לקוחות", what: "חיפוש והנחות" },
+  { href: "/admin/collect", icon: "💰", name: "גבייה", what: "מי חייב וכמה" },
+  { href: "/admin/reports", icon: "📊", name: "דוחות", what: "מכירות ולקוחות" },
   { href: "/admin/prices", icon: "🏷️", name: "מחירים", what: "שינוי מחיר" },
   { href: "/admin/?tab=products", icon: "🔄", name: "קטלוג ורווחית", what: "עדכון ובדיקה" },
 ];

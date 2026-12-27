@@ -987,6 +987,20 @@ function ProductsTab() {
         )}
         <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
           <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>גבייה</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מי חייב, כמה וכמה זמן, עם החשבוניות הפתוחות, טלפון ותזכורת בוואטסאפ. לכל לקוח יש כרטיס: מה קנה, מתי ובכמה.</div>
+          </div>
+          <Link href="/admin/collect" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>מי חייב ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>דוחות</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מכירות לפי חודש, הלקוחות הגדולים והמוצרים הנמכרים, לפי החשבוניות ברווחית.</div>
+          </div>
+          <Link href="/admin/reports" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת הדוחות ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>לקוחות</div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>כל מי שרשום במערכת — חיפוש לפי שם עסק, איש קשר, טלפון, אימייל או ח״פ, עם כתובת המשלוח וההזמנות של כל אחד.</div>
           </div>

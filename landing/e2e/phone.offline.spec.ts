@@ -98,7 +98,7 @@ test("management: big buttons, all of them lead somewhere", async ({ browser, ba
   await expect(tiles).toBeVisible();
   await tiles.getByRole("button", { name: /עוד/ }).tap();
   const links = await tiles.getByRole("link").evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).href));
-  expect(links.length).toBe(13);
+  expect(links.length).toBe(15);
   for (const href of links) expect((await page.request.get(href)).status(), href).toBe(200);
   await noSideways(page);
   await tiles.getByRole("link", { name: /קטלוג ורווחית/ }).tap();
