@@ -284,7 +284,8 @@ test("a customer has no menu and no prices to change, and does not download them
     page.on("response", (r) => { if (/\/_next\/static\/.*\.js/.test(r.url())) void r.text().then((t) => { code += t; }, () => undefined); });
     await page.goto("catalog/");
     await page.locator(".kt-card[data-pid] a").first().tap();
-    await expect(page.getByRole("button", { name: /הוספה לעגלה/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/product\//);
+    await expect(page.getByRole("button", { name: "בחרו כמות להוספה לעגלה" })).toBeVisible();
     await page.goto(`product/?id=${PRODUCTS[0].id}`);
     await page.goto("account/");
     await expect(menu(page)).toHaveCount(role === "manager" ? 1 : 0);
