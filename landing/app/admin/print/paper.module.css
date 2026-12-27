@@ -35,9 +35,9 @@
 .no { width: 20pt; }
 .code { width: 80pt; }
 .row .code { font-size: 8pt; }
-.name { width: 139pt; overflow-wrap: anywhere; }
-.row .name { letter-spacing: -0.1pt; }
-.qty { width: 42pt; }
+.name { width: 141.5pt; overflow-wrap: anywhere; }
+.row .name { letter-spacing: -0.18pt; }
+.qty { width: 42pt; margin-inline-start: -2.5pt; }
 .gross { width: 68pt; }
 .off { width: 52pt; }
 .net { width: 67.4pt; }
