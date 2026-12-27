@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import OffCopies from "./components/OffCopies";
 
 // Pass-through server layout for /admin and everything under it (the
 // images-review screen included).
@@ -23,5 +24,5 @@ export const metadata: Metadata = {
 // into admin tables, forms and buttons. With ff_premium_theme off the class
 // matches nothing new and this wrapper is visually inert.
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return <div className="kt-scope-classic">{children}</div>;
+  return <div className="kt-scope-classic"><OffCopies>{children}</OffCopies></div>;
 }

@@ -15,6 +15,9 @@
 // What really exists in the build is written to imageMirror.data.ts, so the
 // browser never asks for a file that is not there.
 //
+// The small copy of a product that left the public list stays for a year. Managers
+// go on meeting it (finished products, old orders, quotes): imageMirror.off.data.ts.
+//
 // FALLBACK: a photo that is not in the list (a product added since the last
 // deploy, a changed rotation), or a static file that fails to load, goes
 // through the chain of lib/imageFallback.ts. So a copy can only make a photo
@@ -55,12 +58,19 @@ export function mirrorKey(pictureLink: string | null | undefined, rot: number | 
 
 /** Key -> what this build has of the photo: "" both sizes, "-" only the small one, "*" only the small one, as JPEG. */
 let copies: Map<string, string> | null = null;
+const read = (list: string) => (list ? list.split(",") : []).map((entry): [string, string] => {
+  const name = entry.replace(/[-*]$/, "");
+  return [name, entry.slice(name.length)];
+});
 function copyOf(key: string): string | undefined {
-  copies ??= new Map((MIRRORED_480 ? MIRRORED_480.split(",") : []).map((entry) => {
-    const name = entry.replace(/[-*]$/, "");
-    return [name, entry.slice(name.length)];
-  }));
+  copies ??= new Map(read(MIRRORED_480));
   return copies.get(key);
+}
+/** More copies: those of products outside the public list, which only managers meet
+ *  (app/admin/components/OffCopies.tsx). They never replace an entry of the main list. */
+export function addCopies(list: string): void {
+  copies ??= new Map(read(MIRRORED_480));
+  for (const [name, mark] of read(list)) if (!copies.has(name)) copies.set(name, mark);
 }
 
 /** URL of the static copy for a picture `w` pixels wide, or "" when this build has none. */

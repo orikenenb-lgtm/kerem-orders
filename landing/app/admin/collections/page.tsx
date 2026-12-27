@@ -22,6 +22,7 @@ import { countHe, tooLow } from "../../../lib/adminLists";
 import { supabase } from "../../../lib/supabaseClient";
 import { useAuth } from "../../../lib/auth";
 import { ils, num, tokens } from "../../../lib/ui";
+import { mirrorSrc } from "../../../lib/imageMirror";
 import { rivhitImg } from "../../../lib/images";
 import { featureFlags } from "../../../lib/featureFlags";
 import { toLogin } from "../../../lib/wanted";
@@ -975,9 +976,9 @@ export default function CollectionsAdminPage() {
           // for non-numeric skus, which the owner can spot at a glance.
           barcode: m.barcode || m.sku || "",
           price: effectivePrice(m),
-          // w=480 is the variant every screen already uses, so the CDN cache
-          // is warm; the canvas downscales it for embedding.
-          imageUrl: m.picture_link ? rivhitImg(m.picture_link, 480, m.rotation_override ?? 0) : "",
+          // The site's own copy first (it is there when Rivhit is down), else
+          // the proxy. 480 is the size every screen uses; the canvas downscales it.
+          imageUrl: mirrorSrc(m.picture_link, 480, m.rotation_override) || (m.picture_link ? rivhitImg(m.picture_link, 480, m.rotation_override ?? 0) : ""),
         })),
         (done, total) => setExporting(`${done}/${total} תמונות…`),
       );
