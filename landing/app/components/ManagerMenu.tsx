@@ -15,6 +15,7 @@ const ITEMS: Item[] = [
   { href: "/catalog", name: "הזמנה חדשה", also: "/product" },
   { href: "/admin", name: "הזמנות" },
   { href: "/admin/quotes", name: "הצעות מחיר", on: ff.ff_quotes },
+  { href: "/admin/print", name: "חשבוניות" },
   { href: "/admin/customers", name: "לקוחות" },
   { href: "/admin/prices", name: "פריטים ומחירים" },
   { href: "/admin/inventory", name: "מלאי", on: ff.ff_inventory_count },

@@ -8,15 +8,24 @@
 .kinds button[aria-pressed="true"] { background: #FFF0E0; border-color: #C2410C; }
 .back { display: inline-flex; align-items: center; color: #9A3412; text-decoration: underline; padding: 0 0.4rem; }
 .page :is(button, a):focus-visible { outline: 3px solid #111; outline-offset: 2px; }
+.panel { background: #fff; border: 1.5px solid #D9C3AE; border-radius: 14px; padding: 1rem; margin-bottom: 1rem; }
+.panel h2 { margin: 0 0 0.4rem; font-size: 1.15rem; }
+.panel p { margin: 0.4rem 0; line-height: 1.5; }
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.6rem 0.8rem; margin: 0.6rem 0; }
+.fields label { display: grid; gap: 0.2rem; font-weight: 600; font-size: 0.95rem; }
+.fields input { min-height: 46px; padding: 0 0.7rem; border: 1px solid #8A7560; border-radius: 10px; font: inherit; font-size: 1rem; width: 100%; box-sizing: border-box; background: #fff; }
+.check { display: flex; gap: 0.6rem; align-items: center; min-height: 48px; font-weight: 600; }
+.check input { width: 24px; height: 24px; flex: none; }
+.ask { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.4rem; }
+.quiet { min-height: 48px; padding: 0 1.1rem; border-radius: 999px; border: 1.5px solid #8A7560; background: #fff; color: #3A2A1C; font: inherit; font-weight: 700; cursor: pointer; }
+.main:disabled, .quiet:disabled { opacity: 0.5; cursor: default; }
+.panel .say { color: #B91C1C; font-weight: 700; }
+.list { list-style: none; margin: 1rem 0; padding: 0; display: grid; gap: 0.6rem; }
+.list li { background: #fff; border: 1px solid #D9C3AE; border-radius: 14px; padding: 0.8rem 1rem; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; justify-content: space-between; }
+.list small { display: block; color: #4A3B2E; font-size: 0.9rem; }
 .sheet { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: clamp(0.8rem, 4vw, 2rem); font-size: 0.95rem; line-height: 1.4; overflow-x: auto; }
-.sheet p, .sheet h1, .sheet dl, .sheet dd { margin: 0; }
-.head { text-align: center; border-bottom: 2px solid #111; padding-bottom: 0.6rem; }
-.top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.6rem 1rem; padding: 0.7rem 0; }
-.cancelled { display: inline-block; border: 2px solid #B91C1C; color: #B91C1C; font-weight: 800; padding: 0 0.6rem; margin-top: 0.2rem !important; }
-.brand { font-weight: 800; font-size: 1.5rem; line-height: 1.2; }
-.number { border: 1.5px solid #111; border-radius: 4px; padding: 0.4rem 0.9rem; text-align: center; margin-inline-start: auto; }
-.number h1 { font-size: 1.3rem; line-height: 1.3; font-weight: 800; }
-.who strong { font-size: 1.1rem; }
+.sheet p, .sheet h1 { margin: 0; }
+.head { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 2px solid #111; padding-bottom: 0.6rem; }
 .note { border: 1px solid #111; border-radius: 4px; padding: 0.4rem 0.6rem; margin-bottom: 0.7rem !important; white-space: pre-line; }
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .table th { text-align: start; font-weight: 700; border: 1px solid #111; background: #EDEDED; print-color-adjust: exact; -webkit-print-color-adjust: exact; padding: 0.35rem 0.3rem; white-space: nowrap; }
@@ -25,14 +34,9 @@
 .name small { display: block; color: #444; font-size: 0.82em; }
 .code { font-size: 0.88em; }
 .qty { font-weight: 800; }
-.phone { white-space: nowrap; }
 .narrow { display: none !important; }
 .tick { display: inline-block; width: 1.05em; height: 1.05em; border: 1.5px solid #111; border-radius: 3px; vertical-align: -0.15em; }
 .end { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.8rem 2rem; padding-top: 0.8rem; }
-.end dl { min-width: 240px; border: 1.5px solid #111; border-radius: 4px; padding: 0.4rem 0.8rem; margin-inline-start: auto; }
-.end dl div { display: flex; justify-content: space-between; gap: 1.5rem; }
-.total { font-weight: 800; font-size: 1.2rem; border-top: 1.5px solid #111; margin-top: 0.2rem; padding-top: 0.2rem; }
-.law { margin-top: 1.2rem !important; font-size: 0.85rem; color: #333; }
 @media screen and (max-width: 520px) {
   .sheet { font-size: 0.86rem; }
   /* The code stands under the name: in a column of its own it left no room for either. */
@@ -42,12 +46,12 @@
 @page { size: A4; margin: 12mm; }
 @media print {
   .page { max-width: none; padding: 0; }
-  .tools { display: none; }
+  .tools, .panel { display: none; }
   .sheet { border: none; border-radius: 0; padding: 0; overflow: visible; font-size: 10.5pt; color: #000; }
   .table td { padding-block: 0.22rem; }
   /* One line for one product: fewer pages. */
   .name small { display: inline; margin-inline-start: 0.6em; }
   /* The heads stand on every page, and no line and no sum is cut in two. */
   .table thead { display: table-header-group; }
-  .table tr, .end, .head, .top, .note { break-inside: avoid; }
+  .table tr, .end, .head, .note { break-inside: avoid; }
 }
