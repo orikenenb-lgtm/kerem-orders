@@ -20,7 +20,10 @@ import { FreshList } from "./components/freshList";
 import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
+import OrderPush, { type PushFields } from "./components/OrderPush";
+import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
+import type { CustomerCard } from "../../lib/orderFor";
 import { toLogin } from "../../lib/wanted";
 
 type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
@@ -38,7 +41,7 @@ type Order = {
   rivhit_doc_link: string | null;
   rivhit_error: string | null;
   order_items: OrderItem[];
-};
+} & PushFields;
 
 const ffFast = featureFlags.ff_staff_fast;
 
@@ -103,6 +106,7 @@ export default function AdminPage() {
           ניהול
         </h1>
 
+        {ready && <RivhitDown />}
         {ready && featureFlags.ff_quotes && <QuotesWaiting />}
 
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "2rem", flexWrap: "wrap" }}>
@@ -267,7 +271,7 @@ function OrdersTab() {
   const readBack = useCallback(async (id: string) => {
     const { data: row } = await supabase
       .from("orders")
-      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error")
+      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error,rivhit_customer_id,customer_name,push_state,push_note")
       .eq("id", id)
       .maybeSingle();
     if (row) setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...row, rivhit_doc_id: row.rivhit_doc_id ?? o.rivhit_doc_id } : o)));
@@ -295,8 +299,7 @@ function OrdersTab() {
           if (ctx && typeof ctx.json === "function") {
             msg = "השליחה לרווחית נכשלה. נסו שוב בעוד דקה.";
             const b = await ctx.json();
-            if (b?.not_linked) msg = "הלקוח לא מקושר לרווחית. קשרו אותו בלשונית ״לקוחות״ ושלחו שוב.";
-            else msg = inHebrew(b?.error, msg);
+            msg = inHebrew(b?.error, msg);
           }
         } catch { /* ignore */ }
         failed(msg);
@@ -307,12 +310,18 @@ function OrdersTab() {
       // Pick up the persisted doc link too, so "צפייה במסמך" appears immediately
       // without a manual refresh.
       const row = await readBack(id);
-      if (!docId && !row?.rivhit_doc_id) setErr("רווחית לא אישרה את השליחה. בדקו ברווחית לפני ששולחים שוב.");
+      // It waits on the server and goes by itself: the card says so. Nothing for him to do.
+      if (!docId && !row?.rivhit_doc_id && !(data as { waiting?: boolean } | null)?.waiting) setErr("רווחית לא אישרה את השליחה. ההזמנה שמורה, ואפשר לנסות שוב בעוד כמה דקות.");
     } catch {
       failed("השליחה לרווחית נכשלה. בדקו את החיבור ונסו שוב בעוד דקה.");
     } finally {
       setPushingId(null);
     }
+  }, [readBack]);
+
+  const setCustomer = useCallback((id: string, c: CustomerCard) => {
+    setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_customer_id: c.rivhit_id, customer_name: c.name } : o)));
+    void readBack(id);
   }, [readBack]);
 
   const shown = useMemo(
@@ -358,7 +367,7 @@ function OrdersTab() {
         <fieldset disabled={locked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: locked ? 0.6 : 1 }}>
           <div style={{ display: "grid", gap: "1rem" }}>
             {(ffFast ? shown.slice(0, drawn) : shown).map((o) => (
-              <OrderCard key={o.id} o={o} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} />
+              <OrderCard key={o.id} o={o} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} onCustomer={setCustomer} />
             ))}
           </div>
         </fieldset>
@@ -367,15 +376,15 @@ function OrdersTab() {
   );
 }
 
-const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
-  o: Order; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void;
+const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush, onCustomer }: {
+  o: Order; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void;
 }) {
   return (
     <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.6rem", marginBottom: "0.8rem" }}>
         <div>
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.05rem", color: tokens.text }}>
-            {o.business_name || "—"}
+            {o.customer_name || o.business_name || "—"}
           </div>
           <div style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.85rem", overflowWrap: "anywhere" }}>
             {o.contact_name}{" "}
@@ -413,26 +422,12 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush }: {
                 </a>
               )}
             </span>
-          ) : (
-            // rivhit_error is stored on the row and re-read after every push,
-            // but it was never rendered — so an order that FAILED to reach
-            // Rivhit looked exactly like one nobody had tried to send, and the
-            // stored reason was lost on the next reload.
-            <span style={{ display: "grid", gap: "0.3rem", justifyItems: "end" }}>
-              {/* A document for an order that was cancelled is never made by one slip of the finger. */}
-              <button onClick={() => { if (o.status !== "cancelled" || window.confirm("ההזמנה הזאת בוטלה. לשלוח אותה לרווחית בכל זאת?")) onPush(o.id); }} disabled={pushing}
-                style={{ ...ghostBtn, padding: "0.4rem 0.9rem", fontSize: "0.78rem", opacity: pushing ? 0.6 : 1 }}>
-                {pushing ? "שולח…" : o.rivhit_error ? "שליחה חוזרת ↗" : "שליחה לרווחית ↗"}
-              </button>
-              {o.rivhit_error && (
-                <span style={{ fontFamily: tokens.assistant, fontSize: "0.75rem", color: "#C0143C", maxWidth: 320 }}>
-                  ⚠ השליחה נכשלה: {inHebrew(o.rivhit_error, "רווחית לא קיבלה את ההזמנה.")}
-                </span>
-              )}
-            </span>
-          )}
+          ) : null}
         </div>
       </div>
+
+      {!o.rivhit_doc_id && !!o.order_items?.length && <OrderPush o={o} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
+      {o.rivhit_doc_id && o.push_note && <p role="note" style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: "#A10F33", marginBottom: "0.6rem" }}>⚠ {o.push_note}</p>}
 
       <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>
         {/* The order is written before its lines: when the customer's line broke in between, he was told that it failed. */}

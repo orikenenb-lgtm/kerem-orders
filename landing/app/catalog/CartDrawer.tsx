@@ -5,15 +5,16 @@
 // The lines live in lib/cartStore.ts. A line keeps the price it was filled with;
 // placeOrder reads everything fresh from the database before it sends anything.
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
 import { cartIsOpen, cartSum, cartWanted, getCart, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
-import { refreshCatalog, useCatalog } from "../../lib/catalogStore";
+import { refreshCatalog } from "../../lib/catalogStore";
 import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
+import { chooseCustomer, clearCustomer, freshCustomer, getOrderFor, useOrderFor, useShopCatalog } from "../../lib/orderFor";
 import { isPhoneLoginEmail } from "../../lib/phoneLogin";
 import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
 import { describeQuantity, MAX_UNITS, resolveQuantity, roundedNote, stepOf } from "../../lib/quantity";
@@ -71,13 +72,30 @@ function whatChanged(gone: string[], repriced: string[], rounded: string[], left
   ].filter(Boolean).join(" ");
 }
 
+/** What became of the order in Rivhit, for the manager who sent it. */
+export type Pushed = { doc: number | null; problem?: string };
+export type Placed = { id: string; /** The customer a manager ordered for. */ forWhom?: string; pushed?: Promise<Pushed> };
+
+/** For whom a manager orders. Nobody else downloads it. */
+let Box: ComponentType<{ ask?: boolean }> | null = null;
+export function ManagerBox(props: { ask?: boolean }) {
+  const [, setHere] = useState(!!Box);
+  useEffect(() => { if (!Box) void import("./OrderForBox").then((m) => { Box = m.default; setHere(true); }, () => { /* asked again at the next cart */ }); }, []);
+  return Box ? <Box {...props} /> : <div aria-hidden="true" style={{ minHeight: 78 }} />;
+}
+
 /** `away`: a product is open, and a product has no cart button beside it. */
-export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (orderId: string) => void }) {
-  const { session, profile, loading, refreshProfile } = useAuth();
+export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (p: Placed) => void }) {
+  const { session, profile, loading, isManager, refreshProfile } = useAuth();
+  const chosen = useOrderFor();
+  /** The customer a manager orders for. A customer orders for himself, whatever is stored on his phone. */
+  const forWhom = isManager ? chosen : null;
   const uid = session?.user.id;
-  const { minOrder, vatIncluded: vatLabel } = useShopSettings();
+  const { minOrder: shopMinimum, vatIncluded: vatLabel } = useShopSettings();
+  // The minimum is for customers. The database says the same (validate_order_min).
+  const minOrder = isManager ? 0 : shopMinimum;
   // The discount and the special prices are those of the prices on the screen.
-  const { byId: products, discount, priceMap } = useCatalog("member");
+  const { byId: products, discount, priceMap } = useShopCatalog();
   const cart = useCart();
   // Only his own: an order may still be on its way when somebody else signs in on this phone.
   const updateCart: typeof changeCart = (next) => { if (currentUid() === uid) changeCart(next); };
@@ -94,8 +112,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   // What he typed; until then what his profile says.
   const [typedName, setContactName] = useState<string | null>(null);
   const [typedPhone, setContactPhone] = useState<string | null>(null);
-  const contactName = typedName ?? profile?.full_name ?? "";
-  const contactPhone = typedPhone ?? profile?.phone ?? "";
+  const contactName = typedName ?? (isManager ? forWhom?.name : profile?.full_name) ?? "";
+  const contactPhone = typedPhone ?? (isManager ? forWhom?.phone : profile?.phone) ?? "";
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ReactNode>("");
   // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
@@ -182,17 +200,24 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   }, [cartOpen, uid]);
 
   /** The order is in, with all its lines. */
-  const done = (uid: string, id: string, sent: Cart) => {
+  const done = (uid: string, id: string, sent: Cart, forWhom: string | undefined) => {
     doubt.current = null;
-    // Auto-push the order into Rivhit as an "הזמנה" document (only if this
-    // account is linked to a Rivhit customer). Fire-and-forget: the order is
-    // safely stored either way, and the manager can push it manually later.
-    supabase.functions
+    // Into Rivhit, as a quote. Not waited for: the order is stored, and one that Rivhit does not take now waits on
+    // the server and goes by itself (supabase/functions/rivhit-push).
+    const pushed = supabase.functions
       .invoke("rivhit-push", { body: { action: "push_order", order_id: id } })
-      .catch(() => {});
+      .then(async ({ data, error }): Promise<Pushed> => {
+        const doc = Number((data as { doc_id?: number } | null)?.doc_id) || null;
+        if (!error) return { doc };
+        const answer = await (error as { context?: Response }).context?.json?.().catch(() => null) as { state?: string; error?: string } | null;
+        return answer?.state === "refused" || answer?.state === "stuck" ? { doc: null, problem: answer.error } : { doc: null };
+      })
+      .catch((): Pushed => ({ doc: null }));
     // Somebody else may have signed in here meanwhile: it is not his order.
-    if (currentUid() === uid) setPlaced(id);
+    if (currentUid() === uid) setPlaced(isManager ? { id, forWhom, pushed } : { id });
     takeOutOfCart(uid, sent);
+    // The next order is for somebody else.
+    if (isManager && currentUid() === uid) { clearCustomer(); setContactName(null); setContactPhone(null); }
     setNote("");
     setCartOpen(false);
   };
@@ -206,11 +231,14 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     // Identity is guaranteed: email always comes from the session, and
     // name/business fall back to the signup metadata if the profile is empty.
     const meta = (session.user.user_metadata ?? {}) as Record<string, string>;
-    const name = [contactName, profile?.full_name, meta.full_name].map((x) => x?.trim()).find(Boolean);
-    const phone = [contactPhone, profile?.phone, meta.phone].map((x) => x?.trim()).find(Boolean) ?? "";
+    const forNow = isManager ? getOrderFor() : null;
+    if (isManager && !forNow) { setError("בחרו לאיזה לקוח ההזמנה, למעלה בעגלה."); return; }
+    const name = [contactName, forNow?.name, profile?.full_name, meta.full_name].map((x) => x?.trim()).find(Boolean);
+    // Whoever orders for a customer does not leave his own number on the order.
+    const phone = (forNow ? [contactPhone, forNow.phone] : [contactPhone, profile?.phone, meta.phone]).map((x) => x?.trim()).find(Boolean) ?? "";
     // The manager calls about every order.
     if (!name) { setError("חסר שם איש קשר. מלאו אותו ושלחו שוב."); return; }
-    if (phone.replace(/\D/g, "").length < 9) { setError("מספר הטלפון חסר או לא מלא. כתבו מספר מלא, למשל 050-1234567, ושלחו שוב."); return; }
+    if (!forNow && phone.replace(/\D/g, "").length < 9) { setError("מספר הטלפון חסר או לא מלא. כתבו מספר מלא, למשל 050-1234567, ושלחו שוב."); return; }
     setSubmitting(true);
     setError("");
     try {
@@ -223,7 +251,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // Products in chunks of 100, so even a huge cart never builds a query string
       // longer than the gateway allows.
       const ids = lines.map((l) => l.id);
-      const [me, special, ...fresh] = await Promise.all([
+      const [customer, me, special, ...fresh] = await Promise.all([
+        forNow && freshCustomer(forNow),
         supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle(),
         supabase.from("price_overrides").select("product_id,user_id,price"),
         ...Array.from({ length: Math.ceil(ids.length / 100) }, (_, i) => supabase
@@ -235,14 +264,23 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // discount granted or changed mid-session must not be missed. On any
       // failure we keep the session value (fail-safe: worst case is the
       // discount the customer already sees).
-      const d = me.data ? discountPct((me.data as { discount_percent?: number | null }).discount_percent) : discount;
-      if (d !== discount) refreshProfile().catch(() => {});
+      if (forNow) {
+        if (!customer) throw new Error("no answer about the customer");
+        if (customer === "gone") { say(`הכרטיס של ${forNow.name} כבר לא פעיל ברווחית. בחרו לקוח אחר, למעלה בעגלה.`); return; }
+        // He chose another one while this was on its way.
+        if (getOrderFor()?.rivhit_id !== forNow.rivhit_id) { say("הלקוח הוחלף בינתיים. בדקו את העגלה ושלחו שוב."); return; }
+      }
+      const his = customer && customer !== "gone" ? customer : null;
+      const d = his ? his.discount_percent : me.data ? discountPct((me.data as { discount_percent?: number | null }).discount_percent) : discount;
+      if (!his && d !== discount) refreshProfile().catch(() => {});
       // Re-read the manager-set prices too, for the same reason the discount is
       // re-read: one that changed mid-session must be caught HERE, where the
       // customer is asked to confirm, rather than by the DB trigger rejecting
       // the order with a raw "price mismatch". No answer is not "no special
       // prices": then the ones already loaded count.
-      const freshMap = special.error ? priceMap : buildPriceMap((special.data as PriceOverrideRow[] | null) ?? [], session.user.id);
+      const freshMap = special.error ? priceMap : buildPriceMap([...((special.data as PriceOverrideRow[] | null) ?? []), ...(his?.overrides ?? [])], his ? his.user_id : session.user.id);
+      // The screen follows, or the cart would be put back to the old prices at the next change.
+      if (his && (d !== forNow!.discount_percent || JSON.stringify(his.overrides) !== JSON.stringify(forNow!.overrides))) await chooseCustomer({ ...his, last_order_at: null });
       void refreshCatalog("member", true);
       // Reconcile the cart against the DB (the single source of truth) before
       // ordering: drop sold-out items and refresh changed prices IN THE CART.
@@ -304,11 +342,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
 
       const linesOf = (id: string) => supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", id);
       // Another word in the note makes it another order: what he typed is never dropped.
-      const what = JSON.stringify([validLines, note, contactName, contactPhone]);
+      const what = JSON.stringify([validLines, note, contactName, contactPhone, his?.rivhit_id]);
       if (doubt.current?.what === what) {
         const { count, error: none } = await linesOf(doubt.current.id);
         if (none) throw none;
-        if (count === validLines.length) { done(session.user.id, doubt.current.id, reconciled); return; }
+        if (count === validLines.length) { done(session.user.id, doubt.current.id, reconciled, his?.name); return; }
       }
       doubt.current = null;
 
@@ -321,9 +359,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           contact_name: name,
           contact_phone: phone,
           // A phone account's internal sign-in address is not a mailbox.
-          contact_email: isPhoneLoginEmail(session.user.email) ? "" : (session.user.email ?? ""),
-          business_name: profile?.business_name || meta.business_name || "",
+          contact_email: his || isPhoneLoginEmail(session.user.email) ? "" : (session.user.email ?? ""),
+          business_name: his ? his.name : profile?.business_name || meta.business_name || "",
           status: "new",
+          ...(his ? { rivhit_customer_id: his.rivhit_id } : {}),
         })
         .select("id")
         .single();
@@ -350,7 +389,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           throw iErr;
         }
       }
-      done(session.user.id, order.id, reconciled);
+      done(session.user.id, order.id, reconciled, his?.name);
     } catch {
       say(<>שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב. אם זה חוזר, התקשרו אלינו: <a href={`tel:${PHONE_TEL}`} dir="ltr">{PHONE_DISPLAY}</a></>);
     } finally {
@@ -480,6 +519,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     );
                   })}
                 </div>
+                {isManager && <ManagerBox ask />}
                 <div className={css.totals}>
                 <div className={css.totalRow}>
                   <span>סה״כ</span><span>{ils(cartTotal)}</span>
@@ -552,7 +592,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                 ) : (
                   // Not before we know who he is: his name and his business go on the order.
                   <button onClick={send} disabled={submitting || loading} data-autoupdate={submitting ? "wait" : undefined} className={cx(css.btnPrimary, css.sendBtn)}>
-                    {submitting ? "שולח…" : loading ? "טוען…" : "שליחת הזמנה למנהל"}
+                    {submitting ? "שולח…" : loading ? "טוען…" : isManager ? (forWhom ? "שליחת ההזמנה" : "בחרו לקוח ושלחו") : "שליחת הזמנה למנהל"}
                   </button>
                 )}
               </>

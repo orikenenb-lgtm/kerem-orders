@@ -13,17 +13,19 @@ import { PAGE, useFromTheStart, useLinkToHere, usePages, useUrlCategory } from "
 import { runQuery, type Query } from "../../lib/catalogQuery";
 import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
 import { cartSum, useCart } from "../../lib/cartStore";
-import { refreshCatalog, useCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
+import { refreshCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
 import { currentUid } from "../../lib/identity";
+import { useShopCatalog } from "../../lib/orderFor";
 import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
 import { writeUrlCategory } from "../../lib/urlCategory";
 import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
+import { ManagerBox } from "./CartDrawer";
 import ProductCard, { cx, type OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
 
@@ -60,7 +62,8 @@ const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מו
 /** `restored`: the view he left on the way to a product page (lib/catalogReturn.ts).
  *  `onOpen`: a card was tapped, and this view is already remembered. */
 const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
-  const c = useCatalog("member");
+  const c = useShopCatalog();
+  const { isManager } = useAuth();
   const { vatIncluded } = useShopSettings();
   const [input, setInput] = useState(restored?.input ?? "");
   const [category, setCategory] = useState(restored?.activeCat ?? "all");
@@ -197,7 +200,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           </ul>
         </div>
       </section>
-      <InfoRow discount={c.discount} />
+      {isManager ? <ManagerBox /> : <InfoRow discount={c.discount} />}
 
       <div ref={bar} className={css.sticky}>
         <div className={css.searchWrap}>

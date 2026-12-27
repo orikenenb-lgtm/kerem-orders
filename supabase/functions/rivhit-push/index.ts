@@ -1,0 +1,210 @@
+// rivhit-push — orders of the site to Rivhit, and the mail about a new order.
+//
+//   people    a signed-in user: push_order (his own order, or a manager's any).
+//             Managers only: create_customer, resolve_test, notify_test, send_doc.
+//   pg_cron   header x-inventory-cron with the secret that lives only in the
+//             database. It opens run_due and nothing else.
+//
+// How an order is sent without ever being doubled: engine.ts.
+// Writes to Rivhit, create only: Customer.New, Document.New (type 6), Document.Send.
+// Logs: one JSON line per request, without names, texts, tokens or addresses.
+
+import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { fetchRivhitToken, liveRivhit } from '../quotes/rivhit.ts'
+import { type Card, type Deps, type OrderRow, type PushResult, pushOrder, runDue } from './engine.ts'
+import { matchCard, orderMail, validVat, type CardRow, type Person } from './lib.ts'
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-region',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Max-Age': '7200',
+}
+const json = (b: unknown, s = 200) =>
+  new Response(JSON.stringify(b), { status: s, headers: { ...cors, 'Content-Type': 'application/json' } })
+const BASE = 'https://api.rivhit.co.il/online/RivhitOnlineAPI.svc'
+const ORDER_DOC_TYPE = 6 // הצעת מחיר
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** Supabase ends a request at 150 s, and one order takes up to 100. */
+const START_UNTIL_MS = 45_000
+/** An order of 70 lines takes Rivhit a while, and a call that is cut off says nothing about what it made. */
+const CALL_MS = 30_000
+
+/** Same time for every wrong guess of the same length. */
+function sameSecret(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+Deno.serve(async (req) => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
+  const started = Date.now()
+  const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false, autoRefreshToken: false } })
+
+  // deno-lint-ignore no-explicit-any
+  let body: any = {}
+  try { body = (await req.json()) ?? {} } catch { /* an empty request is an unknown action */ }
+  const action = String(body.action ?? '')
+  const cron = req.headers.get('x-inventory-cron')
+  const log = (f: Record<string, unknown>) => console.log(JSON.stringify({ evt: 'rivhit-push', by: cron === null ? 'user' : 'cron', ...f, ms: Date.now() - started }))
+
+  async function rpc<T>(fn: string, args: Record<string, unknown> = {}): Promise<T> {
+    const { data, error } = await admin.rpc(fn, args)
+    if (error) throw new Error(`${fn}: ${error.code ?? 'failed'}`)
+    return data as T
+  }
+
+  /** One call to Rivhit outside the engine. An answer that is not JSON is an error, without its text. */
+  async function rivhit(token: string, path: string, payload: Record<string, unknown>) {
+    const r = await fetch(`${BASE}/${path}`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ api_token: token, ...payload }), signal: AbortSignal.timeout(CALL_MS),
+    })
+    const t = await r.text()
+    try { return JSON.parse(t) } catch { throw new Error(`${path}: HTTP ${r.status}`) }
+  }
+
+  async function mail(subject: string, message: string): Promise<boolean> {
+    try {
+      const { data } = await admin.from('order_push_settings').select('notify_email').maybeSingle()
+      const to = String(data?.notify_email ?? '')
+      if (!to.includes('@')) return false
+      const r = await fetch(`https://formsubmit.co/ajax/${to}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ _subject: subject, הודעה: message, _template: 'box' }), signal: AbortSignal.timeout(10_000),
+      })
+      return r.ok
+    } catch { return false } // never holds up an order
+  }
+
+  /** The card of whoever ordered for himself: linked, found by VAT number, phone, mail or name, or a new one. */
+  async function card(token: string, o: Pick<OrderRow, 'user_id' | 'customer_at'>, began: () => Promise<boolean>, dry = false): Promise<Card & { how?: string }> {
+    const { data: who } = await admin.from('profiles')
+      .select('rivhit_customer_id,business_name,full_name,phone,email,vat_number').eq('id', o.user_id).maybeSingle()
+    if (!who) return { kind: 'refused', why: 'לא נמצא חשבון הלקוח' }
+    const agentOf = async (id: number) => Number((await admin.from('customers').select('agent_id').eq('rivhit_id', id).limit(1).maybeSingle()).data?.agent_id) || 0
+    if (who.rivhit_customer_id) return { kind: 'ok', id: who.rivhit_customer_id, agent_id: await agentOf(who.rivhit_customer_id), how: 'linked' }
+    const list: CardRow[] = []
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await admin.from('customers').select('rivhit_id,name,phone,email,vat_number,agent_id').eq('is_active', true).order('rivhit_id').range(from, from + 999)
+      if (error) return { kind: 'wait', why: 'לא הצלחנו לקרוא את רשימת הלקוחות' }
+      list.push(...((data ?? []) as CardRow[]))
+      if ((data ?? []).length < 1000) break
+    }
+    const hit = matchCard(who as Person, list)
+    if (hit) {
+      if (!dry) await admin.from('profiles').update({ rivhit_customer_id: hit.row.rivhit_id }).eq('id', o.user_id)
+      return { kind: 'ok', id: hit.row.rivhit_id, agent_id: hit.row.agent_id, how: hit.how }
+    }
+    if (dry) return { kind: 'refused', why: 'would_create' }
+    // Asked before, without a clear answer: the card may exist. The nightly list brings it, and then it is found above.
+    if (o.customer_at && !(await rpc<boolean>('orders_cards_since', { p_at: o.customer_at }))) return { kind: 'wait', why: 'מחכים לעדכון הלקוחות מרווחית, כדי לא לפתוח כרטיס כפול' }
+    if (!(await began())) return { kind: 'wait', why: 'ההזמנה כבר בטיפול' }
+    const biz = String(who.business_name ?? '').trim(), full = String(who.full_name ?? '').trim(), vat = validVat(who.vat_number)
+    try {
+      const j = await rivhit(token, 'Customer.New', {
+        last_name: biz || full || who.email || 'לקוח אתר', first_name: biz && full ? full : '', address: '', city: '',
+        phone: who.phone || '', email: who.email || '', vat_number: vat ? Number(vat) : undefined, comments: 'נוצר אוטומטית מאתר כרם טויס',
+      })
+      const id = Number(j?.data?.customer_id)
+      if (j?.error_code !== 0 || !id) return { kind: 'refused', why: `רווחית לא פתחה כרטיס לקוח: ${String(j?.client_message || j?.error_code || '').slice(0, 120)}` }
+      await admin.from('customers').upsert({ rivhit_id: id, name: biz || full, phone: who.phone || '', email: String(who.email ?? '').toLowerCase(), vat_number: vat, is_active: true }, { onConflict: 'rivhit_id' })
+      await admin.from('profiles').update({ rivhit_customer_id: id }).eq('id', o.user_id)
+      return { kind: 'ok', id, agent_id: 0, how: 'created' }
+    } catch { return { kind: 'wait', why: 'רווחית לא עונה כרגע' } }
+  }
+
+  function deps(token: string): Deps {
+    return {
+      rivhit: liveRivhit({ token, timeoutMs: CALL_MS }) as unknown as Deps['rivhit'],
+      db: {
+        due: async () => ((await rpc<unknown[]>('orders_push_due')) ?? []).map((x) => (typeof x === 'string' ? x : String((x as { orders_push_due?: unknown })?.orders_push_due ?? ''))).filter(Boolean),
+        claim: (id, t, person) => rpc('orders_push_claim', { p_id: id, p_token: t, p_person: person }),
+        save: (id, t, patch, release) => rpc('orders_push_save', { p_id: id, p_token: t, p_patch: patch, p_release: release }),
+        taken: async (numbers, but) => ((await rpc<unknown[]>('orders_docs_taken', { p_numbers: numbers, p_but: but })) ?? []).map(Number),
+      },
+      card: (o, began) => card(token, o, began),
+    }
+  }
+
+  /** The owner hears of an order once, whatever became of it, and once more when one that waited is in. */
+  async function tell(r: PushResult): Promise<void> {
+    if (!r.order) return
+    const late = !!r.order.told_at
+    if (late && r.outcome !== 'sent' && r.outcome !== 'refused' && r.outcome !== 'stuck') return
+    if (late && Date.now() - Date.parse(r.order.told_at!) < 60_000) return
+    const { data: o } = await admin.from('orders').select('business_name,contact_name,contact_phone,contact_email,customer_name,note,total').eq('id', r.id).maybeSingle()
+    if (!o) return
+    const { subject, text } = orderMail(o, r.order.items, r, late)
+    if (await mail(subject, text)) await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
+  }
+
+  try {
+    if (cron !== null) {
+      const secret = await rpc<string>('_get_inventory_cron_secret')
+      if (action !== 'run_due' || typeof secret !== 'string' || secret.length < 32 || !sameSecret(secret, cron)) return json({ error: 'forbidden' }, 403)
+      const token = await fetchRivhitToken(admin)
+      if (!token) return json({ error: 'no Rivhit token' }, 500)
+      const done = await runDue(deps(token), started + START_UNTIL_MS)
+      await Promise.all(done.map(tell))
+      log({ action, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
+      return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
+    }
+
+    const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
+    const uid = jwt ? (await admin.auth.getUser(jwt)).data?.user?.id ?? null : null
+    if (!uid) return json({ error: 'not signed in' }, 401)
+    const isManager = (await admin.from('profiles').select('role').eq('id', uid).maybeSingle()).data?.role === 'manager'
+    const token = await fetchRivhitToken(admin)
+    if (!token) return json({ error: 'no Rivhit token' }, 500)
+
+    if (action === 'push_order') {
+      const id = body.order_id
+      if (typeof id !== 'string' || !UUID.test(id)) return json({ error: 'missing order_id' }, 400)
+      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state').eq('id', id).maybeSingle()
+      if (!o) return json({ error: 'order not found' }, 404)
+      if (o.user_id !== uid && !isManager) return json({ error: 'forbidden' }, 403)
+      if (o.rivhit_doc_id) return json({ ok: true, already: true, doc_id: o.rivhit_doc_id })
+      // The page may be closed right after the tap. Let it finish anyway.
+      const run = (async () => { const r = await pushOrder(deps(token), id, isManager || o.push_state === 'waiting'); await tell(r); return r })()
+      const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
+      edge?.waitUntil?.(run.catch(() => {}))
+      const r = await run
+      log({ action, id, outcome: r.outcome, doc_id: r.doc_id })
+      if (r.doc_id) return json({ ok: true, doc_id: r.doc_id })
+      if (r.outcome === 'busy') return json({ ok: true, waiting: true, state: 'busy' })
+      if (r.outcome === 'waiting' || r.outcome === 'unsure') return json({ ok: true, waiting: true, state: r.outcome, message: r.error })
+      return json({ error: r.error ?? 'push failed', state: r.outcome }, 400)
+    }
+
+    if (!isManager) return json({ error: 'manager only' }, 403)
+    if (action === 'create_customer') {
+      const c = body.customer || {}
+      const j = await rivhit(token, 'Customer.New', {
+        last_name: c.last_name || '', first_name: c.first_name || '', address: c.address || '', city: c.city || '',
+        phone: c.phone || '', email: c.email || '', vat_number: c.vat_number ?? undefined, comments: c.comments || 'לקוח אתר כרם טויס',
+      })
+      if (j?.error_code !== 0) return json({ error: `Rivhit: ${j?.client_message || j?.error_code}` }, 400)
+      return json({ ok: true, customer_id: j?.data?.customer_id ?? null, raw: j?.data })
+    }
+    if (action === 'resolve_test') {
+      const r = await card(token, { user_id: String(body.user_id ?? ''), customer_at: null }, () => Promise.resolve(false), true)
+      return json(r.kind === 'ok' ? { ok: true, id: r.id, how: r.how } : { ok: true, id: null, how: r.why })
+    }
+    if (action === 'notify_test') return json({ ok: await mail('בדיקת התראות — כרם טויס', 'זוהי הודעת בדיקה. אם קיבלת — ההתראות עובדות!') })
+    if (action === 'send_doc') {
+      const { data } = await admin.from('order_push_settings').select('notify_email').maybeSingle()
+      const j = await rivhit(token, 'Document.Send', {
+        document_type: Number(body.document_type) || ORDER_DOC_TYPE, document_number: Number(body.document_number), email: String(body.email || data?.notify_email || ''),
+      })
+      if (j?.error_code !== 0) return json({ error: `Rivhit: ${j?.client_message || j?.error_code}` }, 400)
+      return json({ ok: true })
+    }
+    return json({ error: 'unknown action' }, 400)
+  } catch (e) {
+    log({ action: 'exception', kind: (e as Error)?.name ?? 'Error', where: String((e as Error)?.message ?? '').split(':')[0].slice(0, 40) })
+    return json({ error: 'השליחה לרווחית לא הושלמה. ההזמנה שמורה.' }, 500)
+  }
+})
