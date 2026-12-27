@@ -555,3 +555,56 @@
     transform: none;
   }
 }
+
+/* On a phone quantity and "add" are always under the thumb, whatever he reads above. What they answer stands over them,
+   so the buttons do not move under his finger. */
+.buyDock {
+  display: grid;
+  gap: 0.6rem;
+}
+@media (max-width: 759px) {
+  .buyDock {
+    position: fixed;
+    z-index: 55;
+    inset-inline: 0;
+    bottom: 0;
+    gap: 0.45rem;
+    padding: 0.55rem 0.75rem calc(0.55rem + env(safe-area-inset-bottom));
+    background: #fff;
+    border-top: 1px solid rgba(39, 22, 63, 0.12);
+    box-shadow: 0 -6px 20px rgba(39, 22, 63, 0.09);
+  }
+  body:has(.buyDock) {
+    padding-bottom: calc(76px + env(safe-area-inset-bottom));
+  }
+  .buyDock .buyRow {
+    order: 9;
+    flex-wrap: nowrap;
+    gap: 0.5rem;
+  }
+  .buyDock .stepper {
+    flex: none;
+    gap: 0;
+    padding: 0.15rem;
+    box-shadow: none;
+  }
+  .buyDock .qty {
+    width: 3.2rem;
+  }
+  .buyDock .addBtn {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.98rem;
+    line-height: 1.2;
+    box-shadow: none;
+  }
+  .wideOnly {
+    display: none;
+  }
+}
+@media print {
+  .buyDock {
+    position: static;
+  }
+}

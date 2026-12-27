@@ -70,6 +70,8 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   const [sort, setSort] = useState<Query["sort"]>(restored?.sort ?? "name");
   const [bucketKey, setBucketKey] = useState(restored?.priceBucket ?? "all");
   useUrlCategory(setCategory, !!restored);
+  /** On a phone the prices, the columns and the order of the list stand behind one button. */
+  const [toolsOpen, setToolsOpen] = useState(false);
   /** Also in the address: after a reload he is still in the category he chose. */
   const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
   useLinkToHere(() => { setInput(""); setBucketKey("all"); choose("all"); });
@@ -271,7 +273,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
         ) : null)}
         {!ffLeanSticky && <div className={css.tools}>{belowBar}</div>}
       </div>
-      {ffLeanSticky && <div className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
+      {!searching && (
+        <div className={css.phoneLine}>
+          <span className={css.phoneCount} style={{ visibility: ready ? undefined : "hidden" }}><b>{countLabel(total)}</b>{vatIncluded ? " · כולל מע״מ" : ""}</span>
+          <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((x) => !x)} className={css.phoneTools} data-on={bucket.key !== "all" || sort !== "name" ? "" : undefined}>
+            {toolsOpen ? "✕ סגירה" : bucket.key !== "all" ? `סינון: ${bucket.label}` : "סינון ומיון"}
+          </button>
+        </div>
+      )}
+      {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
       <div ref={results}>
         {/* The names of the products are h3. */}

@@ -209,6 +209,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
             {packName && <div className={ui.pack}>{packName} = {num(dq)} יחידות, נמכר ב{pluralPack(packName, 2)} שלמים</div>}
           </div>
 
+          <div className={ui.buyDock}>
           <div className={ui.buyRow}>
             <div className={ui.stepper}>
               <button type="button" aria-label="פחות" onClick={() => choose(effectiveQty - step)} className={ui.stepBtn}>−</button>
@@ -220,7 +221,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
             <button type="button" onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
-              🛒 הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
+              <span aria-hidden="true" className={ui.wideOnly}>🛒 </span>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
             </button>
           </div>
           {/* Below the button: whoever presses it right after typing must still hit it. */}
@@ -232,6 +233,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
             </div>
           )}
+          </div>
           {staff && <Staff p={p} onMoved={staff} />}
         </div>
       </div>
