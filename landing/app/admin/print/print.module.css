@@ -24,22 +24,28 @@
 .name small { display: block; color: #444; font-size: 0.82em; }
 .code { font-size: 0.88em; }
 .qty { font-weight: 800; }
+.phone { white-space: nowrap; }
+.narrow { display: none !important; }
 .tick { display: inline-block; width: 1.05em; height: 1.05em; border: 1.5px solid #111; border-radius: 3px; vertical-align: -0.15em; }
 .end { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.8rem 2rem; padding-top: 0.8rem; }
 .end dl { min-width: 220px; margin-inline-start: auto; }
 .end dl div { display: flex; justify-content: space-between; gap: 1.5rem; }
 .total { font-weight: 800; font-size: 1.2rem; border-top: 1.5px solid #111; margin-top: 0.2rem; padding-top: 0.2rem; }
 .law { margin-top: 1.2rem !important; font-size: 0.85rem; color: #333; }
-@media (max-width: 520px) {
+@media screen and (max-width: 520px) {
   .sheet { font-size: 0.86rem; }
-  .code { display: inline-block; max-width: 7.5em; white-space: normal; overflow-wrap: anywhere; }
+  /* The code stands under the name: in a column of its own it left no room for either. */
+  .wide { display: none; }
+  .narrow { display: block !important; text-align: right; }
 }
 @page { size: A4; margin: 12mm; }
 @media print {
   .page { max-width: none; padding: 0; }
   .tools { display: none; }
   .sheet { border: none; border-radius: 0; padding: 0; overflow: visible; font-size: 10.5pt; color: #000; }
-  .code { max-width: none; white-space: nowrap; }
+  .table td { padding-block: 0.22rem; }
+  /* One line for one product: fewer pages. */
+  .name small { display: inline; margin-inline-start: 0.6em; }
   /* The heads stand on every page, and no line and no sum is cut in two. */
   .table thead { display: table-header-group; }
   .table tr, .end, .head, .note { break-inside: avoid; }

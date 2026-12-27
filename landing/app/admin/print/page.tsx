@@ -21,7 +21,8 @@ type Order = { id: string; created_at: string; note: string | null; business_nam
 
 const agorot = (l: Line) => Math.round(Number(l.unit_price) * Number(l.quantity) * 100) || 0;
 const text = (s: string | null | undefined) => (s ?? "").trim();
-const byName = (a: string, b: string) => a.localeCompare(b, "he");
+const code = (l: Line) => text(l.product_sku) || text(l.products?.barcode) || "—";
+const byName = (a: string, b: string) => a.localeCompare(b, "he", { numeric: true });
 
 export default function PrintPage() {
   const router = useRouter();
@@ -91,7 +92,7 @@ export default function PrintPage() {
         <header className={css.head}>
           <div>
             <p className={css.brand}>{BUSINESS_NAME}</p>
-            <p>{BUSINESS_TAGLINE} · <bdi dir="ltr">{PHONE_DISPLAY}</bdi></p>
+            <p>{BUSINESS_TAGLINE} · <bdi dir="ltr" className={css.phone}>{PHONE_DISPLAY}</bdi></p>
           </div>
           <div className={css.number}>
             <h1>{pick ? "דף ליקוט" : "הזמנה"} <bdi dir="ltr">{number}</bdi></h1>
@@ -106,14 +107,14 @@ export default function PrintPage() {
         {text(o.note) && <p className={css.note}><strong>הערה:</strong> {o.note}</p>}
 
         <table className={css.table}>
-          <thead><tr>{pick && <th scope="col">✓</th>}<th scope="col">#</th><th scope="col">מוצר</th><th scope="col">קוד</th><th scope="col">כמות</th>{!pick && <><th scope="col">מחיר</th><th scope="col">סה״כ</th></>}</tr></thead>
+          <thead><tr>{pick && <th scope="col">✓</th>}<th scope="col">#</th><th scope="col">מוצר</th><th scope="col" className={css.wide}>קוד</th><th scope="col">כמות</th>{!pick && <><th scope="col">מחיר</th><th scope="col">סה״כ</th></>}</tr></thead>
           <tbody>
             {lines.map((l, i) => (
               <tr key={l.id}>
                 {pick && <td><span className={css.tick} /></td>}
                 <td>{i + 1}</td>
-                <td className={css.name}><bdi>{l.product_name}</bdi>{(pick && text(l.products?.category)) || packs(l) ? <small>{[pick && text(l.products?.category), packs(l)].filter(Boolean).join(" · ")}</small> : null}</td>
-                <td><bdi dir="ltr" className={css.code}>{text(l.product_sku) || text(l.products?.barcode) || "—"}</bdi></td>
+                <td className={css.name}><bdi>{l.product_name}</bdi><small className={css.narrow} dir="ltr">{code(l)}</small>{(pick && text(l.products?.category)) || packs(l) ? <small>{[pick && text(l.products?.category), packs(l)].filter(Boolean).join(" · ")}</small> : null}</td>
+                <td className={css.wide}><bdi dir="ltr" className={css.code}>{code(l)}</bdi></td>
                 <td className={css.qty}>{num(l.quantity)}</td>
                 {!pick && <><td>{ils(l.unit_price)}</td><td>{ils(agorot(l) / 100)}</td></>}
               </tr>

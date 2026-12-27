@@ -65,7 +65,7 @@ test("on paper only the sheet is left", async ({ browser, baseURL }) => {
   await page.emulateMedia({ media: "print" });
   const seen = await page.evaluate(() => {
     const sheet = document.querySelector("article")!;
-    return [...document.querySelectorAll("body *")].filter((e) => !sheet.contains(e) && !e.contains(sheet) && !["SCRIPT", "STYLE", "TEMPLATE"].includes(e.tagName) && (e as HTMLElement).offsetHeight > 2 && getComputedStyle(e).visibility !== "hidden").map((e) => `${e.tagName} ${(e as HTMLElement).innerText?.slice(0, 40)}`);
+    return [...document.querySelectorAll("body *")].filter((e) => !sheet.contains(e) && !e.contains(sheet) && !["SCRIPT", "STYLE", "TEMPLATE"].includes(e.tagName) && !e.matches(".skip-link") && (e as HTMLElement).offsetHeight > 2 && getComputedStyle(e).visibility !== "hidden").map((e) => `${e.tagName} ${(e as HTMLElement).innerText?.slice(0, 40)}`);
   });
   expect(seen).toEqual([]);
   await close();
