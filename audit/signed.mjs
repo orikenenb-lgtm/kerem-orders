@@ -71,6 +71,7 @@ await (async () => {
   names = await find("מוצרA05"); say("the products without a name are gone", !names.some((x) => /מוצר ?A ?\d/.test(x)));
   await find("שיקשוק קיטי"); await cards.first().locator("a").first().tap(); await page.waitForURL(/\/product\//);
   const quantity = page.getByLabel("כמות", { exact: true }); await quantity.waitFor();
+  say("nothing is chosen for him", await quantity.inputValue() === "0"); await quantity.fill("1"); await quantity.blur(); await page.waitForTimeout(400);
   say("a product out of a closed display is sold by the display", await quantity.inputValue() === "12", await quantity.inputValue());
   await page.goBack(); await cards.first().waitFor();
   await find("כדור סל גרפיטי לבן"); await cards.first().locator("a").first().tap(); await page.waitForURL(/\/product\//); await quantity.waitFor();
