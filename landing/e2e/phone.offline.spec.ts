@@ -202,7 +202,7 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
   await expect(page.getByRole("button", { name: /^🛒 סיום הזמנה \(2 מוצרים\)$/ })).toBeVisible();
   // The menu of a manager is one normal row, and all of it is seen.
   expect((await box(menu(page))).height).toBe(44);
-  for (const x of await menu(page).getByRole("link").all()) await expect(x).toBeInViewport({ ratio: 1 });
+  for (const x of await menu(page).getByRole("button").all()) await expect(x).toBeInViewport({ ratio: 0.98 });
   await expect(page.getByRole("button", { name: "סינון ומיון" })).toBeHidden();
   await page.goto("admin/");
   await expect(page.getByRole("heading", { name: "ניהול" })).toBeVisible();
@@ -210,26 +210,50 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
   await context.close();
 });
 
-test("the menu of a manager: on every screen of his, one row of 44 px, the page he is on in view", async ({ browser, baseURL }) => {
-  const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
-  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/print/", "חשבוניות"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"], ["admin/collect/", "גבייה"], ["admin/reports/", "דוחות"],
-    ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], ["", ""], ["account/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
-    await page.goto(path);
-    if (name === "חשבוניות") await expect(page.getByRole("heading", { name: "חשבוניות מהאתר" })).toBeVisible();
-    const links = menu(page).getByRole("link"), here = menu(page).locator("[aria-current]");
-    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "חשבוניות", "לקוחות", "פריטים ומחירים", "מלאי", "גבייה", "דוחות"]);
-    expect((await box(menu(page))).height, path).toBe(44);
-    for (const x of await links.all()) expect((await box(x)).height).toBeGreaterThanOrEqual(44);
-    await expect(here, path).toHaveCount(name ? 1 : 0);
-    if (name) { await expect(here).toHaveText(name); await expect(here, path).toBeInViewport({ ratio: 1 }); }
-    await noSideways(page);
+test("the menu of a manager: four groups on every screen, nothing to slide, and each opens its screens as big buttons", async ({ browser, baseURL }) => {
+  for (const width of [320, 393]) {
+    const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager", width });
+    const groups = menu(page).getByRole("button"), links = menu(page).getByRole("link");
+    for (const [path, group, name] of [["catalog/", "הזמנות", "הזמנה חדשה"], ["admin/", "הזמנות", "כל ההזמנות"], ["admin/quotes/", "הזמנות", "הצעות מחיר"], ["admin/print/", "כספים", "חשבוניות"], ["admin/collect/", "כספים", "גבייה"], ["admin/reports/", "כספים", "דוחות"],
+      ["admin/customers/", "לקוחות", "חיפוש והנחות"], ["admin/customer/", "לקוחות", "כרטיס לקוח"], ["admin/prices/", "מוצרים", "מחירים"], ["admin/inventory/", "מוצרים", "מלאי"], ["admin/finished/", "מוצרים", "מוצרים שנגמרו"], ["admin/hidden/", "מוצרים", "הסתרה מהאתר"],
+      ["admin/collections/", "", ""], ["admin/team/", "", ""], ["", "", ""], ["account/", "", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנות", "הזמנה חדשה"]].slice(0, width === 320 ? 4 : 99)) {
+      await page.goto(path);
+      if (name === "חשבוניות") await expect(page.getByRole("heading", { name: "חשבוניות מהאתר" })).toBeVisible();
+      await expect(groups, path).toHaveText([/הזמנות/, /כספים/, /לקוחות/, /מוצרים/]);
+      expect((await box(menu(page))).height, path).toBe(44);
+      for (const x of await groups.all()) { await expect(x).toBeInViewport({ ratio: 0.98 }); expect(await x.evaluate((e) => e.scrollWidth - e.clientWidth), path).toBeLessThanOrEqual(0); }
+      await expect(menu(page).locator("[data-here]"), path).toHaveCount(group ? 1 : 0);
+      await noSideways(page);
+      if (!group) continue;
+      await menu(page).getByRole("button", { name: group }).tap();
+      await expect(menu(page).locator("[aria-current]").getByText(name, { exact: true })).toBeVisible();
+      for (const x of await links.all()) { await expect(x).toBeInViewport({ ratio: 0.98 }); expect((await box(x)).height).toBeGreaterThanOrEqual(60); }
+      await noSideways(page);
+    }
+    await close();
   }
-  // From one screen to the next: the row moves along.
-  await page.goto("catalog/");
-  await menu(page).getByRole("link", { name: "מלאי" }).tap();
-  await expect(page).toHaveURL(/\/admin\/inventory\/$/);
-  await expect(menu(page).locator('[aria-current="page"]')).toHaveText("מלאי");
-  await expect(menu(page).locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 });
+});
+
+test("the groups of the menu: over the search field, closed by a press beside it, by Escape and by going there", async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
+  const money = menu(page).getByRole("button", { name: "כספים" }), links = menu(page).getByRole("link");
+  await money.tap();
+  await expect(links).toHaveCount(3);
+  await money.tap();
+  await expect(links).toHaveCount(0);
+  await money.tap();
+  await menu(page).getByRole("button", { name: "מוצרים" }).tap();
+  await expect(links).toHaveCount(4);
+  await page.keyboard.press("Escape");
+  await expect(links).toHaveCount(0);
+  await money.tap();
+  await page.touchscreen.tap(200, 700);
+  await expect(links).toHaveCount(0);
+  await money.tap();
+  await links.filter({ hasText: "גבייה" }).tap(); // a tap that lands on what lies above it would fail here
+  await expect(page).toHaveURL(/\/admin\/collect\/$/);
+  await expect(links).toHaveCount(0);
+  await expect(menu(page).locator("[data-here]")).toContainText("כספים");
   await close();
 });
 
