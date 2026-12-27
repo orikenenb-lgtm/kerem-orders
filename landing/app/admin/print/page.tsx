@@ -4,7 +4,8 @@
 // packs it (without prices). ?order=<id> · ?quote=<number>
 //
 // Everything comes from this site's own database, so it prints also while Rivhit does not answer. Only the lines of a quote that
-// nobody has opened here yet are fetched from there. None of them is a tax invoice.
+// nobody has opened here yet are fetched from there. A tax invoice is something else: it is issued once,
+// with a number of its own, and the server keeps it (invoice.ts). Without a number in the address: the list of all of them.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -16,6 +17,9 @@ import { formatQuoteDate, quoteErrorText, type QuoteGet } from "../../../lib/quo
 import { supabase } from "../../../lib/supabaseClient";
 import { num } from "../../../lib/ui";
 import { toLogin } from "../../../lib/wanted";
+import InvoiceBox from "./InvoiceBox";
+import InvoiceList from "./InvoiceList";
+import { invoiceOf, invoicePaper, markInvoice, type Invoice } from "./invoice";
 import Paper, { type Head, type PaperDoc } from "./Paper";
 import css from "./print.module.css";
 
@@ -24,13 +28,13 @@ type Order = { id: string; created_at: string; note: string | null; business_nam
 
 type SheetLine = { key: string; name: string; code: string; quantity: number; price: number; /** before the discount of the line */ full: number; total: number; category: string; packs: string };
 type Sheet = {
-  kind: "order" | "quote"; number: string; day: string; name: string; contact: string; phone: string; place: string; note: string; cancelled: boolean;
+  kind: "order" | "quote"; id: string; number: string; day: string; name: string; contact: string; phone: string; place: string; note: string; cancelled: boolean;
   /** What only Rivhit's paper has. */
   docNo: string; stamp: string; time: string; payDay: string; agent: string; ref: string; customer: number | null; discountPercent: number; discount: number;
   lines: SheetLine[]; /** agorot */ sum: number; beforeVat: number; vat: number; vatPercent: number;
 };
-type Kind = "order" | "quote" | "pick";
-const TITLE: Record<Kind, string> = { order: "הזמנה", quote: "הצעת מחיר", pick: "דף ליקוט" };
+type Kind = "order" | "quote" | "pick" | "invoice";
+const TITLE: Record<Kind, string> = { order: "הזמנה", quote: "הצעת מחיר", pick: "דף ליקוט", invoice: "חשבונית מס" };
 
 const text = (s: unknown) => (typeof s === "string" ? s : "").trim();
 const byName = (a: string, b: string) => a.localeCompare(b, "he", { numeric: true });
@@ -53,7 +57,7 @@ function fromOrder(o: Order): Sheet {
   const sum = lines.reduce((s, l) => s + l.total, 0), beforeVat = Math.round(sum / (1 + VAT_RATE));
   const name = text(o.customer_name) || text(o.business_name) || text(o.contact_name) || "לקוח";
   return {
-    kind: "order", number: o.rivhit_doc_id ? String(o.rivhit_doc_id) : o.id.slice(0, 8), day: new Date(o.created_at).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric" }),
+    kind: "order", id: o.id, number: o.rivhit_doc_id ? String(o.rivhit_doc_id) : o.id.slice(0, 8), day: new Date(o.created_at).toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit", year: "numeric" }),
     docNo: o.rivhit_doc_id ? docNo(o.rivhit_doc_id) : o.id.slice(0, 8), stamp: o.rivhit_doc_id ? "העתק" : "מקור", payDay: slashes(new Date(o.created_at)), agent: "", ref: "", customer: o.rivhit_customer_id, discountPercent: 0, discount: 0,
     time: new Date(o.created_at).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
     name, contact: text(o.contact_name) === name ? "" : text(o.contact_name), phone: text(o.contact_phone), place: "", note: text(o.note), cancelled: false,
@@ -74,17 +78,18 @@ function fromQuote(q: QuoteGet): Sheet | null {
     docNo: text(d.document_number) || docNo(row.number), stamp: "העתק", time: (row.doc_time ?? "").slice(0, 5), payDay: text(d.document_due_date) || slashes(row.doc_date ? new Date(row.doc_date) : new Date()),
     agent: Number(d.agent_id) ? String(d.agent_id) : "", ref: Number(d.reference) ? String(d.reference).padStart(5, "0") : "", customer: row.customer_id,
     discountPercent: Number(d.discount_percent) || 0, discount: cents(d.discount_amount),
-    kind: "quote", number: String(row.number), day: formatQuoteDate(row.doc_date), name: text(row.customer_name) || "לקוח", contact: "", phone: text(row.phone), place: text(d.customer_city), note: text(row.comments),
+    kind: "quote", id: "", number: String(row.number), day: formatQuoteDate(row.doc_date), name: text(row.customer_name) || "לקוח", contact: "", phone: text(row.phone), place: text(d.customer_city), note: text(row.comments),
     cancelled: !!row.is_cancelled, lines, sum, beforeVat, vat, vatPercent: parseFloat(text(d.vat_percent)) || Math.round(VAT_RATE * 100),
   };
 }
 
 type Card = { address?: string | null; city?: string | null; phone?: string | null; vat?: string | null; agent?: string | null };
+type HeadCard = { head: Head; card: Card; invoices: { open: boolean; next: number | null; prefix: string } | null };
 /** Of the business and of the customer, for the head of the paper. Without them it prints too: a line is just missing. */
-async function readHead(quote: number | null, customer: number | null): Promise<{ head: Head; card: Card }> {
+async function readHead(quote: number | null, customer: number | null): Promise<HeadCard> {
   const { data } = await supabase.rpc("paper_head", { p_quote: quote, p_customer: customer });
-  const x = (data ?? {}) as { email?: string; motto?: string; card?: Card };
-  return { head: { email: text(x.email), motto: text(x.motto) }, card: x.card ?? {} };
+  const x = (data ?? {}) as { email?: string; motto?: string; card?: Card; invoices?: HeadCard["invoices"] };
+  return { head: { email: text(x.email), motto: text(x.motto) }, card: x.card ?? {}, invoices: x.invoices ?? null };
 }
 function onPaper(o: Sheet, title: string, card: Card, maker: string): PaperDoc {
   return {
@@ -120,7 +125,11 @@ export default function PrintPage() {
   const { session, profile, isManager, loading, confirmed } = useAuth();
   const uid = session?.user.id;
   const [got, setGot] = useState<Got | null>(null);
-  const [head, setHead] = useState<{ head: Head; card: Card }>({ head: { email: "", motto: "" }, card: {} });
+  const [head, setHead] = useState<HeadCard>({ head: { email: "", motto: "" }, card: {}, invoices: null });
+  /** undefined = not asked yet */
+  const [invoice, setInvoice] = useState<Invoice | null | undefined>(undefined);
+  const [list, setList] = useState(false);
+  const [asked, setAsked] = useState(false);
   const [kind, setKind] = useState<Kind | null>(null);
   const [back, setBack] = useState("/admin");
   const [tryNo, setTryNo] = useState(0);
@@ -131,8 +140,9 @@ export default function PrintPage() {
     const p = new URLSearchParams(window.location.search), q = p.get("quote") ?? "";
     // Quotes are for workers too: the database knows for whom. Orders are for managers.
     if (!q && !isManager) { if (confirmed) router.replace("/catalog"); return; }
+    if (!q && !p.get("order")) { void Promise.resolve().then(() => setList(true)); return; }
     let live = true;
-    const here = (x: Got) => { if (!live) return; setGot(x); setBack(q ? `/admin/quotes/?q=${q}` : "/admin"); };
+    const here = (x: Got) => { if (!live) return; setGot(x); if (p.get("as") === "invoice") setKind("invoice"); setBack(q ? `/admin/quotes/?q=${q}` : "/admin"); };
     const number = /^\d{1,9}$/.test(q) ? Number(q) : 0;
     void (q ? (number ? readQuote(number) : Promise.resolve<Got>({ none: "ההצעה לא נמצאה.", again: false })) : readOrder(p.get("order") ?? ""))
       .then(here, () => here({ none: "הדף לא נטען. בדקו את החיבור ונסו שוב.", again: true }));
@@ -141,7 +151,7 @@ export default function PrintPage() {
 
   const o = got && "lines" in got ? got : null;
   const as: Kind = kind ?? o?.kind ?? "order", pick = as === "pick";
-  useEffect(() => { if (o) document.title = `${pick ? "ליקוט" : TITLE[as]} ${o.number} ${o.name}`; }, [o, pick, as]);
+  useEffect(() => { if (o) document.title = `${pick ? "ליקוט" : TITLE[as]} ${as === "invoice" && invoice ? invoice.number : o.number} ${o.name}`; }, [o, pick, as, invoice]);
 
   const quote = o?.kind === "quote" ? Number(o.number) : null, customer = o?.customer ?? null;
   useEffect(() => {
@@ -150,12 +160,21 @@ export default function PrintPage() {
     readHead(quote, customer).then((x) => { if (live) setHead(x); }, () => { /* it prints without them */ });
     return () => { live = false; };
   }, [o, quote, customer]);
+  // The invoice of this order, if there is one: only managers may ask.
+  const order = o?.kind === "order" ? o.id : null;
+  useEffect(() => {
+    if (!o || !isManager) return;
+    let live = true;
+    void invoiceOf(order, quote).then((a) => { if (live && a.ok) setInvoice(a.data); }, () => { /* no tab for it then */ });
+    return () => { live = false; };
+  }, [o, isManager, order, quote]);
   const maker = profile?.full_name ?? "";
-  const paper = useMemo(() => (o && !pick ? onPaper(o, TITLE[as], head.card, maker) : null), [o, pick, as, head.card, maker]);
+  const paper = useMemo(() => (!o || pick ? null : as !== "invoice" ? onPaper(o, TITLE[as], head.card, maker) : invoice ? invoicePaper(invoice) : null), [o, pick, as, head.card, maker, invoice]);
 
   // Whoever packs walks along the shelves: by category. The customer reads by name, and a quote as it was written.
   const lines = useMemo(() => (o ? (pick ? [...o.lines].sort((a, b) => byName(a.category, b.category)) : o.lines) : []), [o, pick]);
 
+  if (list) return <InvoiceList />;
   if (!got) return <AdminFrame title="הדפסה" crumb="הדפסה" width={820} />;
   if (!o) {
     const { none, again } = got as { none: string; again: boolean };
@@ -171,19 +190,41 @@ export default function PrintPage() {
   }
 
   const units = lines.reduce((s, l) => s + l.quantity, 0);
-  const kinds: [Kind, string][] = o.kind === "order" ? [["order", "הזמנה"], ["quote", "הצעת מחיר"], ["pick", "ליקוט, בלי מחירים"]] : [["quote", "הצעת מחיר"], ["pick", "ליקוט, בלי מחירים"]];
+  const kinds: [Kind, string][] = [...(o.kind === "order" ? [["order", "הזמנה"]] as [Kind, string][] : []), ["quote", "הצעת מחיר"], ["pick", "ליקוט, בלי מחירים"],
+    ...(head.invoices && invoice !== undefined && (invoice || !o.cancelled) ? [["invoice", "חשבונית מס"]] as [Kind, string][] : [])];
+  const tax = as === "invoice", dead = !!invoice?.cancelled_at;
+  const print = () => {
+    window.print();
+    // The first print is the original, every later one a copy. The browser does not tell whether he printed or went back: he is asked.
+    if (tax && invoice && !invoice.printed_at) setAsked(true);
+  };
 
   return (
     <main id="main-content" tabIndex={-1} className={css.page}>
       <div className={css.tools}>
-        <button type="button" onClick={() => window.print()} className={css.main}>🖨 הדפסה או שמירה כ־PDF</button>
+        {(!tax || invoice) && <button type="button" onClick={print} className={css.main}>🖨 הדפסה או שמירה כ־PDF</button>}
         <div role="group" aria-label="מה להדפיס" className={css.kinds}>
           {kinds.map(([k, label]) => <button key={k} type="button" aria-pressed={as === k} onClick={() => setKind(k)}>{label}</button>)}
         </div>
         <Link href={back} className={css.back}>חזרה</Link>
       </div>
 
-      {paper ? <Paper d={paper} head={head.head} /> : (
+      {tax && head.invoices && (
+        <InvoiceBox key={dead ? "new" : "one"} order={order} quote={quote} total={o.sum / 100} beforeVat={o.beforeVat / 100} series={head.invoices} invoice={invoice ?? null} onInvoice={setInvoice}
+          buyer={{ name: o.name, address: text(head.card.address), city: o.place || text(head.card.city), phone: o.phone || text(head.card.phone), vat: text(head.card.vat) }}
+          onOpened={() => { void readHead(quote, customer).then(setHead); }} />
+      )}
+      {tax && asked && invoice && !invoice.printed_at && (
+        <div role="group" aria-label="המקור" className={css.panel}>
+          <strong>המקור הודפס או נשמר?</strong>
+          <div className={css.ask}>
+            <button type="button" className={css.main} onClick={() => { setAsked(false); void markInvoice(invoice.id, "printed").then((a) => { if (a.ok) setInvoice({ ...invoice, ...a.data }); }, () => setAsked(true)); }}>כן</button>
+            <button type="button" className={css.quiet} onClick={() => setAsked(false)}>לא, אדפיס שוב</button>
+          </div>
+        </div>
+      )}
+      {dead && tax && <div className={css.tools}><button type="button" className={css.quiet} onClick={() => setInvoice(null)}>חשבונית חדשה במקומה</button></div>}
+      {tax ? paper && <Paper d={paper} head={head.head} /> : paper ? <Paper d={paper} head={head.head} /> : (
         <article className={css.sheet}>
           <header className={css.head}>
             <div>
