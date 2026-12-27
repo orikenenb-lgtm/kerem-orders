@@ -91,14 +91,10 @@ const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : 
 
 /** The menu of a manager. Nobody else downloads it. */
 let Menu: ComponentType | null = null;
-/** Of whom this device knows that he is a manager (lib/headGuard.ts reads it before anything is painted). */
-const MANAGER_KEY = "kt_manager";
-/** Workers are here too: the place is kept for managers only (SiteHeader.module.css). */
-const WORKERS = new Set(["/admin/quotes", "/admin/inventory", "/admin/print"]);
-function ManagerMenu({ wanted, workers }: { wanted: boolean; workers: boolean }) {
+function ManagerMenu({ wanted }: { wanted: boolean }) {
   const [, setHere] = useState(!!Menu);
   useEffect(() => { if (wanted && !Menu) void import("./ManagerMenu").then((m) => { Menu = m.default; setHere(true); }, () => { /* the page is whole without it */ }); }, [wanted]);
-  return wanted && Menu ? <Menu /> : <div aria-hidden="true" className={workers ? styles.menuPlace : undefined} style={{ height: 44 }} />;
+  return wanted && Menu ? <Menu /> : <div aria-hidden="true" style={{ height: 44 }} />;
 }
 
 export default function SiteHeader() {
@@ -110,11 +106,6 @@ export default function SiteHeader() {
   // On a management page its place is kept from the first moment, as long as nobody knows who is here.
   // In the catalogue it stands there on a phone instead of the strip, which speaks to customers.
   const menu = isManager ? inAdmin || pathname === "/catalog" || pathname === "/product" : loading && inAdmin;
-  useEffect(() => {
-    if (loading) return;
-    try { if (isManager) localStorage.setItem(MANAGER_KEY, "1"); else localStorage.removeItem(MANAGER_KEY); } catch { /* storage blocked */ }
-    if (isManager) document.documentElement.dataset.manager = "1"; else delete document.documentElement.dataset.manager;
-  }, [loading, isManager]);
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); wentTo(pathname); }, [pathname]);
 
@@ -324,7 +315,7 @@ export default function SiteHeader() {
         </div>
       </div>
     </header>
-    {menu && <ManagerMenu wanted={isManager} workers={WORKERS.has(pathname)} />}
+    {menu && <ManagerMenu wanted={isManager} />}
     </>
   );
 }

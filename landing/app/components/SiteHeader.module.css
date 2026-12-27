@@ -11,9 +11,6 @@
   z-index: 50;
 }
 
-/* The place of the managers' menu on a page that workers use too (SiteHeader.tsx). */
-:global(html:not([data-manager])) .menuPlace { display: none; }
-
 /* ---------- top trust strip ---------- */
 .strip {
   background: var(--kt-text, #1A1730);

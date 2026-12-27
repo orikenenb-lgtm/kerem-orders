@@ -25,11 +25,11 @@ import { SESSION_KEY } from "./supabaseUrl";
  *
  * And it keeps the last press, because the page looks ready before its code is here: AutoUpdate
  * gives it to its button as soon as there is somebody to answer. The first line of all: a customer
- * does not see the button of a guest in the header (the mark of SignedInMark.tsx), and the menu of a manager has its place (SiteHeader.tsx). (Single quotes and one line: Next writes the text into every page twice,
+ * does not see the button of a guest in the header (the mark of SignedInMark.tsx). (Single quotes and one line: Next writes the text into every page twice,
  * and like this both compress almost as one.)
  */
 export const HEAD_GUARD = `(function(){
-try{if(localStorage.getItem('${SESSION_KEY}'))document.documentElement.dataset.signedIn=1;if(localStorage.getItem('kt_manager'))document.documentElement.dataset.manager=1}catch(_){}
+try{if(localStorage.getItem('${SESSION_KEY}'))document.documentElement.dataset.signedIn=1}catch(_){}
 var k='${TURN_KEY}',me=location.origin+location.pathname,again=function(){location.reload()},go=function(u){
 if(window.ktRuns)return;
 var at=0;try{at=JSON.parse(sessionStorage.getItem(k)||'{}').at||0}catch(_){}
