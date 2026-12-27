@@ -40,7 +40,7 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 /** Tapping a card. The card knows which product; what happens then is the page's. */
 export type OpenCard = (e: MouseEvent<HTMLElement>, id: string) => void;
 
-const ProductCard = memo(function ProductCard({ row, place, pays, list, special, discount, onOpen }: Price & {
+const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen }: Price & {
   row: CatalogRow;
   /** Its number in the grid, from 0. */
   place: number;
@@ -127,7 +127,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
         ) : special ? (
           <>
             <span className={cx(css.price, css.priceGood)}>{ils(pays)}{perUnit}</span>
-            <span className={css.priceBadge}>מחיר מיוחד</span>
+            <span className={css.priceBadge}>{byHand ? "מחיר ידני" : "מחיר מיוחד"}</span>
           </>
         ) : discount > 0 ? (
           <>

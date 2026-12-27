@@ -1,83 +1,123 @@
-// For which customer a manager is ordering now (supabase/2026-12-orders-for-customers.sql).
+// The order a manager is making now: for which customer, and what he changed on its prices
+// (supabase/2026-12-orders-for-customers.sql, docs/DECISIONS.md D-032 and D-035).
 //
-// Every customer card of Rivhit can be chosen, also one without an account here. From then on the catalogue, the open
-// product and the cart show THAT customer's prices, and the order carries his card. The choice ends with the order:
-// the next one must not go to the same customer by accident.
+// Every customer card of Rivhit can be chosen, also one without an account here, or a new customer is written down. From then
+// on the catalogue, the open product and the cart show THAT customer's prices, and the order carries his card. All of it ends
+// with the order: the next one must not go to the same customer, or at the same prices, by accident.
 
 import { useMemo, useSyncExternalStore } from "react";
 import { getCart, updateCart, type Cart } from "./cartStore";
 import { getCatalog, useCatalog, type Catalog } from "./catalogStore";
-import { currentUid, subscribe as onIdentity } from "./identity";
+import { currentUid, getIdentity, subscribe as onIdentity } from "./identity";
+import { cleanTerms, NO_TERMS, withTerms, type Terms } from "./orderTerms";
 import { buildPriceMap, resolvePrice, type PriceMap, type PriceOverrideRow } from "./pricing";
 import { supabase } from "./supabaseClient";
 import { discountPct } from "./ui";
 
 export type CustomerCard = { rivhit_id: number; name: string; city: string | null; phone: string | null; discount_percent: number; user_id: string | null; last_order_at: string | null };
-export type OrderFor = Omit<CustomerCard, "last_order_at"> & { overrides: PriceOverrideRow[]; at: number };
+/** Written into orders.new_customer. His card in Rivhit is opened on the way there (supabase/functions/rivhit-push). */
+export type NewCustomer = { name: string; phone: string; city: string; vat_number: string };
+/** `added`: he has no card yet, and rivhit_id is 0. */
+export type OrderFor = Omit<CustomerCard, "last_order_at"> & { added?: NewCustomer; overrides: PriceOverrideRow[]; at: number };
 
-const KEY = "kt_order_for:";
+const KEY = "kt_order_for:", TERMS = "kt_order_terms:";
 /** A choice of yesterday is forgotten: nobody remembers it, and the order would go to the wrong customer. */
 const KEEP_MS = 12 * 60 * 60 * 1000;
 
-let now: OrderFor | null = null;
+type Order = { f: OrderFor | null; terms: Terms };
+const NOTHING: Order = { f: null, terms: NO_TERMS };
+let now: Order = NOTHING;
 let read = "";
 const listeners = new Set<() => void>();
+const ring = () => { for (const f of [...listeners]) f(); };
 
-function stored(uid: string): OrderFor | null {
-  try {
-    const x = JSON.parse(window.localStorage.getItem(KEY + uid) ?? "null") as OrderFor | null;
-    const age = Date.now() - Number(x?.at);
-    return x && Number(x.rivhit_id) > 0 && typeof x.name === "string" && Array.isArray(x.overrides) && age > -60_000 && age < KEEP_MS ? x : null;
-  } catch { return null; }
+const lately = (at: unknown) => { const age = Date.now() - Number(at); return age > -60_000 && age < KEEP_MS; };
+function stored(uid: string): Order {
+  const get = (key: string): Record<string, unknown> | null => { try { return JSON.parse(window.localStorage.getItem(key + uid) ?? "null"); } catch { return null; } };
+  const x = get(KEY) as OrderFor | null, t = get(TERMS);
+  return {
+    f: x && (Number(x.rivhit_id) > 0 || !!x.added?.name) && typeof x.name === "string" && Array.isArray(x.overrides) && lately(x.at) ? x : null,
+    // As long as there are lines, their prices stay what he made them.
+    terms: t && (lately(t.at) || Object.keys(getCart()).length > 0) ? cleanTerms(t) : NO_TERMS,
+  };
 }
-export function getOrderFor(): OrderFor | null {
-  const uid = currentUid() ?? "";
-  if (uid !== read) { read = uid; now = uid ? stored(uid) : null; }
+/** Only a manager orders for others and sets prices, whatever is stored on the phone. */
+const whose = (): string => (getIdentity().profile?.role === "manager" ? currentUid() ?? "" : "");
+function order(): Order {
+  const uid = whose();
+  if (uid !== read) { read = uid; now = uid ? stored(uid) : NOTHING; }
   return now;
 }
-function set(next: OrderFor | null): void {
-  const uid = currentUid();
+function set(change: Partial<Order>): void {
+  const uid = whose();
   if (!uid) return;
-  read = uid;
-  now = next;
-  try { if (next) window.localStorage.setItem(KEY + uid, JSON.stringify(next)); else window.localStorage.removeItem(KEY + uid); } catch { /* this page remembers */ }
-  for (const f of [...listeners]) f();
+  now = { ...order(), ...change };
+  const keep = (key: string, x: object | null) => { try { if (x) window.localStorage.setItem(key + uid, JSON.stringify(x)); else window.localStorage.removeItem(key + uid); } catch { /* this page remembers */ } };
+  if ("f" in change) keep(KEY, now.f);
+  if ("terms" in change) keep(TERMS, now.terms === NO_TERMS ? null : { ...now.terms, at: Date.now() });
+  ring();
 }
 const subscribe = (f: () => void) => {
   listeners.add(f);
   const off = onIdentity(f);
-  const other = (e: StorageEvent) => { if (e.key?.startsWith(KEY)) { read = "\u0000"; f(); } };
+  const other = (e: StorageEvent) => { if (e.key === null || e.key.startsWith(KEY) || e.key.startsWith(TERMS)) { read = "\u0000"; f(); } };
   window.addEventListener("storage", other);
   return () => { listeners.delete(f); off(); window.removeEventListener("storage", other); };
 };
+export const getOrderFor = (): OrderFor | null => order().f;
 export const useOrderFor = (): OrderFor | null => useSyncExternalStore(subscribe, getOrderFor, () => null);
+export const getTerms = (): Terms => order().terms;
+export const useTerms = (): Terms => useSyncExternalStore(subscribe, getTerms, () => NO_TERMS);
 
 /** The prices for everybody stay; the special ones are his and not the manager's. */
 export function pricesFor(general: PriceMap, f: Pick<OrderFor, "overrides" | "user_id">): PriceMap {
   const all: PriceOverrideRow[] = [...general].flatMap(([product_id, p]) => (p.all === undefined ? [] : [{ product_id, user_id: null, price: p.all }]));
   return buildPriceMap([...all, ...f.overrides], f.user_id);
 }
-
-/** The catalogue with the prices of whoever the order is for. */
-export function useShopCatalog(): Catalog {
-  const c = useCatalog("member");
-  const f = useOrderFor();
-  return useMemo(() => (f ? { ...c, discount: f.discount_percent, priceMap: pricesFor(c.priceMap, f) } : c), [c, f]);
+function shopPrices(c: Catalog, { f, terms }: Order): Catalog {
+  if (!f && terms === NO_TERMS) return c;
+  return { ...c, discount: terms.pct || (f ? f.discount_percent : c.discount), priceMap: withTerms(f ? pricesFor(c.priceMap, f) : c.priceMap, terms) };
 }
 
-/** What is in the cart already gets the prices of the new choice. */
-function reprice(f: OrderFor | null): void {
-  const c = getCatalog("member");
-  const map = f ? pricesFor(c.priceMap, f) : c.priceMap, discount = f ? f.discount_percent : c.discount;
+/** The catalogue with the prices of whoever the order is for, and with what the manager changed. */
+export function useShopCatalog(): Catalog {
+  const c = useCatalog("member"), f = useOrderFor(), terms = useTerms();
+  return useMemo(() => shopPrices(c, { f, terms }), [c, f, terms]);
+}
+
+/** What is in the cart already gets the prices of now. */
+function reprice(): void {
   if (!Object.keys(getCart()).length) return;
+  const { byId, priceMap, discount } = shopPrices(getCatalog("member"), order()), { prices } = order().terms;
   updateCart((cart) => {
     const next: Cart = {};
+    let other = false;
     for (const [id, l] of Object.entries(cart)) {
-      const list = c.byId.get(id)?.price;
-      next[id] = list === null || list === undefined ? l : { ...l, price: resolvePrice(id, list, map, discount) };
+      const list = byId.get(id)?.price, price = prices[id] ?? (list === null || list === undefined ? l.price : resolvePrice(id, list, priceMap, discount));
+      next[id] = price === l.price ? l : { ...l, price };
+      other ||= price !== l.price;
     }
-    return next;
+    return other ? next : cart;
   });
+}
+/** Lines that came in another way than through the catalogue ("order again") get the prices of this order too. */
+export function repriceOrder(): void { const { f, terms } = order(); if (f || terms !== NO_TERMS) reprice(); }
+
+/** A percentage off the whole order; 0 = none. */
+export function setPercent(pct: number): void { set({ terms: cleanTerms({ ...getTerms(), pct }) }); reprice(); }
+/** The price of one product in this order; null = back to what it was. */
+export function setPrice(id: string, price: number | null): void {
+  const prices = { ...getTerms().prices };
+  if (price === null) delete prices[id]; else prices[id] = price;
+  set({ terms: cleanTerms({ ...getTerms(), prices }) });
+  reprice();
+}
+/** The order is in, and its lines are out of the cart. What he added while it was on its way is still there, with the prices
+ *  he gave it. Every other price goes, also of a product that he took out again: the next customer must not get it. */
+export function endOrder(): void {
+  const cart = getCart(), prices = Object.fromEntries(Object.entries(getTerms().prices).filter(([id]) => id in cart));
+  set({ f: null, terms: cleanTerms({ pct: 0, prices }) });
+  reprice();
 }
 
 /** null = the server did not answer. */
@@ -98,17 +138,23 @@ export async function chooseCustomer(c: CustomerCard): Promise<boolean> {
   if (!overrides || currentUid() !== uid) return false;
   const { rivhit_id, name, city, phone, discount_percent, user_id } = c;
   const f: OrderFor = { rivhit_id, name, city, phone, discount_percent, user_id, overrides, at: Date.now() };
-  set(f);
-  reprice(f);
+  set({ f });
+  reprice();
   return true;
 }
-export function clearCustomer(repriced = true): void {
+/** Somebody who has no card yet. He pays the general prices. Nothing is asked here, so it works whoever is down. */
+export function addCustomer(added: NewCustomer): void {
+  set({ f: { rivhit_id: 0, name: added.name, city: added.city || null, phone: added.phone || null, discount_percent: 0, user_id: null, added, overrides: [], at: Date.now() } });
+  reprice();
+}
+export function clearCustomer(): void {
   if (!getOrderFor()) return;
-  set(null);
-  if (repriced) reprice(null);
+  set({ f: null });
+  reprice();
 }
 /** As the database has him now. "gone": his card is not active any more. null = no answer. */
 export async function freshCustomer(f: OrderFor): Promise<OrderFor | "gone" | null> {
+  if (f.added) return f; // nobody has a card of him yet
   const [rows, overrides] = await Promise.all([findCustomers(String(f.rivhit_id)), specialPrices(f.user_id)]);
   if (!rows) return null;
   const c = rows.find((x) => x.rivhit_id === f.rivhit_id);

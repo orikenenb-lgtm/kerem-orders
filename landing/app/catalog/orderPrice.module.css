@@ -1,0 +1,23 @@
+/* The prices of a manager's order (OrderPrice.tsx). */
+.box { font-family: var(--font-assistant), Assistant, sans-serif; color: #251541; background: #fff; border: 1.5px solid #E2D8F5; border-radius: 14px; margin: 0.5rem 0; }
+/* On a phone two whole products stand under it on the first screen (e2e/phone.offline.spec.ts). */
+@media screen and (max-width: 639px) { .top { margin: -0.5rem 0 0; } }
+.box[data-on] { background: #FFF6E5; border-color: #E9B44C; }
+.head { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.85rem; border: none; border-radius: 13px; background: none; color: inherit; font: inherit; font-size: 0.95rem; text-align: start; cursor: pointer; }
+.head b { flex: 1; min-width: 0; }
+.body { display: grid; gap: 0.4rem; padding: 0 0.85rem 0.7rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.5rem; }
+.box > .row { padding: 0.35rem 0.85rem; }
+.label { font-weight: 700; font-size: 0.95rem; }
+/* Not below 16px: an iPhone zooms the whole page in for a smaller field. */
+.field { width: 6.2rem; min-height: 44px; padding: 0 0.6rem; border: 1.5px solid #CDBDEB; border-radius: 12px; background: #fff; color: inherit; font: inherit; font-size: 1.05rem; font-weight: 700; text-align: center; }
+.ok { min-height: 44px; margin-inline-start: auto; padding: 0 1.1rem; border: none; border-radius: 999px; background: #6D28D9; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+.say { margin: 0; font-size: 0.85rem; color: #5B4A7A; }
+.wrong { margin: 0; padding: 0.2rem 0.85rem 0.5rem; font-size: 0.9rem; font-weight: 700; color: #B0123A; }
+.body .wrong, .line .wrong { padding: 0; }
+.link { min-height: 44px; padding: 0 0.2rem; border: none; background: none; color: #5B21B6; font: inherit; font-size: 0.9rem; font-weight: 700; text-decoration: underline; justify-self: start; cursor: pointer; }
+.mark { padding: 0.1rem 0.55rem; border-radius: 999px; background: #8A4B00; color: #fff; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
+.line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; font-family: var(--font-assistant), Assistant, sans-serif; font-size: 0.85rem; color: #4A3D63; }
+.price { min-height: 44px; padding: 0; border: none; background: none; color: #4C1D95; font: inherit; font-size: 0.95rem; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.box :is(button, input):focus-visible, .line :is(button, input):focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
+@media print { .box { display: none; } }

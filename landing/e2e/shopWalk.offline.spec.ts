@@ -89,7 +89,7 @@ const send = (page: Page) => drawer(page).getByRole("button", { name: "שליח�
 const alert = (page: Page) => drawer(page).getByRole("alert");
 const sent = (page: Page) => page.getByRole("heading", { name: "ההזמנה נשלחה!" });
 const quantity = (page: Page) => page.getByLabel("כמות", { exact: true });
-const addButton = (page: Page) => page.getByRole("button", { name: /^(🛒 )?הוספה לעגלה/ });
+const addButton = (page: Page) => page.getByRole("button", { name: /הוספה לעגלה/ });
 const search = (page: Page) => page.locator("#kt-catalog-search");
 const menu = async (page: Page, name: string) => { await page.getByRole("button", { name: "תפריט" }).tap(); await page.locator("header").getByRole("link", { name, exact: true }).tap(); };
 /** As a person does it: the cursor at the end, and one key after the other. */
@@ -97,14 +97,15 @@ async function erase(page: Page, field = quantity(page)) { await field.focus(); 
 
 // ---------------------------------------------------------------------------------------------------- typed quantities --
 
-test("the product page: the 1 can be erased, and 50 is 50, on the button and in the cart", async ({ browser, baseURL }) => {
+test("the product page: nothing is chosen at first, the number can be erased, and 50 is 50, on the button and in the cart", async ({ browser, baseURL }) => {
   const x = await phone(browser, baseURL, new Db()), { page } = x;
   await page.goto("catalog/");
   await card(page, BALL).getByRole("link", { name: `פרטים על ${BALL.name}` }).tap();
-  await expect(quantity(page)).toHaveValue("1");
+  await expect(quantity(page)).toHaveValue("0");
+  await expect(addButton(page)).toBeDisabled();
   await erase(page);
   await expect(quantity(page)).toHaveValue("");
-  await expect(addButton(page), "an empty field counts as one").toContainText("₪30.00");
+  await expect(addButton(page), "an empty field is nothing").toBeDisabled();
   await page.keyboard.type("50");
   await expect(quantity(page)).toHaveValue("50");
   await expect(addButton(page)).toContainText("₪1,500.00");
@@ -117,7 +118,7 @@ test("the product page: the 1 can be erased, and 50 is 50, on the button and in 
   await page.getByRole("button", { name: "פחות", exact: true }).tap();
   await page.getByRole("button", { name: "פחות", exact: true }).tap();
   await expect(quantity(page)).toHaveValue("49");
-  for (const [typed, is, sum] of [["0", "1", "₪30.00"], ["", "1", "₪30.00"], ["1,200", "1200", "₪36,000.00"], ["050", "50", "₪1,500.00"], ["7 יח", "7", "₪210.00"], ["123456789", "99999", "₪2,999,970.00"]]) {
+  for (const [typed, is, sum] of [["0", "0", "בחרו כמות"], ["", "0", "בחרו כמות"], ["1,200", "1200", "₪36,000.00"], ["050", "50", "₪1,500.00"], ["7 יח", "7", "₪210.00"], ["123456789", "99999", "₪2,999,970.00"]]) {
     await quantity(page).fill(typed);
     await quantity(page).blur();
     await expect(quantity(page), `"${typed}"`).toHaveValue(is);
@@ -126,11 +127,24 @@ test("the product page: the 1 can be erased, and 50 is 50, on the button and in 
   await x.done();
 });
 
+test("a product with a least quantity: + goes to it from nothing, and − from it back to nothing", async ({ browser, baseURL }) => {
+  const x = await phone(browser, baseURL, new Db([{ ...BALL, min_order_qty: 6 }])), { page } = x;
+  await page.goto(`product/?id=${BALL.id}`);
+  await page.getByRole("button", { name: "עוד", exact: true }).tap();
+  await expect(quantity(page)).toHaveValue("6");
+  await page.getByRole("button", { name: "פחות", exact: true }).tap();
+  await expect(quantity(page)).toHaveValue("0");
+  await expect(addButton(page)).toBeDisabled();
+  await x.done();
+});
+
 test("the product page of something sold in packs says so: 13 becomes 24, and why", async ({ browser, baseURL }) => {
   const x = await phone(browser, baseURL, new Db()), { page } = x;
   await page.goto(`product/?id=${BOOK.id}`);
   await expect(page.getByText("מארז = 12 יחידות, נמכר במארזים שלמים")).toBeVisible();
-  await expect(quantity(page)).toHaveValue("12");
+  await expect(quantity(page)).toHaveValue("0");
+  await page.getByRole("button", { name: "עוד", exact: true }).tap();
+  await expect(quantity(page), "a whole pack").toHaveValue("12");
   await erase(page);
   await page.keyboard.type("36");
   await expect(addButton(page)).toContainText("₪72.00");

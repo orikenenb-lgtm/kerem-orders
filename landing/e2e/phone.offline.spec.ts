@@ -1,4 +1,5 @@
 import { test, expect, devices, type Browser, type Page } from "@playwright/test";
+import { staffAccessFor } from "./mockInventory";
 import { mockSupabase, newShop, PRODUCTS, PROFILE, seedSession } from "./mockSupabase";
 
 // The site under a thumb: what is on the first screen, and that no bar covers what it must not (docs/DECISIONS.md, D-033).
@@ -6,21 +7,24 @@ import { mockSupabase, newShop, PRODUCTS, PROFILE, seedSession } from "./mockSup
 const { defaultBrowserType: _, ...PIXEL } = devices["Pixel 7"];
 async function open(browser: Browser, baseURL: string | undefined, path: string, { role = "customer", width = 393, height = 780 } = {}) {
   const context = await browser.newContext({ ...PIXEL, viewport: { width, height }, baseURL, locale: "he-IL" });
-  await mockSupabase(context, { rocket: true, shop: newShop({ profile: { ...PROFILE, role } }) });
+  await mockSupabase(context, { rocket: true, shop: newShop({ profile: { ...PROFILE, role }, ...(role === "manager" ? { staff: { ...staffAccessFor("owner") }, quotes: { level: "owner", view: true, pick: true, correct: true, approve: true, prices: true, stop: true, settings: true } } : {}) }) });
   await seedSession(context);
   const page = await context.newPage();
   await page.goto(path);
   return { page, close: () => context.close() };
 }
 const bar = (page: Page) => page.getByRole("navigation", { name: "הסרגל התחתון" });
+const menu = (page: Page) => page.getByRole("navigation", { name: "תפריט הניהול" });
 const box = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!;
 const noSideways = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 const toEnd = (page: Page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 
-for (const width of [360, 393, 430]) test(`${width} px: two whole products on the first screen, above the bar`, async ({ browser, baseURL }) => {
-  const { page, close } = await open(browser, baseURL, "catalog/", { width });
+for (const role of ["customer", "manager"]) for (const width of [360, 393, 430]) test(`${width} px, ${role}: two whole products on the first screen, above the bar`, async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, "catalog/", { width, role });
   const cards = page.locator(".kt-card[data-pid]");
   await expect(cards.first()).toBeVisible();
+  // A manager has his menu and the price of the order above them.
+  if (role === "manager") { await expect(menu(page)).toBeVisible(); await expect(page.getByRole("region", { name: "מחיר ההזמנה" })).toBeVisible(); }
   const top = (await box(bar(page))).y;
   for (const i of [0, 1]) { const b = await box(cards.nth(i)); expect(b.y + b.height, `card ${i}`).toBeLessThanOrEqual(top + 1); }
   // Every place in the bar is big enough for a thumb.
@@ -47,11 +51,22 @@ test("prices, columns and order stand behind one button, which says what is chos
 
 for (const width of [360, 393]) test(`${width} px: quantity and "add" are on the first screen of a product, and stay when he scrolls`, async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, `product/?id=${PRODUCTS[6].id}`, { width });
-  const add = page.getByRole("button", { name: /הוספה לעגלה/ });
-  await expect(add).toContainText("₪240.00");
+  const add = page.getByRole("button", { name: /הוספה לעגלה/ }), qty = page.getByLabel("כמות", { exact: true }), more = page.getByRole("button", { name: "עוד", exact: true }), less = page.getByRole("button", { name: "פחות", exact: true });
+  // Nothing is chosen for him, and the button says what to do.
+  await expect(qty).toHaveValue("0");
+  await expect(add).toBeDisabled();
+  await expect(add).toHaveText("בחרו כמות להוספה לעגלה");
   const before = await box(add);
   expect(before.y + before.height).toBeLessThanOrEqual(780);
-  await page.getByRole("button", { name: "עוד", exact: true }).tap();
+  await less.tap();
+  await expect(qty).toHaveValue("0");
+  await more.tap();
+  await expect(qty).toHaveValue("4"); // a whole pack
+  await expect(add).toContainText("₪240.00");
+  await less.tap();
+  await expect(add).toBeDisabled();
+  await more.tap();
+  await more.tap();
   await expect(add).toContainText("₪480.00");
   await add.tap();
   // What it answers stands above the button, which has not moved.
@@ -102,10 +117,54 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
   await page.goto("catalog/");
   await expect(page.locator("#kt-sort")).toBeVisible();
   await expect(bar(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: /^🛒 העגלה/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^🛒 סיום הזמנה \(2 מוצרים\)$/ })).toBeVisible();
+  // The menu of a manager is one normal row, and all of it is seen.
+  expect((await box(menu(page))).height).toBe(44);
+  for (const x of await menu(page).getByRole("link").all()) await expect(x).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("button", { name: "סינון ומיון" })).toBeHidden();
   await page.goto("admin/");
   await expect(page.getByRole("heading", { name: "ניהול" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "מסכי הניהול" })).toBeHidden();
   await context.close();
+});
+
+test("the menu of a manager: on every screen of his, one row of 44 px, the page he is on in view", async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
+  for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"],
+    ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
+    await page.goto(path);
+    const links = menu(page).getByRole("link"), here = menu(page).locator("[aria-current]");
+    await expect(links, path).toHaveText(["הזמנה חדשה", "הזמנות", "הצעות מחיר", "לקוחות", "פריטים ומחירים", "מלאי"]);
+    expect((await box(menu(page))).height, path).toBe(44);
+    for (const x of await links.all()) expect((await box(x)).height).toBeGreaterThanOrEqual(44);
+    await expect(here, path).toHaveCount(name ? 1 : 0);
+    if (name) { await expect(here).toHaveText(name); await expect(here, path).toBeInViewport({ ratio: 1 }); }
+    await noSideways(page);
+  }
+  // From one screen to the next: the row moves along.
+  await page.goto("catalog/");
+  await menu(page).getByRole("link", { name: "מלאי" }).tap();
+  await expect(page).toHaveURL(/\/admin\/inventory\/$/);
+  await expect(menu(page).locator('[aria-current="page"]')).toHaveText("מלאי");
+  await expect(menu(page).locator('[aria-current="page"]')).toBeInViewport({ ratio: 1 });
+  await close();
+});
+
+test("a customer has no menu and no prices to change, and does not download them", async ({ browser, baseURL }) => {
+  const seen: Record<string, string> = {};
+  for (const role of ["manager", "customer"]) {
+    const { page, close } = await open(browser, baseURL, "accessibility/", { role });
+    let code = "";
+    page.on("response", (r) => { if (/\/_next\/static\/.*\.js/.test(r.url())) void r.text().then((t) => { code += t; }, () => undefined); });
+    await page.goto("catalog/");
+    await page.locator(".kt-card[data-pid] a").first().tap();
+    await expect(page.getByRole("button", { name: /הוספה לעגלה/ })).toBeVisible();
+    await page.goto(`product/?id=${PRODUCTS[0].id}`);
+    await page.goto("account/");
+    await expect(menu(page)).toHaveCount(0);
+    await page.waitForLoadState("networkidle");
+    seen[role] = code;
+    await close();
+  }
+  for (const words of ["פריטים ומחירים", "להזמנה הזאת בלבד", "מספר עוסק או ח.פ."]) { expect(seen.manager, words).toContain(words); expect(seen.customer, words).not.toContain(words); }
 });

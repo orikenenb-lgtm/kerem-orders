@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ComponentType } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { UpdateButton } from "./AutoUpdate";
 import { noteRoute } from "../../lib/catalogReturn";
@@ -89,11 +89,23 @@ function MenuIcon({ open }: { open: boolean }) {
 // trailingSlash: true → usePathname() may return "/catalog/"; compare without it.
 const norm = (p: string | null) => (p && p.length > 1 ? p.replace(/\/+$/, "") : p || "/");
 
+/** The menu of a manager. Nobody else downloads it. */
+let Menu: ComponentType | null = null;
+function ManagerMenu({ wanted }: { wanted: boolean }) {
+  const [, setHere] = useState(!!Menu);
+  useEffect(() => { if (wanted && !Menu) void import("./ManagerMenu").then((m) => { Menu = m.default; setHere(true); }, () => { /* the page is whole without it */ }); }, [wanted]);
+  return wanted && Menu ? <Menu /> : <div aria-hidden="true" style={{ height: 44 }} />;
+}
+
 export default function SiteHeader() {
   const { session, isManager, signOut, loading, isAgent, staff, seesQuotes } = useAuth();
   const router = useRouter();
   const pathname = norm(usePathname());
   const onQuotes = pathname === "/admin/quotes";
+  const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
+  // On a management page its place is kept from the first moment, as long as nobody knows who is here.
+  // In the catalogue it stands there on a phone instead of the strip, which speaks to customers.
+  const menu = isManager ? inAdmin || pathname === "/catalog" || pathname === "/product" : loading && inAdmin;
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); wentTo(pathname); }, [pathname]);
 
@@ -194,9 +206,10 @@ export default function SiteHeader() {
   };
 
   return (
+    <>
     <header ref={headerRef} className={styles.header}>
       {/* רצועת אמון עליונה — מסר שירות + פרטי קשר (אם הוזנו) */}
-      <div className={styles.strip}>
+      <div className={menu && !inAdmin ? `${styles.strip} ${styles.notOnPhone}` : styles.strip}>
         <div className={styles.stripInner}>
           <p className={styles.stripMsg}>
             <span className={styles.stripPart}>
@@ -222,7 +235,7 @@ export default function SiteHeader() {
                 {CONTACT.phone}
               </a>
             )}
-            {(pathname === "/admin" || pathname.startsWith("/admin/")) && <UpdateButton className={styles.update} face={styles.updateFace} />}
+            {inAdmin && <UpdateButton className={styles.update} face={styles.updateFace} />}
           </span>
         </div>
       </div>
@@ -302,5 +315,7 @@ export default function SiteHeader() {
         </div>
       </div>
     </header>
+    {menu && <ManagerMenu wanted={isManager} />}
+    </>
   );
 }

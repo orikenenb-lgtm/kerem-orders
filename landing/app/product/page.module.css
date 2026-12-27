@@ -327,6 +327,14 @@
 .addBtn:active {
   transform: scale(0.98);
 }
+/* Nothing is chosen yet: it says what to do, and looks like what it is. */
+.addBtn:disabled {
+  color: var(--kt-body, #4B4860);
+  background: var(--kp-lav, #EEE5FF);
+  box-shadow: none;
+  transform: none;
+  cursor: not-allowed;
+}
 .addBtn:focus-visible {
   border-radius: var(--kp-radius-pill, 999px);
 }

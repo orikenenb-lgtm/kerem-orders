@@ -1,8 +1,9 @@
 import { test, expect, devices, type Browser, type Page, type Route } from "@playwright/test";
 import { bootstrapAnswer, mockSupabase, newShop, PRODUCTS, PROFILE, seedSession, USER } from "./mockSupabase";
 
-// A manager orders for a customer, on a phone: any customer card of Rivhit, any sum, that customer's prices. And what he
-// is told while Rivhit does not answer. The rules of the database are in supabase/tests/orders-for-customers.test.sql.
+// A manager orders for a customer, on a phone: first the products, and at the end, in the cart, for whom: any customer card of
+// Rivhit or a new customer, any sum, that customer's prices or the manager's own. And what he is told while Rivhit does not
+// answer. The rules of the database are in supabase/tests/.
 
 const card = (rivhit_id: number, name: string, more = {}) => ({ rivhit_id, name, city: "חיפה", phone: "050-7654321", discount_percent: 0, user_id: null as string | null, last_order_at: null, ...more });
 const DANA = "dddddddd-0000-4000-8000-000000000001";
@@ -65,22 +66,33 @@ const pick = async (page: Page, within: ReturnType<typeof box>, q: string, name:
   await expect(within.getByText("הזמנה עבור")).toBeVisible();
   await expect(within.getByRole("searchbox")).toHaveCount(0);
 };
-const openCart = (page: Page) => page.getByRole("button", { name: /העגלה/ }).first().tap();
+const finish = (page: Page) => page.getByRole("navigation", { name: "הסרגל התחתון" }).getByRole("button", { name: /^סיום הזמנה/ });
+const openCart = (page: Page) => finish(page).tap();
+const price = (page: Page, id: string) => page.locator(`[data-pid="${id}"]`);
 const noSideways = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
 test("a customer is chosen: his prices everywhere, a small sum goes, and the order is his", async ({ browser, baseURL }) => {
   const s = new Server();
   const { page, done } = await open(browser, baseURL, s);
-  const price = (id: string) => page.locator(`[data-pid="${id}"]`);
-  await expect(price(LEGO.id)).toContainText("₪60.00");
+  await expect(price(page, LEGO.id)).toContainText("₪60.00");
   await expect(page.getByText(/מינימום הזמנה: ₪/)).toHaveCount(0);
-  await pick(page, box(page), "הצפון", "צעצועי הצפון");
-  await expect(box(page)).toContainText("הנחה של 10%");
-  await expect(price(LEGO.id)).toContainText("₪54.00");
-  await expect(price(CAR.id)).toContainText("₪30.00");
-  await noSideways(page);
+  // While he chooses products nothing says for whom, and no sum stands on the screen: only how many products there are.
+  await expect(finish(page)).toHaveAccessibleName("סיום הזמנה (מוצר אחד)");
+  await expect(finish(page)).toHaveText(/🛒1סיום הזמנה/);
+  await expect(box(page)).toHaveCount(0);
+  await expect(page.getByText("₪114.00")).toHaveCount(0);
   await openCart(page);
   const d = drawer(page);
+  await expect(d).toContainText("סה״כ: ₪114.00");
+  await pick(page, box(page), "הצפון", "צעצועי הצפון");
+  await expect(box(page).getByRole("status")).toHaveText("המחירים עודכנו לפי ההנחה של צעצועי הצפון (10%).");
+  await noSideways(page);
+  // Back to the list for one more look: his prices, and still not his name.
+  await page.goBack();
+  await expect(price(page, LEGO.id)).toContainText("₪54.00");
+  await expect(price(page, CAR.id)).toContainText("₪30.00");
+  await expect(page.getByText("צעצועי הצפון")).toHaveCount(0);
+  await openCart(page);
   await expect(d).toContainText("סה״כ: ₪90.00");
   await expect(d.getByRole("progressbar")).toHaveCount(0);
   await expect(d.getByLabel("שם איש קשר")).toHaveValue("צעצועי הצפון");
@@ -92,10 +104,15 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   expect(s.orders).toHaveLength(1);
   expect(s.orders[0]).toMatchObject({ user_id: USER.id, rivhit_customer_id: 301, business_name: "צעצועי הצפון", contact_phone: "050-7654321", contact_email: "", total: 90 });
   expect(s.items).toMatchObject([{ product_id: CAR.id, unit_price: 30, quantity: 3 }]);
+  // Nothing was changed by hand, and then the order is written as it always was.
+  expect(Object.keys(s.items[0])).not.toContain("manual_price");
+  expect(Object.keys(s.orders[0])).not.toContain("new_customer");
   // The next order is not for him by accident.
   await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
-  await expect(box(page)).toContainText("עוד לא נבחר לקוח");
-  await expect(price(CAR.id)).toContainText("₪38.00");
+  await expect(price(page, CAR.id)).toContainText("₪38.00");
+  await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
+  await openCart(page);
+  await expect(box(page)).toContainText("לאיזה לקוח ההזמנה?");
   await done();
 });
 
@@ -120,8 +137,8 @@ test("Rivhit does not answer: he is told that it is kept and not to type it agai
   const s = new Server();
   s.push = () => [200, { ok: true, waiting: true, state: "unsure" }];
   const { page, done } = await open(browser, baseURL, s);
-  await pick(page, box(page), "הצפון", "צעצועי הצפון");
   await openCart(page);
+  await pick(page, box(page), "הצפון", "צעצועי הצפון");
   await drawer(page).getByRole("button", { name: "שליחת ההזמנה" }).tap();
   await expect(page.locator("main")).toContainText("ההזמנה שמורה ותיכנס לשם לבד. אין צורך להקליד אותה שוב.");
   await done();
@@ -130,9 +147,9 @@ test("Rivhit does not answer: he is told that it is kept and not to type it agai
 test("his discount changed since: the new prices are shown before anything goes", async ({ browser, baseURL }) => {
   const s = new Server();
   const { page, done } = await open(browser, baseURL, s, { [LEGO.id]: line(LEGO, 4) });
+  await openCart(page);
   await pick(page, box(page), "הצפון", "צעצועי הצפון");
   s.cards[0].discount_percent = 20;
-  await openCart(page);
   const d = drawer(page), send = d.getByRole("button", { name: "שליחת ההזמנה" });
   await expect(d).toContainText("סה״כ: ₪216.00");
   await send.tap();
@@ -148,12 +165,13 @@ test("his discount changed since: the new prices are shown before anything goes"
 test("the choice is kept over a reload, and a card that was closed is said", async ({ browser, baseURL }) => {
   const s = new Server();
   const { page, done } = await open(browser, baseURL, s);
+  await openCart(page);
   await pick(page, box(page), "הצפון", "צעצועי הצפון");
   await page.reload();
+  // The cart opens again by itself, as it was.
   await expect(box(page)).toContainText("צעצועי הצפון");
-  await expect(page.locator(`[data-pid="${CAR.id}"]`)).toContainText("₪30.00");
+  await expect(price(page, CAR.id)).toContainText("₪30.00");
   s.cards = s.cards.slice(1);
-  await openCart(page);
   await drawer(page).getByRole("button", { name: "שליחת ההזמנה" }).tap();
   await expect(drawer(page).getByRole("alert")).toContainText("כבר לא פעיל ברווחית");
   expect(s.orders).toEqual([]);
@@ -165,11 +183,166 @@ test("a customer sees none of it, and his minimum stays", async ({ browser, base
   s.shop = newShop();
   const { page, done } = await open(browser, baseURL, s);
   await expect(page.getByText(/מינימום הזמנה: ₪/)).toBeVisible();
-  await expect(box(page)).toHaveCount(0);
-  await openCart(page);
+  await expect(page.getByRole("region", { name: "מחיר ההזמנה" })).toHaveCount(0);
+  await expect(page.getByRole("navigation", { name: "תפריט הניהול" })).toHaveCount(0);
+  await page.getByRole("button", { name: "העגלה (3\u00a0יח׳) · ₪114.00" }).last().tap();
   await expect(drawer(page).getByRole("button", { name: "שליחת הזמנה למנהל" })).toBeDisabled();
+  await expect(drawer(page).getByRole("button", { name: /שינוי המחיר/ })).toHaveCount(0);
   await expect(drawer(page).getByRole("region", { name: "לקוח ההזמנה" })).toHaveCount(0);
   expect(s.searches).toEqual([]);
+  await done();
+});
+
+// --------------------------------------------------------------------------------------- prices of this order only --
+
+const percent = async (page: Page, within: ReturnType<typeof drawer> | Page, n: string) => {
+  const p = within.getByRole("region", { name: "מחיר ההזמנה" });
+  await p.getByRole("button", { name: /^מחיר/ }).tap();
+  await p.getByLabel("הנחה לכל ההזמנה").fill(n);
+  await p.getByRole("button", { name: "אישור" }).tap();
+};
+const unit = (page: Page) => page.getByRole("region", { name: "מחיר בהזמנה הזאת" });
+const send = (page: Page) => drawer(page).getByRole("button", { name: "שליחת ההזמנה" });
+const cents = (n: number) => Math.round(n * 100);
+/** The sum on the screen, the sum of the order and the sum of its lines are one number. */
+const sameSum = async (s: Server, shown: string) => {
+  const total = cents(Number(shown.replace(/[^\d.]/g, "")));
+  expect(cents(s.orders[0].total as number)).toBe(total);
+  expect(s.items.reduce((n, i) => n + cents((i.unit_price as number) * (i.quantity as number)), 0)).toBe(total);
+};
+const sum = (page: Page) => drawer(page).getByText("סה״כ", { exact: true }).locator("xpath=following-sibling::span").innerText();
+
+test("a percentage for the whole order and a price by hand: they stay over a reload and a customer, and are stored as they stand", async ({ browser, baseURL }) => {
+  const s = new Server();
+  const { page, done } = await open(browser, baseURL, s, { [CAR.id]: line(CAR, 3), [LEGO.id]: line(LEGO, 4) });
+  const order = page.getByRole("region", { name: "מחיר ההזמנה" });
+  await expect(order.getByRole("button")).toHaveText(/מחיר\s*רגיל/);
+  await percent(page, page, "12.5");
+  await expect(order).toContainText("הנחה של 12.5% לכל ההזמנה");
+  await expect(price(page, LEGO.id)).toContainText("₪52.50");
+  await expect(price(page, CAR.id)).toContainText("₪33.25");
+  // The price of one product, at the top of its page.
+  await price(page, CAR.id).getByRole("link").first().tap();
+  await expect(unit(page).getByLabel("מחיר ליחידה")).toHaveValue("33.25");
+  expect((await unit(page).boundingBox())!.y).toBeLessThan((await page.getByRole("heading", { level: 1 }).boundingBox())!.y - 300); // above the photo
+  await unit(page).getByLabel("מחיר ליחידה").fill("20.1");
+  await unit(page).getByLabel("מחיר ליחידה").press("Enter");
+  await expect(unit(page)).toContainText("מחיר ידני");
+  await expect(unit(page).getByRole("button", { name: "החזרה ל־₪33.25" })).toBeVisible();
+  await noSideways(page);
+  await page.reload();
+  await expect(unit(page).getByLabel("מחיר ליחידה")).toHaveValue("20.10");
+  await page.getByRole("link", { name: "הקטלוג" }).first().tap();
+  await expect(price(page, CAR.id)).toContainText("₪20.10");
+  await expect(price(page, CAR.id)).toContainText("מחיר ידני");
+  await expect(order).toContainText("הנחה של 12.5% לכל ההזמנה");
+  await openCart(page);
+  // His 10% do not come on top of the 12.5, his special price is what they come off, and the price by hand stays.
+  await pick(page, box(page), "הצפון", "צעצועי הצפון");
+  await expect(box(page).getByRole("status")).toHaveText("המחירים נשארו לפי ההנחה של 12.5% שקבעתם להזמנה, במקום ההנחה הקבועה של צעצועי הצפון (10%).");
+  await expect(drawer(page)).toContainText("סה״כ: ₪60.30");
+  await expect(drawer(page)).toContainText("סה״כ: ₪210.00");
+  const shown = await sum(page);
+  await send(page).tap();
+  await expect(page.locator("main")).toContainText("ההזמנה של צעצועי הצפון שמורה.");
+  expect(s.items).toMatchObject([{ product_id: CAR.id, unit_price: 20.1, quantity: 3, manual_price: true }, { product_id: LEGO.id, unit_price: 52.5, quantity: 4, manual_price: true }]);
+  await sameSum(s, shown);
+  // The next order begins with the ordinary prices.
+  await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
+  await expect(order.getByRole("button")).toHaveText(/מחיר\s*רגיל/);
+  await expect(price(page, CAR.id)).toContainText("₪38.00");
+  await expect(price(page, LEGO.id)).toContainText("₪60.00");
+  await done();
+});
+
+test("in the cart: a price by hand is never \"changed\", another one is, and it can be put back", async ({ browser, baseURL }) => {
+  const s = new Server();
+  const { page, done } = await open(browser, baseURL, s, { [CAR.id]: line(CAR, 3), [LEGO.id]: line(LEGO, 4) });
+  await openCart(page);
+  const d = drawer(page), change = (p: typeof CAR) => d.getByRole("button", { name: new RegExp(`^שינוי המחיר, .* ליחידה — ${p.name.replace(/[/()]/g, "\\$&")}$`) });
+  const field = d.getByRole("textbox", { name: /^מחיר ליחידה/ });
+  await change(CAR).tap();
+  await expect(field).toHaveValue("38.00");
+  await field.fill("-5");
+  await field.press("Enter");
+  await expect(d.getByRole("alert")).toContainText("זה לא מחיר");
+  await change(CAR).tap();
+  await field.fill("0");
+  await field.press("Enter");
+  await expect(d).toContainText("סה״כ: ₪0.00");
+  await d.getByRole("button", { name: `החזרת המחיר הרגיל — ${CAR.name}` }).tap();
+  await expect(d).toContainText("סה״כ: ₪114.00");
+  await expect(d.getByText("מחיר ידני")).toHaveCount(0);
+  await change(CAR).tap();
+  await field.fill("35,5");
+  await field.press("Enter");
+  await expect(d).toContainText("סה״כ: ₪106.50");
+  await pick(page, box(page), "עכו", "קיוסק עכו");
+  await expect(box(page).getByRole("status")).toBeEmpty(); // he has no discount: nothing changed
+  // Both prices are others in Rivhit by now.
+  s.shop.products = s.shop.products.map((p) => (p.id === CAR.id ? { ...p, price: 41 } : p.id === LEGO.id ? { ...p, price: 61 } : p));
+  await send(page).tap();
+  await expect(d.getByRole("alert")).toContainText(`המחיר התעדכן מאז שהוספתם לעגלה: ${LEGO.name}.`);
+  await expect(d.getByRole("alert")).not.toContainText(CAR.name);
+  expect(s.orders).toEqual([]);
+  await expect(d).toContainText("סה״כ: ₪106.50");
+  const shown = await sum(page);
+  await send(page).tap();
+  await expect(page.locator("main")).toContainText("ההזמנה של קיוסק עכו שמורה.");
+  expect(s.items).toMatchObject([{ product_id: CAR.id, unit_price: 35.5, manual_price: true }, { product_id: LEGO.id, unit_price: 61, manual_price: false }]);
+  await sameSum(s, shown);
+  await done();
+});
+
+test("odd percentages: every line in whole agorot, and the sum on the screen is the sum that is stored; 100 is a gift", async ({ browser, baseURL }) => {
+  for (const [pct, unitCar] of [["7.77", 35.05], ["100", 0]] as const) {
+    const s = new Server();
+    const cart = Object.fromEntries(PRODUCTS.map((p, i) => [p.id, line(p, p.display_qty * (i + 1))]));
+    const { page, done } = await open(browser, baseURL, s, cart);
+    await openCart(page);
+    await percent(page, drawer(page), pct);
+    await expect(drawer(page).getByRole("region", { name: "מחיר ההזמנה" })).toContainText(`הנחה של ${pct}%`);
+    await pick(page, box(page), "עכו", "קיוסק עכו");
+    const shown = await sum(page);
+    await send(page).tap();
+    await expect.poll(() => s.items.length).toBe(PRODUCTS.length);
+    expect(s.items.find((i) => i.product_id === CAR.id)).toMatchObject({ unit_price: unitCar, manual_price: true });
+    expect(s.items.every((i) => Number.isInteger(Number(((i.unit_price as number) * 100).toFixed(6))))).toBe(true);
+    await sameSum(s, shown);
+    await done();
+  }
+});
+
+test("a new customer: only the name must be there, and Rivhit may be down", async ({ browser, baseURL }) => {
+  const s = new Server();
+  s.state = { down: true, down_since: new Date().toISOString(), waiting: 1 };
+  s.push = () => [200, { ok: true, waiting: true, state: "unsure" }];
+  const { page, done } = await open(browser, baseURL, s);
+  await openCart(page);
+  const form = box(page).getByRole("form", { name: "לקוח חדש" }), save = form.getByRole("button", { name: "שמירת הלקוח" });
+  await box(page).getByRole("button", { name: "לקוח חדש" }).tap();
+  await form.getByLabel("עיר").fill("עפולה");
+  await save.tap();
+  await expect(form.getByRole("alert")).toHaveText("כתבו את שם הלקוח.");
+  await form.getByLabel(/שם הלקוח/).fill("  חנות חדשה  ");
+  await form.getByLabel(/ח\.פ\./).fill("123");
+  await save.tap();
+  await expect(form.getByRole("alert")).toContainText("9 ספרות");
+  await form.getByLabel(/ח\.פ\./).fill("51-2345678");
+  await form.getByLabel("טלפון").fill("050-0000000");
+  await save.tap();
+  await expect(box(page)).toContainText("חנות חדשה");
+  await expect(box(page)).toContainText("לקוח חדש");
+  // Kept like every choice.
+  await page.reload();
+  await expect(box(page)).toContainText("חנות חדשה");
+  await noSideways(page);
+  await send(page).tap();
+  await expect(page.locator("main")).toContainText("ההזמנה של חנות חדשה שמורה.");
+  await expect(page.locator("main")).toContainText("אין צורך להקליד אותה שוב.");
+  expect(s.orders[0]).toMatchObject({ new_customer: { name: "חנות חדשה", phone: "050-0000000", city: "עפולה", vat_number: "512345678" }, business_name: "חנות חדשה", contact_phone: "050-0000000", total: 114 });
+  expect(Object.keys(s.orders[0])).not.toContain("rivhit_customer_id");
+  expect(s.items).toMatchObject([{ unit_price: 38, quantity: 3 }]);
   await done();
 });
 
