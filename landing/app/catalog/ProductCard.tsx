@@ -8,6 +8,7 @@
 // and it reads only its own quantity from the cart.
 
 import { memo, useState, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
 import ProductImage from "../components/ProductImage";
 import { putInCart, useCartQty } from "../../lib/cartStore";
 import type { CatalogRow } from "../../lib/catalogStore";
@@ -40,14 +41,17 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 /** Tapping a card. The card knows which product; what happens then is the page's. */
 export type OpenCard = (e: MouseEvent<HTMLElement>, id: string) => void;
 
-const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen }: Price & {
+const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen, typing }: Price & {
   row: CatalogRow;
   /** Its number in the grid, from 0. */
   place: number;
   discount: number;
   onOpen: OpenCard;
+  /** A manager writes an order: "הוספה" opens an empty field with the keys for numbers. For a customer one press adds one step. */
+  typing?: boolean;
 }) {
   const qty = useCartQty(row.id);
+  const [opened, setOpened] = useState(false);
   // Transient "we rounded your quantity" note.
   const [note, setNote] = useState("");
   const p = { ...row, price: row.price ?? 0 };
@@ -58,6 +62,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
   const accent = tokens.rainbowColors[place % tokens.rainbowColors.length];
 
   const setQty = (want: number) => {
+    setOpened(false);
     const { units, wasAdjusted } = putInCart(row, pays, () => want);
     setNote(wasAdjusted && units > 0 && dq > 1 ? roundedNote(p, units) : "");
   };
@@ -139,11 +144,11 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           <span className={css.price}>{ils(pays)}{perUnit}</span>
         )}
       </div>
-      {qty === 0 ? (
+      {qty === 0 && !opened ? (
         <>
           <div className={css.actions}>
             {/* One press adds one whole step. The names are for whoever hears hundreds of these buttons one after the other. */}
-            <button onClick={() => setQty(step)} aria-label={`הוספה לעגלה — ${p.name}`} className={cx(css.btnPrimary, css.addBtn)}>הוספה</button>
+            <button onClick={() => { if (typing && ffQty) flushSync(() => setOpened(true)); else setQty(step); }} aria-label={`הוספה לעגלה — ${p.name}`} className={cx(css.btnPrimary, css.addBtn)}>הוספה</button>
             {carton && cartonUnits && (
               <button
                 onClick={() => setQty(cartonUnits)}
@@ -171,11 +176,11 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
         // button on the same render that stored the line, and its CSS entrance
         // (with the in-cart badge above) is the only feedback.
         <div className={css.inCart}>
-          <Stepper qty={qty} onChange={setQty} accent={tokens.accent} step={step} label={p.name}
+          <Stepper qty={qty} onChange={setQty} accent={tokens.accent} step={step} label={p.name} typing={typing} onLeft={qty === 0 ? () => setOpened(false) : undefined}
             onCommitTyped={ffQty ? setQty : undefined} />
           {displaySold && (
             <div className={css.lineTotal}>
-              סה״כ: {describeQuantity(p, qty)}
+              {qty > 0 ? <>סה״כ: {describeQuantity(p, qty)}</> : " "}
             </div>
           )}
           {carton && cartonUnits && (

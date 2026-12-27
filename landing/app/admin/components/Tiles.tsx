@@ -11,15 +11,16 @@ type Tile = { href: string; icon: string; name: string; what: string; on?: boole
 const MAIN: Tile[] = [
   { href: "/catalog", icon: "🛒", name: "הזמנה ללקוח", what: "לכל לקוח, בכל סכום" },
   { href: "/admin/quotes", icon: "📋", name: "הצעות מחיר", what: "ליקוט ותיקון", on: ff.ff_quotes },
+  { href: "/admin/print", icon: "🧾", name: "חשבוניות", what: "מה יצא מהאתר" },
   { href: "/admin/inventory", icon: "🔢", name: "ספירת מלאי", what: "ספירה ועדכון ברווחית", on: ff.ff_inventory_count },
   { href: "/admin/finished", icon: "🚫", name: "מוצרים שנגמרו", what: "להוריד או להחזיר" },
   { href: "/admin/customers", icon: "👥", name: "לקוחות", what: "חיפוש והנחות" },
   { href: "/admin/collect", icon: "💰", name: "גבייה", what: "מי חייב וכמה" },
   { href: "/admin/reports", icon: "📊", name: "דוחות", what: "מכירות ולקוחות" },
   { href: "/admin/prices", icon: "🏷️", name: "מחירים", what: "שינוי מחיר" },
-  { href: "/admin/?tab=products", icon: "🔄", name: "קטלוג ורווחית", what: "עדכון ובדיקה" },
 ];
 const MORE: Tile[] = [
+  { href: "/admin/?tab=products", icon: "🔄", name: "קטלוג ורווחית", what: "עדכון ובדיקה" },
   { href: "/admin/hidden", icon: "🙈", name: "הסתרה מהאתר", what: "קטגוריות ומוצרים" },
   { href: "/admin/collections", icon: "🔗", name: "קישור לרשת", what: "קטלוג ללקוח" },
   { href: "/admin/team", icon: "🔑", name: "הרשאות", what: "מי רואה מה" },

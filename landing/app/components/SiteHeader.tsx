@@ -103,10 +103,10 @@ export default function SiteHeader() {
   const pathname = norm(usePathname());
   const onQuotes = pathname === "/admin/quotes";
   const inAdmin = pathname === "/admin" || pathname.startsWith("/admin/");
-  // The menu of a manager. In the catalogue it stands there on a phone instead of the strip, which speaks to customers. As long
+  // The menu of a manager. Outside the management it stands there on a phone instead of the strip, which speaks to customers. As long
   // as nobody knows who is here, lib/headGuard.ts does: the place is kept for a manager, and nobody else sees the page move.
-  const inShop = pathname === "/catalog" || pathname === "/product";
-  const menu = (inAdmin || inShop) && (isManager || loading);
+  // On every page: he opens the site on the home page, and looks for his work there.
+  const menu = isManager || loading;
   // Remember the route for the catalogue's "return to where I was" (lib/catalogReturn.ts).
   useEffect(() => { noteRoute(pathname); wentTo(pathname); }, [pathname]);
 
@@ -210,7 +210,7 @@ export default function SiteHeader() {
     <>
     <header ref={headerRef} className={styles.header}>
       {/* רצועת אמון עליונה — מסר שירות + פרטי קשר (אם הוזנו) */}
-      <div className={menu && inShop ? `${styles.strip} ${isManager ? styles.notOnPhone : styles.notForManager}` : styles.strip}>
+      <div className={menu && !inAdmin ? `${styles.strip} ${isManager ? styles.notOnPhone : styles.notForManager}` : styles.strip}>
         <div className={styles.stripInner}>
           <p className={styles.stripMsg}>
             <span className={styles.stripPart}>

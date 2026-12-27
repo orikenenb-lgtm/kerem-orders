@@ -766,3 +766,9 @@
     transform: none;
   }
 }
+
+/* A manager has his work here (home/ManagerHome.tsx), and nobody else an empty place. */
+.work { max-width: 1200px; margin: 0 auto; }
+.work:empty { display: none; }
+:global(html[data-manager]) .work:empty { display: block; min-height: 640px; }
+:global(html[data-manager]) .notForManager { display: none; }

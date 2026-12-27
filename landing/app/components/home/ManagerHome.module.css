@@ -1,0 +1,16 @@
+/* The first screen of a manager (ManagerHome.tsx). Few things, big enough for a thumb without glasses. */
+.hello { margin: 0 0 0.8rem; font-family: var(--font-rubik), system-ui, sans-serif; font-weight: 800; font-size: clamp(1.5rem, 6vw, 2.1rem); line-height: 1.2; color: #27163F; }
+.big { display: flex; align-items: center; gap: 1rem; min-height: 92px; padding: 0.9rem 1.3rem; margin-bottom: 0.8rem; border-radius: 24px; background: linear-gradient(125deg, #5B21B6, #6D28D9 55%, #3B3FB8); color: #fff; text-decoration: none; box-shadow: 0 10px 26px rgba(76, 29, 149, 0.28); }
+.go { background: #FFD84D; color: #27163F; box-shadow: 0 10px 26px rgba(180, 130, 0, 0.25); }
+.big b { display: block; font-family: var(--font-rubik), system-ui, sans-serif; font-weight: 800; font-size: 1.5rem; line-height: 1.2; }
+.big small { font-size: 1rem; line-height: 1.3; }
+.bigIcon { font-size: 2.1rem; line-height: 1; }
+.grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.7rem; }
+.grid li { display: grid; }
+.place { display: grid; justify-items: center; align-content: center; gap: 0.15rem; min-height: 118px; padding: 0.8rem 0.5rem; border-radius: 22px; border: 1px solid #E4D8F7; background: #fff; color: #27163F; text-align: center; text-decoration: none; box-shadow: 0 3px 12px rgba(39, 22, 63, 0.07); }
+.place b { font-family: var(--font-rubik), system-ui, sans-serif; font-weight: 700; font-size: 1.15rem; line-height: 1.2; }
+.place small { font-size: 0.9rem; line-height: 1.25; color: #5A4A72; }
+.icon { font-size: 2rem; line-height: 1.1; }
+.big:active, .place:active { transform: scale(0.98); }
+.big:focus-visible, .place:focus-visible { outline: 3px solid #FFC400; outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .big:active, .place:active { transform: none; } }

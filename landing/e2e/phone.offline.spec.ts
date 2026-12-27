@@ -98,7 +98,7 @@ test("management: big buttons, all of them lead somewhere", async ({ browser, ba
   await expect(tiles).toBeVisible();
   await tiles.getByRole("button", { name: /עוד/ }).tap();
   const links = await tiles.getByRole("link").evaluateAll((all) => all.map((a) => (a as HTMLAnchorElement).href));
-  expect(links.length).toBe(15);
+  expect(links.length).toBe(16);
   for (const href of links) expect((await page.request.get(href)).status(), href).toBe(200);
   await noSideways(page);
   await tiles.getByRole("link", { name: /קטלוג ורווחית/ }).tap();
@@ -213,7 +213,7 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
 test("the menu of a manager: on every screen of his, one row of 44 px, the page he is on in view", async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager" });
   for (const [path, name] of [["catalog/", "הזמנה חדשה"], ["admin/", "הזמנות"], ["admin/quotes/", "הצעות מחיר"], ["admin/print/", "חשבוניות"], ["admin/customers/", "לקוחות"], ["admin/prices/", "פריטים ומחירים"], ["admin/inventory/", "מלאי"], ["admin/collect/", "גבייה"], ["admin/reports/", "דוחות"],
-    ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
+    ["admin/finished/", ""], ["admin/hidden/", ""], ["admin/collections/", ""], ["admin/team/", ""], ["admin/agents/", ""], ["admin/images-review/", ""], ["", ""], ["account/", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנה חדשה"]]) {
     await page.goto(path);
     if (name === "חשבוניות") await expect(page.getByRole("heading", { name: "חשבוניות מהאתר" })).toBeVisible();
     const links = menu(page).getByRole("link"), here = menu(page).locator("[aria-current]");
@@ -238,7 +238,7 @@ test("nothing moves when the page comes to life: the menu of a manager has its p
     const { page, close } = await open(browser, baseURL, "catalog/", { role });
     await expect(page.locator(".kt-card[data-pid]").first()).toBeVisible();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("kt_identity_v1"))).toContain(role);
-    for (const path of role === "manager" ? ["catalog/", "admin/customers/"] : ["catalog/"]) {
+    for (const path of role === "manager" ? ["", "catalog/", "admin/customers/"] : ["", "catalog/"]) {
       const top = async () => (await box(page.locator("main"))).y;
       // The page as it comes, before a line of it has run. The files are held back: if they failed, it would load itself again.
       const js = /\/_next\/static\/chunks\/.*\.js/;
@@ -248,11 +248,32 @@ test("nothing moves when the page comes to life: the menu of a manager has its p
       const before = await top();
       await page.unroute(js);
       await page.goto(path);
-      if (role === "manager") await expect(menu(page)).toBeVisible(); else await expect(page.locator(".kt-card[data-pid]").first()).toBeVisible();
+      if (role === "manager") await expect(menu(page)).toBeVisible(); else await expect(page.locator(path ? ".kt-card[data-pid]" : "main h1").first()).toBeVisible();
+      if (!path) await page.waitForTimeout(600);
       expect(await top(), `${role}, ${path}`).toBe(before);
     }
     await close();
   }
+});
+
+test("a manager opens the site: his work in big buttons, and the order that he began first. A customer sees the shop", async ({ browser, baseURL }) => {
+  const { page, close } = await open(browser, baseURL, "", { role: "manager", cart: { [PRODUCTS[3].id]: { name: PRODUCTS[3].name, price: 38, qty: 3 } } });
+  const main = page.locator("main");
+  await expect(main.getByRole("heading", { level: 1 })).toContainText("מה עושים?");
+  await expect(main.getByRole("link", { name: "לקטלוג", exact: true })).toHaveCount(0);
+  for (const name of ["הוספת מוצרים", "הזמנות", "הצעות מחיר", "חשבוניות", "לקוחות", "גבייה", "מלאי"]) {
+    const link = main.getByRole("link", { name: new RegExp(`^\\W*${name}`) }).first();
+    await expect(link, name).toBeVisible();
+    expect((await page.request.get((await link.getAttribute("href"))!)).status(), name).toBe(200);
+  }
+  await noSideways(page);
+  await main.getByRole("link", { name: /המשך ההזמנה/ }).tap();
+  await expect(page.getByRole("dialog", { name: "עגלת הקניות" })).toBeVisible();
+  await close();
+  const other = await open(browser, baseURL, "", { role: "customer" });
+  await expect(other.page.locator("main").getByRole("link", { name: "לקטלוג", exact: true })).toBeVisible();
+  await expect(other.page.getByText("מה עושים?")).toHaveCount(0);
+  await other.close();
 });
 
 test("a customer has no menu and no prices to change, and does not download them", async ({ browser, baseURL }) => {
@@ -263,10 +284,11 @@ test("a customer has no menu and no prices to change, and does not download them
     page.on("response", (r) => { if (/\/_next\/static\/.*\.js/.test(r.url())) void r.text().then((t) => { code += t; }, () => undefined); });
     await page.goto("catalog/");
     await page.locator(".kt-card[data-pid] a").first().tap();
-    await expect(page.getByRole("button", { name: /הוספה לעגלה/ })).toBeVisible();
+    await expect(page).toHaveURL(/\/product\//);
+    await expect(page.getByRole("button", { name: "בחרו כמות להוספה לעגלה" })).toBeVisible();
     await page.goto(`product/?id=${PRODUCTS[0].id}`);
     await page.goto("account/");
-    await expect(menu(page)).toHaveCount(0);
+    await expect(menu(page)).toHaveCount(role === "manager" ? 1 : 0);
     await page.waitForLoadState("networkidle");
     seen[role] = code;
     await close();

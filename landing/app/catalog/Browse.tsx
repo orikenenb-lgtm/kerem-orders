@@ -388,6 +388,7 @@ const Grid = memo(function Grid({ rows, priceMap, discount, question, density, r
   restored: CatalogReturn | null;
   onOpen: OpenCard;
 }) {
+  const { isManager } = useAuth();
   const { count, end } = usePages(question, rows.length, density, restored ? restored.pages * PAGE : 0);
   // Behind an open product there is no place yet: Catalog.tsx does it later.
   useLayoutEffect(() => (restored && productInAddress() === null ? hold(restored) : undefined), [restored]);
@@ -396,7 +397,7 @@ const Grid = memo(function Grid({ rows, priceMap, discount, question, density, r
       <PaperNote shown={Math.min(count, rows.length)} total={rows.length} />
       <div data-density={density} className={css.grid} style={{ display: "grid", gridTemplateColumns: gridColumns(density) }}>
         {rows.slice(0, count).map((p, i) => (
-          <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} />
+          <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} typing={isManager} />
         ))}
       </div>
       <div ref={end} aria-hidden="true" />

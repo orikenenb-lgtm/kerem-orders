@@ -1692,3 +1692,9 @@
     display: none;
   }
 }
+
+/* The photo and the name of a cart line, for a manager: a press opens the product. */
+.thing { display: block; border: none; background: none; padding: 0; margin: 0; font: inherit; color: inherit; text-align: start; cursor: pointer; min-height: 44px; }
+.lineInfo > .thing { margin-bottom: -10px; }
+.thing:focus-visible { outline: 3px solid var(--kp-violet, #6D28D9); outline-offset: 2px; border-radius: 10px; }
+.lineGo { color: #6D28D9; font-weight: 700; font-size: 0.85em; white-space: nowrap; }

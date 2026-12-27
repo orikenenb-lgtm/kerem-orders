@@ -6,6 +6,7 @@
 // placeOrder reads everything fresh from the database before it sends anything.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import PhoneBar, { barItem, CartFace, finishName } from "../components/PhoneBar";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
@@ -55,6 +56,11 @@ const DOUBLE_TAP_MS = 500;
 
 const OFFLINE = "אין חיבור לאינטרנט, וההזמנה לא נשלחה. העגלה שמורה: נסו שוב כשהחיבור יחזור.";
 
+/** A manager gets from a line to its product: the page of the product takes the place of the open cart in the history. */
+function Thing({ at, label, children }: { at: (() => void) | null; label?: string; children: ReactNode }) {
+  return at ? <button type="button" onClick={at} aria-label={label} className={css.thing}>{children}</button> : <>{children}</>;
+}
+
 /** The open cart is a step of its own in the history, so the phone's back button closes it and does not leave the
  *  catalogue. The step says whose cart it is: whoever signs in next in this page does not find it open. */
 const cartStep = () => (window.history.state as { ktCart?: string } | null)?.ktCart;
@@ -82,6 +88,7 @@ export type Placed = { id: string; /** The customer a manager ordered for. */ fo
 /** `away`: a product is open, and a product has no cart button beside it. */
 export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (p: Placed) => void }) {
   const { session, profile, loading, isManager, refreshProfile } = useAuth();
+  const router = useRouter();
   const chosen = useOrderFor();
   /** The customer a manager orders for. A customer orders for himself, whatever is stored on his phone. */
   const forWhom = isManager ? chosen : null;
@@ -497,11 +504,13 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     const press = (n: number) => { if (performance.now() - tookOutAt.current >= DOUBLE_TAP_MS) changeLineQty(n); };
                     return (
                       <div key={l.id} className={css.line} style={{ flexWrap: ffCartDelete ? "wrap" : undefined }}>
+                        <Thing at={isManager && row ? () => router.replace(`/product/?id=${encodeURIComponent(l.id)}`) : null} label={`למוצר ${l.name}`}>
                         <div className={css.thumb}>
                           <ProductImage pictureLink={row?.picture_link ?? l.picture_link} name={l.name} rotation={row?.rotation_override ?? 0} imgStyle={{ mixBlendMode: "multiply" }} />
                         </div>
+                        </Thing>
                         <div className={css.lineInfo} style={{ minWidth: ffCartDelete ? 160 : undefined }}>
-                          <div className={css.lineName}>{l.name}</div>
+                          <Thing at={isManager && row ? () => router.replace(`/product/?id=${encodeURIComponent(l.id)}`) : null}><div className={css.lineName}>{l.name}{isManager && row && <span className={css.lineGo}> לשינוי ←</span>}</div></Thing>
                           {kit ? <kit.LinePrice id={l.id} name={l.name} price={l.price} byHand={!!priceMap.get(l.id)?.under}
                             regular={row?.price === null || row?.price === undefined ? null : regularPrice(l.id, row.price, priceMap, discount)} />
                             : <div className={css.lineMeta}>{ils(l.price)} ליח׳</div>}
@@ -513,7 +522,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                           )}
                         </div>
                         <div className={css.lineCtrls} style={{ marginInlineStart: ffCartDelete ? "auto" : undefined }}>
-                        <Stepper qty={l.qty} accent={tokens.accent} compact step={lineStep} label={l.name}
+                        <Stepper qty={l.qty} accent={tokens.accent} compact step={lineStep} label={l.name} typing={isManager}
                           onCommitTyped={ffQty ? changeLineQty : undefined}
                           onChange={press} />
                         {ffCartDelete ? (
@@ -569,7 +578,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                   {/* An order that was refused may need the new build of the site: then only what
                       he typed himself holds it up, not what his profile filled in (AutoUpdate). */}
                   <input aria-label="שם איש קשר" data-autoupdate={error && typedName === null ? "ignore" : undefined} autoComplete="name" placeholder="שם איש קשר" value={contactName} onChange={(e) => setContactName(e.target.value)} className={css.field} />
-                  <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" dir="ltr" style={{ textAlign: "right" }} />
+                  {/* A manager types no number: the one of the customer goes along by itself. */}
+                  {!isManager && <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" dir="ltr" style={{ textAlign: "right" }} />}
                   <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={css.field} style={{ resize: "vertical" }} />
                 </div>
                 </fieldset>

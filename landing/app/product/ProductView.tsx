@@ -14,7 +14,7 @@ import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
 import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
 import { useAuth } from "../../lib/auth";
-import { putInCart, wantCart } from "../../lib/cartStore";
+import { putInCart, useCartQty, wantCart } from "../../lib/cartStore";
 import { refreshCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
@@ -154,7 +154,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
   const choose = (n: number, typed = 0) => { setQty(sold(n)); setDraft(null); setRounded(!!packName && typed > 0 && sold(n) !== typed); };
   /** Under the least that is sold there is only nothing: rounded up, "−" would never get below it. */
   const less = () => { const n = sold(effectiveQty - step); choose(n < effectiveQty ? n : 0); };
-  const kit = useManagerKit(!!staff);
+  const kit = useManagerKit(!!staff), has = useCartQty(p.id);
   // His neighbours in the list of names: under a watch other watches. The first eight of a category were the same under everything.
   const similar = useMemo(() => {
     if (!p.category) return NONE;
@@ -236,6 +236,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               <button type="button" aria-label="פחות" onClick={less} className={ui.stepBtn}>−</button>
               {/* As long as he did not change it, there is nothing to lose in a new build of the site (AutoUpdate). */}
               <input value={draft ?? effectiveQty} aria-label="כמות" data-autoupdate={draft === null && qty === 0 ? "ignore" : undefined}
+                onFocus={staff ? () => { if (draft === null) setDraft(""); } : undefined} placeholder={staff ? "0" : undefined}
                 onChange={(e) => { setRounded(false); setDraft(typedQuantity(e.target.value)); }}
                 onBlur={() => { if (draft !== null) choose(Number(draft), Number(draft)); }}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} inputMode="numeric" className={ui.qty} />
@@ -243,9 +244,10 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
             </div>
             <button type="button" disabled={effectiveQty === 0} onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
               {effectiveQty === 0 ? "בחרו כמות להוספה לעגלה"
-                : <><span aria-hidden="true" className={ui.wideOnly}>🛒 </span>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span></>}
+                : <><span aria-hidden="true" className={ui.wideOnly}>🛒 </span>{staff ? "הוספה להזמנה" : <>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span></>}</>}
             </button>
           </div>
+          {staff && has > 0 && added === 0 && <div className={ui.rounded}>כבר בהזמנה: {num(has)} יח׳. מה שתכתבו כאן יתווסף.</div>}
           {/* Below the button: whoever presses it right after typing must still hit it. */}
           {rounded && <div role="status" className={ui.rounded}>{roundedNote(product, qty)}</div>}
 
