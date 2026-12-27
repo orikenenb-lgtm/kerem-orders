@@ -220,6 +220,16 @@
 }
 
 /* On a phone the products come first: the banner is one line beside the button of the tools. Its title is still read out. */
+/* The place of "מחיר" (orderPrice.module.css), until it is here. */
+.priceWait {
+  height: 47px;
+  margin: 0.5rem 0;
+}
+@media screen and (max-width: 639px) {
+  .priceWait {
+    margin: -0.5rem 0 0;
+  }
+}
 .phoneLine {
   display: none;
 }

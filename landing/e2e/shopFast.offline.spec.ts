@@ -194,6 +194,8 @@ const names = async (page: Page) => (await page.locator("main:not([hidden]) .kt-
 const search = (page: Page) => page.locator("#kt-catalog-search");
 const chip = (page: Page, name: string) => page.locator('[aria-label="סינון לפי קטגוריה"] button').filter({ hasText: name }).first();
 const stored = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}") as Record<string, { qty: number; price: number }>);
+/** On the page of a product: the first step, and into the cart. */
+const addOne = async (page: Page) => { await page.getByRole("button", { name: "עוד", exact: true }).tap(); await page.getByRole("button", { name: /הוספה לעגלה/ }).tap(); };
 const openLink = (page: Page, p: Product) => card(page, p).getByRole("link", { name: `פרטים על ${p.name}` });
 /** Where a card is on the screen. Not by its box: that is a little smaller under a finger. */
 const topOf = (page: Page, p: Product) => card(page, p).evaluate((e) => (e as HTMLElement).offsetTop - scrollY);
@@ -513,7 +515,7 @@ test.describe("a product opens inside the catalogue", () => {
     }
     // "To the cart" opens it, over the list at the same place.
     const was = await openAt(x.page, p);
-    await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+    await addOne(x.page);
     await x.page.getByRole("link", { name: /למעבר לעגלה/ }).tap();
     await expect(drawerOf(x.page).getByText(p.name)).toBeVisible();
     await expect(x.page).toHaveURL(/\/catalog\/$/);
@@ -551,7 +553,7 @@ test.describe("a product opens inside the catalogue", () => {
     await x.page.getByRole("button", { name: "עוד", exact: true }).tap();
     await strip.getByRole("link").first().tap();
     await expect(heading(x.page, similar[0])).toBeVisible();
-    await expect(x.page.getByLabel("כמות", { exact: true })).toHaveValue(String(similar[0].display_qty));
+    await expect(x.page.getByLabel("כמות", { exact: true })).toHaveValue("0"); // not what he chose for the one before
     expect(await x.page.evaluate(() => scrollY)).toBe(0);
     await strip.getByRole("link").nth(1).tap();
     await expect(heading(x.page, similarTo(similar[0])[1])).toBeVisible();
@@ -686,11 +688,11 @@ test.describe("one cart", () => {
     await x.page.goto("catalog/");
     await other.goto(`product/?id=${two.id}`);
     await card(x.page, one).getByRole("button", { name: "הוספה" }).tap();
-    await other.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+    await addOne(other);
     await expect(other.getByText("✓ נוסף לעגלה (1 בעגלה)")).toBeVisible();
     await expect(card(x.page, two).getByLabel(`כמות — ${two.name}`)).toHaveValue("1");
     await openLink(x.page, two).tap();
-    await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+    await addOne(x.page);
     await expect(x.page.getByText("✓ נוסף לעגלה (2 בעגלה)")).toBeVisible();
     await x.page.goBack();
     await expect(card(x.page, two).getByLabel(`כמות — ${two.name}`)).toHaveValue("2");
@@ -777,7 +779,7 @@ test("no network: the last visit, a quiet line, everything but sending works, an
   await search(x.page).fill(p.name);
   await expect(cards(x.page).first()).toContainText(p.name);
   await openLink(x.page, p).tap();
-  await x.page.getByRole("button", { name: /הוספה לעגלה/ }).tap();
+  await addOne(x.page);
   await x.page.goBack();
   await x.page.getByRole("button", { name: /העגלה \(/ }).tap();
   const drawer = x.page.getByRole("dialog", { name: "עגלת הקניות" });

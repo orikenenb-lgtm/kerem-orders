@@ -14,11 +14,14 @@ export type Price = {
   list: number | null;
   /** A price the manager set for him: final, and no discount badge beside it. */
   special: boolean;
+  /** Set by hand for this order. Only a manager has such prices. */
+  byHand: boolean;
 };
 
 export function priceOf(p: CatalogRow, { priceMap, discount }: Pick<Catalog, "priceMap" | "discount">): Price {
   const special = hasSpecialPrice(p.id, priceMap);
   const list = priceMap.get(p.id)?.all ?? p.price;
-  if (list === null && !special) return { pays: null, list, special };
-  return { pays: resolvePrice(p.id, list ?? 0, priceMap, discount), list, special };
+  const byHand = !!priceMap.get(p.id)?.under;
+  if (list === null && !special) return { pays: null, list, special, byHand };
+  return { pays: resolvePrice(p.id, list ?? 0, priceMap, discount), list, special, byHand };
 }

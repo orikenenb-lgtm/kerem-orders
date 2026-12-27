@@ -26,8 +26,9 @@ export type PriceOverrideRow = {
   price: number | string;
 };
 
-/** product_id → { mine?: number; all?: number } */
-export type PriceMap = Map<string, { mine?: number; all?: number }>;
+/** `mine`: final for whoever pays. `all`: instead of the list price. `under`: `mine` was set by hand for this order by a
+ *  manager, and this is what stands under it (lib/orderTerms.ts). */
+export type PriceMap = Map<string, { mine?: number; all?: number; under?: { mine?: number; all?: number } }>;
 
 /**
  * Index override rows for lookup. `userId` identifies the current customer;
@@ -76,7 +77,15 @@ export function resolvePrice(
   // 2. set for everyone → new list price, discount still applies.
   // 3. otherwise the synced Rivhit price.
   const base = entry?.all !== undefined ? entry.all : Number(listPrice) || 0;
+  // More than 99 is never a customer's discount (discountPct): it is a manager's percentage on one order, and 100 is a gift.
+  if (discount > 99 && discount <= 100) return discount === 100 ? 0 : money((base * (100 - discount)) / 100);
   return applyDiscount(base, discount);
+}
+
+/** The price without the one that was set by hand: what "put back" leads to. */
+export function regularPrice(productId: string, listPrice: number, map: PriceMap, discount: number): number {
+  const under = map.get(productId)?.under;
+  return resolvePrice(productId, listPrice, under ? new Map([[productId, under]]) : map, discount);
 }
 
 /**

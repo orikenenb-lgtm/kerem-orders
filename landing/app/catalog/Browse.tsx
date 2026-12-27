@@ -25,7 +25,7 @@ import { writeUrlCategory } from "../../lib/urlCategory";
 import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
-import { ManagerBox } from "./CartDrawer";
+import { useManagerKit } from "./managerKit";
 import ProductCard, { cx, type OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
 
@@ -63,7 +63,7 @@ const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מו
  *  `onOpen`: a card was tapped, and this view is already remembered. */
 const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
   const c = useShopCatalog();
-  const { isManager } = useAuth();
+  const { isManager } = useAuth(), kit = useManagerKit(isManager);
   const { vatIncluded } = useShopSettings();
   const [input, setInput] = useState(restored?.input ?? "");
   const [category, setCategory] = useState(restored?.activeCat ?? "all");
@@ -202,7 +202,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           </ul>
         </div>
       </section>
-      {isManager ? <ManagerBox /> : <InfoRow discount={c.discount} />}
+      {isManager ? (kit ? <kit.OrderPercent top /> : <div aria-hidden="true" className={css.priceWait} />) : <InfoRow discount={c.discount} />}
 
       <div ref={bar} className={css.sticky}>
         <div className={css.searchWrap}>

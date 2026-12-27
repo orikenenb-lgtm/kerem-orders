@@ -1,0 +1,10 @@
+/* The menu of a manager (ManagerMenu.tsx). */
+.menu { background: #2A1846; font-family: var(--font-assistant), Assistant, sans-serif; }
+.row { list-style: none; margin: 0 auto; padding: 0 clamp(0.25rem, 3vw, 2rem); max-width: 1280px; height: 44px; display: flex; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.row::-webkit-scrollbar { display: none; }
+.row li { flex: none; display: flex; }
+.item { display: flex; align-items: center; height: 44px; padding: 0 0.8rem; box-sizing: border-box; border-bottom: 3px solid transparent; border-top: 3px solid transparent; color: #fff; font-weight: 600; font-size: 0.95rem; white-space: nowrap; text-decoration: none; }
+.item[aria-current] { background: rgba(255, 255, 255, 0.14); border-bottom-color: #FFC400; font-weight: 700; }
+.item:focus-visible { outline: 3px solid #FFC400; outline-offset: -3px; }
+@media (hover: hover) { .item:hover { background: rgba(255, 255, 255, 0.1); } }
+@media print { .menu { display: none; } }

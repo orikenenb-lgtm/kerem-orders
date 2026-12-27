@@ -9,6 +9,7 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useManagerKit } from "../catalog/managerKit";
 import { priceOf } from "../catalog/price";
 import ProductImage from "../components/ProductImage";
 import { useBigPhoto, type ShowPart } from "../components/useBigPhoto";
@@ -19,6 +20,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
 import { warmBigPhoto } from "../../lib/imageMirror";
 import { useShopCatalog } from "../../lib/orderFor";
+import { regularPrice } from "../../lib/pricing";
 import { MAX_UNITS, pluralPack, resolveQuantity, roundedNote, stepOf, typedQuantity } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
 import { ils, num, tokens } from "../../lib/ui";
@@ -128,14 +130,14 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
   const { vatIncluded } = useShopSettings();
   const product = { ...p, price: p.price ?? 0 };
   const step = ffQty ? stepOf(product) : 1;
-  /** What of `n` can be bought: whole packs, and never less than one step. */
-  const sold = (n: number) => { const x = Math.min(Math.max(n, step), MAX_UNITS); return ffQty ? resolveQuantity(product, x).units : x; };
+  /** What of `n` can be bought: nothing, or whole packs and never less than one step. */
+  const sold = (n: number) => { if (!(n > 0)) return 0; const x = Math.min(Math.max(n, step), MAX_UNITS); return ffQty ? resolveQuantity(product, x).units : x; };
   const dq = Math.floor(Number(p.display_qty) || 0);
   // Sold in packs: the same rule and the same words as on the card.
   const packName = ffQty && step > 1 && dq > 1 ? (p.display_name ?? "").trim() || "מארז" : null;
-  // What he chose stays, whatever the server sends meanwhile.
-  const [qty, setQty] = useState(step);
-  /** What he is typing. An erased field stays empty until he leaves it: when the 1 came back at once, 50 became 150. */
+  // Nothing is chosen for him (docs/DECISIONS.md, D-035). What he chose stays, whatever the server sends meanwhile.
+  const [qty, setQty] = useState(0);
+  /** What he is typing. An erased field stays empty until he leaves it: when a number came back at once, 50 became 150. */
   const [draft, setDraft] = useState<string | null>(null);
   /** The number he typed was rounded up to whole packs. */
   const [rounded, setRounded] = useState(false);
@@ -143,13 +145,16 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
   const [frame, big, press] = useBigPhoto(show);
   const [missing, setMissing] = useState(false);
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
-  const { pays, list, special } = priceOf(p, c);
+  const { pays, list, special, byHand } = priceOf(p, c);
   const { discount } = c;
   // The button total reflects the quantity that will ACTUALLY be added: for
   // pack-sold products a typed number is rounded up to a whole pack, so preview
-  // the resolved units, not the raw input. An empty field counts as the least.
+  // the resolved units, not the raw input. An empty field is nothing.
   const effectiveQty = sold(draft === null ? qty : Number(draft));
   const choose = (n: number, typed = 0) => { setQty(sold(n)); setDraft(null); setRounded(!!packName && typed > 0 && sold(n) !== typed); };
+  /** Under the least that is sold there is only nothing: rounded up, "−" would never get below it. */
+  const less = () => { const n = sold(effectiveQty - step); choose(n < effectiveQty ? n : 0); };
+  const kit = useManagerKit(!!staff);
   // His neighbours in the list of names: under a watch other watches. The first eight of a category were the same under everything.
   const similar = useMemo(() => {
     if (!p.category) return NONE;
@@ -172,6 +177,9 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
         <ToCatalog onBack={onBack} className={ui.crumbLink}>הקטלוג</ToCatalog>
         {p.category ? <><span aria-hidden="true">›</span> <span>{p.category}</span></> : null}
       </nav>
+      {staff && (kit
+        ? <kit.UnitPrice id={p.id} price={pays} regular={p.price === null ? null : regularPrice(p.id, p.price, c.priceMap, c.discount)} byHand={byHand} />
+        : <div aria-hidden="true" style={{ height: 74 }} />)}
 
       <div className={ui.layout}>
         {/* Fixed 1:1 box reserves the space before the image loads, so the
@@ -206,7 +214,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               ) : special ? (
                 <>
                   <span className={ui.price} style={{ color: "#1A7A4D" }}>{ils(pays)}</span>
-                  <span className={ui.badge} style={{ color: "#fff", background: "#1A7A4D" }}>מחיר מיוחד</span>
+                  <span className={ui.badge} style={{ color: "#fff", background: "#1A7A4D" }}>{byHand ? "מחיר ידני" : "מחיר מיוחד"}</span>
                 </>
               ) : discount > 0 ? (
                 <>
@@ -225,16 +233,17 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
           <div ref={tellHeight} className={ui.buyDock}>
           <div className={ui.buyRow}>
             <div className={ui.stepper}>
-              <button type="button" aria-label="פחות" onClick={() => choose(effectiveQty - step)} className={ui.stepBtn}>−</button>
+              <button type="button" aria-label="פחות" onClick={less} className={ui.stepBtn}>−</button>
               {/* As long as he did not change it, there is nothing to lose in a new build of the site (AutoUpdate). */}
-              <input value={draft ?? effectiveQty} aria-label="כמות" data-autoupdate={draft === null && qty === step ? "ignore" : undefined}
+              <input value={draft ?? effectiveQty} aria-label="כמות" data-autoupdate={draft === null && qty === 0 ? "ignore" : undefined}
                 onChange={(e) => { setRounded(false); setDraft(typedQuantity(e.target.value)); }}
                 onBlur={() => { if (draft !== null) choose(Number(draft), Number(draft)); }}
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} inputMode="numeric" className={ui.qty} />
               <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
-            <button type="button" onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
-              <span aria-hidden="true" className={ui.wideOnly}>🛒 </span>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
+            <button type="button" disabled={effectiveQty === 0} onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
+              {effectiveQty === 0 ? "בחרו כמות להוספה לעגלה"
+                : <><span aria-hidden="true" className={ui.wideOnly}>🛒 </span>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span></>}
             </button>
           </div>
           {/* Below the button: whoever presses it right after typing must still hit it. */}
