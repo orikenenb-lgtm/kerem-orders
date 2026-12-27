@@ -233,6 +233,9 @@
     clip-path: inset(50%);
     box-shadow: none;
   }
+  .heroInner {
+    padding: 0;
+  }
   .phoneLine {
     display: flex;
     align-items: center;

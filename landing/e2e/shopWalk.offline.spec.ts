@@ -83,13 +83,13 @@ async function phone(browser: Browser, baseURL: string | undefined, db: Db, cart
 
 const card = (page: Page, p: Product) => page.locator(`.kt-card[data-pid="${p.id}"]`);
 const cartOf = (page: Page) => page.evaluate(() => Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}") as Record<string, { qty: number }>).map(([id, l]) => [id, l.qty])));
-const cartButton = (page: Page) => page.getByRole("button", { name: /^🛒 העגלה/ });
+const cartButton = (page: Page) => page.getByRole("button", { name: /^(🛒 )?העגלה/ });
 const drawer = (page: Page) => page.getByRole("dialog", { name: "עגלת הקניות" });
 const send = (page: Page) => drawer(page).getByRole("button", { name: "שליחת הזמנה למנהל" });
 const alert = (page: Page) => drawer(page).getByRole("alert");
 const sent = (page: Page) => page.getByRole("heading", { name: "ההזמנה נשלחה!" });
 const quantity = (page: Page) => page.getByLabel("כמות", { exact: true });
-const addButton = (page: Page) => page.getByRole("button", { name: /^🛒 הוספה לעגלה/ });
+const addButton = (page: Page) => page.getByRole("button", { name: /^(🛒 )?הוספה לעגלה/ });
 const search = (page: Page) => page.locator("#kt-catalog-search");
 const menu = async (page: Page, name: string) => { await page.getByRole("button", { name: "תפריט" }).tap(); await page.locator("header").getByRole("link", { name, exact: true }).tap(); };
 /** As a person does it: the cursor at the end, and one key after the other. */
@@ -245,6 +245,7 @@ test("ranges and sorting go by the price he pays: with 12% off, ₪4.40 is not i
   await page.goto("catalog/");
   const prices = () => page.locator(".kt-card[data-pid]").evaluateAll((all) => all.map((c) => Number(/₪([\d.]+)/.exec(c.textContent ?? "")![1])));
   const range = (name: string) => page.getByRole("group", { name: "סינון לפי מחיר" }).getByRole("button", { name, exact: true });
+  await page.getByRole("button", { name: "סינון ומיון" }).tap();
   await range("פחות מ־₪5").tap();
   await expect.poll(async () => (await prices()).sort((a, b) => a - b)).toEqual([0.88, 1, 1.76, 4.4, 4.84]);
   await range("₪5–10").tap();

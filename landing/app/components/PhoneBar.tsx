@@ -32,7 +32,7 @@ export default function PhoneBar({ cart }: { cart?: ReactNode }) {
   );
   const sum = cartSum(Object.values(lines));
   return (
-    <nav aria-label="ניווט מהיר" className={css.bar}>
+    <nav aria-label="הסרגל התחתון" className={css.bar}>
       {isManager && to("/admin", "🏠", "ניהול")}
       {to("/catalog", "🧸", "קטלוג")}
       {isManager && seesQuotes && to("/admin/quotes", "📋", "הצעות")}
