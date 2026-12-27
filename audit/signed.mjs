@@ -9,7 +9,7 @@ const lab = kit && await kit.open({ as: "guest", device: "phone" });
 const SITE = lab?.base ?? "https://orikenenb-lgtm.github.io/kerem-orders/";
 const PASS = kit ? "" : readFileSync(`${process.env.RUNNER_TEMP}/pass`, "utf8").trim();
 const CUSTOMER = kit ? ["person3@lab.invalid", "pass-3-word"] : ["live-check-customer@example.invalid", PASS], WORKER = kit ? ["person6@lab.invalid", "pass-6-word"] : ["live-check-worker@example.invalid", PASS], BOSS = kit ? ["person5@lab.invalid", "pass-5-word"] : ["live-check-manager@example.invalid", PASS];
-const N = Number(process.env.N_PRODUCTS || 670);
+const N = Number(process.env.N_PRODUCTS || 726);
 const out = new URL("./out/", import.meta.url).pathname; mkdirSync(out, { recursive: true });
 const { id: build, db } = await (await fetch(`${SITE}build-id.json?t=${Date.now()}`)).json();
 const TRIES = kit ? 1 : 90;
@@ -197,6 +197,10 @@ await (async () => {
   const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'); await cart.waitFor(); await p.waitForTimeout(800);
   say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
   await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:")) localStorage.removeItem(k); });
+  // The paper of an order: read only. Numbers only in the report.
+  await p.goto(`${SITE}admin/`); const paper = p.getByRole("link", { name: /^הדפסת הזמנה/ }).first(); await paper.waitFor(); await paper.tap();
+  await p.locator("article tbody tr").first().waitFor(); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
+  say("print: an order stands on its sheet", /סה״כ/.test(sheet) && /אינו חשבונית מס/.test(sheet), `${await p.locator("article tbody tr").count()} lines`);
   await p.goto(`${SITE}admin/`); say("Rivhit is down, and the page says so", true, (await p.getByTestId("rivhit-down").waitFor({ timeout: 8000 }).then(() => true, () => false)) ? "shown" : "not shown");
   await m.context.close();
 })().catch(ended("manager"));
