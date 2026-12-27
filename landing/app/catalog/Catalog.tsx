@@ -155,6 +155,8 @@ export default function Catalog() {
             {placed.pushed && <InRivhit pushed={placed.pushed} />}
             <div className={css.placedActions}>
               <button onClick={() => setPlaced(null)} className={css.btnGhost}>להזמנה נוספת</button>
+              {/* Only a manager's order has a customer: the page of the print is his. */}
+              {placed.forWhom && <button onClick={() => router.push(`/admin/print/?order=${placed.id}`)} className={css.btnGhost}>🖨 הדפסה</button>}
               <button onClick={() => router.push("/account")} className={css.btnPrimary}>ההזמנות שלי</button>
             </div>
           </div>
