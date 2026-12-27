@@ -232,6 +232,28 @@ test("the menu of a manager: on every screen of his, one row of 44 px, the page 
   await close();
 });
 
+test("nothing moves when the page comes to life: the menu of a manager has its place, and nobody else has an empty one", async ({ browser, baseURL }) => {
+  for (const role of ["manager", "customer"]) {
+    const { page, close } = await open(browser, baseURL, "catalog/", { role });
+    await expect(page.locator(".kt-card[data-pid]").first()).toBeVisible();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem("kt_identity_v1"))).toContain(role);
+    for (const path of role === "manager" ? ["catalog/", "admin/customers/"] : ["catalog/"]) {
+      const top = async () => (await box(page.locator("main"))).y;
+      // The page as it comes, before a line of it has run. The files are held back: if they failed, it would load itself again.
+      const js = /\/_next\/static\/chunks\/.*\.js/;
+      await page.route(js, () => undefined);
+      await page.goto(path, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => [...document.querySelectorAll<HTMLLinkElement>("link[rel=stylesheet]")].every((l) => l.sheet));
+      const before = await top();
+      await page.unroute(js);
+      await page.goto(path);
+      if (role === "manager") await expect(menu(page)).toBeVisible(); else await expect(page.locator(".kt-card[data-pid]").first()).toBeVisible();
+      expect(await top(), `${role}, ${path}`).toBe(before);
+    }
+    await close();
+  }
+});
+
 test("a customer has no menu and no prices to change, and does not download them", async ({ browser, baseURL }) => {
   const seen: Record<string, string> = {};
   for (const role of ["manager", "customer"]) {
