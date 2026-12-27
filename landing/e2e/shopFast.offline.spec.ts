@@ -501,7 +501,7 @@ test.describe("a product opens inside the catalogue", () => {
       await expect(x.page.locator("main#main-content")).toHaveCount(1);
       await expect(x.page.locator("main#main-content")).toBeFocused();
       expect(await x.page.evaluate(() => scrollY)).toBe(0);
-      await expect(cartButton(x.page), "nothing in it").toHaveAccessibleName("העגלה");
+      await expect(cartButton(x.page), "the product has a bar of its own").toHaveCount(0);
       await go();
       await expect(card(x.page, p)).toBeInViewport();
       expect(await entrances(), "nothing makes its entrance again").toBe(0);

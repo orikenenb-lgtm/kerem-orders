@@ -28,6 +28,8 @@ const DEFAULT_STATE: A11yState = {
 };
 
 const FONT_STEPS = ["", "110%", "125%"] as const;
+// Over the bar of a phone (PhoneBar), and over the one of an open product, whose height changes (ProductView).
+const OVER_BARS = "calc(max(76px, var(--kt-dock-h, 0px)) + 14px)";
 const FONT_LABELS = ["רגיל", "110%", "125%"] as const;
 
 // CSS for the toggle classes + focus-visible outlines. Injected once from the
@@ -217,7 +219,7 @@ export default function A11yWidget() {
         style={{
           position: "fixed",
           insetInlineStart: 20,
-          bottom: 90,
+          bottom: OVER_BARS,
           zIndex: 80,
           width: 52,
           height: 52,
@@ -248,7 +250,7 @@ export default function A11yWidget() {
           style={{
             position: "fixed",
             insetInlineStart: 20,
-            bottom: 150,
+            bottom: `calc(${OVER_BARS} + 60px)`,
             zIndex: 80,
             width: "min(300px, calc(100vw - 40px))",
             background: "#fff",

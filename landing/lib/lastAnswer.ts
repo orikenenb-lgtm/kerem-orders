@@ -24,6 +24,10 @@ whenWiped((what) => {
   if (what === "all") leftAt = Date.now();
 });
 
+/** Who holds a kept list in his hand: from the moment another one is kept under its name, or none, his is out of date. */
+const holders = new Set<(name: string) => void>();
+export const whenSaved = (tell: (name: string) => void) => { holders.add(tell); return () => { holders.delete(tell); }; };
+
 const keyOf = (uid: string, name: string) => `last:${uid}:${name}`;
 
 /** What saveLast kept under this name for the user who is signed in now. */
@@ -44,6 +48,7 @@ export async function readLast<T>(name: string): Promise<{ data: T; at: number }
 
 /** Keeps a list for his next visit. Best effort: never waits, never fails. */
 export function saveLast(name: string, data: unknown): void {
+  holders.forEach((tell) => tell(name));
   const uid = currentUid();
   if (!uid || !isStill(uid) || Date.now() - leftAt < ON_THE_WAY_MS) return;
   const key = keyOf(uid, name);

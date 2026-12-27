@@ -1,6 +1,6 @@
 /* Big buttons of the management page, on a phone only (Tiles.tsx). */
 .tiles { display: none; }
-@media (max-width: 759px) { .tiles { display: block; margin-bottom: 1.4rem; } }
+@media screen and (max-width: 759px) { .tiles { display: block; margin-bottom: 1.4rem; } }
 .grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
 .grid li { display: grid; }
 .tile { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 0.6rem; align-content: center; align-items: center; min-height: 72px; padding: 0.6rem 0.75rem; border: 1px solid rgba(120, 70, 20, 0.18); border-radius: 16px; background: #fff; color: #2B2118; text-align: start; text-decoration: none; cursor: pointer; font-family: var(--font-assistant), Assistant, sans-serif; box-shadow: 0 2px 8px rgba(80, 45, 10, 0.05); }

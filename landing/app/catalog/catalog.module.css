@@ -223,7 +223,7 @@
 .phoneLine {
   display: none;
 }
-@media (max-width: 639px) {
+@media screen and (max-width: 639px) {
   .hero {
     position: absolute;
     width: 1px;
@@ -522,7 +522,7 @@
 .tools:empty {
   display: none;
 }
-@media (max-width: 639px) {
+@media screen and (max-width: 639px) {
   .tools[data-closed] {
     display: none;
   }
@@ -1189,6 +1189,10 @@
 @media (max-width: 759px) {
   .fab {
     display: none;
+  }
+  /* The open cart takes the bar away. Its room stays, or the end of the list behind would move. */
+  body:has(.overlay) {
+    padding-bottom: calc(70px + env(safe-area-inset-bottom));
   }
 }
 .fab:hover {
