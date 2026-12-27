@@ -126,3 +126,86 @@ test("no order, no connection, and not a manager", async ({ browser, baseURL }) 
   await customer.page.waitForURL(/\/catalog\//);
   await customer.close();
 });
+
+test("a tax invoice: the series is opened once, one order gives one invoice, the first print is the original", async ({ browser, baseURL }) => {
+  const x = await open(browser, baseURL, "admin/print/?order=x"), { page } = x, asked: [string, Record<string, unknown>][] = [];
+  type Row = Record<string, unknown>;
+  let start: number | null = null, invoice: Row | null = null;
+  await page.context().route(/rpc\/paper(s_list|_\w+)/, async (route) => {
+    const name = route.request().url().split("/rpc/")[1].split("?")[0], a = (route.request().postDataJSON() ?? {}) as Row;
+    asked.push([name, a]);
+    const no = (message: string) => route.fulfill({ status: 400, contentType: "application/json", body: JSON.stringify({ code: "P0001", message, details: null, hint: null }) });
+    let out: unknown = null;
+    if (name === "paper_head") out = { email: "mail@example.invalid", motto: "", card: { address: "הגפן 3", city: "חיפה", vat: "511111111" }, invoices: { open: start !== null, next: start, prefix: "91/" } };
+    if (name === "paper_open") { start = a.p_start as number; out = {}; }
+    if (name === "paper_of") out = invoice;
+    if (name === "papers_list") out = invoice ? [invoice] : [];
+    if (name === "paper_issue") {
+      if (Number(a.p_total) > 5900 && !a.p_allocation && !a.p_without) return no("PAPER_ALLOCATION");
+      const buyer = a.p_customer as Row;
+      invoice ??= { id: "p1", number: `91/00${start}`, order_id: ID, quote_number: null, customer_name: buyer.name, total: a.p_total, issued_at: "2026-12-27T19:00:00Z", issued_name: "קובי", printed_at: null, cancelled_at: null, cancel_reason: null, booked_at: null, allocation: null,
+        doc: { ...buyer, agent: "", total: a.p_total, discount: 0, discount_percent: 0, before_vat: 4048.14, vat_sum: 728.66, vat_percent: 18, allocation: a.p_allocation, maker: "קובי", lines: lines.map((l) => ({ key: l.id, code: l.product_sku, name: l.product_name, quantity: l.quantity, gross: 7, net: 5.6, total: l.quantity * 5.6 })) } };
+      out = invoice;
+    }
+    if (name === "paper_mark") { invoice = { ...invoice!, ...(a.p_what === "printed" ? { printed_at: "2026-12-27T19:01:00Z" } : a.p_what === "booked" ? { booked_at: "2026-12-28T08:00:00Z" } : { cancelled_at: "2026-12-28T08:00:00Z", cancel_reason: a.p_reason }) }; out = invoice; }
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(out) });
+  });
+  await page.goto(`admin/print/?order=${ID}`);
+  const box = page.getByRole("region", { name: "חשבונית מס" }), sheet = page.locator("article");
+  await page.getByRole("button", { name: "חשבונית מס", exact: true }).tap();
+  // Closed: no invoice without the word of the accountant.
+  await expect(sheet).toHaveCount(0);
+  await expect(box.getByRole("button", { name: "שמירה" })).toBeDisabled();
+  await box.getByLabel("המספר הראשון").fill("1001");
+  await box.getByLabel(/תחילית/).fill("91/");
+  await expect(box).toContainText("91/001001");
+  await box.getByRole("checkbox").check();
+  await box.getByRole("button", { name: "שמירה" }).tap();
+  // The customer as he is known, and a question before it goes out.
+  await expect(box.getByLabel("שם הלקוח")).toHaveValue("צעצועי הצפון");
+  await expect(box.getByLabel("ח.פ / עוסק מורשה")).toHaveValue("511111111");
+  await box.getByRole("button", { name: "הוצאת חשבונית מס" }).tap();
+  expect(asked.some(([n]) => n === "paper_issue")).toBe(false);
+  await box.getByRole("button", { name: "כן, להוציא" }).tap();
+  await expect(sheet.getByRole("heading").first()).toHaveText("חשבונית מס");
+  await expect(sheet).toContainText("91/001001");
+  await expect(sheet).toContainText("מקור");
+  await expect(sheet).toContainText("ע-מ/ת-ז: 511111111");
+  await expect(sheet).toContainText('סה"כ לתשלום:4,776.80');
+  expect(asked.filter(([n]) => n === "paper_issue").map(([, a]) => [a.p_order, a.p_total])).toEqual([[ID, 4776.8]]);
+  // He went back from the print window: it is still the original. Then he printed, and the next one is a copy.
+  await page.getByRole("button", { name: /הדפסה או שמירה/ }).tap();
+  await page.getByRole("button", { name: "לא, אדפיס שוב" }).tap();
+  await expect(sheet).toContainText("מקור");
+  await page.getByRole("button", { name: /הדפסה או שמירה/ }).tap();
+  await page.getByRole("button", { name: "כן", exact: true }).tap();
+  await expect(sheet).toContainText("העתק");
+  // It is there after a reload too, and on the list until it is entered in Rivhit.
+  await page.goto("admin/print/");
+  await expect(page.locator("main")).toContainText("חשבונית אחת מחכה להכנסה לרווחית.");
+  await page.getByRole("button", { name: "הוכנסה לרווחית?" }).tap();
+  await expect(page.locator("main")).toContainText("הכול הוכנס לרווחית.");
+  await page.getByRole("link", { name: "פתיחה" }).tap();
+  await expect(sheet).toContainText("91/001001");
+  await box.getByRole("button", { name: "ביטול החשבונית" }).tap();
+  await box.getByLabel("למה לבטל?").fill("טעות בכמות");
+  await box.getByRole("button", { name: "לבטל את החשבונית" }).tap();
+  await expect(sheet).toContainText("מבוטלת");
+  await x.close();
+});
+
+test("above 5,000 before VAT an invoice asks for the allocation number", async ({ browser, baseURL }) => {
+  const big = { ...ORDER, order_items: [{ ...lines[0], unit_price: 100, quantity: 80 }] };
+  const { page, close } = await open(browser, baseURL, "admin/print/?order=x", { answer: () => big });
+  await page.context().route(/rpc\/paper_\w+/, (r) => r.fulfill({ status: 200, contentType: "application/json", body: r.request().url().includes("paper_head") ? JSON.stringify({ card: {}, invoices: { open: true, next: 7, prefix: "" } }) : "null" }));
+  await page.goto(`admin/print/?order=${ID}&as=invoice`);
+  const go = page.getByRole("button", { name: "הוצאת חשבונית מס" });
+  await expect(page.getByRole("region", { name: "חשבונית מס" })).toContainText("₪6,779.66");
+  await expect(go).toBeDisabled();
+  await page.getByLabel("מספר הקצאה", { exact: true }).fill("123456789");
+  await expect(go).toBeEnabled();
+  await page.getByLabel("מספר הקצאה", { exact: true }).fill("");
+  await page.getByLabel("להוציא בלי מספר הקצאה").check();
+  await expect(go).toBeEnabled();
+  await close();
+});
