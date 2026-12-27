@@ -190,6 +190,9 @@ const codeOf = (r: Exclude<RivhitResult<unknown>, { kind: 'ok' }>): string =>
 
 const DETAILS_AT_ONCE = 50
 
+/** Everything that is open. Left out, "until" is today, and it is not documented whether that cuts off what falls due later. */
+export const openQuestion = (year: number) => ({ accounting_only: true, until_date: `31/12/${year + 2}` })
+
 /** `person`: a manager waits for it, so only what changes from hour to hour. `accept`: he believes what was held. */
 export async function sync(d: Deps, o: { deadline: number; person?: boolean; accept?: boolean }): Promise<Report> {
   const now = d.now ?? (() => Date.now())
@@ -230,7 +233,7 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
     }
     // Without the types nobody knows what an invoice is.
     if (work.known.length > 0) {
-      if (!stop() && (work.debts || o.accept)) await step('debts', 'Customer.OpenDocuments', { accounting_only: true }, { open_documents: [] }, (x) => d.db.open(parseOpen(x), o.accept === true))
+      if (!stop() && (work.debts || o.accept)) await step('debts', 'Customer.OpenDocuments', openQuestion(work.year), { open_documents: [] }, (x) => d.db.open(parseOpen(x), o.accept === true))
       if (!stop() && work.balances) await step('balances', 'Customer.List', {}, null, (x) => d.db.balances(parseBalances(x)))
       const books = work.known.filter((t) => t.role !== 'other').map((t) => t.type)
       const known = new Set(work.known.map((t) => t.type))
@@ -321,7 +324,7 @@ export async function probe(d: Deps, year: number, month: string): Promise<{ met
   }
   const types = (await look('Document.TypeList', {}, parseTypes)) as { type: number; accounting: boolean }[] | null
   const books = (types ?? []).filter((t) => t.accounting).map((t) => t.type)
-  await look('Customer.OpenDocuments', { accounting_only: true }, parseOpen)
+  await look('Customer.OpenDocuments', openQuestion(year), parseOpen)
   const range = books.length ? { from_document_type: Math.min(...books), to_document_type: Math.max(...books) } : { from_document_type: 1, to_document_type: 1 }
   const docs = (await look('Document.List', { ...range, ...monthRange(month) }, (x) => parseDocs(x, month))) as { type: number; number: number; amount: number }[] | null
   for (const x of (docs ?? []).filter((y) => books.includes(y.type)).slice(0, 3)) await look('Document.Details', { document_type: x.type, document_number: x.number }, (y) => parseLines(y, x.amount))
