@@ -213,7 +213,7 @@ await (async () => {
   await p.locator("article [data-row]").first().waitFor(); await p.waitForTimeout(1500); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
   say("print: an order stands on its sheet", /לתשלום/.test(sheet) && /עוסק מורשה 512481045/.test(sheet) && /@/.test(sheet), `${await p.locator("article [data-row]").count()} lines on ${await p.locator("article section").count()} pages`);
   if (!kit) {
-    await p.getByRole("button", { name: "הצעת מחיר", exact: true }).tap(); say("print: the order as a price quote", /הצעת מחיר/.test(await p.locator("article h1").innerText()));
+    await p.getByRole("button", { name: "הצעת מחיר", exact: true }).tap(); say("print: the order as a price quote", /הצעת מחיר/.test(await p.locator("article h1").first().innerText()));
     await p.goto(`${SITE}admin/quotes/?q=7775`); await p.getByTestId("q-print").tap(); await p.locator("article [data-row]").first().waitFor(); await p.waitForTimeout(1500);
     const q = (await p.locator("article").innerText()).replace(/\s+/g, " "); say("print: a price quote, while Rivhit is down", /06\/007775/.test(q) && /ללא מע"מ/.test(q), `${await p.locator("article [data-row]").count()} lines on ${await p.locator("article section").count()} pages`);
     say("print: the logo is there", await p.evaluate(() => { const i = document.querySelector("article img"); return !!i && i.complete && i.naturalWidth > 100; }));
