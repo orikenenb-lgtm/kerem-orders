@@ -210,12 +210,17 @@ await (async () => {
   await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:") || k.startsWith("kt_order_terms:")) localStorage.removeItem(k); });
   // The paper of an order: read only. Numbers only in the report.
   await p.goto(`${SITE}admin/`); const paper = p.getByRole("link", { name: /^הדפסת הזמנה/ }).first(); await paper.waitFor(); await paper.tap();
-  await p.locator("article tbody tr").first().waitFor(); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
-  say("print: an order stands on its sheet", /סה״כ/.test(sheet) && /אינו חשבונית מס/.test(sheet), `${await p.locator("article tbody tr").count()} lines`);
+  await p.locator("article [data-row]").first().waitFor(); await p.waitForTimeout(1500); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
+  say("print: an order stands on its sheet", /לתשלום/.test(sheet) && /עוסק מורשה 512481045/.test(sheet) && /@/.test(sheet), `${await p.locator("article [data-row]").count()} lines on ${await p.locator("article section").count()} pages`);
   if (!kit) {
     await p.getByRole("button", { name: "הצעת מחיר", exact: true }).tap(); say("print: the order as a price quote", /הצעת מחיר/.test(await p.locator("article h1").innerText()));
-    await p.goto(`${SITE}admin/quotes/?q=7775`); await p.getByTestId("q-print").tap(); await p.locator("article tbody tr").first().waitFor();
-    const q = (await p.locator("article").innerText()).replace(/\s+/g, " "); say("print: a price quote, while Rivhit is down", /הצעת מחיר 7775/.test(q) && /לפני מע״מ/.test(q) && /ח\.פ/.test(q), `${await p.locator("article tbody tr").count()} lines`);
+    await p.goto(`${SITE}admin/quotes/?q=7775`); await p.getByTestId("q-print").tap(); await p.locator("article [data-row]").first().waitFor(); await p.waitForTimeout(1500);
+    const q = (await p.locator("article").innerText()).replace(/\s+/g, " "); say("print: a price quote, while Rivhit is down", /06\/007775/.test(q) && /ללא מע"מ/.test(q), `${await p.locator("article [data-row]").count()} lines on ${await p.locator("article section").count()} pages`);
+    say("print: the logo is there", await p.evaluate(() => { const i = document.querySelector("article img"); return !!i && i.complete && i.naturalWidth > 100; }));
+    const tax = p.getByRole("button", { name: "חשבונית מס", exact: true }); // nothing is opened or issued here
+    if (await tax.waitFor({ timeout: 8000 }).then(() => true, () => false)) { await tax.tap(); const r = p.getByRole("region", { name: "חשבונית מס" }); await r.waitFor(); say("invoice: the screen opens, and the series is closed or ready", /רואה החשבון|בדקו את פרטי הלקוח/.test(await r.innerText())); }
+    else say("invoice: its button is there", false);
+    await p.goto(`${SITE}admin/print/`); say("invoice: the list opens", await p.getByRole("heading", { name: "חשבוניות מהאתר" }).waitFor().then(() => true, () => false));
     const kept = ["sjh4igj3_r180", "irm0qdm5", "0mwzcffo_r180", "5nndxbj2_r180"], there = await p.evaluate((ks) => Promise.all(ks.map((x) => fetch(`/kerem-orders/pimg/480/512481045_${x}.webp`).then((r) => r.ok))), kept);
     say("photos: the kept ones are published", there.every(Boolean), String(there));
   }
