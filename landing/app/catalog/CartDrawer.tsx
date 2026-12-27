@@ -6,6 +6,7 @@
 // placeOrder reads everything fresh from the database before it sends anything.
 
 import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import PhoneBar, { barItem, CartFace } from "../components/PhoneBar";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
 import { cartIsOpen, cartSum, cartWanted, getCart, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
@@ -142,6 +143,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const cartCloseRef = useRef<HTMLButtonElement | null>(null);
   const cartOpenerRef = useRef<HTMLButtonElement | null>(null);
+  /** The same button in the bar of a phone. One of the two is on the screen. */
+  const barOpenerRef = useRef<HTMLButtonElement | null>(null);
   // Above the button that he pressed; in a cart that is empty now, at its top.
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
@@ -195,7 +198,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // Reading the ref LATE is the point here: the usual "copy ref.current
       // into the effect" fix would capture the unmounted node.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      setTimeout(() => cartOpenerRef.current?.focus(), 0);
+      setTimeout(() => { cartOpenerRef.current?.focus(); barOpenerRef.current?.focus(); }, 0);
     };
   }, [cartOpen, uid]);
 
@@ -414,6 +417,13 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         <button ref={cartOpenerRef} onClick={openCart} aria-haspopup="dialog" className={css.fab} style={{ insetInlineStart: 20, bottom: ffMobile ? "calc(20px + env(safe-area-inset-bottom))" : 20 }}>
           🛒 העגלה ({num(itemCount)}{"\u00a0"}יח׳) · {ils(cartTotal)}
         </button>
+      )}
+
+      {!cartOpen && !away && (
+        <PhoneBar cart={(
+          <button ref={barOpenerRef} type="button" onClick={openCart} aria-haspopup="dialog" className={barItem}
+            aria-label={itemCount > 0 ? `העגלה (${num(itemCount)}\u00a0יח׳) · ${ils(cartTotal)}` : "העגלה"}><CartFace sum={cartTotal} /></button>
+        )} />
       )}
 
       {cartOpen && (

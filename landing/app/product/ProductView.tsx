@@ -6,7 +6,7 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type PointerEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { priceOf } from "../catalog/price";
@@ -34,7 +34,7 @@ const NONE: readonly CatalogRow[] = [];
 type Props = { id: string; onBack?: (e: MouseEvent) => void };
 
 /** `cart`: the link promises the cart, so the catalogue opens with it. */
-function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> & { cart?: boolean; className: string; children: string }) {
+function ToCatalog({ onBack, cart, className, children }: Pick<Props, "onBack"> & { cart?: boolean; className: string; children: ReactNode }) {
   const go = (e: MouseEvent) => { if (cart && opensHere(e)) wantCart(); onBack?.(e); };
   // With the catalogue behind it there is nothing to load ahead.
   return <Link href="/catalog" onClick={go} prefetch={onBack ? false : undefined} className={className}>{children}</Link>;
@@ -103,6 +103,19 @@ const show: ShowPart = (f, x, y) => {
 };
 /** The big photo follows the mouse. A finger moves it by itself. */
 const follow = (e: PointerEvent<HTMLDivElement>) => { if (e.pointerType === "mouse") show(e.currentTarget, e.clientX, e.clientY); };
+
+/** The page ends above the bar with "add" (page.module.css), also when an answer makes that higher. */
+const tellHeight = (dock: HTMLElement | null) => {
+  if (!dock || typeof ResizeObserver === "undefined") return;
+  const root = document.documentElement.style;
+  const seen = new ResizeObserver(() => {
+    // On a computer it is an ordinary part of the page.
+    const h = getComputedStyle(dock).position === "fixed" ? Math.ceil(dock.getBoundingClientRect().height) : 0;
+    root.setProperty("--kt-dock-h", `${h}px`);
+  });
+  seen.observe(dock);
+  return () => { seen.disconnect(); root.removeProperty("--kt-dock-h"); };
+};
 
 /** The line of a manager. Nobody else downloads it. Its place is there from the start. */
 function Staff({ p, onMoved }: { p: CatalogRow; onMoved: () => void }) {
@@ -209,6 +222,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
             {packName && <div className={ui.pack}>{packName} = {num(dq)} יחידות, נמכר ב{pluralPack(packName, 2)} שלמים</div>}
           </div>
 
+          <div ref={tellHeight} className={ui.buyDock}>
           <div className={ui.buyRow}>
             <div className={ui.stepper}>
               <button type="button" aria-label="פחות" onClick={() => choose(effectiveQty - step)} className={ui.stepBtn}>−</button>
@@ -220,7 +234,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
               <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
             <button type="button" onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
-              🛒 הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
+              <span aria-hidden="true" className={ui.wideOnly}>🛒 </span>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span>
             </button>
           </div>
           {/* Below the button: whoever presses it right after typing must still hit it. */}
@@ -229,9 +243,10 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
           {added > 0 && (
             <div role="status" className={ui.added}>
               <span>✓ נוסף לעגלה ({num(added)} בעגלה)</span>
-              <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה ולסיום הזמנה ←</ToCatalog>
+              <ToCatalog cart onBack={onBack} className={ui.addedLink}>למעבר לעגלה<span className={ui.wideOnly}> ולסיום הזמנה</span> ←</ToCatalog>
             </div>
           )}
+          </div>
           {staff && <Staff p={p} onMoved={staff} />}
         </div>
       </div>

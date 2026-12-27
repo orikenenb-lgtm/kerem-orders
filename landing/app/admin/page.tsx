@@ -23,6 +23,8 @@ import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "
 import OrderPush, { type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
+import Tiles from "./components/Tiles";
+import PhoneBar from "../components/PhoneBar";
 import type { CustomerCard } from "../../lib/orderFor";
 import { toLogin } from "../../lib/wanted";
 
@@ -109,6 +111,8 @@ export default function AdminPage() {
         {ready && <RivhitDown />}
         {ready && featureFlags.ff_quotes && <QuotesWaiting />}
 
+        {ready && tab === "orders" && <Tiles />}
+
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "2rem", flexWrap: "wrap" }}>
           {/* They are in the HTML, so they are on the screen before anything listens to a finger: until then they are off. */}
           <TabBtn ready={ready} active={tab === "orders"} onClick={() => setTab("orders")}>הזמנות</TabBtn>
@@ -119,6 +123,7 @@ export default function AdminPage() {
         {!ready || !tab ? <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
           : tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
       </main>
+      <PhoneBar />
     </>
   );
 }

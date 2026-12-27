@@ -26,11 +26,12 @@ writeFileSync(join(tmp, "freshList.mjs"), ts.transpileModule(readFileSync(join(r
 const { FreshList } = await import(pathToFileURL(join(tmp, "freshList.mjs")).href);
 // headStart.ts with a made-up phone: what it keeps, and who leaves it.
 writeFileSync(join(tmp, "phone.mjs"), `export const featureFlags = { ff_staff_fast: true };
-export const phone = { kept: null, leave: [], who: { phase: "guest", session: null }, bell: new Set() };
+export const phone = { kept: null, leave: [], who: { phase: "guest", session: null }, bell: new Set(), saved: new Set() };
 export const whenWiped = (f) => { phone.leave.push(f); };
 export const getIdentity = () => phone.who;
 export const currentUid = () => phone.who.session?.user.id ?? null;
 export const subscribe = (f) => { phone.bell.add(f); return () => { phone.bell.delete(f); }; };
+export const whenSaved = (f) => { phone.saved.add(f); return () => { phone.saved.delete(f); }; };
 export const readLast = async () => phone.kept && { data: phone.kept, at: 0 };`);
 writeFileSync(join(tmp, "headStart.mjs"), ts.transpileModule(readFileSync(join(root, "app", "admin", "components", "headStart.ts"), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
@@ -602,7 +603,7 @@ t("FreshList: 20,000 random orders of saves, removals, slow reads and other peop
 const at = async (name, fn) => { await fn(); n++; console.log("✓", name); };
 const read = () => new Promise((ok) => { setTimeout(ok, 0); });
 const soonOf = (kept) => {
-  phone.kept = kept; phone.leave = [];
+  phone.kept = kept; phone.leave = []; phone.saved.clear();
   globalThis.window = {};
   const soon = lastSoon("counts");
   delete globalThis.window;
@@ -625,6 +626,17 @@ await at("lastSoon: the last list, until the screen has the server's or somebody
   phone.leave.forEach((f) => f());
   await read();
   assert.equal(c.list(), null, "he left while it was being read");
+
+  for (const early of [true, false]) {
+    const e = soonOf([1]);
+    if (!early) await read();
+    phone.saved.forEach((f) => f("orders"));
+    if (!early) assert.deepEqual(e.list(), [1], "another list is not his business");
+    phone.saved.forEach((f) => f("counts"));
+    await read();
+    assert.equal(e.list(), null, "something else was kept under its name since, or nothing");
+    assert.equal(phone.saved.size, 0, "nothing more to listen to");
+  }
 
   featureFlags.ff_staff_fast = false;
   const d = soonOf([1]);
