@@ -2,7 +2,7 @@
 
 import { featureFlags } from "../../../lib/featureFlags";
 import { currentUid, getIdentity, subscribe, whenWiped, type Identity } from "../../../lib/identity";
-import { readLast } from "../../../lib/lastAnswer";
+import { readLast, whenSaved } from "../../../lib/lastAnswer";
 
 /**
  * The list of the last visit, read while the page's code is still starting, so it can be in the first drawing.
@@ -12,9 +12,13 @@ import { readLast } from "../../../lib/lastAnswer";
 export function lastSoon<T>(name: string): { list: () => T | null; over: () => void } {
   let got: T | null = null;
   let ended = !featureFlags.ff_staff_fast || typeof window === "undefined";
-  const over = () => { ended = true; got = null; };
+  let stop = () => {};
+  const over = () => { ended = true; got = null; stop(); };
   if (!ended) {
     whenWiped(over);
+    // This code may run long before its screen opens (a link to it is loaded ahead): an order that he sends in between
+    // makes the list old.
+    stop = whenSaved((saved) => { if (saved === name) over(); });
     void readLast<T>(name).then((x) => {
       if (!x || ended) return;
       got = x.data;

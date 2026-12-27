@@ -19,3 +19,7 @@ export const BUSINESS_LEGAL_NAME = 'כרם טויס בע"מ';
 export const BUSINESS_ID = "512481045";
 export const BUSINESS_ADDRESS = 'הירדן 3, ת"ד 246, א"ת צפוני, יבנה';
 export const BUSINESS_TAGLINE = "סיטונאות צעצועים ומתנות";
+
+/** Are "גבייה" (/admin/collect/) and "דוחות" (/admin/reports/) there? The menu of a manager shows them only then.
+ *  Turn it on when both pages are in; tests/managerMenu.test.mjs says so when it is forgotten. */
+export const MONEY_PAGES: boolean = true;

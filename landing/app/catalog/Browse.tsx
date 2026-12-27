@@ -25,7 +25,7 @@ import { writeUrlCategory } from "../../lib/urlCategory";
 import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
-import { ManagerBox } from "./CartDrawer";
+import { useManagerKit } from "./managerKit";
 import ProductCard, { cx, type OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
 
@@ -63,13 +63,15 @@ const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מו
  *  `onOpen`: a card was tapped, and this view is already remembered. */
 const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
   const c = useShopCatalog();
-  const { isManager } = useAuth();
+  const { isManager } = useAuth(), kit = useManagerKit(isManager);
   const { vatIncluded } = useShopSettings();
   const [input, setInput] = useState(restored?.input ?? "");
   const [category, setCategory] = useState(restored?.activeCat ?? "all");
   const [sort, setSort] = useState<Query["sort"]>(restored?.sort ?? "name");
   const [bucketKey, setBucketKey] = useState(restored?.priceBucket ?? "all");
   useUrlCategory(setCategory, !!restored);
+  /** On a phone the prices, the columns and the order of the list stand behind one button. */
+  const [toolsOpen, setToolsOpen] = useState(false);
   /** Also in the address: after a reload he is still in the category he chose. */
   const choose = (name: string) => { setCategory(name); writeUrlCategory(name); };
   useLinkToHere(() => { setInput(""); setBucketKey("all"); choose("all"); });
@@ -200,7 +202,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           </ul>
         </div>
       </section>
-      {isManager ? <ManagerBox /> : <InfoRow discount={c.discount} />}
+      {isManager ? (kit ? <kit.OrderPercent top /> : <div aria-hidden="true" className={css.priceWait} />) : <InfoRow discount={c.discount} />}
 
       <div ref={bar} className={css.sticky}>
         <div className={css.searchWrap}>
@@ -271,7 +273,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
         ) : null)}
         {!ffLeanSticky && <div className={css.tools}>{belowBar}</div>}
       </div>
-      {ffLeanSticky && <div className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
+      {!searching && (
+        <div className={css.phoneLine}>
+          <span className={css.phoneCount} style={{ visibility: ready ? undefined : "hidden" }}><b>{countLabel(total)}</b>{vatIncluded ? " · כולל מע״מ" : ""}</span>
+          <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((x) => !x)} className={css.phoneTools} data-on={bucket.key !== "all" || sort !== "name" ? "" : undefined}>
+            {toolsOpen ? "✕ סגירה" : bucket.key !== "all" ? `סינון: ${bucket.label}` : "סינון ומיון"}
+          </button>
+        </div>
+      )}
+      {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
       <div ref={results}>
         {/* The names of the products are h3. */}

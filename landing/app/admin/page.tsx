@@ -20,9 +20,12 @@ import { FreshList } from "./components/freshList";
 import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
+import BackupButton from "./components/BackupButton";
 import OrderPush, { type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
+import Tiles from "./components/Tiles";
+import PhoneBar from "../components/PhoneBar";
 import type { CustomerCard } from "../../lib/orderFor";
 import { toLogin } from "../../lib/wanted";
 
@@ -109,6 +112,8 @@ export default function AdminPage() {
         {ready && <RivhitDown />}
         {ready && featureFlags.ff_quotes && <QuotesWaiting />}
 
+        {ready && tab === "orders" && <Tiles />}
+
         <div style={{ display: "flex", gap: "0.5rem", marginBottom: "2rem", flexWrap: "wrap" }}>
           {/* They are in the HTML, so they are on the screen before anything listens to a finger: until then they are off. */}
           <TabBtn ready={ready} active={tab === "orders"} onClick={() => setTab("orders")}>הזמנות</TabBtn>
@@ -119,6 +124,7 @@ export default function AdminPage() {
         {!ready || !tab ? <p role="status" style={{ fontFamily: tokens.assistant, color: tokens.dim }}>טוען…</p>
           : tab === "orders" ? <OrdersTab /> : tab === "products" ? <ProductsTab /> : <CustomersTab />}
       </main>
+      <PhoneBar />
     </>
   );
 }
@@ -982,10 +988,31 @@ function ProductsTab() {
         )}
         <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
           <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>גבייה</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מי חייב, כמה וכמה זמן, עם החשבוניות הפתוחות, טלפון ותזכורת בוואטסאפ. לכל לקוח יש כרטיס: מה קנה, מתי ובכמה.</div>
+          </div>
+          <Link href="/admin/collect" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>מי חייב ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>דוחות</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מכירות לפי חודש, הלקוחות הגדולים והמוצרים הנמכרים, לפי החשבוניות ברווחית.</div>
+          </div>
+          <Link href="/admin/reports" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>פתיחת הדוחות ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>לקוחות</div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>כל מי שרשום במערכת — חיפוש לפי שם עסק, איש קשר, טלפון, אימייל או ח״פ, עם כתובת המשלוח וההזמנות של כל אחד.</div>
           </div>
           <Link href="/admin/customers" style={{ ...ghostBtn, textDecoration: "none", whiteSpace: "nowrap" }}>רשימת הלקוחות ←</Link>
+        </div>
+        <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
+          <div>
+            <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>גיבוי</div>
+            <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>הזמנות, לקוחות, מוצרים עם מחירים ומלאי, והצעות מחיר, בקובץ אקסל אחד. עובד גם כשרווחית לא עונה.</div>
+          </div>
+          <BackupButton style={ghostBtn} />
         </div>
         {featureFlags.ff_agent_customers && (
           <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>

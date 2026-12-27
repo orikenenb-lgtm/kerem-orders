@@ -97,7 +97,7 @@ for (const vp of VIEWPORTS) for (const { db, rocket } of DATABASES) {
       await page.goto("catalog/", { waitUntil: "domcontentloaded" });
       await expect(page.locator(".kt-card").first()).toBeVisible({ timeout: 30_000 });
 
-      await page.locator('button[aria-haspopup="dialog"]').first().click();
+      await page.locator('button[aria-haspopup="dialog"]:visible').first().click();
       const drawer = page.getByRole("dialog", { name: "עגלת הקניות" });
       await expect(drawer).toBeVisible();
 

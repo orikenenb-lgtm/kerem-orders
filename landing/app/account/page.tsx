@@ -4,6 +4,7 @@ import { useCallback, useDeferredValue, useEffect, useRef, useState, type ReactN
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
+import PhoneBar from "../components/PhoneBar";
 import SiteFooter from "../components/SiteFooter";
 import { StatusBadge } from "../components/StatusBadge";
 import { askSoon, lastSoon, openedAt } from "../admin/components/headStart";
@@ -80,6 +81,7 @@ export default function AccountPage() {
         {session ? <Orders key={session.user.id} userId={session.user.id} /> : <Loading />}
       </main>
       <SiteFooter />
+      <PhoneBar />
     </>
   );
 }

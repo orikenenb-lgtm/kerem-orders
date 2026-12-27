@@ -1,4 +1,4 @@
-// Tests for supabase/functions/rivhit-push/{engine,lib}.ts: an order reaches Rivhit once, whatever breaks on the way.
+// Tests for supabase/functions/rivhit-push/{engine,card,lib}.ts: an order reaches Rivhit once, and a customer card is opened once, whatever breaks on the way.
 // A fake Rivhit SERVER behind the real adapter (quotes/rivhit.ts), a fake database with the same rules as the SQL.
 import { strict as assert } from "node:assert";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -10,13 +10,14 @@ import ts from "../node_modules/typescript/lib/typescript.js";
 const here = dirname(fileURLToPath(import.meta.url));
 const functions = join(here, "..", "..", "supabase", "functions");
 const tmp = mkdtempSync(join(tmpdir(), "orders-"));
-for (const file of ["quotes/engine", "quotes/rivhit", "rivhit-push/engine", "rivhit-push/lib"]) {
+for (const file of ["quotes/engine", "quotes/rivhit", "rivhit-push/engine", "rivhit-push/card", "rivhit-push/lib"]) {
   mkdirSync(join(tmp, dirname(file)), { recursive: true });
   const js = ts.transpileModule(readFileSync(join(functions, `${file}.ts`), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   writeFileSync(join(tmp, `${file}.mjs`), js.replace(/(from ['"][^'"]+)\.ts(['"])/g, "$1.mjs$2"));
 }
 const load = (n) => import(pathToFileURL(join(tmp, `${n}.mjs`)).href);
 const E = await load("rivhit-push/engine");
+const C = await load("rivhit-push/card");
 const L = await load("rivhit-push/lib");
 const R = await load("quotes/rivhit");
 
@@ -24,9 +25,9 @@ const MIN = 60_000;
 const T0 = Date.parse("2026-12-27T10:00:00Z");
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-function world({ orders = [{}], card } = {}) {
+function world({ orders = [{}], card, accounts = {}, cards = [], stored = [] } = {}) {
   let clock = T0, tokens = 0;
-  const w = { docs: [], calls: [], mode: "up", refs: new Set(), refuse: null, cardCalls: 0, cut: null };
+  const w = { docs: [], calls: [], mode: "up", refs: new Set(), refuse: null, cut: null, accounts, cards: [...cards], stored: [...stored], refuseCard: null, learns: true };
   w.pass = (m) => { clock += m * MIN; };
   w.orders = orders.map((o, i) => ({
     id: uuid(i + 1), user_id: "u1", customer_id: 100 + i, customer_name: "לקוח", total: 74, note: "", created_at: new Date(T0).toISOString(),
@@ -49,6 +50,18 @@ function world({ orders = [{}], card } = {}) {
     if (method === "Document.List") {
       if (w.mode === "blind") return answer(504, "<html></html>");
       return answer(200, { error_code: 0, data: { document_list: w.docs.filter((d) => !d.hidden) } });
+    }
+    if (method === "Customer.List") {
+      if (w.mode === "blind") return answer(504, "<html></html>");
+      return answer(200, { error_code: 0, data: { customer_list: w.cards.filter((c) => !c.hidden) } });
+    }
+    if (method === "Customer.New") {
+      if (w.refuseCard) return answer(200, { error_code: -9, client_message: w.refuseCard });
+      if (w.mode === "no-card") return answer(504, "<html></html>");
+      // As Rivhit gives it back: the VAT number is a number.
+      const c = { customer_id: 500 + w.cards.length, first_name: b.first_name, last_name: b.last_name, phone: b.phone, city: b.city, email: b.email, vat_number: b.vat_number ?? 0, body: b, hidden: w.mode === "late" };
+      w.cards.push(c);
+      return w.mode === "up" ? answer(200, { error_code: 0, data: { customer_id: c.customer_id } }) : answer(504, "<html></html>");
     }
     assert.equal(method, "Document.New");
     if (b.prevent_duplicates && w.refs.has(b.request_reference)) return answer(200, { error_code: -107, client_message: "כפול" });
@@ -76,12 +89,32 @@ function world({ orders = [{}], card } = {}) {
         if (w.crash?.(patch)) throw new Error("crash");
         if (o.token !== token || o.lease <= clock) return false;
         assert(!("next_at" in patch) || Date.parse(patch.next_at) > clock, "the next try is in the future");
+        if ("customer_at" in patch && patch.customer_at === null) o.card_keys = null;
         Object.assign(o, patch, release ? { token: null, lease: 0 } : { lease: clock + 4 * MIN });
         return true;
       },
+      // orders_card_begin(): the same rules, and like there nothing happens between the question and the answer.
+      beginCard: async (id, token, keys, readAt) => {
+        const o = of(id);
+        assert(keys.length, "somebody it is for");
+        if (w.crash?.({ begin: true })) throw new Error("crash");
+        if (o.token !== token || o.lease <= clock) return "lost";
+        if (w.orders.some((x) => x.customer_at && (x === o || x.card_keys?.some((k) => keys.includes(k))) && Date.parse(readAt) < Date.parse(x.customer_at) + 10 * MIN)) return "wait";
+        Object.assign(o, { customer_at: new Date(clock).toISOString(), card_keys: keys, lease: clock + 4 * MIN });
+        return "go";
+      },
       taken: async (numbers, but) => w.orders.filter((o) => o.id !== but && numbers.includes(o.doc_id)).map((o) => o.doc_id),
     },
-    card: card ?? (async () => { throw new Error("no card is needed"); }),
+    card: card ?? ((o, begin) => C.findCard(cardDeps, o, begin)),
+  };
+  const ask = async (method, body) => { const r = await fetchImpl(`x/${method}`, { body: JSON.stringify(body) }); return R.classify(r.status, await r.text()); };
+  const cardDeps = {
+    now: w.deps.now, account: async (id) => w.accounts[id] ?? null, agentOf: async () => 4,
+    stored: async () => structuredClone(w.stored),
+    live: async () => { const r = await ask("Customer.List", {}); return r.kind === "ok" ? { kind: "ok", data: C.cardRows(r.data) } : r; },
+    customerNew: async (b) => { const r = await ask("Customer.New", b); if (w.crash?.({ card: true })) throw new Error("crash"); return r; },
+    learn: async (c) => { if (w.learns) w.stored.push(c); },
+    link: async (user, id) => { w.accounts[user].rivhit_customer_id = id; },
   };
   w.push = (n = 0, person = true) => E.pushOrder(w.deps, w.orders[n].id, person);
   w.run = () => E.runDue(w.deps, clock + MIN);
@@ -259,7 +292,7 @@ await test("the reversal of a cancelled quote carries our mark and is not the or
 });
 
 await test("a customer without a card: only then a card is looked for", async () => {
-  const w = world({ orders: [{ customer_id: null, agent_id: null }], card: async (o, began) => { assert.equal(await began(), true); return { kind: "ok", id: 77, agent_id: 9 }; } });
+  const w = world({ orders: [{ customer_id: null, agent_id: null }], card: async (o, begin) => { assert.equal(await begin(["name:x"], new Date(T0).toISOString()), "go"); return { kind: "ok", id: 77, agent_id: 9 }; } });
   assert.equal((await w.push()).outcome, "sent");
   assert.deepEqual([w.docs[0].customer_id, w.docs[0].body.agent_id], [77, 9]);
   assert(w.orders[0].customer_at);
@@ -317,6 +350,200 @@ await test("the card of an account", () => {
   assert.equal(who({ business_name: "צעצועי הצפון בע״מ" }).how, "name");
   assert.equal(who({ business_name: "צעצועי הצפון" }).how, "name");
   assert.equal(who({ vat_number: "000000000", phone: "123" }), null);
+});
+
+// ------------------------------------------------------------ a customer without a card
+const NEW = { name: "צעצועי הגבעה", phone: "050-7654321", city: "עכו", vat_number: "012345678" };
+const other = { customer_id: 40, first_name: "", last_name: "חנות אחרת", phone: "04-9990000", vat_number: 555555555 };
+const fresh = (x = {}, o = {}) => ({ customer_id: null, agent_id: null, user_id: "boss", customer_name: NEW.name, new_customer: { ...NEW, ...x }, ...o });
+const shop = (orders, more = {}) => world({ orders, cards: [other], accounts: { boss: { rivhit_customer_id: 1 } }, ...more });
+const made = (w) => w.cards.filter((c) => c.body).length;
+
+await test("a new customer: a card, then the document on it, and the order knows its number", async () => {
+  const w = shop([fresh()]);
+  assert.equal((await w.push()).outcome, "sent");
+  assert.deepEqual(w.calls, ["Customer.List", "Customer.New", "Document.New"]);
+  const { body } = w.cards[1];
+  assert.deepEqual([body.last_name, body.phone, body.city, body.vat_number], [NEW.name, NEW.phone, "עכו", 12345678]);
+  assert.equal(w.docs[0].customer_id, 501);
+  assert.equal(w.orders[0].customer_id, 501);
+  assert.deepEqual(w.orders[0].new_customer, NEW);
+});
+
+await test("he has a card after all, here or in Rivhit: that one is used", async () => {
+  const here = shop([fresh()], { stored: [{ rivhit_id: 60, name: "שם אחר", phone: "+972 50 765 4321", vat_number: "", email: "", agent_id: 3 }] });
+  assert.equal((await here.push()).outcome, "sent");
+  assert.deepEqual([here.calls, here.orders[0].customer_id, here.docs[0].body.agent_id], [["Document.New"], 60, 3]);
+  const there = shop([fresh({ phone: "" })], { cards: [other, { customer_id: 61, last_name: "x", vat_number: 12345678 }] });
+  assert.equal((await there.push()).outcome, "sent");
+  assert.deepEqual([made(there), there.orders[0].customer_id, there.stored[0].rivhit_id], [0, 61, 61]);
+});
+
+await test("Rivhit is down: no card is asked for, and all goes in when it is back", async () => {
+  const w = shop([fresh(), {}]);
+  w.mode = "down";
+  for (let i = 0; i < 50; i++) { await w.run(); w.pass(5); }
+  assert(!w.calls.includes("Customer.New"));
+  assert.equal(w.orders[0].customer_at, null);
+  w.mode = "up";
+  w.pass(15);
+  await w.run();
+  assert.deepEqual([made(w), w.docs.length], [1, 2]);
+});
+
+for (const mode of ["lost-answer", "late"]) await test(`the card was made, and the answer was a 504 (${mode}): not asked for again`, async () => {
+  const w = shop([fresh({ phone: "", vat_number: "" }), {}]);
+  w.mode = mode;
+  assert.equal((await w.push()).outcome, "waiting");
+  assert.equal(made(w), 1);
+  w.mode = "up";
+  if (mode === "late") {
+    for (let i = 0; i < 4; i++) { w.pass(2); assert.equal((await w.push()).outcome, "waiting"); }
+    assert.equal((await w.push(1)).outcome, "sent", "the others go on");
+    w.cards[1].hidden = false;
+  }
+  w.pass(3);
+  assert.equal((await w.push()).outcome, "sent");
+  assert.deepEqual([made(w), w.orders[0].customer_id], [1, 501]);
+});
+
+await test("one that waits for its card does not stop the others", async () => {
+  const w = shop([fresh(), {}]);
+  w.mode = "late";
+  await w.push();
+  w.mode = "up";
+  w.pass(3);
+  assert.deepEqual((await w.run()).map((r) => r.outcome), ["waiting", "sent"]);
+});
+
+await test("the card was really not made: asked for again after 10 minutes and a new reading", async () => {
+  const w = shop([fresh()]);
+  w.mode = "no-card";
+  await w.push();
+  w.mode = "up";
+  w.pass(9);
+  assert.equal((await w.push()).outcome, "waiting");
+  w.pass(2);
+  w.mode = "blind";
+  assert.equal((await w.push()).outcome, "waiting", "no reading, no card");
+  assert.equal(made(w), 0);
+  w.mode = "up";
+  assert.equal((await w.push()).outcome, "sent");
+  assert.equal(made(w), 1);
+});
+
+for (const at of ["card", "customer_id", "begin"]) await test(`a crash around the new card (${at})`, async () => {
+  const w = shop([fresh()]);
+  w.crash = (p) => at in p;
+  await assert.rejects(w.push(), /crash/);
+  w.crash = null;
+  for (let i = 0; i < 5; i++) { w.pass(5); await w.push(); }
+  assert.deepEqual([made(w), w.docs.length, w.orders[0].state], [1, 1, "sent"]);
+});
+
+await test("two orders for the same new customer: one card", async () => {
+  for (const second of [{}, { name: "שם אחר" }, { phone: "", vat_number: "" }]) for (const mode of ["up", "lost-answer", "late"]) for (const learns of [true, false]) for (const together of [true, false]) {
+    const w = shop([fresh(), fresh(second)]);
+    Object.assign(w, { mode, learns });
+    if (together) await Promise.all([w.push(0), w.push(1)]); else { await w.push(0); await w.push(1); }
+    const name = JSON.stringify([second, mode, learns, together]);
+    assert.equal(made(w), 1, name);
+    w.mode = "up";
+    w.pass(4);
+    await w.run();
+    for (const c of w.cards) c.hidden = false;
+    for (let i = 0; i < 6; i++) { w.pass(10); await w.run(); }
+    assert.deepEqual([made(w), w.docs.map((d) => d.customer_id)], [1, [501, 501]], name);
+  }
+});
+
+await test("Rivhit refuses the card: a person looks, and his next try goes at once", async () => {
+  const w = shop([fresh(), fresh()]);
+  w.refuseCard = "שם לא תקין";
+  const r = await w.push();
+  assert.equal(r.outcome, "refused");
+  assert.match(r.error, /שם לא תקין/);
+  assert.equal(w.orders[0].customer_at, null);
+  w.refuseCard = null;
+  assert.equal((await w.push(1)).outcome, "sent", "the other one does not wait for a card that is not coming");
+  assert.equal((await w.push()).outcome, "sent");
+  assert.equal(made(w), 1);
+});
+
+await test("an order that cannot go out opens no card", async () => {
+  const w = shop([fresh({}, { total: 75 })]);
+  assert.equal((await w.push()).outcome, "refused");
+  assert.deepEqual(w.calls, []);
+});
+
+await test("an empty list of cards is no answer", async () => {
+  const w = shop([fresh()], { cards: [] });
+  assert.equal((await w.push()).outcome, "waiting");
+  assert.equal(made(w), 0);
+});
+
+await test("an account without a card: the same rules, and it is linked", async () => {
+  const kid = { rivhit_customer_id: null, business_name: "", full_name: "דן", phone: "", email: "k@x.co", vat_number: "" };
+  const w = shop([{ customer_id: null, user_id: "kid" }, { customer_id: null, user_id: "kid" }], { accounts: { kid } });
+  w.mode = "lost-answer";
+  await Promise.all([w.push(0), w.push(1)]);
+  w.mode = "up";
+  for (let i = 0; i < 4; i++) { w.pass(10); await w.run(); }
+  assert.deepEqual([made(w), w.docs.length, kid.rivhit_customer_id], [1, 2, 501]);
+  assert.equal(w.orders[0].customer_id, null, "his own order names no card, as before");
+});
+
+await test("which card is his", () => {
+  const card = (rivhit_id, name, phone = "", vat_number = "") => ({ rivhit_id, name, phone, vat_number, email: "" });
+  const who = (p, ...list) => L.matchNew({ name: "", phone: "", city: "", vat_number: "", ...p }, list)?.row.rivhit_id ?? null;
+  assert.equal(who({ name: "א", vat_number: "012345678" }, card(1, "ב", "", "12345678")), 1);
+  assert.equal(who({ name: "דן" }, card(1, "דנה"), card(2, "דן")), 2);
+  assert.equal(who({ name: "דן כהן", phone: "050-1111111" }, card(1, "דן כהן", "050-2222222")), null, "another phone: somebody else");
+  assert.equal(who({ name: "דן כהן", phone: "050-1111111" }, card(1, "דן כהן", "050-2222222"), card(2, "דן כהן")), 2);
+  assert.equal(who({ name: "דן", phone: "050-1111111", vat_number: "511111111" }, card(1, "רן", "0501111111", "522222222")), null);
+  assert.equal(who({ name: 'בע"מ' }, card(1, "כלום בעמ"), card(2, 'בע"מ')), 2);
+  assert.equal(who({ name: "רשת החנויות הגדולה של הצפון והעמקים" }, card(1, "רשת החנויות הגדולה של הצ")), 1, "cut by Rivhit");
+  assert.equal(who({ name: "" }, card(1, "")), null);
+});
+
+await test("one card and one document each: 400 random weeks with new customers", async () => {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31;
+  for (let round = 0; round < 400; round++) {
+    // Twice the same new customer (sometimes with less typed), another one, and an ordinary order.
+    const w = shop([fresh(), fresh(rnd() < 0.5 ? {} : { phone: "", vat_number: "" }), fresh({ name: "בובות הים", phone: "04-8123456", vat_number: "" }), {}]);
+    for (let i = 0; i < 40; i++) {
+      w.mode = ["up", "down", "lost-answer", "blind", "late", "no-card"][Math.floor(rnd() * 6)];
+      w.learns = rnd() < 0.8;
+      for (const d of [...w.docs, ...w.cards]) if (d.hidden) { d.seen = (d.seen ?? 0) + 1; if (d.seen > 1) d.hidden = false; }
+      const boom = rnd() < 0.2;
+      w.crash = boom ? () => rnd() < 0.4 : null;
+      const some = rnd() < 0.3 ? [w.push(0), w.push(1)] : rnd() < 0.3 ? [w.push(Math.floor(rnd() * 4)), w.run()] : [w.run()];
+      for (const r of await Promise.allSettled(some)) if (r.status === "rejected") assert.equal(r.reason.message, "crash");
+      w.crash = null;
+      w.pass(1 + Math.floor(rnd() * 4));
+    }
+    Object.assign(w, { mode: "up", learns: true });
+    for (const d of [...w.docs, ...w.cards]) d.hidden = false;
+    for (let i = 0; i < 30; i++) { w.pass(5); await w.run(); }
+    const name = `round ${round}`;
+    assert.deepEqual(w.cards.filter((c) => c.body).map((c) => c.last_name).sort(), ["בובות הים", NEW.name].sort(), name);
+    const id = (n) => w.cards.find((c) => c.last_name === n).customer_id;
+    assert.deepEqual(w.orders.map((o) => o.customer_id), [id(NEW.name), id(NEW.name), id("בובות הים"), 103], name);
+    for (const o of w.orders) assert.deepEqual(w.docs.filter((d) => d.order === o.marker).map((d) => d.customer_id), [o.customer_id], name);
+  }
+});
+
+await test("the mails about Rivhit", () => {
+  const down = L.alertMail({ id: 1, kind: "down", since: "2026-12-26T22:45:00Z" });
+  assert.match(down.subject, /לא עונה/);
+  assert.match(down.text, /00:45/);
+  const back = (x) => L.alertMail({ id: 2, kind: "back", since: "2026-12-26T22:45:00Z", until: "2026-12-27T07:00:00Z", orders: 0, waiting: 0, look: 0, ...x });
+  assert.match(back({ orders: 3 }).subject, /3 הזמנות נכנסו/);
+  assert.match(back({ orders: 1 }).text, /הזמנה אחת שחיכתה נכנסה/);
+  assert.match(back({ orders: 1, waiting: 2, look: 1 }).text, /2 הזמנות עדיין מחכות[^]*בדיקה/);
+  assert.match(back({}).subject, /לא חיכו הזמנות/);
+  assert.doesNotMatch(back({ waiting: 2 }).text, /לא היו/);
 });
 
 await test("the mail says that nothing has to be typed again", () => {

@@ -5,7 +5,8 @@
 // The lines live in lib/cartStore.ts. A line keeps the price it was filled with;
 // placeOrder reads everything fresh from the database before it sends anything.
 
-import { useEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import PhoneBar, { barItem, CartFace, finishName } from "../components/PhoneBar";
 import ProductImage from "../components/ProductImage";
 import { useAuth } from "../../lib/auth";
 import { cartIsOpen, cartSum, cartWanted, getCart, takeOutOfCart, updateCart as changeCart, useCart, type Cart, type CartLine } from "../../lib/cartStore";
@@ -14,13 +15,15 @@ import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
-import { chooseCustomer, clearCustomer, freshCustomer, getOrderFor, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { chooseCustomer, endOrder, freshCustomer, getOrderFor, getTerms, repriceOrder, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { NO_TERMS, withTerms } from "../../lib/orderTerms";
 import { isPhoneLoginEmail } from "../../lib/phoneLogin";
-import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
+import { buildPriceMap, regularPrice, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
 import { describeQuantity, MAX_UNITS, resolveQuantity, roundedNote, stepOf } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
 import { supabase } from "../../lib/supabaseClient";
-import { disabledBtn, discountPct, ils, num, tokens } from "../../lib/ui";
+import { countLabel, disabledBtn, discountPct, ils, num, tokens } from "../../lib/ui";
+import { useManagerKit } from "./managerKit";
 import { cx } from "./ProductCard";
 import Stepper from "./Stepper";
 import css from "./catalog.module.css";
@@ -76,14 +79,6 @@ function whatChanged(gone: string[], repriced: string[], rounded: string[], left
 export type Pushed = { doc: number | null; problem?: string };
 export type Placed = { id: string; /** The customer a manager ordered for. */ forWhom?: string; pushed?: Promise<Pushed> };
 
-/** For whom a manager orders. Nobody else downloads it. */
-let Box: ComponentType<{ ask?: boolean }> | null = null;
-export function ManagerBox(props: { ask?: boolean }) {
-  const [, setHere] = useState(!!Box);
-  useEffect(() => { if (!Box) void import("./OrderForBox").then((m) => { Box = m.default; setHere(true); }, () => { /* asked again at the next cart */ }); }, []);
-  return Box ? <Box {...props} /> : <div aria-hidden="true" style={{ minHeight: 78 }} />;
-}
-
 /** `away`: a product is open, and a product has no cart button beside it. */
 export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (p: Placed) => void }) {
   const { session, profile, loading, isManager, refreshProfile } = useAuth();
@@ -119,6 +114,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
   // (Not a drawing over the HTML of the build: there nobody is signed in yet, and with his name it starts anew, see its key.)
   const [cartOpen, setCartOpen] = useState(() => cartWanted() || (uid !== undefined && cartStep() === uid));
+  const kit = useManagerKit(isManager, cartOpen);
   const openCart = () => { setUndoLine(null); setRounded(""); setCartOpen(true); };
   /** Why the order did not go out. He may have closed the cart while it was on its way ("back" does): then it opens again. */
   const say = (why: ReactNode) => { setError(why); setCartOpen(true); };
@@ -142,8 +138,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const drawerRef = useRef<HTMLDivElement | null>(null);
   const cartCloseRef = useRef<HTMLButtonElement | null>(null);
   const cartOpenerRef = useRef<HTMLButtonElement | null>(null);
+  /** The same button in the bar of a phone. One of the two is on the screen. */
+  const barOpenerRef = useRef<HTMLButtonElement | null>(null);
   // Above the button that he pressed; in a cart that is empty now, at its top.
   const alertRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { if (cartOpen && isManager) repriceOrder(); }, [cartOpen, isManager]);
   useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
   useEffect(() => {
     if (!cartOpen) return;
@@ -195,7 +194,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // Reading the ref LATE is the point here: the usual "copy ref.current
       // into the effect" fix would capture the unmounted node.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      setTimeout(() => cartOpenerRef.current?.focus(), 0);
+      setTimeout(() => { cartOpenerRef.current?.focus(); barOpenerRef.current?.focus(); }, 0);
     };
   }, [cartOpen, uid]);
 
@@ -216,8 +215,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     // Somebody else may have signed in here meanwhile: it is not his order.
     if (currentUid() === uid) setPlaced(isManager ? { id, forWhom, pushed } : { id });
     takeOutOfCart(uid, sent);
-    // The next order is for somebody else.
-    if (isManager && currentUid() === uid) { clearCustomer(); setContactName(null); setContactPhone(null); }
+    // The next order is for somebody else, at the prices of everybody.
+    if (isManager && currentUid() === uid) { endOrder(); setContactName(null); setContactPhone(null); }
     setNote("");
     setCartOpen(false);
   };
@@ -231,7 +230,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     // Identity is guaranteed: email always comes from the session, and
     // name/business fall back to the signup metadata if the profile is empty.
     const meta = (session.user.user_metadata ?? {}) as Record<string, string>;
-    const forNow = isManager ? getOrderFor() : null;
+    const forNow = isManager ? getOrderFor() : null, terms = isManager ? getTerms() : NO_TERMS;
     if (isManager && !forNow) { setError("בחרו לאיזה לקוח ההזמנה, למעלה בעגלה."); return; }
     const name = [contactName, forNow?.name, profile?.full_name, meta.full_name].map((x) => x?.trim()).find(Boolean);
     // Whoever orders for a customer does not leave his own number on the order.
@@ -268,7 +267,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         if (!customer) throw new Error("no answer about the customer");
         if (customer === "gone") { say(`הכרטיס של ${forNow.name} כבר לא פעיל ברווחית. בחרו לקוח אחר, למעלה בעגלה.`); return; }
         // He chose another one while this was on its way.
-        if (getOrderFor()?.rivhit_id !== forNow.rivhit_id) { say("הלקוח הוחלף בינתיים. בדקו את העגלה ושלחו שוב."); return; }
+        const still = getOrderFor();
+        if (still?.rivhit_id !== forNow.rivhit_id || still.name !== forNow.name) { say("הלקוח הוחלף בינתיים. בדקו את העגלה ושלחו שוב."); return; }
       }
       const his = customer && customer !== "gone" ? customer : null;
       const d = his ? his.discount_percent : me.data ? discountPct((me.data as { discount_percent?: number | null }).discount_percent) : discount;
@@ -278,7 +278,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // customer is asked to confirm, rather than by the DB trigger rejecting
       // the order with a raw "price mismatch". No answer is not "no special
       // prices": then the ones already loaded count.
-      const freshMap = special.error ? priceMap : buildPriceMap([...((special.data as PriceOverrideRow[] | null) ?? []), ...(his?.overrides ?? [])], his ? his.user_id : session.user.id);
+      // On top of them what he set for this order. So a price that was set by hand is never "a price that changed".
+      const freshMap = special.error ? priceMap : withTerms(buildPriceMap([...((special.data as PriceOverrideRow[] | null) ?? []), ...(his?.overrides ?? [])], his ? his.user_id : session.user.id), terms);
       // The screen follows, or the cart would be put back to the old prices at the next change.
       if (his && (d !== forNow!.discount_percent || JSON.stringify(his.overrides) !== JSON.stringify(forNow!.overrides))) await chooseCustomer({ ...his, last_order_at: null });
       void refreshCatalog("member", true);
@@ -306,7 +307,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         // (resolvePrice is shared), otherwise every discounted customer — and
         // now every customer with a manager-set price — would hit a false
         // "price changed" and have the cart rewritten to full price.
-        const freshPrice = resolvePrice(p.id, Number(p.price) || 0, freshMap, d);
+        const freshPrice = resolvePrice(p.id, Number(p.price) || 0, freshMap, terms.pct || d);
         if (Math.abs(freshPrice - (Number(l.price) || 0)) > 0.001) repriced.push(p.name ?? l.name);
         let qty = l.qty;
         if (ffQty) {
@@ -342,7 +343,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
 
       const linesOf = (id: string) => supabase.from("order_items").select("id", { count: "exact", head: true }).eq("order_id", id);
       // Another word in the note makes it another order: what he typed is never dropped.
-      const what = JSON.stringify([validLines, note, contactName, contactPhone, his?.rivhit_id]);
+      const what = JSON.stringify([validLines, note, contactName, contactPhone, his?.rivhit_id, his?.added]);
       if (doubt.current?.what === what) {
         const { count, error: none } = await linesOf(doubt.current.id);
         if (none) throw none;
@@ -362,7 +363,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           contact_email: his || isPhoneLoginEmail(session.user.email) ? "" : (session.user.email ?? ""),
           business_name: his ? his.name : profile?.business_name || meta.business_name || "",
           status: "new",
-          ...(his ? { rivhit_customer_id: his.rivhit_id } : {}),
+          // Exactly one of the two.
+          ...(his?.added ? { new_customer: his.added } : his ? { rivhit_customer_id: his.rivhit_id } : {}),
         })
         .select("id")
         .single();
@@ -374,6 +376,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         product_name: l.name,
         unit_price: l.price,
         quantity: l.qty,
+        // On all the lines or on none: a row without it, beside one that has it, would be written as null.
+        ...(terms === NO_TERMS ? {} : { manual_price: terms.pct > 0 || terms.prices[l.id] !== undefined }),
       }));
       const { error: iErr } = await supabase.from("order_items").insert(items);
       if (iErr) {
@@ -406,14 +410,23 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     void placeOrder().then(forgetList);
   };
 
+  // Whoever chooses products for a customer often does it in front of him: how many products, and the sum only in the cart.
+  const finish = finishName(lines.length);
   return (
     <>
       {/* For whoever does not see it: "הוספה" on a card says nothing by itself. An open product says it in its own words. */}
-      <p role="status" className={css.srOnly}>{itemCount > 0 && !away ? `בעגלה ${itemCount === 1 ? "יחידה אחת" : `${num(itemCount)} יחידות`}, ${ils(cartTotal)}` : ""}</p>
+      <p role="status" className={css.srOnly}>{itemCount > 0 && !away && isManager ? `בהזמנה ${countLabel(lines.length)}` : itemCount > 0 && !away ? `בעגלה ${itemCount === 1 ? "יחידה אחת" : `${num(itemCount)} יחידות`}, ${ils(cartTotal)}` : ""}</p>
       {itemCount > 0 && !cartOpen && !away && (
         <button ref={cartOpenerRef} onClick={openCart} aria-haspopup="dialog" className={css.fab} style={{ insetInlineStart: 20, bottom: ffMobile ? "calc(20px + env(safe-area-inset-bottom))" : 20 }}>
-          🛒 העגלה ({num(itemCount)}{"\u00a0"}יח׳) · {ils(cartTotal)}
+          🛒 {isManager ? finish : <>העגלה ({num(itemCount)}{"\u00a0"}יח׳) · {ils(cartTotal)}</>}
         </button>
+      )}
+
+      {!cartOpen && !away && (
+        <PhoneBar cart={(
+          <button ref={barOpenerRef} type="button" onClick={openCart} aria-haspopup="dialog" className={barItem}
+            aria-label={isManager ? finish : itemCount > 0 ? `העגלה (${num(itemCount)}\u00a0יח׳) · ${ils(cartTotal)}` : "העגלה"}><CartFace sum={cartTotal} products={isManager ? lines.length : undefined} /></button>
+        )} />
       )}
 
       {cartOpen && (
@@ -439,6 +452,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                       next.splice(undoLine.at, 0, [undoLine.id, undoLine.line]);
                       return Object.fromEntries(next);
                     });
+                    repriceOrder(); // the prices may be others by now
                     setUndoLine(null);
                   }}
                   className={cx(css.btnPrimary, css.undoBtn)}
@@ -488,7 +502,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                         </div>
                         <div className={css.lineInfo} style={{ minWidth: ffCartDelete ? 160 : undefined }}>
                           <div className={css.lineName}>{l.name}</div>
-                          <div className={css.lineMeta}>{ils(l.price)} ליח׳</div>
+                          {kit ? <kit.LinePrice id={l.id} name={l.name} price={l.price} byHand={!!priceMap.get(l.id)?.under}
+                            regular={row?.price === null || row?.price === undefined ? null : regularPrice(l.id, row.price, priceMap, discount)} />
+                            : <div className={css.lineMeta}>{ils(l.price)} ליח׳</div>}
                           {ffQty && lineStep > 1 && (
                             <div className={css.lineDesc}>{describeQuantity(lp, l.qty)}</div>
                           )}
@@ -519,7 +535,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     );
                   })}
                 </div>
-                {isManager && <ManagerBox ask />}
+                {isManager && (kit ? <><kit.CustomerBox /><kit.OrderPercent /></> : <div aria-hidden="true" style={{ minHeight: 190 }} />)}
                 <div className={css.totals}>
                 <div className={css.totalRow}>
                   <span>סה״כ</span><span>{ils(cartTotal)}</span>

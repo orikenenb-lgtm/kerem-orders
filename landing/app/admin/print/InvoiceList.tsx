@@ -4,7 +4,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import AdminFrame from "../components/AdminFrame";
 import SiteHeader from "../../components/SiteHeader";
 import { countHe, ils } from "../../../lib/ui";
 import { allInvoices, markInvoice, type InvoiceRow } from "./invoice";
@@ -19,7 +18,6 @@ export default function InvoiceList() {
     allInvoices().then((a) => { if (!live) return; if (a.ok) setRows(a.data); else setSay(a.say); }, () => { if (live) setSay("אין תשובה מהשרת. בדקו את החיבור ונסו שוב."); });
     return () => { live = false; };
   }, [tryNo]);
-  if (!rows && !say) return <AdminFrame title="חשבוניות מהאתר" crumb="חשבוניות" width={820} />;
   const waiting = (rows ?? []).filter((x) => !x.booked_at && !x.cancelled_at).length;
   const mark = async (x: InvoiceRow) => {
     const a = await markInvoice(x.id, x.booked_at ? "unbooked" : "booked").catch(() => null);
@@ -31,6 +29,7 @@ export default function InvoiceList() {
       <main id="main-content" tabIndex={-1} className={css.page}>
         <h1>חשבוניות מהאתר</h1>
         {say && <p role="alert" className={css.panel}>{say} <button type="button" className={css.quiet} onClick={() => { setSay(""); setTryNo((n) => n + 1); }}>נסו שוב</button></p>}
+        {!rows && !say && <p role="status">טוען…</p>}
         {rows && <p>{!rows.length ? "עוד לא יצאה חשבונית מהאתר. מוציאים אותה מהמסך של הזמנה או הצעת מחיר: הדפסה, ואז „חשבונית מס”." : waiting ? `${countHe(waiting, "חשבונית אחת מחכה", "חשבוניות מחכות")} להכנסה לרווחית.` : "הכול הוכנס לרווחית."}</p>}
         <ul className={css.list}>
           {rows?.map((x) => (
