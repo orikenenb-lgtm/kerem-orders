@@ -163,26 +163,26 @@ test("orders: an answer to a press far down the list is on the screen, and the c
   await expect(alert).toHaveCount(0);
 
   // Rivhit refuses: in the words of a reader, and written on the card as well.
-  db.odd["rivhit-push"] = (_, b) => { db.orders.find((o) => o.id === b.order_id)!.rivhit_error = 'Document.New HTTP 500: {"error_code":-1,"client_message":"internal error"}'; return [500, { error: "no Rivhit token" }]; };
-  const send = btn(x.page, "שליחה לרווחית ↗").last();
+  db.odd["rivhit-push"] = (_, b) => { Object.assign(db.orders.find((o) => o.id === b.order_id)!, { rivhit_error: 'Document.New HTTP 500: {"error_code":-1,"client_message":"internal error"}', push_state: "refused" }); return [500, { error: "no Rivhit token" }]; };
+  const send = btn(x.page, "שליחה עכשיו").last();
   await send.scrollIntoViewIfNeeded();
   await send.click();
   await expect(alert).toContainText("השליחה לרווחית נכשלה. נסו שוב בעוד דקה.");
   await seen(alert);
-  await expect(x.page.getByText("⚠ השליחה נכשלה: רווחית לא קיבלה את ההזמנה.")).toBeVisible();
-  await expect(btn(x.page, "שליחה חוזרת ↗")).toBeEnabled();
+  await expect(x.page.getByText("⚠ רווחית לא קיבלה את ההזמנה.")).toBeVisible();
+  await expect(btn(x.page, "שליחה עכשיו").last()).toBeEnabled();
   await expect(x.page.locator("main")).not.toContainText(/Rivhit|HTTP|error/i);
 
   // The sending worked and only its answer was lost: the order has its document, and nothing is said to have failed.
   db.odd["rivhit-push"] = (_, b) => { Object.assign(db.orders.find((o) => o.id === b.order_id)!, { rivhit_doc_id: 7002, rivhit_error: null }); return "dead"; };
-  await btn(x.page, "שליחה חוזרת ↗").click();
+  await btn(x.page, "שליחה עכשיו").last().click();
   await expect(x.page.getByText("✓ ברווחית — מסמך #7002")).toBeVisible();
   await expect(alert).toHaveCount(0);
 
-  // "Yes", but no document anywhere: that is not a success, and he looks there before he sends it twice.
+  // "Yes", but no document anywhere, and nobody says that it waits: that is not a success.
   db.odd["rivhit-push"] = () => [200, { ok: true }];
-  await btn(x.page, "שליחה לרווחית ↗").last().click();
-  await expect(alert).toContainText("רווחית לא אישרה את השליחה. בדקו ברווחית לפני ששולחים שוב.");
+  await btn(x.page, "שליחה עכשיו").last().click();
+  await expect(alert).toContainText("רווחית לא אישרה את השליחה. ההזמנה שמורה, ואפשר לנסות שוב בעוד כמה דקות.");
   await x.done();
 });
 
@@ -193,14 +193,14 @@ test("orders: a cancelled one is sent to Rivhit only after a question", async ({
   await x.page.goto("admin/");
   await expect(x.page.getByText("2 הזמנות · אחת התקבלה")).toBeVisible();
   x.dialogs.answer = false;
-  await btn(x.page, "שליחה לרווחית ↗").first().click();
+  await btn(x.page, "שליחה עכשיו").first().click();
   expect(x.dialogs.seen).toEqual(["ההזמנה הזאת בוטלה. לשלוח אותה לרווחית בכל זאת?"]);
   expect(db.of("POST rivhit-push")).toEqual([]);
   x.dialogs.answer = true;
-  await btn(x.page, "שליחה לרווחית ↗").first().click();
+  await btn(x.page, "שליחה עכשיו").first().click();
   await expect(x.page.getByText("✓ ברווחית — מסמך #7001")).toBeVisible();
   // The other one is sent at once, as always.
-  await btn(x.page, "שליחה לרווחית ↗").click();
+  await btn(x.page, "שליחה עכשיו").click();
   await expect(x.page.getByText("✓ ברווחית — מסמך #7001")).toHaveCount(2);
   expect(x.dialogs.seen).toHaveLength(2);
   await x.done();
