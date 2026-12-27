@@ -96,7 +96,7 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   await expect(d).toContainText("סה״כ: ₪90.00");
   await expect(d.getByRole("progressbar")).toHaveCount(0);
   await expect(d.getByLabel("שם איש קשר")).toHaveValue("צעצועי הצפון");
-  await expect(d.getByLabel("טלפון")).toHaveValue("050-7654321");
+  await expect(d.getByLabel("טלפון", { exact: true })).toHaveCount(0); // his goes along by itself
   await d.getByRole("button", { name: "שליחת ההזמנה" }).tap();
   await expect(page.getByRole("heading", { name: "ההזמנה נשמרה!" })).toBeVisible();
   await expect(page.locator("main")).toContainText("ההזמנה של צעצועי הצפון שמורה.");
@@ -111,8 +111,47 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
   await expect(price(page, CAR.id)).toContainText("₪38.00");
   await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
+  await page.keyboard.type("1");
+  await page.keyboard.press("Enter");
   await openCart(page);
   await expect(box(page)).toContainText("לאיזה לקוח ההזמנה?");
+  await done();
+});
+
+test("a quantity is typed: the field is empty and has the cursor, on the card, in the cart and on the product", async ({ browser, baseURL }) => {
+  const { page, done } = await open(browser, baseURL, new Server(), {});
+  const card = price(page, CAR.id), add = card.getByRole("button", { name: /^הוספה/ }), field = card.getByRole("textbox", { name: /^כמות/ });
+  await add.tap();
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("");
+  // He thinks again: nothing is in the order.
+  await field.blur();
+  await expect(add).toBeVisible();
+  await add.tap();
+  await page.keyboard.type("24");
+  await page.keyboard.press("Enter");
+  await expect(field).toHaveValue("24");
+  // A tap on the number, and the next one is typed over it. Left alone, the old one is back.
+  await field.tap();
+  await expect(field).toHaveValue("");
+  await field.blur();
+  await expect(field).toHaveValue("24");
+  // "+" while the field is still empty counts.
+  await price(page, LEGO.id).getByRole("button", { name: /^הוספה/ }).tap();
+  await price(page, LEGO.id).getByRole("button", { name: /^עוד/ }).tap();
+  await expect(price(page, LEGO.id).getByRole("textbox", { name: /^כמות/ })).not.toHaveValue("");
+  // At the end no number of a telephone is asked for, and a press on a product leads to it.
+  await finish(page).tap();
+  const d = drawer(page);
+  await expect(d.getByLabel("שם איש קשר")).toBeVisible();
+  await expect(d.getByLabel("טלפון", { exact: true })).toHaveCount(0);
+  await d.getByRole("button", { name: `למוצר ${CAR.name}` }).tap();
+  await expect(page).toHaveURL(new RegExp(`orders/product/\\?id=${CAR.id}`));
+  await expect(page.locator("main")).toContainText("כבר בהזמנה: 24 יח׳");
+  await page.getByRole("textbox", { name: "כמות", exact: true }).tap();
+  await page.keyboard.type("6");
+  await page.getByRole("button", { name: "הוספה להזמנה" }).tap();
+  await expect(page.locator("main")).toContainText("(30 בעגלה)");
   await done();
 });
 

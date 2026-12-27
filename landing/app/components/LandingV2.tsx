@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState, type ComponentType } from "react";
 import Link from "next/link";
 import SiteHeader from "./SiteHeader";
 import SiteFooter from "./SiteFooter";
@@ -31,8 +32,16 @@ import {
 // Pastel tile fills, rotated in order. Light fills always carry ink text.
 const TILE_TONES = [styles.toneLav, styles.toneMint, styles.toneSky, styles.tonePeach, styles.tonePink, styles.toneSun];
 
+/** The work of a manager, in the place of the big purple picture. Until it is here its place is kept (lib/headGuard.ts knows him). */
+let Home: ComponentType | null = null;
+function Work({ wanted }: { wanted: boolean }) {
+  const [, setHere] = useState(!!Home);
+  useEffect(() => { if (wanted && !Home) void import("./home/ManagerHome").then((m) => { Home = m.default; setHere(true); }, () => { /* the menu above leads everywhere */ }); }, [wanted]);
+  return <section className={styles.work}>{wanted && Home && <Home />}</section>;
+}
+
 export default function LandingV2({ first }: { first: FirstScreen }) {
-  const { session, loading } = useAuth();
+  const { session, loading, isManager } = useAuth();
   const signedIn = !!session;
   // In the HTML nobody knows yet: both are there, and SignedInMark.tsx says which one is seen.
   const unknown = loading && !session;
@@ -65,7 +74,8 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
       <SiteHeader />
       <main id="main-content" tabIndex={-1} className={styles.main}>
         {/* ---------------- HERO ---------------- */}
-        <section className={styles.hero} aria-labelledby="home-title">
+        {(isManager || unknown) && <Work wanted={isManager} />}
+        {!isManager && <section className={`${styles.hero} ${unknown ? styles.notForManager : ""}`} aria-labelledby="home-title">
           <div className={styles.heroText}>
             <p className={styles.eyebrow}>
               <span aria-hidden="true">🚚</span> ללקוחות עסקיים · משלוח לכל הארץ
@@ -114,7 +124,7 @@ export default function LandingV2({ first }: { first: FirstScreen }) {
           <div className={styles.heroArt}>
             <HeroArt />
           </div>
-        </section>
+        </section>}
 
         {/* ---------------- HIGHLIGHTS (only real categories) ---------------- */}
         {/* While the category list is still loading, hold the row's space so

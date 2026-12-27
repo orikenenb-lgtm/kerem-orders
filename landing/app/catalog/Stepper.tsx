@@ -5,7 +5,7 @@ import { typedQuantity } from "../../lib/quantity";
 import css from "./catalog.module.css";
 
 /** − quantity + on a card and on a cart line. */
-export default function Stepper({ qty, onChange, accent, compact, step = 1, onCommitTyped, label }: {
+export default function Stepper({ qty, onChange, accent, compact, step = 1, onCommitTyped, label, typing, onLeft }: {
   qty: number; onChange: (q: number) => void; accent: string; compact?: boolean;
   /** Wave 3 (ff_display_quantities): +/- move by this many units. Default 1. */
   step?: number;
@@ -17,8 +17,12 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
    *  steppers, and bare "כמות"/"פחות"/"עוד" are indistinguishable in a
    *  screen reader's form-controls list. */
   label?: string;
+  /** A manager types: a tap on the number clears it, so 24 takes two keys and not 23 presses. */
+  typing?: boolean;
+  /** Opened by "הוספה" with nothing in it yet: the field is empty and has the cursor. Called when he leaves it without a number. */
+  onLeft?: () => void;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | null>(onLeft ? "" : null);
   const suffix = label ? ` — ${label}` : "";
   // Round 40px buttons on a lavender track (catalog.module.css); the accent
   // only colours the glyphs.
@@ -30,6 +34,9 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
       <button aria-label={`פחות${suffix}`} className={css.stepBtn} style={btn} onClick={() => press(-step)}>−</button>
       <input
         value={draft ?? qty}
+        autoFocus={!!onLeft}
+        placeholder={typing ? "0" : undefined}
+        onFocus={typing ? () => setDraft("") : undefined}
         // The cart is stored, so a new build of the site may load at any time (AutoUpdate).
         data-autoupdate="ignore"
         onChange={(e) => {
@@ -38,13 +45,18 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
           const n = parseInt(digits, 10);
           onChange(Number.isFinite(n) ? n : 0);
         }}
-        onBlur={onCommitTyped ? () => {
+        onBlur={onCommitTyped ? (e) => {
           if (draft === null) return;
           // An empty field means "I cleared it to retype", not "remove this
           // line" — restore the current qty instead of committing 0 (which
           // would delete the cart line the moment focus leaves). A typed 0
           // still removes, as documented.
-          if (draft === "") { setDraft(null); return; }
+          if (draft === "") {
+            // On the way to "+" or to a carton of the same card it stays open: closed under his finger, the press would be lost.
+            const to = e.relatedTarget, card = e.currentTarget.closest("[data-pid]");
+            if (onLeft && to instanceof Node && card?.contains(to)) return;
+            setDraft(null); onLeft?.(); return;
+          }
           const n = parseInt(draft, 10);
           setDraft(null);
           onCommitTyped(Number.isFinite(n) ? n : 0);
