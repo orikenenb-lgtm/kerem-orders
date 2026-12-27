@@ -7,6 +7,7 @@
 // the background, so neither a fast scanner nor a slow network loses a mark.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import Link from "next/link";
 import { useAuth } from "../../../../lib/auth";
 import { ils, tokens } from "../../../../lib/ui";
 import { featureFlags } from "../../../../lib/featureFlags";
@@ -416,7 +417,11 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
       <header style={{ ...card, padding: "0.8rem", ...stack("0.4rem") }}>
         <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.3rem", color: tokens.text, margin: 0, overflowWrap: "anywhere" }}>{quote.customer_name || "ללא שם"}</h1>
         <span style={muted}>{quote.is_reversal ? "מסמך ביטול" : "הצעה"} {quote.number} · {formatQuoteDate(quote.doc_date)} {quote.doc_time?.slice(0, 5)} · <strong>{quote.amount === null ? "" : ils(quote.amount)}</strong></span>
-        {quote.phone && <a href={`tel:${quote.phone}`} style={{ color: tokens.accent, fontFamily: tokens.assistant, minHeight: 44, display: "inline-flex", alignItems: "center", width: "fit-content" }}><bdi dir="ltr">{quote.phone}</bdi></a>}
+        {/* One row: the list of what has to be picked stays as high on the screen as it was. */}
+        <div style={{ ...row, justifyContent: "space-between" }}>
+          {quote.phone && <a href={`tel:${quote.phone}`} style={{ color: tokens.accent, fontFamily: tokens.assistant, minHeight: 44, display: "inline-flex", alignItems: "center", width: "fit-content" }}><bdi dir="ltr">{quote.phone}</bdi></a>}
+          {!!lines?.length && !quote.is_reversal && <Link href={`/admin/print/?quote=${quote.number}`} prefetch={false} data-testid="q-print" style={{ ...smallBtn, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>🖨 הדפסה</Link>}
+        </div>
         {quote.comments && <p style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{quote.comments}</p>}
         <div style={{ ...row, gap: "0.35rem" }}>
           {quote.is_reversal ? <Pill tone="bad">מסמך ביטול</Pill> : <PickPill status={quote.pick_status} />}
