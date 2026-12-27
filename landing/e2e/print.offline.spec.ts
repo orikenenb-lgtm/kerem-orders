@@ -26,28 +26,36 @@ async function open(browser: Browser, baseURL: string | undefined, path: string,
   return { page, rivhit, close: () => context.close() };
 }
 
-test("from the order to the paper: every line, the right sum, and it says that it is no invoice", async ({ browser, baseURL }) => {
+test("from the order to the paper: every line, the right sum, and a page after a page", async ({ browser, baseURL }) => {
   const { page, rivhit, close } = await open(browser, baseURL, "admin/");
   await page.getByRole("link", { name: "הדפסת הזמנה abcdef12" }).tap();
   const sheet = page.locator("article");
-  await expect(sheet).toContainText("הזמנה abcdef12");
-  await expect(sheet).toContainText("לכבוד: צעצועי הצפון");
+  await expect(sheet.getByRole("heading").first()).toHaveText("הזמנה");
+  await expect(sheet).toContainText("מספר: abcdef12");
+  await expect(sheet).toContainText("צעצועי הצפון");
   await expect(sheet).toContainText("למסור עד 14:00");
-  await expect(sheet.locator("tbody tr")).toHaveCount(71);
+  await expect(sheet.locator("[data-row]")).toHaveCount(71);
+  // Every page has the head of the business and its number, and the sums stand on the last one.
+  const pages = await sheet.locator("section").count();
+  expect(pages).toBe(3);
+  await expect(sheet.locator("section").first()).toContainText("דף 1 מתוך 3");
+  await expect(sheet.locator("section").first()).not.toContainText("לתשלום");
+  for (let i = 0; i < pages; i++) {
+    const page_ = sheet.locator("section").nth(i), foot = (await page_.locator("footer").boundingBox())!.y, last = page_.locator("[data-row], [data-end]").last();
+    if (await last.count()) { const b = (await last.boundingBox())!; expect(b.y + b.height, `page ${i + 1}`).toBeLessThanOrEqual(foot + 1); }
+  }
   // 13 × 5.60 + 70 × 12 × 5.60 = 4,776.80
-  await expect(sheet).toContainText("סה״כ₪4,776.80");
-  await expect(sheet).toContainText("לפני מע״מ₪4,048.14");
-  await expect(sheet).toContainText("מע״מ 18%₪728.66");
-  await expect(sheet).toContainText("אינו חשבונית מס ואינו קבלה");
+  await expect(sheet).toContainText('סה"כ לתשלום:4,776.80');
+  await expect(sheet).toContainText('סה"כ ללא מע"מ:4,048.14');
+  await expect(sheet).toContainText('מע"מ 18.00%728.66');
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   await page.getByRole("button", { name: /הדפסה או שמירה/ }).tap();
   expect(await page.evaluate(() => (window as unknown as { printed: number }).printed)).toBe(1);
   expect(await page.title()).toBe("הזמנה abcdef12 צעצועי הצפון");
   // The same order as a price quote.
   await page.getByRole("button", { name: "הצעת מחיר", exact: true }).tap();
-  await expect(sheet).toContainText("הצעת מחיר abcdef12");
-  await expect(sheet).toContainText("מסמך זה הוא הצעת מחיר. הוא אינו חשבונית מס ואינו קבלה.");
-  await expect(sheet).toContainText("ח.פ. 512481045");
+  await expect(sheet.getByRole("heading").first()).toHaveText("הצעת מחיר");
+  await expect(sheet).toContainText("עוסק מורשה 512481045");
   expect(rivhit).toEqual([]);
   await close();
 });
@@ -62,11 +70,11 @@ test("a price quote on paper: a worker prints it from its screen, with the sums 
   await page.route(/functions\/v1\/quotes/, (r) => r.abort());
   await t(page, "q-print").click();
   const sheet = page.locator("article");
-  await expect(sheet).toContainText("הצעת מחיר 7741");
-  await expect(sheet.locator("tbody tr")).toHaveCount(doc.items.length);
-  await expect(sheet).toContainText(`לכבוד: ${s.quotes.get(7741)!.customer_name}`);
-  await expect(sheet).toContainText(`סה״כ₪${doc.document_total.toLocaleString("he-IL", { minimumFractionDigits: 2 })}`);
-  await expect(sheet).toContainText("אינו חשבונית מס");
+  await expect(sheet.getByRole("heading").first()).toHaveText("הצעת מחיר");
+  await expect(sheet).toContainText("06/007741");
+  await expect(sheet.locator("[data-row]")).toHaveCount(doc.items.length);
+  await expect(sheet).toContainText(s.quotes.get(7741)!.customer_name!);
+  await expect(sheet).toContainText(`סה"כ לתשלום:${doc.document_total.toLocaleString("en-US", { minimumFractionDigits: 2 })}`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   // One that nobody has opened here: its lines are only in Rivhit, and the page says so.
   s.quotes.get(7739)!.details = null;
@@ -93,7 +101,7 @@ test("the sheet for packing has no prices and goes by category", async ({ browse
 
 test("on paper only the sheet is left", async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, `admin/print/?order=${ID}`, { phone: false });
-  await expect(page.locator("tbody tr")).toHaveCount(71);
+  await expect(page.locator("article [data-row]")).toHaveCount(71);
   await page.emulateMedia({ media: "print" });
   const seen = await page.evaluate(() => {
     const sheet = document.querySelector("article")!;
@@ -112,7 +120,7 @@ test("no order, no connection, and not a manager", async ({ browser, baseURL }) 
   await expect(lost.page.locator("main").getByRole("alert")).toContainText("ההזמנה לא נטענה", { timeout: 20_000 });
   dead = false;
   await lost.page.getByRole("button", { name: "נסו שוב" }).tap();
-  await expect(lost.page.locator("tbody tr")).toHaveCount(71);
+  await expect(lost.page.locator("article [data-row]")).toHaveCount(71);
   await lost.close();
   const customer = await open(browser, baseURL, `admin/print/?order=${ID}`, { role: "customer" });
   await customer.page.waitForURL(/\/catalog\//);

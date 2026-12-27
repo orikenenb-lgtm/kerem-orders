@@ -9,14 +9,8 @@
 .back { display: inline-flex; align-items: center; color: #9A3412; text-decoration: underline; padding: 0 0.4rem; }
 .page :is(button, a):focus-visible { outline: 3px solid #111; outline-offset: 2px; }
 .sheet { background: #fff; border: 1px solid #ddd; border-radius: 6px; padding: clamp(0.8rem, 4vw, 2rem); font-size: 0.95rem; line-height: 1.4; overflow-x: auto; }
-.sheet p, .sheet h1, .sheet dl, .sheet dd { margin: 0; }
-.head { text-align: center; border-bottom: 2px solid #111; padding-bottom: 0.6rem; }
-.top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.6rem 1rem; padding: 0.7rem 0; }
-.cancelled { display: inline-block; border: 2px solid #B91C1C; color: #B91C1C; font-weight: 800; padding: 0 0.6rem; margin-top: 0.2rem !important; }
-.brand { font-weight: 800; font-size: 1.5rem; line-height: 1.2; }
-.number { border: 1.5px solid #111; border-radius: 4px; padding: 0.4rem 0.9rem; text-align: center; margin-inline-start: auto; }
-.number h1 { font-size: 1.3rem; line-height: 1.3; font-weight: 800; }
-.who strong { font-size: 1.1rem; }
+.sheet p, .sheet h1 { margin: 0; }
+.head { display: flex; justify-content: space-between; gap: 1rem; border-bottom: 2px solid #111; padding-bottom: 0.6rem; }
 .note { border: 1px solid #111; border-radius: 4px; padding: 0.4rem 0.6rem; margin-bottom: 0.7rem !important; white-space: pre-line; }
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .table th { text-align: start; font-weight: 700; border: 1px solid #111; background: #EDEDED; print-color-adjust: exact; -webkit-print-color-adjust: exact; padding: 0.35rem 0.3rem; white-space: nowrap; }
@@ -25,14 +19,9 @@
 .name small { display: block; color: #444; font-size: 0.82em; }
 .code { font-size: 0.88em; }
 .qty { font-weight: 800; }
-.phone { white-space: nowrap; }
 .narrow { display: none !important; }
 .tick { display: inline-block; width: 1.05em; height: 1.05em; border: 1.5px solid #111; border-radius: 3px; vertical-align: -0.15em; }
 .end { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.8rem 2rem; padding-top: 0.8rem; }
-.end dl { min-width: 240px; border: 1.5px solid #111; border-radius: 4px; padding: 0.4rem 0.8rem; margin-inline-start: auto; }
-.end dl div { display: flex; justify-content: space-between; gap: 1.5rem; }
-.total { font-weight: 800; font-size: 1.2rem; border-top: 1.5px solid #111; margin-top: 0.2rem; padding-top: 0.2rem; }
-.law { margin-top: 1.2rem !important; font-size: 0.85rem; color: #333; }
 @media screen and (max-width: 520px) {
   .sheet { font-size: 0.86rem; }
   /* The code stands under the name: in a column of its own it left no room for either. */
@@ -49,5 +38,5 @@
   .name small { display: inline; margin-inline-start: 0.6em; }
   /* The heads stand on every page, and no line and no sum is cut in two. */
   .table thead { display: table-header-group; }
-  .table tr, .end, .head, .top, .note { break-inside: avoid; }
+  .table tr, .end, .head, .note { break-inside: avoid; }
 }
