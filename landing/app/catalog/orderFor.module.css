@@ -1,5 +1,5 @@
 /* The customer of a manager's order: above the list, in the cart and on an order (OrderForBox.tsx). */
-.box { font-family: var(--font-assistant), Assistant, sans-serif; background: #fff; border: 1.5px solid #E2D8F5; border-radius: 18px; padding: 0.7rem 0.85rem; margin: 0 0 0.8rem; color: #251541; }
+.box { font-family: var(--font-assistant), Assistant, sans-serif; background: #fff; border: 1.5px solid #E2D8F5; border-radius: 18px; padding: 0.7rem 0.85rem; margin: 0.8rem 0; color: #251541; }
 .box[data-chosen] { background: #F3EDFF; border-color: #B79BEF; }
 .box[data-ask] { background: #FFF6E5; border-color: #E9B44C; }
 .head { display: flex; align-items: center; gap: 0.7rem; }

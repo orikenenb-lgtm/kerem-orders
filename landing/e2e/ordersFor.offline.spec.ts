@@ -86,7 +86,7 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   await expect(d.getByLabel("שם איש קשר")).toHaveValue("צעצועי הצפון");
   await expect(d.getByLabel("טלפון")).toHaveValue("050-7654321");
   await d.getByRole("button", { name: "שליחת ההזמנה" }).tap();
-  await expect(page.getByRole("heading", { name: "ההזמנה נשלחה!" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "ההזמנה נשמרה!" })).toBeVisible();
   await expect(page.locator("main")).toContainText("ההזמנה של צעצועי הצפון שמורה.");
   await expect(page.locator("main")).toContainText("נכנסה לרווחית, הצעת מחיר 8123");
   expect(s.orders).toHaveLength(1);

@@ -148,7 +148,7 @@ export default function Catalog() {
           <div className={css.placedCard}>
             <div aria-hidden="true" className={css.placedBand} />
             <div aria-hidden="true" className={css.placedIcon}>🎉</div>
-            <h1 id="kt-placed" className={css.placedTitle}>ההזמנה נשלחה!</h1>
+            <h1 id="kt-placed" className={css.placedTitle}>{placed.forWhom ? "ההזמנה נשמרה!" : "ההזמנה נשלחה!"}</h1>
             <p className={css.placedText}>
               {placed.forWhom ? <>ההזמנה של <b>{placed.forWhom}</b> שמורה.</> : "ההזמנה התקבלה ונשלחה למנהל."} מספר הזמנה: <b dir="ltr" className={css.orderNo}>{placed.id.slice(0, 8)}</b>
             </p>
