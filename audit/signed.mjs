@@ -92,6 +92,7 @@ await (async () => {
   t = Date.now();
   const sharp = await page.waitForFunction(() => [...document.querySelectorAll("#main-content img")].some((i) => i.complete && i.naturalWidth >= 700 && i.getBoundingClientRect().height > 100), null, { timeout: 20_000 }).then(() => true, () => false);
   report.times["big photo"] = Date.now() - t; say("the big photo is there", sharp);
+  { const none = page.getByRole("button", { name: /בחרו כמות/ }).first(); if (await none.isVisible()) { const q = page.locator('#main-content input[aria-label="כמות"]').first(); await q.fill("24"); await q.blur(); await page.waitForTimeout(300); } }
   await page.getByRole("button", { name: /הוספה לעגלה|הוסיפו לעגלה|הוספה/ }).first().tap();
   await page.waitForFunction(() => Object.keys(JSON.parse(localStorage.getItem("kt_cart_v2") ?? "{}")).length === 1);
   say("a product goes into the cart", true);
@@ -184,23 +185,40 @@ await (async () => {
   }
   // A manager orders for a customer: he is found, his prices come, and the cart takes a small sum. NOTHING IS SENT: an order
   // would go on to Rivhit. No name is written into the report.
-  const p = m.page, box = p.locator('section[aria-label="לקוח ההזמנה"]').first();
-  await p.goto(`${SITE}catalog/`); await box.waitFor();
+  const p = m.page;
+  await p.goto(`${SITE}catalog/`); await p.locator("[data-pid]").first().waitFor(); await p.waitForTimeout(1500);
+  const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'), late = !(await p.locator('section[aria-label="לקוח ההזמנה"]').count()); // the new screen: the customer comes at the end
+  const add = async () => { await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500); };
+  const toCart = async () => { await p.locator('button[aria-haspopup="dialog"]:visible').first().tap(); await cart.waitFor(); await p.waitForTimeout(800); };
+  if (late) {
+    say("new order: the menu of the management is on top", await p.getByRole("navigation", { name: "תפריט הניהול" }).isVisible());
+    await add();
+    const bar = p.getByRole("button", { name: /^סיום הזמנה/ }).last(); say("new order: no sum and no name while choosing", await bar.isVisible() && !/₪/.test(await bar.innerText()));
+    const top = p.getByRole("region", { name: "מחיר ההזמנה" }); await top.getByRole("button", { name: /^מחיר/ }).tap(); say("new order: the price can be changed at the top", await top.getByLabel("הנחה לכל ההזמנה").isVisible());
+    await bar.tap(); await cart.waitFor(); await p.waitForTimeout(800);
+  }
+  const box = (late ? cart : p).locator('section[aria-label="לקוח ההזמנה"]').first();
   const found = p.waitForResponse((r) => /rpc\/manager_customers/.test(r.url()) && /"p_q":"[^"]/.test(r.request().postData() ?? ""));
-  await box.getByRole("button").first().tap(); await box.locator('input[type="search"]').fill("צעצוע");
+  await box.getByRole("button", { name: /בחירת לקוח|החלפה/ }).first().tap(); await box.locator('input[type="search"]').fill("צעצוע");
   const list = await (await found).json(); say("orders for: customers are found", list.length > 3, `${list.length} found, ${list.filter((c) => !c.user_id).length} without an account`);
   const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
   await box.locator("li button").nth(list.indexOf(pick)).tap();
   say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
-  await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500); if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
-  await p.locator('button[aria-haspopup="dialog"]:visible').first().tap();
-  const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'); await cart.waitFor(); await p.waitForTimeout(800);
+  if (!late) { await add(); await toCart(); }
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
-  await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:")) localStorage.removeItem(k); });
+  await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:") || k.startsWith("kt_order_terms:")) localStorage.removeItem(k); });
   // The paper of an order: read only. Numbers only in the report.
   await p.goto(`${SITE}admin/`); const paper = p.getByRole("link", { name: /^הדפסת הזמנה/ }).first(); await paper.waitFor(); await paper.tap();
   await p.locator("article tbody tr").first().waitFor(); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
   say("print: an order stands on its sheet", /סה״כ/.test(sheet) && /אינו חשבונית מס/.test(sheet), `${await p.locator("article tbody tr").count()} lines`);
+  if (!kit) {
+    await p.getByRole("button", { name: "הצעת מחיר", exact: true }).tap(); say("print: the order as a price quote", /הצעת מחיר/.test(await p.locator("article h1").innerText()));
+    await p.goto(`${SITE}admin/quotes/?q=7775`); await p.getByTestId("q-print").tap(); await p.locator("article tbody tr").first().waitFor();
+    const q = (await p.locator("article").innerText()).replace(/\s+/g, " "); say("print: a price quote, while Rivhit is down", /הצעת מחיר 7775/.test(q) && /לפני מע״מ/.test(q) && /ח\.פ/.test(q), `${await p.locator("article tbody tr").count()} lines`);
+    const kept = ["sjh4igj3_r180", "irm0qdm5", "0mwzcffo_r180", "5nndxbj2_r180"], there = await p.evaluate((ks) => Promise.all(ks.map((x) => fetch(`/kerem-orders/pimg/480/512481045_${x}.webp`).then((r) => r.ok))), kept);
+    say("photos: the kept ones are published", there.every(Boolean), String(there));
+  }
   await p.goto(`${SITE}admin/`); say("Rivhit is down, and the page says so", true, (await p.getByTestId("rivhit-down").waitFor({ timeout: 8000 }).then(() => true, () => false)) ? "shown" : "not shown");
   await m.context.close();
 })().catch(ended("manager"));
