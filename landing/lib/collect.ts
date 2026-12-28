@@ -13,14 +13,14 @@ export type CollectState = {
   running: boolean; months: number; months_read: number; lines_left: number;
   parts: Record<"types" | "debts" | "balances" | "docs" | "receipts" | "lines" | "pnl", Part>;
 };
-export type Debtor = { customer_id: number; name: string; city: string; phone: string; debt: number; docs: number; late: number; late_since: string | null; late_days: number | null; card_balance: number | null };
-export type Debts = { state: CollectState; today: string; total: number | null; late: number | null; in_credit: { count: number; sum: number } | null; customers: Debtor[] | null };
+export type Debtor = { customer_id: number; name: string; city: string; phone: string; debt: number; docs: number; late: number; late_since: string | null; late_days: number | null; card_balance: number | null; /** null = not all his invoices were read. */ bought?: number | null; paid?: number | null };
+export type Debts = { state: CollectState; today: string; total: number | null; late: number | null; in_credit: { count: number; sum: number } | null; customers: Debtor[] | null; /** Of those who owe. */ bought?: number | null; paid?: number | null };
 export type OpenDoc = { type: number; type_name: string | null; number: number; issued: string | null; due: string | null; total: number; paid: number; balance: number; late_days: number | null };
-export type Purchase = { type: number; type_name: string; number: number; date: string; amount: number; cancelled: boolean; lines: number | null };
+export type Purchase = { type: number; type_name: string; number: number; date: string; amount: number; cancelled: boolean; lines: number | null; /** What is left to pay of it: 0 = paid, null = not known, or nothing to pay (a credit, a cancelled one). */ left?: number | null };
 export type Bought = { item: number; name: string; sku: string; price: number; quantity: number; date: string; units: number; times: number; picture_link: string | null; rotation_override: number | null; on_site: boolean };
 export type CustomerSheet = {
   state: CollectState; today: string; card: { id: number; name: string; city: string; phone: string; active: boolean };
-  debt: number | null; card_balance: number | null; open: OpenDoc[] | null;
+  debt: number | null; /** All his invoices less his credits. null = not all of them were read. */ bought?: number | null; card_balance: number | null; open: OpenDoc[] | null;
   purchases: Purchase[]; purchases_total: number; year: number; products: Bought[];
   receipts: { number: number; date: string; amount: number }[]; quotes: { number: number | null; date: string | null; amount: number }[];
 };
@@ -31,6 +31,24 @@ export type Reports = {
   products: { item: number; name: string; units: number; amount: number; customers: number; picture_link: string | null; rotation_override: number | null }[];
   pnl: { year: number; groups: { code: number; name: string; balance: number }[] }[] | null;
 };
+
+export type Settled = "paid" | "part" | "open";
+/** null = nothing is said beside it. */
+export const settled = (p: Pick<Purchase, "amount" | "left">): Settled | null => (p.left === null || p.left === undefined ? null : p.left <= 0 ? "paid" : p.left < p.amount ? "part" : "open");
+
+export type QuoteRow = { number: number | null; date: string | null; amount: number; /** Quotes of the same day with the same sum. */ twins: number[] };
+/** Rivhit holds some quotes twice, seconds apart. They stand in one row, with both numbers. */
+export function withTwins(rows: CustomerSheet["quotes"]): QuoteRow[] {
+  const out: QuoteRow[] = [], first = new Map<string, QuoteRow>();
+  for (const r of rows) {
+    const key = `${r.date}/${r.amount}`, same = r.number === null || !(Number(r.amount) > 0) ? undefined : first.get(key);
+    if (same) { same.twins.push(r.number!); continue; }
+    const row = { ...r, twins: [] };
+    out.push(row);
+    if (r.number !== null) first.set(key, row);
+  }
+  return out;
+}
 
 /** "2026-12-03" to "3.12.2026". Not through Date: this is a day in a book, and no moment. */
 export const bookDay = (iso: string | null): string => { const [y, m, d] = (iso ?? "").split("-").map(Number); return d ? `${d}.${m}.${y}` : ""; };

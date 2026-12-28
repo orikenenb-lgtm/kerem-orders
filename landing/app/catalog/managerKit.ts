@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 
-type Kit = typeof import("./ManagerParts");
+export type Kit = typeof import("./ManagerParts");
 let kit: Kit | null = null;
 /** null = he is no manager, or it is on its way. `again`: when this changes and it did not come yet, it is asked for once more. */
 export function useManagerKit(isManager: boolean, again?: unknown): Kit | null {

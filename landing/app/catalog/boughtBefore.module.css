@@ -1,0 +1,29 @@
+/* What the customer bought before (BoughtBefore.tsx): on a card, on a line of the cart, and the window behind it. */
+.tile, .inLine, .dialog { font-family: var(--font-assistant), Assistant, sans-serif; color: #251541; }
+.tile { width: 100%; min-height: 48px; display: grid; align-content: center; gap: 0.05rem; padding: 0.3rem 0.4rem; border: 1.5px solid #E2D8F5; border-radius: 14px; background: #FAF7FF; line-height: 1.25; text-align: center; cursor: pointer; }
+.tile span { font-size: 0.78rem; color: #5B4A7A; }
+.tile b { font-size: 0.86rem; font-weight: 700; color: #5B21B6; }
+.tile[data-known] { border-color: #E9B44C; background: #FFF6E5; }
+.tile[data-known] span { color: #6B4A12; }
+.tile[data-known] b { font-size: 0.95rem; color: #251541; }
+.inLine { min-height: 44px; margin-block: -0.25rem; padding: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.4rem; border: none; background: none; font-size: 0.85rem; color: #6B4A12; text-align: start; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.dialog { width: min(460px, calc(100vw - 24px)); max-height: min(86dvh, 760px); margin: auto; padding: 0; border: none; border-radius: 20px; background: #fff; overflow-y: auto; overscroll-behavior: contain; }
+.dialog::backdrop { background: rgba(39, 22, 63, 0.55); }
+.inside { display: grid; gap: 0.7rem; padding: 0.9rem 1rem 1.1rem; }
+.head { display: flex; align-items: flex-start; gap: 0.6rem; }
+.title { flex: 1; min-width: 0; margin: 0.4rem 0 0; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1.05rem; line-height: 1.35; overflow-wrap: anywhere; }
+.close { flex: none; width: 44px; height: 44px; border: none; border-radius: 999px; background: #EEE5FF; color: #4C1D95; font: inherit; font-size: 1.4rem; line-height: 1; cursor: pointer; }
+.who { margin: 0 0 0.4rem; font-size: 1rem; overflow-wrap: anywhere; }
+.say { margin: 0; font-size: 0.95rem; line-height: 1.5; color: #5B4A7A; }
+.bad { margin: 0; font-size: 0.95rem; font-weight: 700; color: #B0123A; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.row { min-height: 56px; display: flex; flex-wrap: wrap; align-items: center; gap: 0.2rem 0.7rem; padding: 0.4rem 0; border-top: 1px solid #E2D8F5; }
+.when { flex: 1 1 5.4rem; min-width: 0; display: grid; overflow-wrap: anywhere; }
+.when small { font-size: 0.82rem; color: #5B4A7A; }
+.what { font-weight: 700; white-space: nowrap; }
+.take { min-height: 44px; padding: 0 0.9rem; border: none; border-radius: 999px; background: #6D28D9; color: #fff; font: inherit; font-size: 0.9rem; font-weight: 700; cursor: pointer; }
+.on { font-size: 0.88rem; font-weight: 700; color: #176B43; }
+.all { min-height: 48px; padding: 0 1rem; border: 1.5px solid #B79BEF; border-radius: 999px; background: #fff; color: #5B21B6; font: inherit; font-size: 0.95rem; font-weight: 700; cursor: pointer; }
+.again { min-height: 44px; border: none; background: none; color: #5B21B6; font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
+:is(.tile, .inLine, .close, .take, .all, .again):focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
+@media print { .tile, .inLine { display: none; } }

@@ -45,6 +45,7 @@ function Screen() {
               <div style={small}>מזה באיחור</div>
               <div data-testid="late" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.45rem", lineHeight: 1.2, color: Number(d.late) > 0 ? RED : tokens.text }}>{ils(d.late ?? 0)}</div>
             </div>
+            {typeof d.bought === "number" && typeof d.paid === "number" && <div style={{ ...small, flexBasis: "100%" }}>החייבים קנו מאז ינואר 2025 ב־<strong data-testid="all-bought" style={{ color: tokens.text }}>{ils(d.bought)}</strong>, ושילמו מזה <strong data-testid="all-paid" style={{ color: "#1A7A4D" }}>{ils(d.paid)}</strong>.</div>}
             {!!d.in_credit?.count && <div style={{ ...small, flexBasis: "100%" }}>{countHe(d.in_credit.count, "לקוח אחד בזכות", "לקוחות בזכות")}, {ils(d.in_credit.sum)}. לא נספר בסכום.</div>}
           </div>
           <input type="search" value={typed} onChange={(e) => { setTyped(e.target.value); setMore(FIRST); }} aria-label="חיפוש לקוח" placeholder="חיפוש: שם, עיר, טלפון או מספר" enterKeyHint="search"
@@ -72,6 +73,7 @@ function Row({ c, s, open, toggle }: { c: Debtor; s: CollectState; open: boolean
         <span style={{ minWidth: 0 }}>
           <span style={{ display: "block", fontWeight: 700, fontSize: "1.02rem", lineHeight: 1.3, overflowWrap: "anywhere" }}>{c.name || `לקוח ${c.customer_id}`}</span>
           <span style={small}>{[c.city, countHe(c.docs, "מסמך פתוח אחד", "מסמכים פתוחים")].filter(Boolean).join(" · ")}</span>
+          {typeof c.bought === "number" && typeof c.paid === "number" && <span style={{ ...small, display: "block" }}>קנה {ils(c.bought)} · שילם {ils(c.paid)}</span>}
           {c.late > 0 && c.late_days !== null && <span style={{ display: "block", fontSize: "0.9rem", fontWeight: 700, color: RED }}>{lateHe(c.late_days)}{c.late < c.debt ? `: ${ils(c.late)}` : ""}</span>}
         </span>
         <span style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", whiteSpace: "nowrap" }}>{ils(c.debt)}<span aria-hidden="true" style={{ color: tokens.dim, fontSize: "0.8rem" }}>{open ? "▲" : "▼"}</span></span>

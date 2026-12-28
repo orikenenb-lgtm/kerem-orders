@@ -20,18 +20,27 @@ class Server {
   searches: string[] = [];
   set: unknown[] = [];
   offline = false;
+  /** Of customer 301. null = the server has no answer. */
+  before: { as_of: string | null; complete: boolean; products: Record<string, unknown[]> } | null = { as_of: null, complete: false, products: {} };
+  buyers: unknown[] = [];
+  asked: number[] = [];
 }
 async function open(browser: Browser, baseURL: string | undefined, s: Server, cart: unknown = { [CAR.id]: line(CAR, 3) }, path = "catalog/") {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
   const context = await browser.newContext({ ...phone, baseURL, locale: "he-IL" });
   await mockSupabase(context, { rocket: true, shop: s.shop });
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-  await context.route(/\/rpc\/(manager_customers|order_set_customer|rivhit_state|app_bootstrap|quotes_pending)$/, (route) => {
+  await context.route(/\/rpc\/(manager_customers|bought_before|bought_by|order_set_customer|rivhit_state|app_bootstrap|quotes_pending)$/, (route) => {
     const name = route.request().url().split("/").pop(), body = route.request().postDataJSON() ?? {};
     if (s.offline) return route.abort();
     if (name === "rivhit_state") return json(route, 200, s.state);
     if (name === "quotes_pending") return json(route, 200, { corrections: [], alerts: [] });
     if (name === "app_bootstrap") return json(route, 200, bootstrapAnswer(s.shop, body.p_have));
+    if (name === "bought_by") return json(route, 200, s.buyers);
+    if (name === "bought_before") {
+      s.asked.push(body.p_customer);
+      return s.before ? json(route, 200, body.p_customer === 301 ? s.before : { as_of: null, complete: true, products: {} }) : json(route, 500, { code: "XX000", message: "x" });
+    }
     if (name === "order_set_customer") {
       s.set.push(body);
       const o = s.orders.find((x) => x.id === body.p_order)!, c = s.cards.find((x) => x.rivhit_id === body.p_customer)!;
@@ -228,7 +237,91 @@ test("a customer sees none of it, and his minimum stays", async ({ browser, base
   await expect(drawer(page).getByRole("button", { name: "שליחת הזמנה למנהל" })).toBeDisabled();
   await expect(drawer(page).getByRole("button", { name: /שינוי המחיר/ })).toHaveCount(0);
   await expect(drawer(page).getByRole("region", { name: "לקוח ההזמנה" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /מה קנה קודם|שינוי המחיר/ })).toHaveCount(0);
+  expect(s.asked).toEqual([]);
   expect(s.searches).toEqual([]);
+  await done();
+});
+
+// ----------------------------------------------------------------------------------- what he bought before, on every product --
+
+const tile = (page: Page, id: string) => price(page, id).locator("button[aria-haspopup=dialog]");
+const times = (page: Page) => page.getByRole("dialog", { name: /^קניות קודמות/ });
+
+test("in the place of the carton: when he bought it, how many and at what price, and that price is taken with one press", async ({ browser, baseURL }) => {
+  const s = new Server();
+  s.before = { as_of: null, complete: false, products: { [CAR.id]: [["order", "2026-12-20", 24, 27.5], ["invoice", "2026-11-03", 144, 26]] } };
+  s.buyers = [{ customer: 301, name: "צעצועי הצפון", kind: "order", day: "2026-12-20", quantity: 24, price: 27.5 }, { customer: 309, name: "עולם הילד", kind: "invoice", day: "2026-10-01", quantity: 1200, price: 25 }];
+  const { page, done } = await open(browser, baseURL, s, {});
+  await expect(price(page, CAR.id).getByRole("button", { name: /^\+? ?קרטון/ })).toHaveCount(0);
+  // Nobody was chosen yet: the same place asks for him.
+  await expect(tile(page, CAR.id)).toHaveText("מה קנה קודם?בחירת לקוח");
+  expect(s.asked).toEqual([]);
+  await tile(page, CAR.id).tap();
+  await times(page).getByRole("searchbox").fill("הצפון");
+  await times(page).getByRole("button", { name: /צעצועי הצפון/ }).tap();
+  const his = times(page).getByRole("region", { name: "הקניות שלו" });
+  await expect(his.getByRole("listitem")).toHaveCount(2);
+  await expect(his.getByRole("listitem").first()).toContainText("20.12.2026");
+  await expect(his.getByRole("listitem").first()).toContainText("הזמנה מהאתר");
+  await expect(his.getByRole("listitem").nth(1)).toContainText("144 יח׳ · ₪26.00");
+  await his.getByRole("button", { name: "לתת עכשיו את המחיר ₪26.00" }).tap();
+  await expect(his.getByRole("listitem").nth(1)).toContainText("✓ המחיר עכשיו");
+  await times(page).getByRole("button", { name: "כל הלקוחות שקנו את המוצר" }).tap();
+  await expect(times(page).getByRole("region", { name: "כל הלקוחות שקנו את המוצר" })).toContainText("עולם הילד");
+  await noSideways(page);
+  await times(page).getByRole("button", { name: "סגירה" }).tap();
+  await expect(times(page)).toHaveCount(0);
+  await expect(tile(page, CAR.id)).toHaveText("הזמין 20.12.2624 יח׳ · ₪27.50");
+  await expect(price(page, CAR.id)).toContainText("₪26.00");
+  await expect(price(page, CAR.id)).toContainText("מחיר ידני");
+  // Not all his invoices were read, so nothing says that he never bought the other one.
+  await expect(tile(page, LEGO.id)).toHaveText("קנייה קודמתאין עדיין נתון");
+  expect(s.asked).toEqual([301]);
+  await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
+  await page.keyboard.type("10");
+  await page.keyboard.press("Enter");
+  await expect(tile(page, CAR.id)).toBeVisible();
+  await openCart(page);
+  await expect(drawer(page)).toContainText("סה״כ: ₪260.00");
+  const inCart = drawer(page).getByRole("button", { name: /^הזמין 20\.12\.26/ });
+  await inCart.tap();
+  // Escape closes the window and not the cart behind it.
+  await page.keyboard.press("Escape");
+  await expect(times(page)).toHaveCount(0);
+  await expect(drawer(page)).toBeVisible();
+  await send(page).tap();
+  await expect(page.locator("main")).toContainText("ההזמנה של צעצועי הצפון שמורה.");
+  expect(s.items).toMatchObject([{ product_id: CAR.id, unit_price: 26, quantity: 10, manual_price: true }]);
+  await done();
+});
+
+test("a price is changed right on the card and put back; an answer that did not come is asked for again", async ({ browser, baseURL }) => {
+  const s = new Server();
+  s.before = null;
+  const { page, done } = await open(browser, baseURL, s, {});
+  const card = price(page, CAR.id), field = card.getByRole("textbox", { name: /^מחיר ליחידה/ });
+  await card.getByRole("button", { name: /^שינוי המחיר, ₪38\.00/ }).tap();
+  await expect(field).toBeFocused();
+  await field.fill("31,5");
+  await field.press("Enter");
+  await expect(card).toContainText("₪31.50");
+  await expect(card).toContainText("מחיר ידני");
+  await expect(price(page, LEGO.id)).toContainText("₪60.00");
+  await expect(price(page, LEGO.id)).not.toContainText("מחיר ידני");
+  await noSideways(page);
+  await card.getByRole("button", { name: `החזרת המחיר הרגיל — ${CAR.name}` }).tap();
+  await expect(card).toContainText("₪38.00");
+  await expect(card).not.toContainText("מחיר ידני");
+  await tile(page, LEGO.id).tap();
+  await times(page).getByRole("searchbox").fill("הצפון");
+  await times(page).getByRole("button", { name: /צעצועי הצפון/ }).tap();
+  await expect(times(page)).toContainText("הקניות לא נטענו");
+  await times(page).getByRole("button", { name: "סגירה" }).tap();
+  await expect(tile(page, CAR.id)).toHaveText("הקניות לא נטענוניסיון נוסף");
+  s.before = { as_of: null, complete: true, products: {} };
+  await tile(page, CAR.id).tap();
+  await expect(tile(page, CAR.id)).toHaveText("לא קנה את זהאין קנייה קודמת");
   await done();
 });
 

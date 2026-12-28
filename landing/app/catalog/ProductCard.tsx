@@ -17,6 +17,7 @@ import { warmBigPhoto } from "../../lib/imageMirror";
 import { cartonInName, describeQuantity, pluralPack, resolveQuantity, roundedNote, stepOf } from "../../lib/quantity";
 import { ils, num, tokens } from "../../lib/ui";
 import { productHref } from "../product/address";
+import type { Kit } from "./managerKit";
 import type { Price } from "./price";
 import Stepper from "./Stepper";
 import css from "./catalog.module.css";
@@ -41,7 +42,7 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 /** Tapping a card. The card knows which product; what happens then is the page's. */
 export type OpenCard = (e: MouseEvent<HTMLElement>, id: string) => void;
 
-const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen, typing }: Price & {
+const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen, typing, kit, regular = null }: Price & {
   row: CatalogRow;
   /** Its number in the grid, from 0. */
   place: number;
@@ -49,6 +50,10 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
   onOpen: OpenCard;
   /** A manager writes an order: "הוספה" opens an empty field with the keys for numbers. For a customer one press adds one step. */
   typing?: boolean;
+  /** What only a manager has on a card (managerKit.ts): a price that he can change, and what the customer bought before. */
+  kit?: Kit | null;
+  /** The price without the one that was set by hand. */
+  regular?: number | null;
 }) {
   const qty = useCartQty(row.id);
   const [opened, setOpened] = useState(false);
@@ -69,7 +74,8 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
 
   // The DB carton_qty wins; the name-parse stays as fallback.
   const dbCarton = ffQty ? Math.floor(Number(p.carton_qty) || 0) : 0;
-  const carton = dbCarton >= 2 ? dbCarton : cartonInName(p.name);
+  // A manager has the last purchase in the place of the carton.
+  const carton = typing ? null : dbCarton >= 2 ? dbCarton : cartonInName(p.name);
   // What the button will ACTUALLY put in the cart. A carton is not always a
   // whole number of packs — e.g. a carton of 100 on a product sold in packs of
   // 8 — and the cart rounds up to the next whole pack. Label the real number.
@@ -80,6 +86,9 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
     onClick: (e: MouseEvent<HTMLElement>) => onOpen(e, p.id),
     onPointerDown: () => warmBigPhoto(p.picture_link, p.rotation_override),
   };
+
+  /** Its place is kept while it is on its way. */
+  const before = typing && (kit ? <kit.BoughtBefore id={p.id} name={p.name} price={pays} /> : <div aria-hidden="true" className={css.beforeWait} />);
 
   return (
     <div data-pid={p.id} className={cx(ffMotion ? "kt-card kt-press" : "kt-card", css.card, place >= FAR && css.far)} style={{ borderTop: ffCardV2 ? undefined : `3px solid ${accent}`, boxShadow: ffCardIncart && qty > 0 ? `0 0 0 2px #1A7A4D inset, ${tokens.shadowCard}` : tokens.shadowCard }}>
@@ -126,7 +135,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           ליחידה so it cannot be misread as the pack's.
           A price the manager set for THIS customer replaces the discount
           presentation entirely: the discount is not applied on top of it. */}
-      <div className={css.priceRow}>
+      {kit && pays !== null ? <kit.CardPrice id={p.id} name={p.name} price={pays} regular={regular} byHand={byHand} list={list} discount={discount} special={special} /> : <div className={css.priceRow}>
         {pays === null ? (
           <span className={css.price}>{"\u00a0"}</span>
         ) : special ? (
@@ -143,7 +152,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
         ) : (
           <span className={css.price}>{ils(pays)}{perUnit}</span>
         )}
-      </div>
+      </div>}
       {qty === 0 && !opened ? (
         <>
           <div className={css.actions}>
@@ -170,6 +179,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
               {"\u200e+1 "}{packName}
             </div>
           )}
+          {before}
         </>
       ) : (
         // Mounting this block IS the add confirmation: it replaces the "הוספה"
@@ -189,6 +199,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
               📦 ‎+ קרטון ({num(cartonUnits)})
             </button>
           )}
+          {before}
           {/* Last: above the carton button it pushed it away from the finger that came straight from the field, and the press was lost. */}
           {ffQty && note && (
             <div role="status" className={css.qtyNote}>

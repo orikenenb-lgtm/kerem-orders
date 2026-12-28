@@ -258,3 +258,42 @@ test("a customer does not get in, and nothing is asked for him", async ({ browse
   expect(w.asked).toEqual([]);
   await done();
 });
+
+test("bought, paid and left: of everybody, of one, and invoice by invoice; a quote that stands twice is one row", async ({ browser, baseURL }) => {
+  const d = debts(), x = sheet();
+  Object.assign(d, { bought: 300_000, paid: 251_789.5 });
+  Object.assign(d.customers![0], { bought: 120_000, paid: 90_000 });
+  Object.assign(x, { bought: 120_000 });
+  const left: Record<number, number | null> = { 90: null, 5002: 10_000, 5001: 20_000, 4800: null };
+  x.purchases = [...x.purchases.map((p) => ({ ...p, left: left[p.number] })), { type: 1, type_name: "חשבונית מס", number: 4700, date: "2026-07-01", amount: 900, cancelled: false, lines: 1, left: 0 }];
+  x.quotes = [{ number: 7613, date: "2026-12-26", amount: 1_200 }, { number: 7612, date: "2026-12-26", amount: 1_200 }, { number: 7500, date: "2026-12-20", amount: 1_200 }];
+  const w = world({ debts: d, sheet: x });
+  const { page, done } = await open(browser, baseURL, w, "admin/collect/");
+  await expect(page.getByTestId("all-bought")).toHaveText("₪300,000.00");
+  await expect(page.getByTestId("all-paid")).toHaveText("₪251,789.50");
+  await expect(page.getByTestId("debtor-301")).toContainText("קנה ₪120,000.00 · שילם ₪90,000.00");
+  await expect(page.getByTestId("debtor-302")).not.toContainText("שילם"); // not known, so not 0
+  await page.goto("admin/customer/?id=301");
+  await expect(page.getByTestId("bought")).toHaveText("₪120,000.00");
+  await expect(page.getByTestId("paid")).toHaveText("₪90,000.00");
+  await expect(page.getByTestId("debt")).toHaveText("₪30,000.00");
+  await expect(page.getByTestId("bill-5002")).toContainText("לא שולם");
+  await expect(page.getByTestId("bill-5001")).toContainText("שולם חלקית, נשארו ₪20,000.00");
+  await expect(page.getByTestId("bill-4700")).toContainText("שולם");
+  await expect(page.getByTestId("bill-90")).not.toContainText("שולם");
+  await expect(page.getByText("נראה כפול ברווחית: גם 7612")).toHaveCount(1);
+  await page.getByRole("button", { name: "רק מה שלא שולם (2)" }).tap();
+  await expect(page.getByTestId("bill-4700")).toHaveCount(0);
+  await expect(page.getByTestId("bill-5001")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  await done();
+});
+
+test("as long as an invoice may be missing, nothing says how much he bought or paid", async ({ browser, baseURL }) => {
+  const x = { ...sheet(), bought: null };
+  const { page, done } = await open(browser, baseURL, world({ sheet: x }), "admin/customer/?id=301");
+  await expect(page.getByTestId("debt")).toHaveText("₪30,000.00");
+  await expect(page.getByTestId("paid")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("יופיע אחרי שכל החשבוניות ייקראו");
+  await done();
+});

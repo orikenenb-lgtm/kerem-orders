@@ -4,6 +4,8 @@ Three pages for managers: `/admin/collect/`, `/admin/customer/?id=<number of the
 they work while Rivhit is down. `supabase/functions/collect-sync` fills the tables and never writes to Rivhit. What is known
 and what is assumed about Rivhit: `CONTRACT.md`. The rules: heads of `supabase/2026-12-collect.sql` and `collect-sync/engine.ts`.
 
+After `2026-12-collect.sql` come `2026-12-collect-paid.sql` (bought, paid, left) and `2026-12-last-bought.sql` (what he bought before, on every product). Both stand on both servers since 28.12.2026. Do not run the first file again after them.
+
 ## Putting it up (Rivhit may be down)
 
 1. `supabase/2026-12-collect.sql` on the database (staging in a rolled-back block first). It reads nothing and starts no job.
