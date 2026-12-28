@@ -196,7 +196,7 @@ await (async () => {
     say("new order: the menu of the management is on top", await p.getByRole("navigation", { name: "תפריט הניהול" }).isVisible());
     const groups = p.getByRole("navigation", { name: "תפריט הניהול" }).getByRole("button"); say("the menu: four groups", (await groups.count()) === 4);
     await groups.nth(1).tap(); say("the menu: the money opens three screens", (await p.getByRole("navigation", { name: "תפריט הניהול" }).getByRole("link").count()) === 3); await p.keyboard.press("Escape");
-    { const c = p.locator("[data-pid]").first(); await c.getByRole("button", { name: /^הוספה/ }).first().tap(); const f = c.getByRole("textbox", { name: /^כמות/ }); say("a quantity: the field is empty", (await f.inputValue()) === ""); await p.keyboard.type("24"); await p.keyboard.press("Enter"); await p.waitForTimeout(300); say("a quantity: it is typed", (await f.inputValue()) === "24", await f.inputValue()); }
+    { const c = p.locator("[data-pid]").first(); await c.getByRole("button", { name: /^הוספה/ }).first().tap(); const f = c.getByRole("textbox", { name: /^כמות/ }); say("a quantity: the field is empty", (await f.inputValue()) === ""); const pad = p.getByRole("group", { name: "לוח מספרים" }); say("the number pad: ours, and small", (await pad.isVisible()) && (await f.getAttribute("inputmode")) === "none", JSON.stringify(await pad.boundingBox())); say("the last purchase stands in the place of the carton", (await c.getByRole("button", { name: /^מה קנה קודם/ }).count()) === 1 && !(await c.getByRole("button", { name: /קרטון/ }).count())); say("the price is a button", (await c.getByRole("button", { name: /^שינוי המחיר/ }).count()) === 1); say("the photo is no link", !(await c.locator("a img").count())); await p.keyboard.type("24"); await p.keyboard.press("Enter"); await p.waitForTimeout(300); say("a quantity: it is typed", (await f.inputValue()) === "24", await f.inputValue()); }
     const bar = p.getByRole("button", { name: /^סיום הזמנה/ }).last(); say("new order: no sum and no name while choosing", await bar.isVisible() && !/₪/.test(await bar.innerText()));
     const top = p.getByRole("region", { name: "מחיר ההזמנה" }); await top.getByRole("button", { name: /^מחיר/ }).tap(); say("new order: the price can be changed at the top", await top.getByLabel("הנחה לכל ההזמנה").isVisible());
     await bar.tap(); await cart.waitFor(); await p.waitForTimeout(800);
@@ -208,6 +208,8 @@ await (async () => {
   const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
   await box.locator("li button").nth(list.indexOf(pick)).tap();
   say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
+  // What this customer bought, asked with the manager's own sign-in. Only numbers go into the report.
+  { const r = await p.waitForFunction(() => true).then(() => p.evaluate(async ([url]) => performance.getEntriesByType("resource").filter((e) => e.name.includes("rpc/bought_before")).map((e) => [e.responseStatus, Math.round(e.duration)]), [SITE])); say("bought before: the server answers", r.length > 0 && r.every((x) => x[0] === 200), JSON.stringify(r)); }
   if (!late) { await add(); await toCart(); }
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   if (late) say("the end of the order: no phone field", (await cart.getByLabel("טלפון", { exact: true }).count()) === 0);
