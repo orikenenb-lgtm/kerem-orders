@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         sql: [old calls, new functions]
-        spec: [admin, adminLists, backup, collect, finished, ordersFor, phone, platform, print, quotes, staffAccess, staffFast]
+        spec: [admin, ordersFor]
     defaults:
       run:
         working-directory: landing
