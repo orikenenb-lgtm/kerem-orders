@@ -6,6 +6,7 @@
 import { useId, useRef, useState, type ReactNode } from "react";
 import { setPercent, setPrice, useTerms } from "../../lib/orderFor";
 import { typedPercent, typedPrice } from "../../lib/orderTerms";
+import { usePad } from "../../lib/pad";
 import { ils } from "../../lib/ui";
 import css from "./orderPrice.module.css";
 
@@ -13,6 +14,7 @@ import css from "./orderPrice.module.css";
 function NumberField({ label, id, shown, read, onSet, wrong, auto, onDone }: {
   label?: string; id?: string; shown: string; read: (text: string) => number | null; onSet: (n: number) => void; wrong: (yes: boolean) => void; auto?: boolean; onDone?: () => void;
 }) {
+  const pad = usePad(true);
   const [draft, setDraft] = useState<string | null>(null);
   const leave = () => {
     const text = draft?.trim();
@@ -21,7 +23,7 @@ function NumberField({ label, id, shown, read, onSet, wrong, auto, onDone }: {
     onDone?.();
   };
   return (
-    <input id={id} aria-label={label} value={draft ?? shown} dir="ltr" inputMode="decimal" autoComplete="off" enterKeyHint="done" autoFocus={auto} maxLength={12}
+    <input id={id} aria-label={label} value={draft ?? shown} dir="ltr" {...pad} autoComplete="off" enterKeyHint="done" autoFocus={auto} maxLength={12}
       // What is set is stored, so a new build of the site may load at any time (AutoUpdate).
       data-autoupdate={draft === null ? "ignore" : undefined}
       onFocus={(e) => e.currentTarget.select()} onChange={(e) => { wrong(false); setDraft(e.target.value); }} onBlur={leave}

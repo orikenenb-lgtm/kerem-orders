@@ -35,7 +35,7 @@ export default function PhoneBar({ cart }: { cart?: ReactNode }) {
   );
   const sum = cartSum(Object.values(lines)), products = isManager ? Object.keys(lines).length : undefined;
   return (
-    <nav aria-label="הסרגל התחתון" className={css.bar}>
+    <nav data-bottom-bar="" aria-label="הסרגל התחתון" className={css.bar}>
       {isManager && to("/admin", "🏠", "ניהול")}
       {to("/catalog", "🧸", "קטלוג")}
       {isManager && seesQuotes && to("/admin/quotes", "📋", "הצעות")}

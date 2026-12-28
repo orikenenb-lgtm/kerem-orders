@@ -90,6 +90,22 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
   /** Its place is kept while it is on its way. */
   const before = typing && (kit ? <kit.BoughtBefore id={p.id} name={p.name} price={pays} /> : <div aria-hidden="true" className={css.beforeWait} />);
 
+  const photo = (
+    <>
+      {ffCardIncart && qty > 0 && (
+        <span aria-hidden="true" className={css.badgeIn}>
+          ✓ בעגלה · {num(qty)}
+        </span>
+      )}
+      <span className={css.frameImg}>
+        <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={place < PRIORITY_IMAGES} placeholderStyle={{ background: "none" }} />
+      </span>
+    </>
+  );
+  const tint = cx(css.frame, FRAME_TINTS[place % FRAME_TINTS.length]);
+  // "72 יח" stays in one piece: cut in the middle it said 2.
+  const title = <h3 className={css.name} style={{ minHeight: ffCardV2 ? "2.6em" : "2.3em", WebkitLineClamp: 3 }} title={p.name}>{p.name.replace(/(\d) +(?=יח)/g, "$1\u00a0")}</h3>;
+
   return (
     <div data-pid={p.id} className={cx(ffMotion ? "kt-card kt-press" : "kt-card", css.card, place >= FAR && css.far)} style={{ borderTop: ffCardV2 ? undefined : `3px solid ${accent}`, boxShadow: ffCardIncart && qty > 0 ? `0 0 0 2px #1A7A4D inset, ${tokens.shadowCard}` : tokens.shadowCard }}>
       {/* No stock badge: quantities in Rivhit are not maintained reliably (new
@@ -99,26 +115,20 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           height), contain (no cropping/stretching), small inner padding, a very
           light pastel backdrop (the photo multiplies onto it, so a white studio
           background takes the tint instead of reading as a box). */}
-      <a {...link} aria-label={`פרטים על ${p.name}`} className={cx(css.frame, FRAME_TINTS[place % FRAME_TINTS.length])}>
-        {ffCardIncart && qty > 0 && (
-          <span aria-hidden="true" className={css.badgeIn}>
-            ✓ בעגלה · {num(qty)}
-          </span>
-        )}
-        <span className={css.frameImg}>
-          <ProductImage pictureLink={p.picture_link} name={p.name} rotation={p.rotation_override ?? 0} priority={place < PRIORITY_IMAGES} placeholderStyle={{ background: "none" }} />
-        </span>
-      </a>
-      <a {...link} className={css.nameLink}>
+      {/* A manager holds the tablet and touches the photos all the time: only the button in the corner opens the product (D-044). */}
+      {typing ? (
+        <div className={tint}>{photo}<a {...link} aria-label={`פרטים על ${p.name}`} className={css.openBtn}>פרטים <span aria-hidden="true">›</span></a></div>
+      ) : (
+        <a {...link} aria-label={`פרטים על ${p.name}`} className={tint}>{photo}</a>
+      )}
         {/* Clamped to keep every card the same height. Rivhit names run long, and
             one long name stretched its card to 453px against 300px for its
             neighbours — which stretches the whole grid row. title keeps the full
             name one hover away; the product page always shows it. ff_card_v2 keeps
             room for two lines; a third comes only where a name needs it: with two,
             every fourth name lost its end on a computer, and that is where the
-            carton is. "72 יח" stays in one piece: cut in the middle it said 2. */}
-        <h3 className={css.name} style={{ minHeight: ffCardV2 ? "2.6em" : "2.3em", WebkitLineClamp: 3 }} title={p.name}>{p.name.replace(/(\d) +(?=יח)/g, "$1\u00a0")}</h3>
-      </a>
+            carton is. */}
+      {typing ? title : <a {...link} className={css.nameLink}>{title}</a>}
       {/* ff_card_v2: prefer the barcode, fall back to sku — the same rule the
           Excel export uses. Today every active product's barcode is empty and the
           EAN lives in sku. */}

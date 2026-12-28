@@ -243,6 +243,55 @@ test("a customer sees none of it, and his minimum stays", async ({ browser, base
   await done();
 });
 
+// ----------------------------------------------------------------------- a small number pad of our own, and no opening by mistake --
+
+test("the number pad: small, beside the product, it writes like a keyboard, and the device opens none", async ({ browser, baseURL }) => {
+  const { page, done } = await open(browser, baseURL, new Server(), {});
+  const pad = page.getByRole("group", { name: "לוח מספרים" }), key = (k: string) => pad.getByRole("button", { name: k, exact: true });
+  const card = price(page, CAR.id), field = card.getByRole("textbox", { name: /^כמות/ });
+  await expect(pad).toHaveCount(0);
+  await card.getByRole("button", { name: /^הוספה/ }).tap();
+  await expect(field).toHaveAttribute("inputmode", "none");
+  await key("1").tap(); await key("4").tap(); await key("5").tap(); await key("מחיקה").tap(); await key("4").tap();
+  await expect(field).toHaveValue("144");
+  await expect(field).toBeFocused();
+  const p = (await pad.boundingBox())!, c = (await card.boundingBox())!, w = page.viewportSize()!;
+  // Beside the product, so he sees what he writes for; and no quarter of the screen.
+  expect(p.x >= c.x + c.width || p.x + p.width <= c.x).toBe(true);
+  expect(p.width * p.height).toBeLessThan((w.width * w.height) / 5);
+  expect(p.x).toBeGreaterThanOrEqual(0);
+  expect(p.x + p.width).toBeLessThanOrEqual(w.width);
+  expect(p.y + p.height).toBeLessThanOrEqual((await page.getByRole("navigation", { name: "הסרגל התחתון" }).boundingBox())!.y);
+  await noSideways(page);
+  await pad.getByRole("button", { name: /^אישור/ }).tap();
+  await expect(pad).toHaveCount(0);
+  await expect(field).toHaveValue("144");
+  // A price has a point in it, and what stood there is replaced.
+  await card.getByRole("button", { name: /^שינוי המחיר/ }).tap();
+  for (const k of ["2", ".", "5"]) await key(k).tap();
+  await pad.getByRole("button", { name: /^אישור/ }).tap();
+  await expect(card).toContainText("₪2.50");
+  // In the cart too, over the page that is open there.
+  await openCart(page);
+  await drawer(page).getByRole("textbox", { name: /^כמות/ }).tap();
+  await key("3").tap(); await key("00").tap();
+  await pad.getByRole("button", { name: /^אישור/ }).tap();
+  await expect(drawer(page)).toContainText("סה״כ: ₪750.00");
+  await done();
+});
+
+test("a touch on the photo or the name of a product opens nothing: only the button in its corner does", async ({ browser, baseURL }) => {
+  const { page, done } = await open(browser, baseURL, new Server(), {});
+  const card = price(page, CAR.id);
+  await card.locator("img, [role=img], span").first().tap({ position: { x: 5, y: 5 } });
+  await card.getByRole("heading").tap();
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/catalog\/$/);
+  await card.getByRole("link", { name: `פרטים על ${CAR.name}` }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: CAR.name })).toBeVisible();
+  await done();
+});
+
 // ----------------------------------------------------------------------------------- what he bought before, on every product --
 
 const tile = (page: Page, id: string) => price(page, id).locator("button[aria-haspopup=dialog]");

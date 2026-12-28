@@ -9,6 +9,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MONEY_PAGES } from "../../lib/config";
 import { featureFlags as ff } from "../../lib/featureFlags";
+import NumberPad from "./NumberPad";
 import css from "./ManagerMenu.module.css";
 
 type Item = { href: string; icon: string; name: string; what: string; also?: string; on?: boolean };
@@ -74,6 +75,7 @@ export default function ManagerMenu() {
           ))}
         </ul>
       )}
+      <NumberPad />
     </nav>
   );
 }

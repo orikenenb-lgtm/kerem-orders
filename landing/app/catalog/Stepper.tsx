@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type CSSProperties } from "react";
+import { usePad } from "../../lib/pad";
 import { typedQuantity } from "../../lib/quantity";
 import css from "./catalog.module.css";
 
@@ -23,6 +24,7 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
   onLeft?: () => void;
 }) {
   const [draft, setDraft] = useState<string | null>(onLeft ? "" : null);
+  const pad = usePad();
   const suffix = label ? ` — ${label}` : "";
   // Round 40px buttons on a lavender track (catalog.module.css); the accent
   // only colours the glyphs.
@@ -65,7 +67,7 @@ export default function Stepper({ qty, onChange, accent, compact, step = 1, onCo
         aria-label={`כמות${suffix}`}
         // Five digits do not fit beside − and + in the size of four.
         style={String(draft ?? qty).length > 4 ? { fontSize: "0.8rem" } : undefined}
-        className={`${css.stepInput}${compact ? ` ${css.stepInputCompact}` : ""}`} inputMode="numeric" />
+        className={`${css.stepInput}${compact ? ` ${css.stepInputCompact}` : ""}`} {...(typing ? pad : { inputMode: "numeric" as const })} />
       <button aria-label={`עוד${suffix}`} className={css.stepBtn} style={btn} onClick={() => press(step)}>+</button>
     </div>
   );

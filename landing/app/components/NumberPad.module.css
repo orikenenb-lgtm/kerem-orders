@@ -1,0 +1,12 @@
+/* Our number pad (NumberPad.tsx): glass, so what is behind it still shows, and nothing dark around it. */
+.pad {
+  position: fixed; z-index: 90; left: 0; top: 0; display: grid; grid-template-columns: repeat(3, 50px); gap: 6px; padding: 8px; border: 1px solid rgba(109, 40, 217, 0.22); border-radius: 22px;
+  background: rgba(247, 243, 255, 0.62); -webkit-backdrop-filter: blur(9px); backdrop-filter: blur(9px); box-shadow: 0 12px 34px rgba(39, 22, 63, 0.24); touch-action: manipulation; user-select: none; -webkit-user-select: none;
+}
+.key { height: 50px; padding: 0; border: 1px solid rgba(109, 40, 217, 0.14); border-radius: 15px; background: rgba(255, 255, 255, 0.92); color: #27163F; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1.4rem; font-weight: 700; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.key[data-soft] { background: rgba(238, 229, 255, 0.92); color: #4C1D95; font-size: 1.15rem; }
+.key:active { background: #D9C8FA; }
+.ok { grid-column: 1 / -1; height: 48px; border: none; border-radius: 15px; background: #6D28D9; color: #fff; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1rem; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ok:active { background: #4C1D95; }
+@media (max-width: 379px) { .pad { grid-template-columns: repeat(3, 46px); gap: 5px; } }
+@media print { .pad { display: none; } }
