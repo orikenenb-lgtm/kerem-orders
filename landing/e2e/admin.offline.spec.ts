@@ -335,7 +335,7 @@ test("Rivhit named only a part of the shop: nothing changed, and only he can say
   db.runs = [{ ...db.runs[0], status: "error", error: "SHORT_LIST: רווחית החזירה רשימה חלקית: היו באתר 726 מוצרים, ורק 150 מהם ברשימה. לא שונה כלום." }];
   const x = await visit(browser, baseURL, db);
   await toTab(x.page, "קטלוג");
-  await expect(x.page.getByText("רווחית החזירה רשימה חלקית: היו באתר 726 מוצרים, ורק 150 מהם ברשימה. לא שונה כלום.")).toBeVisible();
+  await expect(x.page.getByText("רווחית החזירה רשימה חלקית: היו באתר 726 מוצרים, ורק 150 מהם ברשימה. לא שונה כלום.").first()).toBeVisible(); // and in the list of the runs
   await expect(x.page.locator("main")).not.toContainText("SHORT_LIST");
   db.odd["rivhit-sync"] = () => [200, {}];
   await btn(x.page, "עדכון עכשיו").click();
