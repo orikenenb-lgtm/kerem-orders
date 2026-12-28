@@ -64,6 +64,8 @@ const subscribe = (f: () => void) => {
   window.addEventListener("storage", other);
   return () => { listeners.delete(f); off(); window.removeEventListener("storage", other); };
 };
+/** Tells when the order gets another customer or other prices. */
+export const onOrder = subscribe;
 export const getOrderFor = (): OrderFor | null => order().f;
 export const useOrderFor = (): OrderFor | null => useSyncExternalStore(subscribe, getOrderFor, () => null);
 export const getTerms = (): Terms => order().terms;

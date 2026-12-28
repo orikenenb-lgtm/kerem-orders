@@ -19,14 +19,15 @@ const box = async (l: ReturnType<Page["locator"]>) => (await l.boundingBox())!;
 const noSideways = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 const toEnd = (page: Page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
 
-for (const role of ["customer", "manager"]) for (const width of [360, 393, 430]) test(`${width} px, ${role}: two whole products on the first screen, above the bar`, async ({ browser, baseURL }) => {
+for (const role of ["customer", "manager"]) for (const width of [360, 393, 430]) test(`${width} px, ${role}: two ${role === "manager" ? "products with their price and \"add\"" : "whole products"} on the first screen, above the bar`, async ({ browser, baseURL }) => {
   const { page, close } = await open(browser, baseURL, "catalog/", { width, role });
   const cards = page.locator(".kt-card[data-pid]");
   await expect(cards.first()).toBeVisible();
   // A manager has his menu and the price of the order above them.
   if (role === "manager") { await expect(menu(page)).toBeVisible(); await expect(page.getByRole("region", { name: "מחיר ההזמנה" })).toBeVisible(); }
   const top = (await box(bar(page))).y;
-  for (const i of [0, 1]) { const b = await box(cards.nth(i)); expect(b.y + b.height, `card ${i}`).toBeLessThanOrEqual(top + 1); }
+  // Under "add" a manager has the last purchase too, and the photo did not get smaller for it.
+  for (const i of [0, 1]) { const b = await box(role === "manager" ? cards.nth(i).getByRole("button", { name: /^הוספה/ }) : cards.nth(i)); expect(b.y + b.height, `card ${i}`).toBeLessThanOrEqual(top + 1); }
   // Every place in the bar is big enough for a thumb.
   for (const x of await bar(page).locator("a, button").all()) { const b = await box(x); expect(b.height).toBeGreaterThanOrEqual(48); expect(b.width).toBeGreaterThanOrEqual(60); }
   await noSideways(page);

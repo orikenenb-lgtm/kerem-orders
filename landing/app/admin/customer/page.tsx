@@ -7,10 +7,10 @@ import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProductImage from "../../components/ProductImage";
-import { AsOf, MoneyPage, OpenDocs, RED, Title, Waiting, button, card, h2, mainButton, small, useAsk } from "../components/collectParts";
+import { AsOf, MoneyPage, OpenDocs, RED, Three, Title, Waiting, button, card, h2, mainButton, small, useAsk } from "../components/collectParts";
 import { hasWords } from "../../../lib/adminLists";
 import { getCart } from "../../../lib/cartStore";
-import { bookDay, differs, mobileOf, phoneOf, qty, type Bought, type CustomerSheet, type DocLine, type Purchase } from "../../../lib/collect";
+import { bookDay, differs, mobileOf, phoneOf, qty, settled, withTwins, type Bought, type CustomerSheet, type DocLine, type Purchase } from "../../../lib/collect";
 import { chooseCustomer, findCustomers, getOrderFor, type CustomerCard } from "../../../lib/orderFor";
 import { countHe, ils, tokens } from "../../../lib/ui";
 
@@ -57,6 +57,7 @@ function Sheet({ id }: { id: number }) {
   const a = useAsk<CustomerSheet | null>("collect_customer", { p_customer: id });
   if (!a.data) return a.state === "ok" ? <><Title>כרטיס לקוח</Title><p role="status" style={small}>אין לקוח עם המספר {id}.</p><Link href="/admin/customer/" style={button}>חיפוש לקוח</Link></> : <><Title>כרטיס לקוח</Title><Waiting a={a} again={a.again} /></>;
   const d = a.data, phone = mobileOf(d.card.phone) ?? phoneOf(d.card.phone), known = !!d.state.parts.docs.ok_at;
+  const paid = typeof d.bought === "number" && d.debt !== null ? Math.round((d.bought - d.debt) * 100) / 100 : null;
   const last = d.purchases.find((p) => !p.cancelled && p.amount > 0), rest = d.purchases.filter((p) => p !== last);
   return (
     <>
@@ -68,12 +69,12 @@ function Sheet({ id }: { id: number }) {
       </div>
       <Waiting a={a.state === "ok" ? a : { ...a, data: d }} again={a.again} />
 
-      <h2 style={{ ...h2, marginTop: 0 }}>כמה הוא חייב</h2>
+      <h2 style={{ ...h2, marginTop: 0 }}>סה״כ, מה שילם ומה לא</h2>
       <AsOf s={d.state} part="debts" again={a.again} />
       {d.debt !== null && (
         <div style={card}>
-          <div data-testid="debt" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.8rem", color: d.open?.some((o) => o.late_days !== null) && d.debt > 0 ? RED : tokens.text }}>{ils(Math.abs(d.debt))}</div>
-          <div style={{ ...small, marginBottom: "0.5rem" }}>{d.debt > 0 ? "חוב פתוח" : d.debt < 0 ? "לזכותו" : "אין חוב פתוח"}</div>
+          <Three bought={d.bought} paid={paid} left={d.debt} late={d.open?.some((o) => o.late_days !== null)} />
+          {d.debt === 0 && <p style={{ ...small, margin: "0.4rem 0 0" }}>אין חוב פתוח.</p>}
           {differs(d.debt, d.card_balance) && <p style={{ ...small, color: "#7A4200" }}>בכרטיס שלו ברווחית רשומה יתרה של {ils(d.card_balance ?? 0)}. אולי יש תשלום שלא שויך לחשבונית.</p>}
           {!!d.open?.length && <OpenDocs docs={d.open} />}
         </div>
@@ -85,7 +86,7 @@ function Sheet({ id }: { id: number }) {
         <>
           {last && <section aria-label="הקנייה האחרונה"><p style={{ ...small, margin: "0 0 0.3rem", fontWeight: 700 }}>הקנייה האחרונה</p><Bill p={last} big /></section>}
           <p style={{ ...small, margin: "0.8rem 0 0.3rem" }}><strong>ב־365 הימים האחרונים: {ils(d.year)}</strong></p>
-          <Some items={rest} first={5} name="קניות">{(p) => <Bill key={`${p.type}/${p.number}`} p={p} />}</Some>
+          <Bills rest={rest} all={d.purchases} />
           {d.purchases_total > d.purchases.length && <p style={small}>מוצגות 100 האחרונות מתוך {d.purchases_total}.</p>}
         </>
       ))}
@@ -96,9 +97,9 @@ function Sheet({ id }: { id: number }) {
           <h2 style={h2}>הזמנות והצעות מחיר</h2>
           <p style={{ ...small, margin: "0 0 0.5rem" }}>עוד לא חשבונית, ולכן לא נספר בקניות ולא בחוב.</p>
           <ul style={{ ...card, listStyle: "none", margin: 0, padding: "0 1rem" }}>
-            {d.quotes.map((x, i) => (
+            {withTwins(d.quotes).map((x, i) => (
               <li key={x.number ?? `o${i}`} style={{ ...small, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.8rem", minHeight: 48, borderTop: i ? `1px solid ${tokens.border}` : undefined }}>
-                <span>{x.number ? <Link href={`/admin/quotes/?q=${x.number}`} style={{ color: tokens.accent, padding: "0.8rem 0", display: "inline-block" }}>הצעה {x.number}</Link> : "הזמנה מהאתר, מחכה לרווחית"} · {bookDay(x.date)}</span>
+                <span>{x.number ? <Link href={`/admin/quotes/?q=${x.number}`} style={{ color: tokens.accent, padding: "0.8rem 0", display: "inline-block" }}>הצעה {x.number}</Link> : "הזמנה מהאתר, מחכה לרווחית"} · {bookDay(x.date)}{x.twins.length > 0 && <span style={{ display: "block", color: "#7A4200", fontWeight: 700 }}>נראה כפול ברווחית: גם {x.twins.join(", ")}, באותו יום ובאותו סכום</span>}</span>
                 <strong style={{ color: tokens.text }}>{ils(x.amount)}</strong>
               </li>
             ))}
@@ -143,13 +144,34 @@ function Some<T>({ items, first, name, children }: { items: T[]; first: number; 
   );
 }
 
+/** All invoices, or only those that are not paid yet. */
+function Bills({ rest, all }: { rest: Purchase[]; all: Purchase[] }) {
+  const [due, setDue] = useState(false);
+  const open = all.filter((p) => (settled(p) ?? "paid") !== "paid"), told = all.some((p) => settled(p) !== null);
+  const items = due ? open : rest;
+  return (
+    <>
+      {told && (
+        <div role="group" aria-label="סינון חשבוניות" style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", margin: "0 0 0.6rem" }}>
+          {([[false, "כל הקניות"], [true, `רק מה שלא שולם (${open.length})`]] as const).map(([v, name]) => (
+            <button key={name} type="button" aria-pressed={due === v} onClick={() => setDue(v)} style={due === v ? mainButton : button}>{name}</button>
+          ))}
+        </div>
+      )}
+      {due && open.length === 0 && <p role="status" style={small}>הכול שולם.</p>}
+      <Some key={String(due)} items={items} first={due ? 20 : 5} name={due ? "חשבוניות" : "קניות"}>{(p) => <Bill key={`${p.type}/${p.number}`} p={p} />}</Some>
+    </>
+  );
+}
+const PAID = { paid: ["שולם", "#D8F5EB", "#125C39"], part: ["שולם חלקית", "#FFF0D2", "#7A4200"], open: ["לא שולם", "#FFE3E8", "#9C001C"] } as const;
+
 /** One invoice; a tap opens its products. */
 function Bill({ p, big = false }: { p: Purchase; big?: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(false), is = settled(p), tag = is && PAID[is];
   return (
     <div data-testid={`bill-${p.number}`} style={{ ...card, padding: 0 }}>
       <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} style={{ width: "100%", minHeight: 56, display: "flex", justifyContent: "space-between", alignItems: "center", gap: "0.8rem", padding: "0.7rem 1rem", background: "none", border: "none", textAlign: "start", cursor: "pointer", ...small }}>
-        <span><strong style={{ color: tokens.text, fontSize: big ? "1.05rem" : undefined }}>{bookDay(p.date)}</strong><span style={{ display: "block" }}>{p.type_name} {p.number}{p.cancelled ? " · בוטלה" : ""}{p.lines ? ` · ${countHe(p.lines, "שורה אחת", "שורות")}` : ""}</span></span>
+        <span><strong style={{ color: tokens.text, fontSize: big ? "1.05rem" : undefined }}>{bookDay(p.date)}</strong><span style={{ display: "block" }}>{p.type_name} {p.number}{p.cancelled ? " · בוטלה" : ""}{p.lines ? ` · ${countHe(p.lines, "שורה אחת", "שורות")}` : ""}</span>{tag && <span style={{ display: "inline-block", marginTop: "0.2rem", padding: "0.1rem 0.6rem", borderRadius: 999, background: tag[1], color: tag[2], fontWeight: 700, fontSize: "0.82rem" }}>{tag[0]}{is === "part" && `, נשארו ${ils(p.left ?? 0)}`}</span>}</span>
         <strong style={{ fontFamily: tokens.rubik, fontSize: big ? "1.4rem" : "1rem", color: tokens.text, whiteSpace: "nowrap", textDecoration: p.cancelled ? "line-through" : undefined }}>{ils(p.amount)} <span aria-hidden="true" style={{ color: tokens.dim, fontSize: "0.75rem" }}>{open ? "▲" : "▼"}</span></strong>
       </button>
       {open && <Lines p={p} />}

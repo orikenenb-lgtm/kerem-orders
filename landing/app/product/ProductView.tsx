@@ -230,6 +230,8 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
             {packName && <div className={ui.pack}>{packName} = {num(dq)} יחידות, נמכר ב{pluralPack(packName, 2)} שלמים</div>}
           </div>
 
+          {staff && (kit ? <kit.BoughtBefore id={p.id} name={p.name} price={pays} /> : <div aria-hidden="true" style={{ height: 48 }} />)}
+
           <div ref={tellHeight} className={ui.buyDock}>
           <div className={ui.buyRow}>
             <div className={ui.stepper}>

@@ -514,6 +514,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                           {kit ? <kit.LinePrice id={l.id} name={l.name} price={l.price} byHand={!!priceMap.get(l.id)?.under}
                             regular={row?.price === null || row?.price === undefined ? null : regularPrice(l.id, row.price, priceMap, discount)} />
                             : <div className={css.lineMeta}>{ils(l.price)} ליח׳</div>}
+                          {kit && <kit.BoughtBefore id={l.id} name={l.name} price={l.price} inLine />}
                           {ffQty && lineStep > 1 && (
                             <div className={css.lineDesc}>{describeQuantity(lp, l.qty)}</div>
                           )}

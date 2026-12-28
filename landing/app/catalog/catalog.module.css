@@ -817,6 +817,9 @@
   border-radius: 12px;
   padding: 0.45rem 0.65rem;
 }
+.beforeWait {
+  min-height: 48px;
+}
 .cartonMore {
   padding: 0.4rem 0.6rem;
   font-size: 0.78rem;

@@ -103,3 +103,25 @@ export function LinePrice({ id, name, price, regular, byHand }: OneProduct & { n
     </div>
   );
 }
+
+/** On a card of the list: the price is a button, and he types another one in its place. */
+export function CardPrice({ id, name, price, regular, byHand, list, discount, special }: OneProduct & { name: string; price: number; list: number | null; discount: number; special: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [bad, setBad] = useState(false);
+  return (
+    <div className={css.card}>
+      {open ? (
+        <span className={css.row}>
+          <NumberField label={`מחיר ליחידה — ${name}`} shown={price.toFixed(2)} read={typedPrice} onSet={(n) => setPrice(id, n)} wrong={setBad} auto onDone={() => setOpen(false)} />
+          <span aria-hidden="true">₪</span>
+        </span>
+      ) : (
+        <button type="button" onClick={() => { setBad(false); setOpen(true); }} aria-label={`שינוי המחיר, ${ils(price)} ליחידה — ${name}`} className={css.big} data-low={byHand || special || discount > 0 ? "" : undefined}>{ils(price)}<span aria-hidden="true" className={css.pen}>✎</span></button>
+      )}
+      {!open && byHand && <><span className={css.mark}>מחיר ידני</span><Back id={id} regular={regular} name={name} /></>}
+      {!open && !byHand && special && <span className={css.good}>מחיר מיוחד</span>}
+      {!open && !byHand && !special && discount > 0 && <><s className={css.was}>{ils(list ?? 0)}</s><span className={css.good}>‎-{discount}%</span></>}
+      {bad && <Wrong>{NO_PRICE}</Wrong>}
+    </div>
+  );
+}

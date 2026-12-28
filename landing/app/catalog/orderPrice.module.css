@@ -19,5 +19,13 @@
 .mark { padding: 0.1rem 0.55rem; border-radius: 999px; background: #8A4B00; color: #fff; font-size: 0.78rem; font-weight: 700; white-space: nowrap; }
 .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.5rem; font-family: var(--font-assistant), Assistant, sans-serif; font-size: 0.85rem; color: #4A3D63; }
 .price { min-height: 44px; padding: 0; border: none; background: none; color: #4C1D95; font: inherit; font-size: 0.95rem; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.box :is(button, input):focus-visible, .line :is(button, input):focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
+/* On a card of the list. The button is as high as a finger, and takes no more place than the words beside it did. */
+.card { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.45rem; margin-top: auto; margin-block-end: -0.35rem; font-family: var(--font-assistant), Assistant, sans-serif; }
+.big { min-height: 44px; display: inline-flex; align-items: center; gap: 0.35rem; margin: 0; padding: 0; border: none; background: none; color: #27163F; font-family: var(--font-rubik), system-ui, sans-serif; font-weight: 800; font-size: 1.28rem; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+.big[data-low] { color: #1A7A4D; }
+.pen { width: 1.75rem; height: 1.75rem; display: grid; place-items: center; border-radius: 999px; background: #EEE5FF; color: #4C1D95; font-size: 0.9rem; font-weight: 400; }
+.good { padding: 0.15rem 0.55rem; border-radius: 999px; background: #1A7A4D; color: #fff; font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
+.was { font-size: 0.82rem; color: #6B6185; }
+.card .wrong { padding: 0; font-size: 0.82rem; }
+.box :is(button, input):focus-visible, .line :is(button, input):focus-visible, .card :is(button, input):focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
 @media print { .box { display: none; } }

@@ -19,6 +19,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
 import { currentUid } from "../../lib/identity";
 import { useShopCatalog } from "../../lib/orderFor";
+import { regularPrice } from "../../lib/pricing";
 import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
 import { writeUrlCategory } from "../../lib/urlCategory";
@@ -388,7 +389,7 @@ const Grid = memo(function Grid({ rows, priceMap, discount, question, density, r
   restored: CatalogReturn | null;
   onOpen: OpenCard;
 }) {
-  const { isManager } = useAuth();
+  const { isManager } = useAuth(), kit = useManagerKit(isManager);
   const { count, end } = usePages(question, rows.length, density, restored ? restored.pages * PAGE : 0);
   // Behind an open product there is no place yet: Catalog.tsx does it later.
   useLayoutEffect(() => (restored && productInAddress() === null ? hold(restored) : undefined), [restored]);
@@ -397,7 +398,8 @@ const Grid = memo(function Grid({ rows, priceMap, discount, question, density, r
       <PaperNote shown={Math.min(count, rows.length)} total={rows.length} />
       <div data-density={density} className={css.grid} style={{ display: "grid", gridTemplateColumns: gridColumns(density) }}>
         {rows.slice(0, count).map((p, i) => (
-          <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} typing={isManager} />
+          <ProductCard key={p.id} row={p} place={i} {...priceOf(p, { priceMap, discount })} discount={discount} onOpen={onOpen} typing={isManager} kit={kit}
+            regular={kit && p.price !== null && priceMap.get(p.id)?.under ? regularPrice(p.id, p.price, priceMap, discount) : null} />
         ))}
       </div>
       <div ref={end} aria-hidden="true" />

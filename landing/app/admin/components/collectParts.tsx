@@ -53,6 +53,28 @@ export function MoneyPage({ title, up, children }: { title: string; up?: { href:
 }
 export const Title = ({ children }: { children: ReactNode }) => <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text, margin: "0 0 0.6rem", overflowWrap: "anywhere" }}>{children}</h1>;
 
+/** Bought, paid, left: the three numbers in one row. Without the first two as long as an invoice may be missing in them. */
+export function Three({ bought, paid, left, late }: { bought: number | null | undefined; paid: number | null | undefined; left: number; late?: boolean }) {
+  const known = typeof bought === "number" && typeof paid === "number";
+  const cell = (name: string, id: string, n: number, color: string) => (
+    <div style={{ minWidth: 0, flex: "1 1 7.5rem" }}>
+      <div style={small}>{name}</div>
+      <div data-testid={id} style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.35rem", lineHeight: 1.25, color, whiteSpace: "nowrap" }}>{ils(n)}</div>
+    </div>
+  );
+  return (
+    <>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem 1rem" }}>
+        {known && cell("סה״כ קנה", "bought", bought, tokens.text)}
+        {known && cell("שילם", "paid", paid, "#1A7A4D")}
+        {cell(left < 0 ? "לזכותו" : "נשאר לשלם", "debt", Math.abs(left), left > 0 ? (late ? RED : "#8A4B00") : tokens.text)}
+      </div>
+      {!known && <p style={{ ...small, margin: "0.4rem 0 0" }}>כמה קנה וכמה שילם יופיע אחרי שכל החשבוניות ייקראו מרווחית.</p>}
+      {known && <p style={{ ...small, margin: "0.4rem 0 0" }}>חשבוניות מאז ינואר 2025, אחרי זיכויים.</p>}
+    </>
+  );
+}
+
 export type Asked<T> = { state: "wait" | "ok" | "failed" | "missing"; data: T | null };
 /** One question to the database, asked again with `again()`. An answer that comes after a newer question is dropped, and an
  *  answer to other `args` is never shown: the sales of last year must not stand under "this month".
