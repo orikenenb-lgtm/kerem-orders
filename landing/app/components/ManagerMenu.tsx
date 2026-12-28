@@ -54,7 +54,8 @@ export default function ManagerMenu() {
       <ul className={css.row}>
         {GROUPS.map((g, i) => (
           <li key={g.name}>
-            <button type="button" aria-expanded={at === i} aria-controls="kt-manager-group" data-here={g.items.some((x) => x.href === path || x.also === path) || undefined}
+            {/* The management page has tabs of the same names: whoever hears them must know which is which. */}
+            <button type="button" aria-label={`${g.name}, מסכים`} aria-expanded={at === i} aria-controls="kt-manager-group" data-here={g.items.some((x) => x.href === path || x.also === path) || undefined}
               onClick={() => setOpen(at === i ? null : { at: i, path })} className={css.group}>
               <span aria-hidden="true" className={css.groupIcon}>{g.icon}</span>{g.name}<span aria-hidden="true" className={css.arrow}>▾</span>
             </button>
