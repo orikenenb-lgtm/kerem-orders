@@ -340,10 +340,11 @@ test("Rivhit named only a part of the shop: nothing changed, and only he can say
   db.odd["rivhit-sync"] = () => [200, {}];
   await btn(x.page, "עדכון עכשיו").click();
   await expect.poll(() => db.of("POST rivhit-sync")).toEqual([{ mode: "sync", what: "both" }]);
-  x.page.once("dialog", (d) => void d.dismiss());
+  x.dialogs.answer = false;
   await btn(x.page, "בדקתי ברווחית, לעדכן בכל זאת").click();
+  expect(x.dialogs.seen).toHaveLength(1);
   expect(db.of("POST rivhit-sync")).toHaveLength(1);
-  x.page.once("dialog", (d) => void d.accept());
+  x.dialogs.answer = true;
   await btn(x.page, "בדקתי ברווחית, לעדכן בכל זאת").click();
   await expect.poll(() => db.of("POST rivhit-sync")[1]).toEqual({ mode: "sync", what: "both", accept: true });
   await x.done();
