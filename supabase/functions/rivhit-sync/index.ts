@@ -2,6 +2,14 @@
 // pull from Rivhit into the site. Mirror of the deployed function
 // (mcdchalyzeqjkkgfeznd, v22). Change here AND deploy there.
 //
+// v23 (2026-12-28): a list that is not whole changes nothing (guard.ts). Until
+// now only an EMPTY list of products was refused. Rivhit went down on 26.12
+// after a suspected attack on its servers; when it is back it may first answer
+// with a part of its data, and the rest of the shop would have left the site.
+// The run ends as an error with SHORT_LIST, and the next one asks again. Only
+// a signed-in manager can say `accept: true` (he looked in Rivhit, and it is
+// so); the scheduler cannot.
+//
 // v22 deployed 2026-10-21, after supabase/2026-10-agent-customers.sql
 // was applied on production (the customers.agent_id column it writes).
 //
@@ -30,6 +38,7 @@
 // 'error', nothing written) and the next run, 15 minutes later, retries.
 // Everything else is byte-for-byte v19.
 import { createClient } from 'jsr:@supabase/supabase-js@2'
+import { shortList } from './guard.ts'
 
 const cors = {
   'Access-Control-Allow-Origin': '*',
@@ -54,7 +63,7 @@ Deno.serve(async (req) => {
   // carry either the scheduler's shared secret (vault: sync_trigger_secret,
   // sent by the pg_cron jobs) or a logged-in MANAGER's JWT (the admin
   // "עדכן עכשיו" button).
-  let allowed = false
+  let allowed = false, accept = false
   const { data: secret } = await admin.rpc('_get_sync_secret')
   if (secret && typeof body.key === 'string' && body.key === secret) allowed = true
   if (!allowed) {
@@ -65,7 +74,7 @@ Deno.serve(async (req) => {
       const uid = u?.user?.id
       if (uid) {
         const { data: prof } = await admin.from('profiles').select('role').eq('id', uid).maybeSingle()
-        if (prof?.role === 'manager') allowed = true
+        if (prof?.role === 'manager') { allowed = true; accept = body.accept === true }
       }
     }
   }
@@ -142,13 +151,19 @@ Deno.serve(async (req) => {
         // group differs from the one Rivhit reports now.
         const sellable = new Set<number>(rows.map((r) => r.rivhit_id))
         const dbGroup = new Map<number, number | null>()
+        const shown: number[] = []
         for (let from = 0; ; from += 1000) {
-          const { data, error } = await admin.from('products').select('rivhit_id,group_id')
+          const { data, error } = await admin.from('products').select('rivhit_id,group_id,is_active')
             .not('rivhit_id', 'is', null).order('rivhit_id', { ascending: true }).range(from, from + 999)
           if (error) throw new Error(`products read: ${error.message}`)
-          for (const r of (data ?? []) as { rivhit_id: number; group_id: number | null }[]) dbGroup.set(Number(r.rivhit_id), r.group_id)
+          for (const r of (data ?? []) as { rivhit_id: number; group_id: number | null; is_active: boolean | null }[]) {
+            dbGroup.set(Number(r.rivhit_id), r.group_id)
+            if (r.is_active) shown.push(Number(r.rivhit_id))
+          }
           if (!data || data.length < 1000) break
         }
+        const short = accept ? null : shortList('מוצרים', shown, new Set(items.map((it) => Number(it.item_id))), sellable)
+        if (short) throw new Error(short)
         const moves = new Map<number, number[]>()
         for (const it of items) {
           const iid = Number(it.item_id)
@@ -196,6 +211,17 @@ Deno.serve(async (req) => {
             agent_id: Number(c.agent_id) > 0 ? Number(c.agent_id) : null,
             is_active: true, updated_at: nowIso,
           }))
+        const cards: number[] = []
+        for (let from = 0; ; from += 1000) {
+          const { data, error } = await admin.from('customers').select('rivhit_id')
+            .eq('is_active', true).not('rivhit_id', 'is', null).order('rivhit_id', { ascending: true }).range(from, from + 999)
+          if (error) throw new Error(`customers read: ${error.message}`)
+          cards.push(...((data ?? []) as { rivhit_id: number }[]).map((r) => Number(r.rivhit_id)))
+          if (!data || data.length < 1000) break
+        }
+        const named = new Set<number>(rows.map((r) => Number(r.rivhit_id)))
+        const short = accept ? null : shortList('לקוחות', cards, named, named)
+        if (short) throw new Error(short)
         if (mode === 'sync' && rows.length > 0) {
           await upsertAll('customers', rows, 'rivhit_id')
           await admin.from('customers').update({ is_active: false }).lt('updated_at', nowIso).not('rivhit_id', 'is', null)
