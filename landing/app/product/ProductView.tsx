@@ -20,6 +20,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
 import { warmBigPhoto } from "../../lib/imageMirror";
 import { useShopCatalog } from "../../lib/orderFor";
+import { usePad } from "../../lib/pad";
 import { regularPrice } from "../../lib/pricing";
 import { MAX_UNITS, pluralPack, resolveQuantity, roundedNote, stepOf, typedQuantity } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
@@ -154,6 +155,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
   const choose = (n: number, typed = 0) => { setQty(sold(n)); setDraft(null); setRounded(!!packName && typed > 0 && sold(n) !== typed); };
   /** Under the least that is sold there is only nothing: rounded up, "−" would never get below it. */
   const less = () => { const n = sold(effectiveQty - step); choose(n < effectiveQty ? n : 0); };
+  const pad = usePad();
   const kit = useManagerKit(!!staff), has = useCartQty(p.id);
   // His neighbours in the list of names: under a watch other watches. The first eight of a category were the same under everything.
   const similar = useMemo(() => {
@@ -232,7 +234,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
 
           {staff && (kit ? <kit.BoughtBefore id={p.id} name={p.name} price={pays} /> : <div aria-hidden="true" style={{ height: 48 }} />)}
 
-          <div ref={tellHeight} className={ui.buyDock}>
+          <div ref={tellHeight} data-pad-off="" className={ui.buyDock}>
           <div className={ui.buyRow}>
             <div className={ui.stepper}>
               <button type="button" aria-label="פחות" onClick={less} className={ui.stepBtn}>−</button>
@@ -241,7 +243,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
                 onFocus={staff ? () => { if (draft === null) setDraft(""); } : undefined} placeholder={staff ? "0" : undefined}
                 onChange={(e) => { setRounded(false); setDraft(typedQuantity(e.target.value)); }}
                 onBlur={() => { if (draft !== null) choose(Number(draft), Number(draft)); }}
-                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} inputMode="numeric" className={ui.qty} />
+                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} {...(staff ? pad : { inputMode: "numeric" as const })} className={ui.qty} />
               <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
             <button type="button" disabled={effectiveQty === 0} onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>

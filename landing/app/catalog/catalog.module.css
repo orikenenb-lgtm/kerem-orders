@@ -693,6 +693,28 @@
   box-shadow: 0 4px 12px rgba(26, 122, 77, 0.3);
   animation: kpPop 220ms var(--kp-ease, ease) both;
 }
+/* The only place of a manager's card that opens the product. */
+.openBtn {
+  position: absolute;
+  inset-inline-end: 6px;
+  bottom: 6px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 44px;
+  padding: 0 0.85rem;
+  border: 1px solid rgba(109, 40, 217, 0.25);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.86);
+  color: #4C1D95;
+  font-family: var(--font-rubik), system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.82rem;
+  text-decoration: none;
+}
+.openBtn:active { background: #EEE5FF; }
+.openBtn:focus-visible { outline: 3px solid var(--kp-ink, #27163F); outline-offset: 2px; }
 .nameLink {
   text-decoration: none;
   color: inherit;
