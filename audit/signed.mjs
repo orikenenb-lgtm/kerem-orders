@@ -187,13 +187,16 @@ await (async () => {
   // A manager orders for a customer: he is found, his prices come, and the cart takes a small sum. NOTHING IS SENT: an order
   // would go on to Rivhit. No name is written into the report.
   const p = m.page;
+  await p.goto(SITE); say("home: his work in big buttons", await p.getByRole("heading", { level: 1 }).filter({ hasText: "מה עושים?" }).waitFor({ timeout: 15_000 }).then(() => true, () => false));
   await p.goto(`${SITE}catalog/`); await p.locator("[data-pid]").first().waitFor(); await p.waitForTimeout(1500);
   const cart = p.locator('[role="dialog"][aria-label="עגלת הקניות"]'), late = !(await p.locator('section[aria-label="לקוח ההזמנה"]').count()); // the new screen: the customer comes at the end
   const add = async () => { await p.locator("[data-pid]").first().getByRole("button", { name: /הוספה/ }).first().tap(); await p.waitForTimeout(500); };
   const toCart = async () => { await p.locator('button[aria-haspopup="dialog"]:visible').first().tap(); await cart.waitFor(); await p.waitForTimeout(800); };
   if (late) {
     say("new order: the menu of the management is on top", await p.getByRole("navigation", { name: "תפריט הניהול" }).isVisible());
-    await add();
+    const groups = p.getByRole("navigation", { name: "תפריט הניהול" }).getByRole("button"); say("the menu: four groups", (await groups.count()) === 4);
+    await groups.nth(1).tap(); say("the menu: the money opens three screens", (await p.getByRole("navigation", { name: "תפריט הניהול" }).getByRole("link").count()) === 3); await p.keyboard.press("Escape");
+    { const c = p.locator("[data-pid]").first(); await c.getByRole("button", { name: /^הוספה/ }).first().tap(); const f = c.getByRole("textbox", { name: /^כמות/ }); say("a quantity: the field is empty", (await f.inputValue()) === ""); await p.keyboard.type("24"); await p.keyboard.press("Enter"); await p.waitForTimeout(300); say("a quantity: it is typed", (await f.inputValue()) === "24", await f.inputValue()); }
     const bar = p.getByRole("button", { name: /^סיום הזמנה/ }).last(); say("new order: no sum and no name while choosing", await bar.isVisible() && !/₪/.test(await bar.innerText()));
     const top = p.getByRole("region", { name: "מחיר ההזמנה" }); await top.getByRole("button", { name: /^מחיר/ }).tap(); say("new order: the price can be changed at the top", await top.getByLabel("הנחה לכל ההזמנה").isVisible());
     await bar.tap(); await cart.waitFor(); await p.waitForTimeout(800);
@@ -207,6 +210,7 @@ await (async () => {
   say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
   if (!late) { await add(); await toCart(); }
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  if (late) say("the end of the order: no phone field", (await cart.getByLabel("טלפון", { exact: true }).count()) === 0);
   say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
   await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:") || k.startsWith("kt_order_terms:")) localStorage.removeItem(k); });
   // The paper of an order: read only. Numbers only in the report.
