@@ -318,7 +318,8 @@ test("his discount changed since: the new prices are shown before anything goes"
   expect(s.orders).toEqual([]);
   await expect(d).toContainText("סה״כ: ₪192.00");
   await send.tap();
-  await expect.poll(() => s.orders.length).toBe(1);
+  await expect.poll(() => s.items.length).toBe(1); // the lines go after the order
+  expect(s.orders).toHaveLength(1);
   expect(s.items).toMatchObject([{ unit_price: 48, quantity: 4 }]);
   await done();
 });
