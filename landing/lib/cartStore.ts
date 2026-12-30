@@ -108,12 +108,13 @@ export function updateCart(next: (c: Cart) => Cart): void {
 }
 
 /** The order of this person is in: what was `sent` leaves his cart, and what he added while it was on its way stays.
- *  Also when somebody else is signed in here by now, and his lines wait for him. */
-export function takeOutOfCart(uid: string, sent: Cart): void {
+ *  Also when somebody else is signed in here by now, and his lines wait for him. `typed`: a manager writes how many, for the
+ *  next customer, and that number stays as he wrote it. */
+export function takeOutOfCart(uid: string, sent: Cart, typed = false): void {
   const rest = (c: Cart): Cart => {
     const next: Cart = {};
     for (const [id, l] of Object.entries(c)) {
-      const qty = l.qty - (Number(sent[id]?.qty) || 0);
+      const went = Number(sent[id]?.qty) || 0, qty = typed && l.qty !== went ? l.qty : l.qty - went;
       if (qty > 0) next[id] = qty === l.qty ? l : { ...l, qty };
     }
     return next;

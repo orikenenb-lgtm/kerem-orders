@@ -1,5 +1,5 @@
-// What is written to the whole order. It is kept as the lines of the cart are: also over a reload, for each person on this phone,
-// and it goes with them.
+// What is written to the whole order. For a manager (`keep`) it is kept as the lines of the cart are: also over a reload, for each
+// person on this device, and it goes with them.
 
 import { useSyncExternalStore } from "react";
 import { getCart } from "./cartStore";
@@ -24,9 +24,9 @@ export function getNote(): string {
   return now;
 }
 /** `uid`: whose order it is. Somebody else may be signed in here by the time it is in. */
-export function setNote(text: string, uid = currentUid() ?? ""): void {
+export function setNote(text: string, keep = false, uid = currentUid() ?? ""): void {
   if (!uid) return;
-  store(uid, text);
+  store(uid, keep ? text : "");
   if (uid !== currentUid()) return;
   read = uid; now = text;
   ring();

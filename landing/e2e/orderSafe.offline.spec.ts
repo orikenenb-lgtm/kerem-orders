@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { box, CAR, drawer, LEGO, line, noSideways, open, openCart, percent, price, send, sendNew, Server, tile, times, unit, who } from "./managerShop";
+import { box, calm, CAR, drawer, LEGO, line, noSideways, open, openCart, percent, price, send, sendNew, Server, tile, times, unit, who } from "./managerShop";
 import { PRODUCTS } from "./mockSupabase";
 
 // An order of a manager stays what he sees: the customer he chose last, the number he typed, the sum he read, and the button he
@@ -19,7 +19,8 @@ const A = /צעצועי הצפון/, B = /קיוסק עכו/;
 /** The special prices of the customer that he takes now are on their way until `come`. What is asked for after him is not. */
 const slow = (s: Server) => { let come = () => {}; const gate = new Promise<void>((r) => { come = r; }); s.pricesAfter = () => { s.pricesAfter = () => Promise.resolve(); return gate; }; return () => come(); };
 const toCart = (page: Page) => page.locator("button:visible").filter({ hasText: "סיום הזמנה" }).first().evaluate((e: HTMLElement) => e.click());
-const choose = async (page: Page, name: RegExp) => { await mark(page).tap(); await who(page).getByRole("button", { name }).last().tap(); await expect(who(page)).toHaveCount(0); };
+const choose = async (page: Page, name: RegExp) => { await mark(page).tap(); await who(page).getByRole("button", { name }).last().tap(); await expect(who(page)).toHaveCount(0); await calm(page); };
+const setPrice = async (page: Page, n: string) => { await price(page, CAR.id).getByRole("button", { name: /^שינוי המחיר/ }).tap(); await price(page, CAR.id).getByRole("textbox", { name: /^מחיר ליחידה/ }).fill(n); await page.keyboard.press("Enter"); };
 const middle = async (l: Locator) => { const b = (await l.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as const; };
 /** What is really seen at the top, in the middle and at the bottom of it. */
 const covered = (l: Locator) => l.evaluate((e) => {
@@ -119,7 +120,7 @@ test("his prices did not come: he is told, and nobody was chosen", async ({ brow
 test("a price and a percentage of an order that he gave up do not go to the next customer; in the middle of an order they stay", async ({ browser, baseURL }) => {
   const s = shop();
   const { page, done } = await open(browser, baseURL, s, {}, "catalog/", TABLET);
-  const byHand = async (n: string) => { await price(page, CAR.id).getByRole("button", { name: /^שינוי המחיר/ }).tap(); await price(page, CAR.id).getByRole("textbox", { name: /^מחיר ליחידה/ }).fill(n); await page.keyboard.press("Enter"); };
+  const byHand = (n: string) => setPrice(page, n);
   await choose(page, A);
   await byHand("11");
   await percent(page, page, "15");
@@ -265,7 +266,8 @@ test("\"הבא\" after a number that was rounded up says it at the search, until
   await expect(said).toBeInViewport({ ratio: 1 });
   await page.keyboard.type("מ");
   await expect(said).toHaveCount(0);
-  // Whole packs: nothing to say.
+  // Whole packs: nothing to say. (Two presses on "הבא" within 350 ms are one that was made twice.)
+  await page.waitForTimeout(400);
   await search(page).fill("לגו");
   await qty(page, LEGO.id).tap();
   await pad(page).getByRole("button", { name: "4" }).tap();
@@ -297,6 +299,7 @@ test("the second tap of a double one on \"הבא\" or \"אישור\" hits nothin
       await qty(page, id).tap();
       await page.keyboard.type("60");
       await page.keyboard.press("Enter");
+      await page.waitForTimeout(400); // the next card may stand where the button was
     }
     await done();
   }
@@ -393,6 +396,7 @@ test("a new customer: every field and \"שמירה\" are above the keyboard, and
     await expect(form.getByLabel(/שם הלקוח/)).toHaveValue("חנות חדשה");
     await page.keyboard.press("Escape");
     await expect(who(page)).toHaveCount(0);
+    await calm(page);
     // In the cart: the same, and the tap beside it.
     await toCart(page);
     await box(page).getByRole("button", { name: "לקוח חדש" }).tap();
@@ -449,6 +453,7 @@ test("the cart: what the button does, how many products, the note of the order, 
   await expect(d.getByRole("button", { name: "בחירת לקוח" }).last()).toHaveText((await last.innerText()).trim());
   await box(page).getByRole("button", { name: "בחירת לקוח" }).tap();
   await box(page).getByRole("button", { name: A }).tap();
+  await expect(box(page)).toContainText("הזמנה עבור");
   await contact.fill("רינה");
   await note.fill("בבוקר, מהכניסה האחורית");
   await page.reload();
@@ -539,5 +544,156 @@ test("\"הבא\" empties also a search that came back with the page", async ({ b
   await pad(page).getByRole("button", { name: "4" }).tap();
   await pad(page).getByRole("button", { name: /^הבא/ }).tap();
   await expect(search(page)).toHaveValue("");
+  await done();
+});
+
+test("the press belongs to the customer that the finger went down on, also when the list changes under it", async ({ browser, baseURL }) => {
+  const s = shop();
+  s.cards.push({ ...s.cards[1], rivhit_id: 400, name: "מכולת השכונה" });
+  const { page, done } = await open(browser, baseURL, s, {}, "catalog/", TABLET);
+  const row = (name: RegExp) => who(page).getByRole("button", { name }).last(), other = row(/מכולת השכונה/);
+  const touch = await page.context().newCDPSession(page);
+  const finger = (type: "touchStart" | "touchEnd", at?: readonly [number, number]) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
+  /** He writes, and the list of before is still there when he presses its first row. */
+  const write = async () => {
+    await mark(page).tap();
+    await expect(row(A)).toBeVisible();
+    let come = () => {};
+    s.listAfter = new Promise<void>((r) => { come = r; });
+    const at = await middle(row(A));
+    await who(page).getByRole("searchbox").fill("מכולת");
+    await expect.poll(() => s.searches.at(-1)).toBe("מכולת");
+    return { at, come };
+  };
+  // The answer comes while the finger is down.
+  let { at, come } = await write();
+  await finger("touchStart", at);
+  come();
+  await expect(other).toBeVisible();
+  await page.waitForTimeout(400);
+  await finger("touchEnd");
+  await page.waitForTimeout(300);
+  await expect(who(page)).toBeVisible();
+  await expect(mark(page)).toHaveText(/לאיזה לקוח\?/);
+  await page.keyboard.press("Escape");
+  await calm(page);
+  // The answer comes a moment before it.
+  ({ at, come } = await write());
+  come();
+  await page.waitForFunction(() => [...document.querySelectorAll("dialog [data-card]")].some((e) => (e as HTMLElement).dataset.card === "400"));
+  await finger("touchStart", at);
+  await finger("touchEnd");
+  await page.waitForTimeout(100);
+  await expect(who(page)).toBeVisible();
+  // Then the row is his.
+  await other.tap();
+  await expect(who(page)).toHaveCount(0);
+  await expect(mark(page)).toContainText("הלקוח נבחר");
+  await done();
+});
+
+test("a double tap counts once: on a customer in the cart, and on \"הוספה להזמנה\" of an open product", async ({ browser, baseURL }) => {
+  test.setTimeout(90_000);
+  const cart = Object.fromEntries(PRODUCTS.slice(0, 8).map((p) => [p.id, line(p, 60)]));
+  const { page, done } = await open(browser, baseURL, shop(), cart, "catalog/", TABLET);
+  await openCart(page);
+  const was = await inCart(page);
+  for (const part of [0.05, 0.2, 0.35, 0.5, 0.65, 0.8, 0.95]) for (const wait of [120, 280]) {
+    await box(page).getByRole("button", { name: /בחירת לקוח|החלפה/ }).tap();
+    const row = box(page).getByRole("button", { name: B }).last();
+    await expect(row).toBeEnabled();
+    const b = (await row.boundingBox())!, at = [b.x + b.width * part, b.y + b.height / 2] as const;
+    await page.touchscreen.tap(...at);
+    await page.waitForTimeout(wait);
+    await page.touchscreen.tap(...at);
+    await page.waitForTimeout(400);
+    expect(await inCart(page), `${part} ${wait}`).toEqual(was);
+    await expect(drawer(page).getByRole("button", { name: /^ביטול המחיקה/ })).toHaveCount(0);
+    await expect(box(page)).toContainText("קיוסק עכו");
+  }
+  await done();
+
+  const two = await open(browser, baseURL, shop(), {}, `product/?id=${CAR.id}`, TABLET);
+  await two.page.getByRole("textbox", { name: "כמות" }).tap();
+  await pad(two.page).getByRole("button", { name: "7" }).tap();
+  const put = two.page.getByRole("button", { name: /הוספה להזמנה/ }), at = await middle(put);
+  await two.page.touchscreen.tap(...at);
+  await two.page.waitForTimeout(150);
+  await two.page.touchscreen.tap(...at);
+  await expect.poll(() => inCart(two.page)).toEqual({ [CAR.id]: 7 });
+  await two.page.waitForTimeout(400);
+  expect(await inCart(two.page)).toEqual({ [CAR.id]: 7 });
+  await two.done();
+});
+
+test("the next order is not mixed up with the one before: two new customers, and a number typed on the way", async ({ browser, baseURL }) => {
+  const s = shop();
+  const { page, done } = await open(browser, baseURL, s, {}, "catalog/", TABLET);
+  const fresh = async (name: string) => {
+    await mark(page).tap();
+    // The one before is new too, and his details are in the form.
+    await who(page).getByRole("button", { name: "לקוח חדש" }).tap();
+    await who(page).getByLabel(/שם הלקוח/).fill(name);
+    await who(page).getByRole("button", { name: "שמירת הלקוח" }).tap();
+    await expect(who(page)).toHaveCount(0);
+    await calm(page);
+  };
+  await fresh("חנות ראשונה");
+  await setPrice(page, "11");
+  await expect(price(page, CAR.id)).toContainText("₪11.00");
+  await fresh("חנות שנייה");
+  await expect(price(page, CAR.id)).toContainText("₪38.00");
+
+  // Ten go. While they are on their way he writes twelve for the next one.
+  await add(page, CAR.id).tap();
+  await page.keyboard.type("10");
+  await openCart(page);
+  let come = () => {};
+  const gate = new Promise<void>((r) => { come = r; });
+  await page.route(/\/rest\/v1\/order_items/, async (route) => { if (route.request().method() === "POST") await gate; await route.fallback(); });
+  await send(page).tap();
+  await expect(drawer(page).getByRole("button", { name: "שולח…" })).toBeVisible();
+  await page.goBack();
+  await expect(drawer(page)).toHaveCount(0);
+  await qty(page, CAR.id).tap();
+  await qty(page, CAR.id).fill("12");
+  await search(page).tap();
+  expect(await inCart(page)).toEqual({ [CAR.id]: 12 });
+  come();
+  await expect.poll(() => s.items).toMatchObject([{ quantity: 10 }]);
+  await page.waitForTimeout(300); // the answer
+  expect(await inCart(page)).toEqual({ [CAR.id]: 12 });
+  await done();
+});
+
+test("from an open product \"הקטלוג\" leads to the catalogue, also after the number pad was open", async ({ browser, baseURL }) => {
+  const { page, done } = await open(browser, baseURL, shop(), {}, "catalog/", TABLET);
+  const p = PRODUCTS.find((x) => PRODUCTS.some((y) => y !== x && y.category === x.category))!;
+  await price(page, p.id).getByRole("link", { name: /פרטים/ }).tap();
+  await page.getByRole("textbox", { name: "כמות" }).tap();
+  await pad(page).getByRole("button", { name: "7" }).tap();
+  await page.getByRole("button", { name: /הוספה להזמנה/ }).tap();
+  await page.getByRole("region", { name: /דומים/ }).getByRole("link").first().tap();
+  await expect(page).not.toHaveURL(new RegExp(p.id));
+  await page.getByRole("navigation", { name: "נתיב" }).getByRole("link", { name: /קטלוג/ }).tap();
+  await expect(page).toHaveURL(catalog);
+  await done();
+});
+
+test("what was said of an order that he gave up is not said of the next one", async ({ browser, baseURL }) => {
+  const s = shop();
+  const { page, done } = await open(browser, baseURL, s, { [LEGO.id]: line(LEGO, 4) }, "catalog/", TABLET);
+  await choose(page, B);
+  await openCart(page);
+  s.shop.products = s.shop.products.map((p) => (p.id === LEGO.id ? { ...p, price: 75 } : p));
+  await send(page).tap();
+  await expect(sendNew(page)).toBeEnabled();
+  // Another customer: his order was never corrected.
+  await box(page).getByRole("button", { name: "החלפה" }).tap();
+  await box(page).getByRole("button", { name: A }).tap();
+  await expect(box(page)).toContainText("הזמנה עבור");
+  await expect(drawer(page).getByRole("alert")).toHaveCount(0);
+  await expect(send(page)).toBeEnabled();
+  expect(s.orders).toEqual([]);
   await done();
 });
