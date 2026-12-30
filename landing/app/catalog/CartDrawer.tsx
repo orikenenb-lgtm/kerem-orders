@@ -16,7 +16,7 @@ import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
-import { customerIsOld, endOrder, freshCustomer, getComing, getOrderFor, getTerms, repriceOrder, updateCustomer, useComing, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { customerIsOld, endOrder, forgetOrder, freshCustomer, getComing, getOrderFor, getTerms, repriceOrder, updateCustomer, useComing, useOrderFor, useShopCatalog } from "../../lib/orderFor";
 import { askForWhom } from "../../lib/newOrder";
 import { setNote, useNote } from "../../lib/orderNote";
 import { NO_TERMS, withTerms } from "../../lib/orderTerms";
@@ -141,6 +141,12 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   if (wasCard !== card) { setWasCard(card); if (wasCard) setContactName(null); }
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ReactNode>("");
+  /** The order is another one than he pressed "send" for. The next press is a new decision: the button rests a moment, and says so. */
+  const [other, setOther] = useState<"" | "rests" | "ready">("");
+  // What was said of one order is not for the next: of another customer, or in a cart that was empty.
+  const about = `${card}|${Object.keys(cart).length > 0}`;
+  const [wasAbout, setWasAbout] = useState(about);
+  if (wasAbout !== about) { setWasAbout(about); if (isManager && Object.keys(cart).length && !submitting) { setError(""); setOther(""); } }
   // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
   // (Not a drawing over the HTML of the build: there nobody is signed in yet, and with his name it starts anew, see its key.)
   const [cartOpen, setCartOpen] = useState(() => cartWanted() || (uid !== undefined && cartStep() === uid));
@@ -148,8 +154,6 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const openCart = () => { setUndoLine(null); setRounded(""); setCartOpen(true); };
   /** Why the order did not go out. He may have closed the cart while it was on its way ("back" does): then it opens again. */
   const say = (why: ReactNode) => { setError(why); setCartOpen(true); };
-  /** The order is another one than he pressed "send" for. The next press is a new decision: the button rests a moment, and says so. */
-  const [other, setOther] = useState<"" | "rests" | "ready">("");
   const isOther = (why: ReactNode) => { say(why); setOther("rests"); setTimeout(() => setOther((x) => x && "ready"), REST_MS); };
   // "To the cart" on the product that was open in this page.
   const [was, setWas] = useState(away);
@@ -250,10 +254,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       .catch((): Pushed => ({ doc: null }));
     // Somebody else may have signed in here meanwhile: it is not his order.
     if (currentUid() === uid) setPlaced(isManager ? { id, forWhom, pushed } : { id });
-    takeOutOfCart(uid, sent);
+    takeOutOfCart(uid, sent, isManager);
     // The next order is for somebody else, at the prices of everybody.
-    if (isManager && currentUid() === uid) { endOrder(); setContactName(null); setContactPhone(null); }
-    setNote("", uid);
+    if (isManager && currentUid() === uid) { endOrder(); setContactName(null); setContactPhone(null); } else if (isManager) forgetOrder(uid);
+    setNote("", false, uid);
     setCartOpen(false);
   };
 
@@ -616,7 +620,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                   <input aria-label="שם איש קשר" data-autoupdate={error && typedName === null ? "ignore" : undefined} autoComplete="name" placeholder="שם איש קשר" value={contactName} onChange={(e) => setContactName(e.target.value)} className={css.field} />
                   {/* A manager types no number: the one of the customer goes along by itself. */}
                   {!isManager && <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" dir="ltr" style={{ textAlign: "right" }} />}
-                  <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={css.field} style={{ resize: "vertical" }} />
+                  <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value, isManager)} rows={2} className={css.field} style={{ resize: "vertical" }} />
                 </div>
                 </fieldset>
                 {/* Wave 5 (ff_min_order_vat_ui): minimum-order progress. The

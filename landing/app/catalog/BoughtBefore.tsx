@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cancelChoice, chooseCustomer, setPrice, useComing, useOrderFor, type CustomerCard } from "../../lib/orderFor";
 import { bookDay } from "../../lib/collect";
+import { closedUnder } from "../../lib/pad";
 import { askAgain, many, shortDay, useBefore, verb, whoBought, type Before, type Buyer } from "../../lib/lastBought";
 import { ils } from "../../lib/ui";
 import { useBackCloses } from "../admin/components/backCloses";
@@ -47,7 +48,12 @@ function Times({ id, name, price: now, before, onClose }: { id: string; name: st
     if (d && !d.open) d.showModal();
   }, []);
   useBackCloses(() => box.current?.close());
-  const pick = async (c: CustomerCard) => { setBad(false); setBad((await chooseCustomer(c)) === "failed"); };
+  const pick = async (c: CustomerCard) => {
+    setBad(false);
+    const got = await chooseCustomer(c);
+    if (got === "chosen") closedUnder(); // the list is gone, and his purchases stand there
+    setBad(got === "failed");
+  };
   return createPortal(
     // The cart listens to the keys of the whole page; what is pressed in here is not for it.
     <dialog ref={box} aria-label={`קניות קודמות — ${name}`} onClose={() => { cancelChoice(); onClose(); }} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === box.current) box.current.close(); }} className={f ? css.dialog : `${css.dialog} ${ask.high}`}>

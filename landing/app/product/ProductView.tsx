@@ -6,7 +6,7 @@
 // in one frame. It is shown inside /catalog (app/catalog/Catalog.tsx) and by the
 // route /product/ (page.tsx), and never waits for anything of its own.
 
-import { useDeferredValue, useEffect, useMemo, useState, type ComponentType, type MouseEvent, type PointerEvent, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ComponentType, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useManagerKit } from "../catalog/managerKit";
@@ -20,7 +20,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, useGridDensity } from "../../lib/gridDensity";
 import { warmBigPhoto } from "../../lib/imageMirror";
 import { useShopCatalog } from "../../lib/orderFor";
-import { usePad } from "../../lib/pad";
+import { TWICE_MS, usePad } from "../../lib/pad";
 import { regularPrice } from "../../lib/pricing";
 import { MAX_UNITS, pluralPack, resolveQuantity, roundedNote, stepOf, typedQuantity } from "../../lib/quantity";
 import { useShopSettings } from "../../lib/siteSettings";
@@ -143,6 +143,7 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
   /** The number he typed was rounded up to whole packs. */
   const [rounded, setRounded] = useState(false);
   const [added, setAdded] = useState(0);
+  const addedAt = useRef(-Infinity);
   const [frame, big, press] = useBigPhoto(show);
   const [missing, setMissing] = useState(false);
   useEffect(() => { document.title = `${p.name} — כרם טויס`; }, [p.name]);
@@ -246,7 +247,12 @@ function Details({ p, c, onBack, staff }: { p: CatalogRow; c: Catalog; onBack?: 
                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} {...(staff ? pad : { inputMode: "numeric" as const })} className={ui.qty} />
               <button type="button" aria-label="עוד" onClick={() => choose(effectiveQty + step)} className={ui.stepBtn}>+</button>
             </div>
-            <button type="button" disabled={effectiveQty === 0} onClick={() => setAdded(putInCart(p, pays, (have) => have + effectiveQty).units)} className={ui.addBtn}>
+            <button type="button" disabled={effectiveQty === 0} onClick={(e) => {
+              // A manager types how many: the second tap of a double one is not another so many.
+              if (staff && e.timeStamp - addedAt.current < TWICE_MS) return;
+              addedAt.current = e.timeStamp;
+              setAdded(putInCart(p, pays, (have) => have + effectiveQty).units);
+            }} className={ui.addBtn}>
               {effectiveQty === 0 ? "בחרו כמות להוספה לעגלה"
                 : <><span aria-hidden="true" className={ui.wideOnly}>🛒 </span>{staff ? "הוספה להזמנה" : <>הוספה לעגלה · <span className={ui.lineTotal}>{pays === null ? "" : ils(pays * effectiveQty)}</span></>}</>}
             </button>

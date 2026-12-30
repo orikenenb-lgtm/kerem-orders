@@ -143,6 +143,9 @@ export function endOrder(): void {
   reprice();
 }
 
+/** The order is in, and somebody else is signed in here by now. When he comes back nobody is chosen. */
+export function forgetOrder(uid: string): void { try { for (const k of [KEY, TERMS]) window.localStorage.removeItem(k + uid); } catch { /* this page forgets by itself */ } }
+
 /** null = the server did not answer. */
 export async function findCustomers(q: string): Promise<CustomerCard[] | null> {
   const { data, error } = await supabase.rpc("manager_customers", { p_q: q });
@@ -154,11 +157,13 @@ async function specialPrices(user_id: string | null): Promise<PriceOverrideRow[]
   return error ? null : ((data ?? []) as PriceOverrideRow[]).filter((r) => r.user_id === user_id);
 }
 
+/** New customers all have the number 0. One whose name was corrected still has his telephone. */
+const isSame = (a: OrderFor, b: OrderFor) => a.rivhit_id === b.rivhit_id && (a.rivhit_id > 0 || a.name === b.name || (!!a.phone && a.phone === b.phone));
 /** Every way to a customer, or to none. The prices that were set for one go with him as long as nothing is in the cart. In the
  *  middle of an order they stay. */
 function put(f: OrderFor | null): void {
   decide();
-  const was = getOrderFor(), other = !!was && was.rivhit_id !== f?.rivhit_id && !Object.keys(getCart()).length;
+  const was = getOrderFor(), other = !!was && !(f && isSame(was, f)) && !Object.keys(getCart()).length;
   set(other ? { f, terms: NO_TERMS } : { f });
   reprice();
 }
