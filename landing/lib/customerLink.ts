@@ -6,6 +6,7 @@
 import { getIdentity } from "./identity";
 import { isPhoneLoginEmail } from "./phoneLogin";
 import { supabase } from "./supabaseClient";
+import { SUPABASE_REGION } from "./supabaseUrl";
 
 const SECRET = /^#([A-Za-z0-9_-]{32})$/;
 const PATH = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/go/`;
@@ -40,7 +41,8 @@ export async function openLink(secret: string, anyway = false): Promise<Opened> 
   const have = anyway ? undefined : getIdentity().session?.user.id;
   // A one-time token dies when the same link is opened somewhere else in this second. Then he gets a new one.
   for (let i = 0; i < 3; i++) {
-    const { data, error } = await supabase.functions.invoke<Answer>("customer-link", { body: { token: secret, ...(have ? { have } : {}) } });
+    // Beside the database: it asks it eight times in a row, and from another part of the world that took six seconds.
+    const { data, error } = await supabase.functions.invoke<Answer>("customer-link", { body: { token: secret, ...(have ? { have } : {}) }, region: SUPABASE_REGION });
     if (error || !data) return "lost";
     if (data.status === "same") return "in";
     if (data.status === "other") return { other: data.name ?? "" };

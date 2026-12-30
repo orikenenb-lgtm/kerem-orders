@@ -21,6 +21,8 @@ class Server {
   /** Does Supabase Auth take the one-time token? */
   verify: boolean[] = [true];
   opened: Record<string, unknown>[] = [];
+  /** Where the function was asked to run. */
+  where: (string | undefined)[] = [];
   verified: Record<string, unknown>[] = [];
   rpc: { name: string; body: Record<string, unknown> }[] = [];
   answers: Record<string, () => [number, unknown]> = {};
@@ -36,6 +38,7 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, pa
   const next = <T,>(list: T[]): T => (list.length > 1 ? list.shift()! : list[0]);
   await context.route(/\/functions\/v1\/customer-link/, (route) => {
     s.opened.push(route.request().postDataJSON());
+    s.where.push(route.request().headers()["x-region"]);
     const a = next(s.link);
     if (a === "never") return;
     return typeof a === "number" ? json(route, a, { error: "try again" }) : json(route, 200, a);
@@ -82,6 +85,7 @@ test("he opens his link and stands in the catalogue: no form, and the secret is 
   const s = new Server(), { page, context, done } = await open(browser, baseURL, s, `go/#${SECRET}`);
   await inCatalog(page);
   expect(s.opened).toEqual([{ token: SECRET }]);
+  expect(s.where).toEqual(["eu-central-1"]); // beside the database, or he waits six seconds
   expect(s.verified).toMatchObject([{ token_hash: "one-time", type: "magiclink" }]);
   expect(await signedIn(page)).toContain(SHOP);
   // What he usually buys was asked for on the way.
