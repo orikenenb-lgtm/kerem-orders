@@ -34,3 +34,8 @@ verify_jwt = true
 # secret header. Written down for the same reason as quotes.
 [functions.collect-sync]
 verify_jwt = true
+
+# customer-link is opened by a customer who has nothing but the secret of his link, so it must be publicly callable. The secret
+# (192 random bits, its hash in the database) is the key; tries are limited in the database.
+[functions.customer-link]
+verify_jwt = false

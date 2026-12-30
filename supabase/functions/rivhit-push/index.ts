@@ -6,7 +6,9 @@
 //             database. It opens run_due and rivhit_alert and nothing else.
 //
 // How an order is sent without ever being doubled: engine.ts. A customer card: card.ts.
-// Needs supabase/2026-12-order-prices-and-new-customers.sql.
+// An order that a customer made himself waits for a manager first (orders.approval). The database does not give it out before
+// (orders_push_claim); here the owner only hears of it.
+// Needs supabase/2026-12-order-prices-and-new-customers.sql and supabase/2026-12-customer-link.sql.
 // Writes to Rivhit, create only: Customer.New, Document.New (type 6), Document.Send.
 // Logs: one JSON line per request, without names, texts, tokens or addresses.
 
@@ -157,6 +159,17 @@ Deno.serve(async (req) => {
     if (await mail(subject, text) === 'sent') await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
   }
 
+  /** An order that waits for his approval: once, also when the page asks twice. */
+  async function tellWaiting(id: string): Promise<void> {
+    const { data: o } = await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', id).eq('approval', 'waiting').is('push_told_at', null)
+      .select('business_name,contact_name,contact_phone,contact_email,customer_name,note,total,order_items(name:product_name,quantity,price:unit_price)').maybeSingle()
+    const items = (o?.order_items ?? []) as unknown as { name: string | null; quantity: number; price: number }[]
+    if (!o) return
+    const { subject, text } = orderMail(o, items, { outcome: 'approval' }, false)
+    // Without lines it is not an order yet; and a mail that certainly did not leave may be tried again.
+    if (!items.length || await mail(subject, text) === 'no') await admin.from('orders').update({ push_told_at: null }).eq('id', id)
+  }
+
   /** Rivhit went away or came back: one mail. Taken from the database before it leaves, so a second call finds nothing. */
   async function alert(): Promise<string> {
     const a = await rpc<Alert | null>('rivhit_alert_take')
@@ -194,10 +207,15 @@ Deno.serve(async (req) => {
     if (action === 'push_order') {
       const id = body.order_id
       if (typeof id !== 'string' || !UUID.test(id)) return json({ error: 'missing order_id' }, 400)
-      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state').eq('id', id).maybeSingle()
+      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state,approval,push_told_at').eq('id', id).maybeSingle()
       if (!o) return json({ error: 'order not found' }, 404)
       if (o.user_id !== uid && !isManager) return json({ error: 'forbidden' }, 403)
       if (o.rivhit_doc_id) return json({ ok: true, already: true, doc_id: o.rivhit_doc_id })
+      if (o.approval === 'waiting' || o.approval === 'declined') {
+        if (o.approval === 'waiting' && !o.push_told_at) await tellWaiting(id)
+        log({ action, id, outcome: o.approval })
+        return json({ ok: true, waiting: true, state: 'approval' })
+      }
       // The page may be closed right after the tap. Let it finish anyway.
       const run = (async () => { const r = await pushOrder(deps(token), id, isManager || o.push_state === 'waiting'); await tell(r); return r })()
       const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime

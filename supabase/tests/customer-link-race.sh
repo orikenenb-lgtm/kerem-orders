@@ -27,9 +27,10 @@ for f in 2026-12-orders-for-customers 2026-12-order-prices-and-new-customers 202
 [ "$(one "select to_regprocedure('public.order_rules_enabled()') is null")" = f ] || one "create function public.order_rules_enabled() returns boolean language sql stable as 'select true'"
 
 M=eeeeeeee-0000-4000-8000-000000000001 C=eeeeeeee-0000-4000-8000-000000000002 O=eeeeeeee-0000-4000-8000-00000000000
-one "delete from public.orders where user_id = '$C'; delete from auth.users where id in ('$M', '$C'); delete from public.customer_links where rivhit_id in (950, 951); delete from public.customer_link_making;
-  delete from public.customers where rivhit_id in (950, 951); delete from public.products where rivhit_id = 99950;
-  insert into auth.users (id, email, encrypted_password) values ('$M', 'race1@t.invalid', 'a'), ('$C', 'race2@t.invalid', 'b');
+clean() { one "delete from public.orders where user_id = '$C'; delete from auth.users where id in ('$M', '$C'); delete from public.customer_links where rivhit_id in (950, 951); delete from public.customer_link_making;
+  delete from public.customers where rivhit_id in (950, 951); delete from public.products where rivhit_id = 99950;" >/dev/null; }
+clean
+one "insert into auth.users (id, email, encrypted_password) values ('$M', 'race1@t.invalid', 'a'), ('$C', 'race2@t.invalid', 'b');
   insert into public.profiles (id, role) values ('$M', 'customer'), ('$C', 'customer') on conflict (id) do nothing;
   insert into public.customers (rivhit_id, name) values (950, 'א'), (951, 'ב'); insert into public.products (id, name, price, rivhit_id) values ('${O}9', 'כדור', 10, 99950);
   update public.profiles set role = 'manager' where id = '$M'; update public.profiles set rivhit_customer_id = 950 where id = '$C';
@@ -65,4 +66,5 @@ one "update public.orders set approval = 'waiting' where id = '${O}8'" >/dev/nul
 race "approved while a line is on its way" "$(as $M)
 select public.order_approve('${O}8', true, 1, 10);" "$(asc $C) $line ('${O}8', '${O}9', 'x', 10, 1)" ORDER_ANSWERED
 eq "one line went" "$(one "select count(*) || ' ' || max(approval) from public.order_items i join public.orders o on o.id = i.order_id where o.id = '${O}8'")" "1 approved"
+clean
 echo "ALL CUSTOMER-LINK RACES PASSED ($n checks)"
