@@ -164,10 +164,15 @@ where o.approval is null and o.rivhit_doc_id is null and (o.push_lease is null o
   and o.push_first_at is null and (o.push_state is not null or o.rivhit_error is null)
   and exists (select 1 from public.profiles p where p.id = o.user_id and p.role = 'customer');
 
-/** A name as rivhit-push compares it (cardName in lib.ts): without marks, and without what every firm is called. */
+/** A name as rivhit-push compares it (nameKey in lib.ts): without marks, and without what every firm is called, unless that is all of it. */
 create or replace function public._card_name(p text) returns text
 language sql immutable set search_path to 'public' as $$
-  select btrim(regexp_replace(' ' || lower(btrim(regexp_replace(coalesce(p, ''), '["''׳״`‘’“”.,()\-_/\\\[\]\s]+', ' ', 'g'))) || ' ', ' (חבעמ|בעמ|בע מ|עוסק מורשה|ltd|inc)(?= )', '', 'g'))
+  select coalesce(nullif(btrim(regexp_replace(' ' || lower(btrim(regexp_replace(coalesce(p, ''), '["''׳״`‘’“”.,()\-_/\\\[\]\s]+', ' ', 'g'))) || ' ', ' (חבעמ|בעמ|בע מ|עוסק מורשה|ltd|inc)(?= )', '', 'g')), ''), lower(btrim(regexp_replace(coalesce(p, ''), '\s+', ' ', 'g'))))
+$$;
+/** A VAT number as rivhit-push compares it (vatKey in lib.ts). Rivhit has cards with "1" or "0" there: that is no number, and nobody else's. */
+create or replace function public._vat_key(p text) returns text
+language sql immutable set search_path to 'public' as $$
+  select case when length(d) between 5 and 9 then d else '' end from ltrim(regexp_replace(coalesce(p, ''), '\D', '', 'g'), '0') d
 $$;
 
 /** "לקוח חדש" on an order that waits: a card is opened for him on the way to Rivhit. Never when there is one that rivhit-push would take
@@ -184,12 +189,13 @@ begin
   select * into o from public.orders where id = p_order for update;
   if not found then raise exception 'ORDER_NOT_FOUND' using errcode = 'P0001'; end if;
   if o.approval is distinct from 'waiting' then raise exception 'ORDER_ANSWERED' using errcode = 'P0001'; end if;
-  v_vat := ltrim(regexp_replace(v_new->>'vat_number', '\D', '', 'g'), '0');
+  -- Typed: only 8 or 9 digits are one (validVat).
+  v_vat := case when length(regexp_replace(v_new->>'vat_number', '\D', '', 'g')) in (8, 9) then public._vat_key(v_new->>'vat_number') else '' end;
   v_tel := regexp_replace(v_new->>'phone', '\D', '', 'g');
   v_tel := case when length(v_tel) >= 9 then right(v_tel, 9) else '' end;
   v_name := public._card_name(v_new->>'name');
   select k.name into v_there from (
-    select c.name, ltrim(regexp_replace(coalesce(c.vat_number, ''), '\D', '', 'g'), '0') as vat, public._card_name(c.name) as same,
+    select c.name, public._vat_key(c.vat_number) as vat, public._card_name(c.name) as same,
       case when length(regexp_replace(coalesce(c.phone, ''), '\D', '', 'g')) >= 9 then right(regexp_replace(c.phone, '\D', '', 'g'), 9) else '' end as tel
     from public.customers c where c.is_active) k
   where (k.vat <> '' and k.vat = v_vat)
@@ -201,10 +207,13 @@ begin
   update public.orders set new_customer = v_new, customer_name = v_new->>'name', rivhit_customer_id = null where id = p_order;
 end $function$;
 
-/** The answer of a manager, once. p_lines and p_total: what he saw, so that he never approves more than that.
+/** The answer of a manager, once. p_lines, p_total and p_for: what he saw, so that he never approves more than that, nor for somebody
+ *  else. p_for = {"card": rivhit_customer_id, "new": new_customer, "name": customer_name} as they stood on the order: another manager may
+ *  have chosen another customer since, or linked the account to another card.
  *  Approved: it is for one card from here on, whatever becomes of the account: the one that he chose, or that of the account. An account
  *  without a card: he chooses first (order_set_customer, order_set_new_customer). It goes to Rivhit like every order, at once. Declined: it is also cancelled, so it counts nowhere. */
-create or replace function public.order_approve(p_order uuid, p_yes boolean, p_lines integer, p_total numeric) returns text
+drop function if exists public.order_approve(uuid, boolean, integer, numeric); -- of an earlier draft
+create or replace function public.order_approve(p_order uuid, p_yes boolean, p_lines integer default null, p_total numeric default null, p_for jsonb default null) returns text
 language plpgsql security definer set search_path to 'public' as $function$
 declare
   o public.orders%rowtype;
@@ -219,7 +228,8 @@ begin
   if p_yes then
     if o.status = 'cancelled' then raise exception 'ORDER_CANCELLED' using errcode = 'P0001'; end if;
     select count(*) into v_lines from public.order_items i where i.order_id = p_order;
-    if v_lines = 0 or v_lines is distinct from p_lines or o.total is distinct from p_total then raise exception 'ORDER_CHANGED' using errcode = 'P0001'; end if;
+    if v_lines = 0 or v_lines is distinct from p_lines or o.total is distinct from p_total
+      or jsonb_build_object('card', o.rivhit_customer_id, 'new', o.new_customer, 'name', o.customer_name) is distinct from p_for then raise exception 'ORDER_CHANGED' using errcode = 'P0001'; end if;
     if o.rivhit_customer_id is null and o.new_customer is null then
       select c.rivhit_id, c.name into k from public.profiles p join public.customers c on c.rivhit_id = p.rivhit_customer_id and c.is_active where p.id = o.user_id;
       if not found then raise exception 'ORDER_NO_CARD' using errcode = 'P0001'; end if;
@@ -227,6 +237,8 @@ begin
     end if;
   end if;
   update public.orders set approval = case when p_yes then 'approved' else 'declined' end, approval_by = auth.uid(), approval_at = now(),
+    -- Into the queue, also one that was taken out of it (LINK.md, the way back). push_attempts counted the mails until now.
+    push_state = case when p_yes then coalesce(push_state, 'waiting') else push_state end, push_attempts = 0,
     push_next_at = now(), status = case when p_yes then status else 'cancelled' end
   where id = p_order;
   return case when p_yes then 'approved' else 'declined' end;
@@ -242,7 +254,8 @@ begin
 end $function$;
 
 /** Orders that wait for a manager and nobody told the owner: the page that made them was closed too soon, or the mail did not leave.
- *  push_next_at: a minute after the order was made, and later when the mail did not leave. */
+ *  push_next_at: a minute after the order was made, and later when a mail was tried. As long as an order waits, push_attempts counts these
+ *  mails (rivhit-push, tellWaiting). */
 create or replace function public.orders_to_tell() returns setof uuid
 language sql stable security definer set search_path to 'public' as $$
   select o.id from public.orders o
@@ -439,14 +452,18 @@ begin
   return v_reset and not a.made;
 end $function$;
 
-/** For the job, a minute after a cancelling: Supabase Auth may have been in the middle of a sign-in that it had looked up already. */
+/** For the job, a minute after a cancelling: Supabase Auth may have been in the middle of a sign-in that it had looked up already.
+ *  Whoever had it may have left a way back in and signed out: another password or address, or a Google sign-in. */
 create or replace function public._link_sweep() returns void
 language plpgsql security definer set search_path to 'public' as $function$
 declare
   r record;
 begin
   for r in select a.user_id from public.customer_link_accounts a where a.ended_at > now() - interval '10 minutes'
-      and exists (select 1 from auth.sessions s where s.user_id = a.user_id and s.created_at < a.ended_at + interval '1 minute') order by 1 loop
+      and (exists (select 1 from auth.sessions s where s.user_id = a.user_id and s.created_at < a.ended_at + interval '1 minute')
+        or a.ended_at > now() - interval '4 minutes' -- the job comes every 2; later on he may choose a password of his own
+          and (exists (select 1 from auth.users u where u.id = a.user_id and (u.email is distinct from a.email or public._password_mark(u.encrypted_password) is distinct from a.password))
+            or exists (select 1 from auth.identities i where i.user_id = a.user_id and i.provider <> 'email' and i.created_at >= a.ended_at))) order by 1 loop
     perform public._link_close(r.user_id);
   end loop;
 end $function$;
@@ -677,12 +694,12 @@ end $do$;
 
 -- --------------------------------------------------------------------- who may what --
 revoke all on function public._session_alive(), public.order_item_of_customer(), public._password_mark(text), public._link_account(integer), public._link_close(uuid),
-  public._link_auth_tables(), public._link_sweep(), public._link_account_card(), public._link_account_staff(), public._profile_session(), public._card_name(text),
+  public._link_auth_tables(), public._link_sweep(), public._link_account_card(), public._link_account_staff(), public._profile_session(), public._card_name(text), public._vat_key(text),
   public.orders_to_tell(), public.orders_cron_tick(), public.customer_link_find(text, text), public.customer_link_make(uuid, uuid), public.customer_link_bind(uuid, uuid, uuid),
   public.customer_link_email(uuid, uuid), public.customer_link_ready(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.customer_link_find(text, text), public.customer_link_make(uuid, uuid), public.customer_link_bind(uuid, uuid, uuid),
   public.customer_link_email(uuid, uuid), public.customer_link_ready(uuid, uuid), public.orders_to_tell() to service_role;
-revoke all on function public.order_approve(uuid, boolean, integer, numeric), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
+revoke all on function public.order_approve(uuid, boolean, integer, numeric, jsonb), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
   public.customer_link_cancel(integer), public.my_usual() from public, anon;
-grant execute on function public.order_approve(uuid, boolean, integer, numeric), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
+grant execute on function public.order_approve(uuid, boolean, integer, numeric, jsonb), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
   public.customer_link_cancel(integer), public.my_usual() to authenticated;

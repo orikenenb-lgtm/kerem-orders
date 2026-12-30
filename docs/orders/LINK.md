@@ -30,8 +30,11 @@ of somebody else); then the manager chooses it by himself. It knows the cards of
 then, with the same telephone, is found by `rivhit-push` and taken, and its name stands on the order. The choice is for this order. For good:
 link the account in ניהול ← לקוחות.
 
+A manager approves what he saw: the lines, the sum and for whom. When another manager changed one of them meanwhile, he is told and looks again.
+
 **The mail.** The page asks for it. When it was closed too soon, or the mail did not leave, the job does it, from a minute after the order
 (`orders_to_tell`, every 2 minutes with `orders-push-2m`; after a mail that did not leave, 15 minutes later).
+When the mail service gave no clear answer, the mail may have left and comes again: after 15, 30, 45, 60 and 75 minutes, 6 mails at the most.
 
 **Orders of customers from before the SQL** (`approval` is null) go out as before, and take no more lines from him. Those that were
 cancelled or have no line become `declined` and never go, except one that may be in Rivhit already (it was asked for, without an answer).
@@ -50,8 +53,9 @@ no debts, no other customer, no other card. Card → "ביטול כל הקישו
 What stays for up to an hour: a token that the browser holds already goes on READING what it could read (its life is one hour, and the
 database does not ask about it). It orders nothing, adds nothing to an order and changes nothing in the profile (`SESSION_ENDED`), and `my_usual` says nothing.
 
-A sign-in that Supabase Auth had begun in that second may still get a session. The job looks after a minute and ends it, with a password or an
-address that it set. Pressing "ביטול כל הקישורים" again always ends all sessions of the account.
+A sign-in that Supabase Auth had begun in that second may still get a session. The job looks every 2 minutes and ends it, with a password, an
+address or a Google sign-in that it set, also when he signed out again by himself. So a password that the customer chooses in the first 4 minutes
+after the cancelling is taken back too: he chooses it once more. Pressing "ביטול כל הקישורים" again always ends all sessions of the account.
 
 Somebody else signed up meanwhile with the address that the account had: the account gets an address that nobody can use, and no password. He
 comes in by a new link.
@@ -108,6 +112,7 @@ $$;
 drop trigger if exists trg_order_item_of_customer on public.order_items;
 update public.customer_links set cancelled_at = now() where cancelled_at is null;
 update public.orders set push_state = null where approval in ('waiting', 'declined') and rivhit_doc_id is null;
+update public.orders set push_told_at = now() where approval = 'waiting' and push_told_at is null; -- or the job starts for them for ever
 ```
 
 3. The functions: `rivhit-push` from before, and `customer-link` down.

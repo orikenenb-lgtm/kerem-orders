@@ -285,8 +285,8 @@ test("an order of a customer waits for a manager: first in the list, two buttons
   await picture(page, "manager-approve");
   await first.getByRole("button", { name: "אישור" }).tap();
   await expect(page.getByTestId("push-00000002")).toContainText("תיכנס לרווחית לבד");
-  // What he saw goes along: the lines and the sum.
-  expect(s.rpc.filter((r) => r.name === "order_approve").map((r) => r.body)).toEqual([{ p_order: s.orders[1].id, p_yes: true, p_lines: 2, p_total: 2760 }]);
+  // What he saw goes along: the lines, the sum and for whom.
+  expect(s.rpc.filter((r) => r.name === "order_approve").map((r) => r.body)).toEqual([{ p_order: s.orders[1].id, p_yes: true, p_lines: 2, p_total: 2760, p_for: { card: null, new: null, name: "עסק 2" } }]);
   await expect.poll(() => s.pushed).toEqual([{ action: "push_order", order_id: s.orders[1].id }]);
   // It stays where it was: a second tap does not meet the next order.
   await expect(page.locator("[data-testid^=answer-], [data-testid^=push-]").first()).toHaveAttribute("data-testid", "push-00000002");
@@ -314,6 +314,8 @@ test("an account without a card: the manager says for whom, and only then it can
   await expect(first).not.toContainText("לא מקושר");
   await first.getByRole("button", { name: "אישור" }).tap();
   await expect.poll(() => s.pushed).toHaveLength(1);
+  const saw = () => s.rpc.filter((r) => r.name === "order_approve").at(-1)!.body.p_for;
+  expect(saw()).toEqual({ card: 301, new: null, name: card.name });
   // A new one. There is a card with his telephone: it is not taken without a word.
   await second.getByRole("button", { name: "לקוח חדש" }).tap();
   await second.getByLabel("שם הלקוח או העסק (חובה)").fill("לקוח הבדיקה");
@@ -324,7 +326,8 @@ test("an account without a card: the manager says for whom, and only then it can
   await second.getByRole("button", { name: "שמירת הלקוח" }).tap();
   await expect(second.getByRole("alert")).toContainText("יש כבר לקוח עם הפרטים האלה: כרטיס הבדיקה");
   await expect(second.getByRole("button", { name: "אישור" })).toHaveCount(0);
-  s.answers.order_set_new_customer = put(1, { customer_name: "לקוח הבדיקה" });
+  const added = { name: "לקוח הבדיקה", phone: "0509990001", city: "", vat_number: "" };
+  s.answers.order_set_new_customer = put(1, { customer_name: added.name, new_customer: added });
   await second.getByLabel("טלפון").fill("0509990001");
   await second.getByRole("button", { name: "שמירת הלקוח" }).tap();
   await expect(second.getByRole("button")).toHaveText(["✓ אישור", "לא לאשר", "החלפת לקוח"]);
@@ -336,6 +339,7 @@ test("an account without a card: the manager says for whom, and only then it can
   s.answers.order_approve = () => [400, { code: "P0001", message: "ORDER_NO_CARD" }];
   await second.getByRole("button", { name: "אישור" }).tap();
   await expect(page.getByText("בחרו לאיזה לקוח ההזמנה, ואשרו שוב.")).toBeVisible();
+  expect(saw()).toEqual({ card: null, new: added, name: added.name });
   await expect(second.getByRole("button", { name: "בחירת לקוח" })).toBeVisible();
   // The two orders are alike, so he was asked at each approval.
   expect(dialogs.every((d) => d.includes("הזמנה דומה מאוד"))).toBe(true);
@@ -349,7 +353,7 @@ test("the customer added something meanwhile, or somebody answered already: said
   const { page, done } = await open(browser, baseURL, s, "admin/", { role: "manager" });
   const yes = page.getByTestId("answer-00000001").getByRole("button", { name: "אישור" });
   await yes.tap();
-  await expect(page.getByText("הלקוח שינה את ההזמנה בינתיים. בדקו אותה ואשרו שוב.")).toBeVisible();
+  await expect(page.getByText("ההזמנה או הלקוח שלה השתנו בינתיים. בדקו אותה ואשרו שוב.")).toBeVisible();
   await expect(page.locator("main")).toContainText("₪3,000.00");
   s.answers.order_approve = () => { s.orders = [order(1, { approval: "declined", status: "cancelled" })]; return [400, { code: "P0001", message: "ORDER_ANSWERED" }]; };
   await yes.tap();

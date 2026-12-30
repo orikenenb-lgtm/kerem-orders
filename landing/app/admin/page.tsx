@@ -212,7 +212,7 @@ const opening = askSoon((who) => (who.phase === "new" || who.profile?.role === "
 
 const ANSWER_WHY: Record<string, string> = {
   ORDER_ANSWERED: "כבר ענו על ההזמנה הזאת.",
-  ORDER_CHANGED: "הלקוח שינה את ההזמנה בינתיים. בדקו אותה ואשרו שוב.",
+  ORDER_CHANGED: "ההזמנה או הלקוח שלה השתנו בינתיים. בדקו אותה ואשרו שוב.",
   ORDER_CANCELLED: "ההזמנה בוטלה, ולכן אי אפשר לאשר אותה.",
   ORDER_NO_CARD: "לחשבון הזה אין כרטיס פעיל ברווחית. בחרו לאיזה לקוח ההזמנה, ואשרו שוב.",
 };
@@ -289,7 +289,7 @@ function OrdersTab() {
   const readBack = useCallback(async (id: string) => {
     const { data: row } = await supabase
       .from("orders")
-      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error,rivhit_customer_id,customer_name,push_state,push_note")
+      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error,rivhit_customer_id,new_customer,customer_name,push_state,push_note")
       .eq("id", id)
       .maybeSingle();
     if (row) setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...row, rivhit_doc_id: row.rivhit_doc_id ?? o.rivhit_doc_id } : o)));
@@ -340,13 +340,14 @@ function OrdersTab() {
   const [answering, setAnswering] = useState<string | null>(null);
   /** Answered since he came: they stay in their place, or the second tap of a quick finger would answer the next one. */
   const [done, setDone] = useState<readonly string[]>([]);
-  /** He approves what he saw, the lines and the sum, and only then it goes to Rivhit. */
+  /** He approves what he saw, the lines, the sum and for whom, and only then it goes to Rivhit. */
   const answer = useCallback(async (id: string, yes: boolean) => {
     const o = shownOrders.current.find((x) => x.id === id);
     if (!o) return;
     setAnswering(id);
     setErr("");
-    const { data, error } = await supabase.rpc("order_approve", { p_order: id, p_yes: yes, p_lines: o.order_items.length, p_total: o.total });
+    const { data, error } = await supabase.rpc("order_approve", { p_order: id, p_yes: yes, p_lines: o.order_items.length, p_total: o.total,
+      p_for: { card: o.rivhit_customer_id ?? null, new: o.new_customer ?? null, name: o.customer_name ?? null } });
     setAnswering(null);
     if (error) {
       const why = ANSWER_WHY[error.message];

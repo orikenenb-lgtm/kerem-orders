@@ -62,8 +62,10 @@ create function pg_temp.place(p_who integer, n integer, p_more text default '', 
   select pg_temp.run(p_who, format('insert into public.orders (id, user_id, total%s) values (%L, %L, 0%s) returning %L', p_more, pg_temp.oid(n), pg_temp.who(p_who), p_values, 'ok'), p_session) $$;
 create function pg_temp.line(p_who integer, n integer, p_product integer, p_price numeric, p_qty integer default 1, p_name text default 'x') returns text language sql as $$
   select pg_temp.run(p_who, format('insert into public.order_items (order_id, product_id, product_name, unit_price, quantity) values (%L, %L, %L, %s, %s) returning product_name', pg_temp.oid(n), pg_temp.pid(p_product), p_name, p_price, p_qty)) $$;
-create function pg_temp.answer(p_who integer, n integer, p_yes boolean, p_lines integer default 1, p_total numeric default 9) returns text language sql as $$
-  select pg_temp.run(p_who, format('select public.order_approve(%L, %L, %L, %L)', pg_temp.oid(n), p_yes, p_lines, p_total)) $$;
+-- For whom the order is, as the page of a manager has it.
+create function pg_temp.for_whom(n integer) returns jsonb language sql as $$ select jsonb_build_object('name', customer_name, 'card', rivhit_customer_id, 'new', new_customer) from public.orders where id = pg_temp.oid(n) $$;
+create function pg_temp.answer(p_who integer, n integer, p_yes boolean, p_lines integer default 1, p_total numeric default 9, p_for jsonb default null) returns text language sql as $$
+  select pg_temp.run(p_who, format('select public.order_approve(%L, %L, %L, %L, %L)', pg_temp.oid(n), p_yes, p_lines, p_total, coalesce(p_for, pg_temp.for_whom(n)))) $$;
 create function pg_temp.due() returns text language sql as $$ select coalesce(string_agg(ltrim(right(x::text, 3), '0'), ',' order by x), '') from public.orders_push_due() x $$;
 create function pg_temp.claim(n integer, p_person boolean) returns text language sql as $$
   select (public.orders_push_claim(pg_temp.oid(n), gen_random_uuid(), p_person, true) is not null)::text || (public.orders_push_claim(pg_temp.oid(n), gen_random_uuid(), p_person) is not null)::text $$;
@@ -165,11 +167,48 @@ update public.profiles set rivhit_customer_id = 903 where id = pg_temp.who(5);
 select pg_temp.eq('a closed card is none', coalesce(pg_temp.o(50, 'customer_name'), '- ') || pg_temp.answer(1, 50, true, 1, 10), '- ORDER_NO_CARD');
 update public.profiles set rivhit_customer_id = null where id = pg_temp.who(5);
 update public.customers set vat_number = '012345678' where rivhit_id = 901;
+-- "1" and "0" stand in Rivhit where nobody wrote a number: such a card is known by its telephone, and its "number" is not another one.
+savepoint vat;
+update public.customers set vat_number = '1' where rivhit_id = 900;
+select pg_temp.eq('a card whose number is none', pg_temp.typed(50, '{"name": "אחר", "phone": "0501230000", "vat_number": "512345678"}'), 'ORDER_CARD_EXISTS');
+update public.customers set vat_number = '0512345679' where rivhit_id = 900;
+select pg_temp.eq('typed, and no number: ' || v, pg_temp.typed(50, jsonb_build_object('name', 'אחר', 'phone', '0501230000', 'vat_number', v)::text), 'ORDER_CARD_EXISTS') from unnest(array['1', '000000018', '0512345678']) v;
+select pg_temp.eq('another number is somebody else', pg_temp.typed(50, '{"name": "אחר", "phone": "0501230000", "vat_number": "512345678"}'), '');
+rollback to savepoint vat;
 select pg_temp.eq('"new", and there is a card: ' || p, pg_temp.typed(50, p), 'ORDER_CARD_EXISTS') from unnest(array['{"name": "אחר", "phone": "972-50-1230000"}', '{"name": "אחר", "vat_number": "12345678"}', '{"name": "קיוסק הבדיקה בע\"מ"}']) p;
 select pg_temp.eq('nobody else says it', pg_temp.run(p, format('select public.order_set_new_customer(%L, ''{"name": "x"}'')::text', pg_temp.oid(50))), 'ORDER_FORBIDDEN') from unnest(array[2, 5]) p;
 select pg_temp.eq('without a name, and for one that does not wait', pg_temp.typed(50, '{"name": " "}') || pg_temp.typed(50, 'null') || pg_temp.typed(3, '{"name": "חדש"}'), 'ORDER_BAD_NEW_CUSTOMERORDER_BAD_NEW_CUSTOMERORDER_ANSWERED');
 select pg_temp.eq('new, with the name of another one and a telephone of his own', pg_temp.typed(50, '{"name": "חנות הבדיקה", "phone": "050-9990000"}') || pg_temp.o(50, 'customer_name') || pg_temp.answer(1, 50, true, 1, 10), 'חנות הבדיקהapproved');
 select pg_temp.eq('as rivhit-push needs it', (select concat_ws(' ', c->>'customer_id', c->'new_customer'->>'phone') from public.orders_push_claim(pg_temp.oid(50), gen_random_uuid(), false, true) c), '050-9990000');
+rollback to savepoint no_card;
+
+-- ------------------------------------ another manager chose another one meanwhile
+create temp table saw (what text, was jsonb);
+create function pg_temp.saw(n integer) returns void language sql as $$
+  select pg_temp.eq('he saw it before ' || what, pg_temp.answer(1, n, true, 1, 10, was), 'ORDER_CHANGED') from saw $$;
+insert into saw select 'the account got a card', pg_temp.for_whom(50);
+update public.profiles set rivhit_customer_id = 904 where id = pg_temp.who(5);
+select pg_temp.saw(50);
+insert into saw select 'the account got another card', pg_temp.for_whom(50);
+update public.profiles set rivhit_customer_id = 900 where id = pg_temp.who(5);
+select pg_temp.saw(50);
+insert into saw select 'a card was chosen', pg_temp.for_whom(50);
+select pg_temp.run(1, format('select public.order_set_customer(%L, 901)::text', pg_temp.oid(50)));
+select pg_temp.saw(50);
+insert into saw select 'it was a new customer', pg_temp.for_whom(50);
+update public.customers set phone = '050-1239999' where rivhit_id = 901;
+select pg_temp.eq('of the same name', pg_temp.typed(50, '{"name": "קיוסק הבדיקה", "phone": "050-9990000"}'), '');
+select pg_temp.saw(50);
+insert into saw select 'the telephone of the new one was put right', pg_temp.for_whom(50);
+select pg_temp.eq('with another telephone', pg_temp.typed(50, '{"name": "קיוסק הבדיקה", "phone": "050-9990001"}'), '');
+select pg_temp.saw(50);
+select pg_temp.eq('a page that says nothing of it', pg_temp.run(1, format('select public.order_approve(%L, true, 1, 10)', pg_temp.oid(50))) || pg_temp.o(50, 'approval'), 'ORDER_CHANGEDwaiting');
+select pg_temp.eq('no is no, for whomever', pg_temp.answer(1, 50, false, null, null, '{}'), 'declined');
+rollback to savepoint no_card;
+-- It was taken out of the queue (docs/orders/LINK.md, the way back), and 3 mails were tried.
+update public.profiles set rivhit_customer_id = 904 where id = pg_temp.who(5);
+update public.orders set push_state = null, push_attempts = 3, push_next_at = now() + interval '1 hour' where id = pg_temp.oid(50);
+select pg_temp.eq('approved: it goes by itself, with no try behind it', pg_temp.answer(1, 50, true, 1, 10) || (',' || pg_temp.due() || ',' like '%,50,%') || pg_temp.o(50, 'push_attempts'), 'approvedtrue0');
 rollback to savepoint no_card;
 
 -- ------------------------------------------------------- nobody told the owner of it
@@ -297,6 +336,30 @@ savepoint slipped;
 select pg_temp.eq('the job ends it, and what it set; nobody else', (public.orders_cron_tick() is not null)::text || pg_temp.sessions(6) || pg_temp.sessions(7) || pg_temp.password(6), 'true02');
 rollback to savepoint slipped;
 select pg_temp.eq('so does a second cancelling', pg_temp.run(1, 'select public.customer_link_cancel(900)') || pg_temp.sessions(6), 'password0');
+rollback to savepoint slipped;
+-- He signed that session out himself, and waits outside with what he set.
+delete from auth.sessions where user_id = pg_temp.who(6);
+savepoint outside;
+select public.orders_cron_tick();
+select pg_temp.eq('his password is no way back', pg_temp.password(6), '');
+rollback to savepoint outside;
+update auth.users set encrypted_password = 'hash-6' where id = pg_temp.who(6);
+savepoint outside;
+update auth.users set email = 'thief@t.invalid' where id = pg_temp.who(6);
+select public.orders_cron_tick();
+select pg_temp.eq('nor his address', (select email from auth.users where id = pg_temp.who(6)), 'k6@t.invalid');
+rollback to savepoint outside;
+insert into auth.identities (provider_id, user_id, identity_data, provider, created_at) values ('g2', pg_temp.who(6), '{}', 'google', clock_timestamp());
+select public.orders_cron_tick();
+select pg_temp.eq('nor his Google', (select count(*)::text from auth.identities where user_id = pg_temp.who(6) and provider = 'google' and provider_id = 'g2'), '0');
+rollback to savepoint outside;
+insert into auth.sessions (id, user_id, created_at) values (pg_temp.sid(23), pg_temp.who(6), clock_timestamp() + interval '61 seconds');
+select public.orders_cron_tick();
+select pg_temp.eq('nothing was set: whoever signs in after that minute stays', pg_temp.sessions(6), '1');
+update public.customer_link_accounts set ended_at = now() - interval '5 minutes' where user_id = pg_temp.who(6);
+update auth.users set encrypted_password = 'his own' where id = pg_temp.who(6);
+select public.orders_cron_tick();
+select pg_temp.eq('and may choose a password', pg_temp.password(6), 'his own');
 rollback to savepoint slipped;
 -- Later on he is his own master again.
 update public.customer_link_accounts set ended_at = now() - interval '20 minutes' where user_id = pg_temp.who(6);

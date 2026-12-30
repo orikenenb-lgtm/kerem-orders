@@ -34,8 +34,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const START_UNTIL_MS = 45_000
 /** An order of 70 lines takes Rivhit a while, and a call that is cut off says nothing about what it made. */
 const CALL_MS = 30_000
-/** Until a mail about an order that waits for him is tried again. */
-const TELL_AGAIN_MS = 15 * 60_000
+/** Until a mail about an order that waits for him is tried again. When nobody knows whether one left: so many of them, each time a
+ *  quarter of an hour later than the time before, which is nearly 4 hours. */
+const TELL_AGAIN_MS = 15 * 60_000, TELL_TRIES = 6
 
 /** Same time for every wrong guess of the same length. */
 function sameSecret(a: string, b: string): boolean {
@@ -165,23 +166,31 @@ Deno.serve(async (req) => {
     if (await mail(subject, text) === 'sent') await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
   }
 
-  /** An order that waits for his approval: once, also when the page asks twice. */
-  async function tellWaiting(id: string): Promise<void> {
-    const { data: o } = await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', id).eq('approval', 'waiting').is('push_told_at', null)
+  /** An order that waits for his approval: once, also when the page asks twice. `tried` = push_attempts as it was read: whoever comes
+   *  second does not find that any more. He is told only when the mail left; until then the order comes back to the job by itself, also
+   *  when this function is stopped in the middle. */
+  async function tellWaiting(id: string, tried: number): Promise<void> {
+    const later = (ms: number) => new Date(Date.now() + ms).toISOString()
+    const { data: o } = await admin.from('orders').update({ push_attempts: tried + 1, push_next_at: later(TELL_AGAIN_MS * (tried + 1)) })
+      .eq('id', id).eq('approval', 'waiting').is('push_told_at', null).eq('push_attempts', tried)
       .select('business_name,contact_name,contact_phone,contact_email,customer_name,note,total,order_items(name:product_name,quantity,price:unit_price)').maybeSingle()
     const items = (o?.order_items ?? []) as unknown as { name: string | null; quantity: number; price: number }[]
     if (!o) return
     const { subject, text } = orderMail(o, items, { outcome: 'approval' }, false)
-    // Without lines it is not an order yet: the job looks again. A mail that certainly did not leave: again later.
-    const again = !items.length ? {} : await mail(subject, text) === 'no' ? { push_next_at: new Date(Date.now() + TELL_AGAIN_MS).toISOString() } : null
-    if (again) await admin.from('orders').update({ push_told_at: null, ...again }).eq('id', id).eq('approval', 'waiting')
+    // Without lines it is not an order yet, and a mail that certainly did not leave was none: neither counts.
+    const how = items.length ? await mail(subject, text) : 'no'
+    if (how === 'no') await admin.from('orders').update({ push_attempts: tried, push_next_at: later(items.length ? TELL_AGAIN_MS : 60_000) }).eq('id', id).eq('approval', 'waiting')
+    else if (how === 'sent' || tried + 1 >= TELL_TRIES) await admin.from('orders').update({ push_told_at: later(0) }).eq('id', id)
   }
 
   /** For the job: those that nobody told him of. Never holds up the orders that go to Rivhit. */
   async function tellAllWaiting(): Promise<number> {
     try {
       const list = await ids('orders_to_tell')
-      await Promise.all(list.map((id) => tellWaiting(id).catch(() => log({ action: 'tell_waiting', id, failed: true }))))
+      if (!list.length) return 0
+      // Asked together with push_next_at: another run of the job may have taken one in between.
+      const { data } = await admin.from('orders').select('id,push_attempts').in('id', list).lte('push_next_at', new Date().toISOString())
+      await Promise.all((data ?? []).map((o) => tellWaiting(o.id, o.push_attempts).catch(() => log({ action: 'tell_waiting', id: o.id, failed: true }))))
       return list.length
     } catch (e) { log({ action: 'tell_waiting', failed: String((e as Error)?.message ?? '').slice(0, 40) }); return 0 }
   }
@@ -206,12 +215,14 @@ Deno.serve(async (req) => {
         return json({ result })
       }
       const told = tellAllWaiting() // needs no Rivhit
-      const token = await fetchRivhitToken(admin)
-      if (!token) { await told; return json({ error: 'no Rivhit token' }, 500) }
-      const done = await runDue(deps(token), started + START_UNTIL_MS)
-      await Promise.all(done.map(tell))
-      log({ action, told: await told, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
-      return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
+      try {
+        const token = await fetchRivhitToken(admin)
+        if (!token) return json({ error: 'no Rivhit token' }, 500)
+        const done = await runDue(deps(token), started + START_UNTIL_MS)
+        await Promise.all(done.map(tell))
+        log({ action, told: await told, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
+        return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
+      } finally { await told } // whatever became of the rest: after the answer nothing here goes on for sure
     }
 
     const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
@@ -229,7 +240,7 @@ Deno.serve(async (req) => {
       if (o.user_id !== uid && !isManager) return json({ error: 'forbidden' }, 403)
       if (o.rivhit_doc_id) return json({ ok: true, already: true, doc_id: o.rivhit_doc_id })
       if (o.approval === 'waiting' || o.approval === 'declined') {
-        if (o.approval === 'waiting' && !o.push_told_at) await tellWaiting(id)
+        if (o.approval === 'waiting' && !o.push_told_at && !o.push_attempts) await tellWaiting(id, 0) // tried already: the job goes on
         log({ action, id, outcome: o.approval })
         return json({ ok: true, waiting: true, state: 'approval' })
       }

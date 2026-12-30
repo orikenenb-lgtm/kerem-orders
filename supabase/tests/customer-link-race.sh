@@ -60,15 +60,19 @@ one "delete from public.staff_access where user_id = '$C'" >/dev/null
 
 line="insert into public.order_items (order_id, product_id, product_name, unit_price, quantity) values"
 one "$(asc $C) insert into public.orders (id, user_id) values ('${O}8', '$C'); $line ('${O}8', '${O}9', 'x', 10, 1);" >/dev/null
-yes="$(asc $M) select public.order_approve('${O}8', true, 1, 10)"
+for950="'{\"card\": null, \"new\": null, \"name\": \"א\"}'"
+yes="$(asc $M) select public.order_approve('${O}8', true, 1, 10, $for950)"
 race "a line comes in while a manager approves" "$(as $C)
 $line ('${O}8', '${O}9', 'x', 10, 1);" "$yes" ORDER_CHANGED
 one "delete from public.order_items where id = (select id from public.order_items where order_id = '${O}8' limit 1)" >/dev/null
+race "another customer is chosen while a manager approves" "$(as $M)
+select public.order_set_customer('${O}8', 951);" "$yes" ORDER_CHANGED
+one "update public.orders set rivhit_customer_id = null, customer_name = 'א' where id = '${O}8'" >/dev/null
 race "two managers press" "$(as $M)
-select public.order_approve('${O}8', true, 1, 10);" "$yes" ORDER_ANSWERED
-one "update public.orders set approval = 'waiting' where id = '${O}8'" >/dev/null
+select public.order_approve('${O}8', true, 1, 10, $for950);" "$yes" ORDER_ANSWERED
+one "update public.orders set approval = 'waiting', rivhit_customer_id = null where id = '${O}8'" >/dev/null
 race "approved while a line is on its way" "$(as $M)
-select public.order_approve('${O}8', true, 1, 10);" "$(asc $C) $line ('${O}8', '${O}9', 'x', 10, 1)" ORDER_ANSWERED
+select public.order_approve('${O}8', true, 1, 10, $for950);" "$(asc $C) $line ('${O}8', '${O}9', 'x', 10, 1)" ORDER_ANSWERED
 eq "one line went" "$(one "select count(*) || ' ' || max(approval) from public.order_items i join public.orders o on o.id = i.order_id where o.id = '${O}8'")" "1 approved"
 
 # The way back, out of docs/orders/LINK.md: what waited or was declined does not go by itself, and a new order goes as before.
@@ -82,6 +86,8 @@ eq "back: neither goes" "$(one "select count(*) from public.orders_push_due() x 
 one "$(asc $C) insert into public.orders (id, user_id) values ('${O}c', '$C'); $line ('${O}c', '${O}9', 'x', 10, 1);" >/dev/null
 one "update public.orders set push_next_at = now() - interval '1 second' where id = '${O}c'" >/dev/null
 eq "back: a new one goes without an approval" "$(one "select count(*) from public.orders_push_due() x where x = '${O}c'")" 1
+one "update public.order_push_settings set notify_email = 'office@t.invalid'" >/dev/null
+eq "back: the job does not start for those that nobody told of" "$(one "select count(*) from public.orders_to_tell() x where x in ('${O}a', '${O}b')")" 0
 eq "back: no link is alive" "$(one "select count(*) from public.customer_links where cancelled_at is null")" 0
 
 # Forward again, as the lead runs it: all of it as one statement inside a "do" block, where nothing can commit.

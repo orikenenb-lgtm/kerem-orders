@@ -18,25 +18,27 @@ for (const file of ["quotes/engine", "quotes/rivhit", "rivhit-push/engine", "riv
 }
 const ORDER = "11111111-0000-4000-8000-000000000001";
 const CRON = "c".repeat(40);
-let handler, o, calls, mails, mailStatus, claims, toTell, token;
+let handler, o, calls, mails, mailStatus, claims, toTell, token, queue;
 globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: "http://supabase.test", SUPABASE_SERVICE_ROLE_KEY: "service" })[k] }, serve: (f) => { handler = f; } };
+/** A minute from now, as the database writes it. */
+const LATER = new Date(Date.now() + 60_000).toISOString(), PAST = new Date(Date.now() - 1000).toISOString();
 const print = console.log;
 console.log = () => {};
 const world = (more = {}) => {
-  o = { id: ORDER, user_id: "customer", rivhit_doc_id: null, push_state: "waiting", push_attempts: 0, push_next_at: "later", status: "new", approval: "waiting", push_told_at: null, customer_name: "חנות", total: 90, order_items: [{ name: "כדור", quantity: 10, price: 9 }], ...more };
-  calls = []; mails = []; claims = []; mailStatus = 200; toTell = [ORDER]; token = "token";
+  o = { id: ORDER, user_id: "customer", rivhit_doc_id: null, push_state: "waiting", push_attempts: 0, push_next_at: LATER, status: "new", approval: "waiting", push_told_at: null, customer_name: "חנות", total: 90, order_items: [{ name: "כדור", quantity: 10, price: 9 }], ...more };
+  calls = []; mails = []; claims = []; mailStatus = 200; toTell = [ORDER]; token = "token"; queue = 200;
 };
 const answer = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
   const url = new URL(String(input)), method = init.method ?? "GET", name = url.pathname.split("/").pop(), body = init.body ? JSON.parse(init.body) : null;
   calls.push(`${method} ${name}`);
-  if (url.host === "formsubmit.co") { mails.push(body.הודעה); return answer(mailStatus, {}); }
+  if (url.host === "formsubmit.co") { mails.push(body.הודעה); if (mailStatus === "down") throw new TypeError("connection refused"); return answer(mailStatus, {}); }
   assert.equal(url.host, "supabase.test", "Rivhit is not asked");
   if (name === "user") return answer(200, { id: new Headers(init.headers).get("authorization").replace("Bearer ", "") });
   const one = (row) => answer(200, new Headers(init.headers).get("accept")?.includes("object") ? row : row ? [row] : []);
   if (name === "profiles") return one({ role: url.searchParams.get("id") === "eq.boss" ? "manager" : "customer" });
   if (name === "order_push_settings") return one({ notify_email: "office@t.invalid" });
-  if (name === "orders" && method === "GET") return one(o);
+  if (name === "orders" && method === "GET") { const due = url.searchParams.get("push_next_at"); return due && Date.parse(o.push_next_at) > Date.parse(due.slice(4)) ? answer(200, []) : one(o); }
   if (name === "orders") {
     // As the database: only a row that fits every condition is written.
     const fits = [...url.searchParams].every(([k, v]) => k === "select" || k === "id" || (v === "is.null" ? o[k] === null : `eq.${o[k]}` === v));
@@ -46,7 +48,7 @@ globalThis.fetch = async (input, init = {}) => {
   if (name === "_get_rivhit_token") return answer(200, token);
   if (name === "orders_push_claim") { claims.push({ person: body.p_person, next_at: o.push_next_at }); return answer(200, null); }
   if (name === "_get_inventory_cron_secret") return answer(200, CRON);
-  if (name === "orders_push_due") return answer(200, []);
+  if (name === "orders_push_due") return queue === 200 ? answer(200, []) : answer(queue, { code: "XX000", message: "x" });
   if (name === "orders_to_tell") return toTell ? answer(200, toTell) : answer(404, { code: "PGRST202", message: "no such function" });
   throw new Error(`${method} ${url}`);
 };
@@ -87,7 +89,7 @@ for (const approval of [null, "approved"]) {
 }
 
 // The page was closed before it said anything: the job tells the owner, once, also while there is no way to Rivhit.
-world(); token = null;
+world({ push_next_at: PAST }); token = null;
 assert.equal(await job(), 500);
 assert.equal(mails.length, 1);
 assert.match(mails[0], /מחכה לאישור שלכם/);
@@ -99,10 +101,34 @@ world({ approval: "approved" });
 await job();
 assert.equal(mails.length, 0, "answered in this second");
 // The mail did not leave: not every two minutes from now on.
-world(); mailStatus = 422;
+const minutes = () => Math.round((Date.parse(o.push_next_at) - Date.now()) / 60_000);
+world({ push_next_at: PAST }); mailStatus = 422;
 await job();
+assert.deepEqual([o.push_told_at, o.push_attempts, minutes()], [null, 0, 15]);
+await job();
+assert.equal(mails.length, 1, "another run of the job in that time finds nothing");
+// Nobody knows whether it left: again, later each time, and not for ever.
+for (const status of ["down", 500, 503]) {
+  world(); mailStatus = status;
+  await push("customer");
+  await push("customer");
+  const waits = [minutes()];
+  while (!o.push_told_at && waits.length < 20) { o.push_next_at = PAST; await job(); if (!o.push_told_at) waits.push(minutes()); }
+  assert.deepEqual([mails.length, waits], [6, [15, 30, 45, 60, 75]], String(status));
+}
+// It comes back after the first try: told, and that is all.
+world(); mailStatus = 503;
+await push("customer");
 assert.equal(o.push_told_at, null);
-assert.ok(Date.parse(o.push_next_at) > Date.now() + 10 * 60_000);
+mailStatus = 200; o.push_next_at = PAST;
+await job();
+await job();
+assert.ok(o.push_told_at);
+assert.equal(mails.length, 2);
+// The orders for Rivhit cannot be asked for: the answer waits for the mail all the same.
+world({ push_next_at: PAST }); queue = 500;
+assert.equal(await job(), 500);
+assert.deepEqual([mails.length, !!o.push_told_at], [1, true]);
 // The orders for Rivhit do not depend on it.
 world(); toTell = null;
 assert.equal(await job(), 200);
@@ -111,7 +137,7 @@ assert.ok(calls.includes("POST orders_push_due"));
 // Only a manager asks "as a person", which also sends what was cancelled or refused. An agent's new order is due at once.
 world({ approval: null });
 await push("boss");
-assert.deepEqual(claims, [{ person: true, next_at: "later" }]);
+assert.deepEqual(claims, [{ person: true, next_at: LATER }]);
 world({ approval: null });
 await push("customer");
 assert.equal(claims[0].person, false);
@@ -119,6 +145,6 @@ assert.ok(Date.parse(claims[0].next_at) < Date.now(), "not a minute later");
 for (const more of [{ push_attempts: 2 }, { push_state: "refused" }]) {
   world({ approval: null, ...more });
   await push("customer");
-  assert.deepEqual(claims, [{ person: false, next_at: "later" }], JSON.stringify(more));
+  assert.deepEqual(claims, [{ person: false, next_at: LATER }], JSON.stringify(more));
 }
 print("orderApproval: passed");
