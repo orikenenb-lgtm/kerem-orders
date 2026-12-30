@@ -1381,6 +1381,7 @@
   border-radius: 50%;
 }
 .drawerBody {
+  flex: 1 0 auto;
   padding: 1rem 1.25rem 1.5rem;
   display: flex;
   flex-direction: column;
@@ -1689,6 +1690,41 @@
   padding: 0.7rem 0.9rem;
   margin-bottom: 0.8rem;
   text-align: center;
+}
+/* The end of a manager's order. */
+.foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  margin: auto -1.25rem -1.5rem;
+  padding: 0.6rem 1.25rem calc(0.8rem + env(safe-area-inset-bottom));
+  background: var(--kt-bg, #FBFAFF);
+  border-top: 1px solid var(--kt-border, rgba(39, 22, 63, 0.1));
+  box-shadow: 0 -8px 22px rgba(39, 22, 63, 0.1);
+}
+.foot .totalRow {
+  margin-bottom: 0.45rem;
+}
+.foot .alert {
+  max-height: 34vh;
+  overflow-y: auto;
+}
+/* What gets the cursor stops above it; its own button is always in sight. */
+.drawer:has(.foot) {
+  scroll-padding-bottom: 130px;
+}
+.foot button {
+  scroll-margin-bottom: -130px;
+}
+.totals > .vatBox:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+@media (max-height: 520px) {
+  .foot {
+    position: static;
+  }
 }
 .sendBtn {
   width: 100%;

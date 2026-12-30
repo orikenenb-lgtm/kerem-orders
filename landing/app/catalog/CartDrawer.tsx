@@ -17,6 +17,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
 import { chooseCustomer, endOrder, freshCustomer, getOrderFor, getTerms, repriceOrder, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { askForWhom } from "../../lib/newOrder";
 import { NO_TERMS, withTerms } from "../../lib/orderTerms";
 import { isPhoneLoginEmail } from "../../lib/phoneLogin";
 import { buildPriceMap, regularPrice, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
@@ -412,6 +413,8 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const send = () => {
     // A screen reader presses the button without taking the cursor out of the field.
     if (document.activeElement instanceof HTMLInputElement) leaveField();
+    // Asked right here, and not at the other end of a cart of 38 lines.
+    if (kit && !getOrderFor()) { askForWhom(); return; }
     const forgetList = () => saveLast("orders", undefined);
     forgetList();
     void placeOrder().then(forgetList);
@@ -419,6 +422,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
 
   // Whoever chooses products for a customer often does it in front of him: how many products, and the sum only in the cart.
   const finish = finishName(lines.length);
+  const total = <div className={css.totalRow}><span>סה״כ</span><span>{ils(cartTotal)}</span></div>;
   return (
     <>
       {/* For whoever does not see it: "הוספה" on a card says nothing by itself. An open product says it in its own words. */}
@@ -478,6 +482,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
               <>
                 {/* What is on its way does not change any more. */}
                 <fieldset disabled={submitting} className={css.contents}>
+                {isManager && (kit ? <kit.CustomerBox /> : <div aria-hidden="true" style={{ minHeight: 130 }} />)}
                 <div className={css.lines}>
                   {lines.map((l, at) => {
                     // Wave 3: the drawer is a path into the cart too — when the
@@ -545,11 +550,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     );
                   })}
                 </div>
-                {isManager && (kit ? <><kit.CustomerBox /><kit.OrderPercent /></> : <div aria-hidden="true" style={{ minHeight: 190 }} />)}
+                {kit && <kit.OrderPercent />}
                 <div className={css.totals}>
-                <div className={css.totalRow}>
-                  <span>סה״כ</span><span>{ils(cartTotal)}</span>
-                </div>
+                {!isManager && total}
                 {vatLabel && (ffMinVat ? (() => {
                   // Wave 5: the plain "המחירים כוללים מע״מ" note becomes a
                   // breakdown. Prices already include VAT, so the pre-VAT part
@@ -598,7 +601,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     </div>
                   </div>
                 )}
+                {/* An order of a manager has 38 lines: the sum and the button stay in sight, and the number pad ends above them. */}
+                <div className={isManager ? css.foot : undefined} data-bottom-bar={isManager ? "" : undefined}>
                 {error && <div ref={alertRef} role="alert" className={css.alert}>{error}</div>}
+                {isManager && total}
                 {minOrder > 0 && cartTotal < minOrder ? (
                   <>
                     {ffMinVat ? (
@@ -622,6 +628,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     {submitting ? "שולח…" : loading ? "טוען…" : isManager ? (forWhom ? "שליחת ההזמנה" : "בחרו לקוח ושלחו") : "שליחת הזמנה למנהל"}
                   </button>
                 )}
+                </div>
               </>
             )}
             </div>

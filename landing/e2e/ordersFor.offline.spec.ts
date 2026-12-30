@@ -247,8 +247,13 @@ test("without a customer nothing goes, and he is chosen right in the cart", asyn
   await openCart(page);
   const d = drawer(page), inCart = d.getByRole("region", { name: "לקוח ההזמנה" });
   await expect(inCart).toContainText("לאיזה לקוח ההזמנה?");
+  // The button at the end asks right there.
   await d.getByRole("button", { name: "בחרו לקוח ושלחו" }).tap();
-  await expect(d.getByRole("alert")).toContainText("בחרו לאיזה לקוח ההזמנה");
+  await expect(who(page)).toBeVisible();
+  // Escape closes the question and not the cart behind it.
+  await page.keyboard.press("Escape");
+  await expect(who(page)).toHaveCount(0);
+  await expect(d).toBeVisible();
   expect(s.orders).toEqual([]);
   // A customer without an account and without a phone number: his order goes too, and not with the manager's number.
   await pick(page, inCart, "עכו", "קיוסק עכו");
@@ -256,6 +261,37 @@ test("without a customer nothing goes, and he is chosen right in the cart", asyn
   await expect(page.locator("main")).toContainText("ההזמנה של קיוסק עכו שמורה.");
   expect(s.orders[0]).toMatchObject({ rivhit_customer_id: 302, contact_phone: "", total: 114 });
   await done();
+});
+
+test("a long order: the customer stands first, and the sum and the button to send are in sight all the time", async ({ browser, baseURL }) => {
+  const s = new Server();
+  const long = Object.fromEntries(PRODUCTS.map((p) => [p.id, line(p, 60)]));
+  for (const size of [undefined, { width: 800, height: 1280 }]) {
+    s.orders = [];
+    const { page, done } = await open(browser, baseURL, s, long, "catalog/", size);
+    await page.locator("button:visible").filter({ hasText: "סיום הזמנה" }).tap();
+    const d = drawer(page), go = d.getByRole("button", { name: /^(בחרו לקוח ושלחו|שליחת ההזמנה)$/ });
+    await expect(box(page)).toBeInViewport({ ratio: 1 });
+    await expect(go).toBeInViewport({ ratio: 1 });
+    await expect(d.getByText("סה״כ", { exact: true })).toBeInViewport({ ratio: 1 });
+    expect(await d.evaluate((e) => e.scrollHeight - e.clientHeight)).toBeGreaterThan(300);
+    // The pad of the last line ends above them, and the last line can be brought above them too.
+    const last = d.getByRole("textbox", { name: /^כמות/ }).last();
+    await last.scrollIntoViewIfNeeded();
+    await last.tap();
+    const pad = (await page.getByRole("group", { name: "לוח מספרים" }).boundingBox())!, sum = (await d.getByText("סה״כ", { exact: true }).boundingBox())!;
+    expect(pad.y + pad.height).toBeLessThanOrEqual(sum.y);
+    await page.getByRole("group", { name: "לוח מספרים" }).getByRole("button", { name: /^אישור/ }).tap();
+    await go.tap();
+    await who(page).getByRole("searchbox").fill("עכו");
+    await who(page).getByRole("button", { name: /קיוסק עכו/ }).tap();
+    await expect(go).toHaveText("שליחת ההזמנה");
+    await noSideways(page);
+    await go.tap();
+    await expect(page.locator("main")).toContainText("ההזמנה של קיוסק עכו שמורה.");
+    expect(s.orders[0]).toMatchObject({ rivhit_customer_id: 302 });
+    await done();
+  }
 });
 
 test("Rivhit does not answer: he is told that it is kept and not to type it again", async ({ browser, baseURL }) => {
