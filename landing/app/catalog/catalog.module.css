@@ -228,12 +228,7 @@
   align-items: flex-start;
   gap: 0.5rem;
   min-height: 47px;
-  margin: 0.5rem 0;
-}
-@media screen and (max-width: 639px) {
-  .orderRow {
-    margin: -0.5rem 0 0;
-  }
+  margin: -0.5rem 0 0;
 }
 @media print {
   .orderRow {
@@ -242,6 +237,50 @@
 }
 .phoneLine {
   display: none;
+}
+.phoneTools {
+  flex: none;
+  min-height: 44px;
+  padding: 0 1.1rem;
+  font-family: var(--font-rubik), system-ui, sans-serif;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: var(--kp-purple-deep, #4C1D95);
+  background: var(--kp-white, #fff);
+  border: 1.5px solid rgba(109, 40, 217, 0.4);
+  border-radius: var(--kp-radius-pill, 999px);
+  cursor: pointer;
+  unicode-bidi: plaintext;
+}
+.phoneTools[data-on] {
+  background: var(--kp-lav, #EEE5FF);
+  border-color: var(--kp-purple, #6D28D9);
+}
+/* The same button for a manager on a tablet and a computer, beside the price of the order. */
+.wideTools {
+  min-height: 47px;
+}
+/* A manager on a tablet: the products come first there too. */
+@media screen and (min-width: 640px) {
+  .hero.lean,
+  :global(html[data-manager]) .hero.leanLater {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    box-shadow: none;
+  }
+  .lean.tools[data-closed],
+  :global(html[data-manager]) .leanLater.tools[data-closed] {
+    display: none;
+  }
+}
+@media (max-width: 639px) {
+  .wideTools {
+    display: none;
+  }
 }
 @media screen and (max-width: 639px) {
   .hero {
@@ -265,24 +304,6 @@
     font-family: var(--font-assistant), system-ui, sans-serif;
     font-size: 0.95rem;
     color: var(--kt-body, #4A3D63);
-  }
-  .phoneTools {
-    flex: none;
-    min-height: 44px;
-    padding: 0 1.1rem;
-    font-family: var(--font-rubik), system-ui, sans-serif;
-    font-weight: 700;
-    font-size: 0.9rem;
-    color: var(--kp-purple-deep, #4C1D95);
-    background: var(--kp-white, #fff);
-    border: 1.5px solid rgba(109, 40, 217, 0.4);
-    border-radius: var(--kp-radius-pill, 999px);
-    cursor: pointer;
-    unicode-bidi: plaintext;
-  }
-  .phoneTools[data-on] {
-    background: var(--kp-lav, #EEE5FF);
-    border-color: var(--kp-purple, #6D28D9);
   }
   .infoRow {
     margin-top: 0;

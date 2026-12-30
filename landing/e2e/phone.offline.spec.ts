@@ -198,17 +198,45 @@ test("a computer has none of it", async ({ browser, baseURL }) => {
   await seedSession(context);
   const page = await context.newPage();
   await page.goto("catalog/");
+  // A manager has the prices, the columns and the order of the list behind one button on every screen (D-051).
+  const tools = page.getByRole("button", { name: /^סינון ומיון|סגירה/ });
+  await expect(page.locator("#kt-sort")).toBeHidden();
+  await tools.click();
   await expect(page.locator("#kt-sort")).toBeVisible();
+  await tools.click();
   await expect(bar(page)).toBeHidden();
   await expect(page.getByRole("button", { name: /^🛒 סיום הזמנה \(2 מוצרים\)$/ })).toBeVisible();
   // The menu of a manager is one normal row, and all of it is seen.
   expect((await box(menu(page))).height).toBe(44);
   for (const x of await menu(page).getByRole("button").all()) await expect(x).toBeInViewport({ ratio: 0.98 });
-  await expect(page.getByRole("button", { name: "סינון ומיון" })).toBeHidden();
   await page.goto("admin/");
   await expect(page.getByRole("heading", { name: "ניהול" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "מסכי הניהול" })).toBeHidden();
   await context.close();
+});
+
+for (const [width, height] of [[800, 1280], [1280, 800]]) test(`${width}×${height}: a manager has the search and the products first, a customer his banner and his filters`, async ({ browser, baseURL }) => {
+  const him = await open(browser, baseURL, "catalog/", { role: "manager", width, height });
+  const first = him.page.locator(".kt-card[data-pid]").first();
+  await expect(first).toBeVisible();
+  await expect(him.page.getByRole("region", { name: "מחיר ההזמנה" })).toBeVisible();
+  expect((await box(first)).y).toBeLessThan(345); // it was 663
+  const add = await box(first.getByRole("button", { name: /^הוספה/ }));
+  expect(add.y + add.height).toBeLessThanOrEqual(height);
+  await expect(him.page.getByText("כל הצעצועים שילדים אוהבים")).not.toBeInViewport();
+  await expect(him.page.getByText("משלוח לכל הארץ").first()).toBeHidden();
+  await noSideways(him.page);
+  // What is chosen behind the button is said on it.
+  await him.page.getByRole("button", { name: "סינון ומיון" }).tap();
+  await him.page.getByRole("group", { name: "סינון לפי מחיר" }).getByRole("button", { name: "₪5–10" }).tap();
+  await him.page.getByRole("button", { name: /סגירה/ }).tap();
+  await expect(him.page.getByRole("button", { name: "סינון: ₪5–10" })).toBeVisible();
+  await him.close();
+  const other = await open(browser, baseURL, "catalog/", { width, height });
+  await expect(other.page.getByText("כל הצעצועים שילדים אוהבים")).toBeInViewport();
+  await expect(other.page.locator("#kt-sort")).toBeVisible();
+  await expect(other.page.getByRole("button", { name: "סינון ומיון" })).toBeHidden();
+  await other.close();
 });
 
 test("the menu of a manager: four groups on every screen, nothing to slide, and each opens its screens as big buttons", async ({ browser, baseURL }) => {

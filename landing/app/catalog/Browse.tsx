@@ -65,7 +65,9 @@ const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מו
  *  `onOpen`: a card was tapped, and this view is already remembered. */
 const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
   const c = useShopCatalog();
-  const { isManager } = useAuth(), kit = useManagerKit(isManager), asking = useAsking();
+  const { isManager, loading } = useAuth(), kit = useManagerKit(isManager), asking = useAsking();
+  /** A manager came to write an order: no banner, and the filters behind one button, on every screen. (Until we know who it is: headGuard.ts.) */
+  const lean = isManager ? css.lean : loading ? css.leanLater : "";
   const { vatIncluded } = useShopSettings();
   const [input, setInput] = useState(restored?.input ?? "");
   const [category, setCategory] = useState(restored?.activeCat ?? "all");
@@ -187,10 +189,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
     </button>
   ) : null;
   const wrapped = ffCatSheet && catsExpanded;
+  const toolsButton = (more?: string) => (
+    <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((x) => !x)} className={cx(css.phoneTools, more)} data-on={bucket.key !== "all" || sort !== "name" ? "" : undefined}>
+      {toolsOpen ? "✕ סגירה" : bucket.key !== "all" ? `סינון: ${bucket.label}` : "סינון ומיון"}
+    </button>
+  );
 
   return (
     <>
-      <section className={css.hero}>
+      <section className={cx(css.hero, lean)}>
         <div aria-hidden="true" className={css.heroGlowA} />
         <div aria-hidden="true" className={css.heroGlowB} />
         <span aria-hidden="true" className={css.heroToy}>🧸</span>
@@ -206,7 +213,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           </ul>
         </div>
       </section>
-      {isManager ? <div className={css.orderRow}>{kit && <><kit.WhoMark /><kit.OrderPercent top /></>}</div> : <InfoRow discount={c.discount} />}
+      {isManager ? <div className={css.orderRow}>{kit && <><kit.WhoMark /><kit.OrderPercent top />{!searching && toolsButton(css.wideTools)}</>}</div> : <InfoRow discount={c.discount} />}
       {asking && kit && <kit.WhoFirst />}
 
       <div ref={bar} className={css.sticky}>
@@ -288,12 +295,10 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       {!searching && (
         <div className={css.phoneLine}>
           <span className={css.phoneCount} style={{ visibility: ready ? undefined : "hidden" }}><b>{countLabel(total)}</b>{vatIncluded ? " · כולל מע״מ" : ""}</span>
-          <button type="button" aria-expanded={toolsOpen} onClick={() => setToolsOpen((x) => !x)} className={css.phoneTools} data-on={bucket.key !== "all" || sort !== "name" ? "" : undefined}>
-            {toolsOpen ? "✕ סגירה" : bucket.key !== "all" ? `סינון: ${bucket.label}` : "סינון ומיון"}
-          </button>
+          {toolsButton()}
         </div>
       )}
-      {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={css.tools} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
+      {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={cx(css.tools, lean)} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
       <div ref={results}>
         {/* The names of the products are h3. */}
