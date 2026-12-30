@@ -31,8 +31,7 @@ function falseMic() {
 
 type Options = { cart?: unknown; role?: string; mic?: boolean; customer?: boolean; products?: typeof PRODUCTS; device?: BrowserContextOptions; before?: Record<string, unknown[]> };
 async function open(browser: Browser, baseURL: string | undefined, { cart = {}, role = "manager", mic = true, customer, products = PRODUCTS, device, before = {} }: Options = {}) {
-  const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
-  const context = await browser.newContext({ ...phone, ...device, baseURL, locale: "he-IL" });
+  const context = await browser.newContext({ ...devices["Pixel 7"], ...device, baseURL, locale: "he-IL" });
   const shop = newShop({ products, profile: { ...PROFILE, role, full_name: "אבי כרם" } });
   await mockSupabase(context, { rocket: true, shop });
   const json = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) });
