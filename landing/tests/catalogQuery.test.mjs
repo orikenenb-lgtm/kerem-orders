@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { loadTs } from "./parity/load-ts.mjs";
 import { PRODUCTS } from "./parity/names.mjs";
 
-const { ranked, runQuery } = await loadTs("catalogQuery");
+const { ranked, runQuery, shownFor } = await loadTs("catalogQuery");
 const golden = JSON.parse(readFileSync(new URL("./parity/golden.json", import.meta.url), "utf8"));
 const rows = golden.order.map((i) => PRODUCTS[i]);
 let n = 0;
@@ -97,6 +97,17 @@ t("signs of LIKE and PostgREST in the text are just text", () => {
   for (const text of ["%", "_", "(", "%%", "כדור%", "כדור_ים", "כדור,ים"]) assert.doesNotThrow(() => ask({ text }));
   assert.equal(ids(ask({ text: "%" })), "123456", "nothing is left of it: no search");
   assert.equal(ids(ask({ text: "כדור%" })), "345");
+});
+
+t("a search in a category stays there, says how much there is elsewhere, and never ends with nothing when the others have it", () => {
+  const see = (q, everywhere = false) => { const x = shownFor({ rows: shop2 }, { text: "", category: "all", sort: "name", ...q }, everywhere); return [ids(x), x.only, x.notHere, x.more]; };
+  const shop2 = [mk("1", "בובת ענק", 5, "מבצעים"), mk("2", "כדור גומי", 5, "מבצעים"), mk("3", "כדור קטן", 5, "כדורים"), mk("4", "כדור רגל", 5, "כדורים"), mk("5", "כדוריות", 5, "בנות")];
+  assert.deepEqual(see({ text: "כדור", category: "מבצעים" }), ["2", true, false, 3]);
+  assert.deepEqual(see({ text: "כדור", category: "מבצעים" }, true), ["2345", false, false, 0]);
+  assert.deepEqual(see({ text: "כדור" }), ["2345", false, false, 0]);
+  assert.deepEqual(see({ text: "בובת", category: "כדורים" }), ["1", false, true, 0]);
+  assert.deepEqual(see({ text: "מטוס", category: "כדורים" }), ["", false, false, 0]);
+  assert.deepEqual(see({ category: "כדורים" }), ["34", false, false, 0], "no search");
 });
 
 t("names that hold the text come first inside every page of 48, not across pages", () => {

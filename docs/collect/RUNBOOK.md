@@ -4,7 +4,7 @@ Three pages for managers: `/admin/collect/`, `/admin/customer/?id=<number of the
 they work while Rivhit is down. `supabase/functions/collect-sync` fills the tables and never writes to Rivhit. What is known
 and what is assumed about Rivhit: `CONTRACT.md`. The rules: heads of `supabase/2026-12-collect.sql` and `collect-sync/engine.ts`.
 
-After `2026-12-collect.sql` come `2026-12-collect-paid.sql` (bought, paid, left) and `2026-12-last-bought.sql` (what he bought before, on every product). Both stand on both servers since 28.12.2026. Do not run the first file again after them.
+After `2026-12-collect.sql` come `2026-12-collect-paid.sql` (bought, paid, left) and `2026-12-last-bought.sql` (what he bought before, on every product). Both stand on both servers since 28.12.2026. `2026-12-collect-cards.sql` comes last (30.12.2026: the debt is the balance of the card). Do not run an earlier one again after a later one. Rivhit answered on 30.12.2026, all methods "understood", and the reading is on.
 
 ## Putting it up (Rivhit may be down)
 
@@ -76,3 +76,9 @@ update public.collect_settings set checked_at = now();
 ## Calls
 
 One a second at most, one run at a time, 100 seconds of every 5 minutes: about 20 a minute while the lines are being read, later a handful an hour. Quotes, stock and orders keep the rest of the 200.
+
+## The whole copy (30.12.2026)
+
+`2026-12-mirror.sql` comes after `2026-12-collect-cards.sql`. The lines of the quotes are read by the same run, 30 of the newest before the invoices and the rest after them.
+Jobs on the server: `collect-5m` (set to every 2 minutes for the first copy: `select cron.alter_job(jobid, schedule => '*/5 * * * *') from cron.job where jobname = 'collect-5m';` puts it back), and
+`rivhit-customers-1h`, the command of `rivhit-daily-sync` with `'what','customers'`. What is missing: `select public.collect_quotes_wait(500);`, and what could not be read: `select * from public.collect_quote_tries;`.

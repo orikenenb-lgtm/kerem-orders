@@ -42,16 +42,17 @@ function Screen() {
               <div style={small}>{countHe(d.customers.length, "לקוח אחד", "לקוחות")}</div>
             </div>
             <div>
-              <div style={small}>מזה באיחור</div>
+              <div style={small}>מזה פתוח מעל 60 יום</div>
               <div data-testid="late" style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.45rem", lineHeight: 1.2, color: Number(d.late) > 0 ? RED : tokens.text }}>{ils(d.late ?? 0)}</div>
             </div>
             {typeof d.bought === "number" && typeof d.paid === "number" && <div style={{ ...small, flexBasis: "100%" }}>החייבים קנו מאז ינואר 2025 ב־<strong data-testid="all-bought" style={{ color: tokens.text }}>{ils(d.bought)}</strong>, ושילמו מזה <strong data-testid="all-paid" style={{ color: "#1A7A4D" }}>{ils(d.paid)}</strong>.</div>}
+            {!!d.old?.count && <div style={{ ...small, flexBasis: "100%" }}>ועוד {ils(d.old.sum)} אצל {countHe(d.old.count, "לקוח אחד שמסומן", "לקוחות שמסומנים")} ברווחית כלא פעילים. לא נספר בסכום.</div>}
             {!!d.in_credit?.count && <div style={{ ...small, flexBasis: "100%" }}>{countHe(d.in_credit.count, "לקוח אחד בזכות", "לקוחות בזכות")}, {ils(d.in_credit.sum)}. לא נספר בסכום.</div>}
           </div>
           <input type="search" value={typed} onChange={(e) => { setTyped(e.target.value); setMore(FIRST); }} aria-label="חיפוש לקוח" placeholder="חיפוש: שם, עיר, טלפון או מספר" enterKeyHint="search"
             style={{ width: "100%", minHeight: 48, padding: "0.6rem 1rem", fontSize: "1rem", fontFamily: tokens.assistant, color: tokens.text, background: "#fff", border: `1px solid ${tokens.dim}`, borderRadius: 12 }} />
           <div role="group" aria-label="סינון" style={{ display: "flex", gap: "0.5rem", margin: "0.7rem 0" }}>
-            {([[false, "כל החובות"], [true, "רק באיחור"]] as const).map(([v, name]) => (
+            {([[false, "כל החובות"], [true, "רק מעל 60 יום"]] as const).map(([v, name]) => (
               <button key={name} type="button" aria-pressed={lateOnly === v} onClick={() => { setLateOnly(v); setMore(FIRST); }} style={lateOnly === v ? mainButton : button}>{name}</button>
             ))}
           </div>

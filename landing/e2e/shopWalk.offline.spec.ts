@@ -813,3 +813,32 @@ test("two quick taps on a card open the product, and do not enlarge its photo as
   }
   await x.done();
 });
+
+test("a search stays in the category he stands in, says so, and leads to the others when he wants them", async ({ browser, baseURL }) => {
+  const SALE = make("sale", "כדור מבצע גדול", 5, { category: "מבצעים נטו" }), SALE2 = make("sale2", "בובת מבצע", 5, { category: "מבצעים נטו" });
+  const db = new Db([...ALL, SALE, SALE2]);
+  const { page, done } = await phone(browser, baseURL, db); await page.goto("catalog/");
+  const find = search(page), names = page.locator("[data-pid] h3");
+  await page.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button", { name: /^מבצעים נטו/ }).tap();
+  await expect(names).toHaveCount(2);
+  await expect(find).toHaveAttribute("placeholder", "חיפוש ב״מבצעים נטו״…");
+  await find.fill("כדור");
+  await expect(names).toHaveText(["כדור מבצע גדול"]);
+  await expect(page.locator("main")).toContainText("מחפשים רק ב״מבצעים נטו״");
+  await page.getByRole("button", { name: /^בכל הקטגוריות \(עוד \d+\)$/ }).tap();
+  await expect(card(page, BALL)).toBeVisible();
+  await expect(card(page, SALE)).toBeVisible();
+  await page.getByRole("button", { name: "רק ב״מבצעים נטו״" }).tap();
+  await expect(names).toHaveText(["כדור מבצע גדול"]);
+  // What only others have is shown, and it says that it is not from here.
+  await find.fill("מכונית שלט");
+  await expect(card(page, CAR)).toBeVisible();
+  await expect(page.locator("main")).toContainText("אין ב״מבצעים נטו״. מוצג מה שיש בקטגוריות אחרות");
+  // Without a category it looks everywhere, as it always did.
+  await find.fill("");
+  await page.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button", { name: "הכל" }).tap();
+  await find.fill("כדור");
+  await expect(card(page, BALL)).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("מחפשים רק");
+  await done();
+});

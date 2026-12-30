@@ -13,7 +13,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const functions = join(here, "..", "..", "supabase", "functions");
 const tmp = mkdtempSync(join(tmpdir(), "collect-"));
 const supabaseJs = pathToFileURL(createRequire(import.meta.url).resolve("@supabase/supabase-js")).href;
-for (const file of ["quotes/engine", "quotes/rivhit", "collect-sync/engine", "collect-sync/reader", "collect-sync/index"]) {
+for (const file of ["quotes/engine", "quotes/rivhit", "collect-sync/engine", "collect-sync/reader", "collect-sync/quotes", "collect-sync/index"]) {
   mkdirSync(join(tmp, dirname(file)), { recursive: true });
   const js = ts.transpileModule(readFileSync(join(functions, `${file}.ts`), "utf8"), { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   writeFileSync(join(tmp, `${file}.mjs`), js.replace(/(from ['"][^'"]+)\.ts(['"])/g, "$1.mjs$2").replace("jsr:@supabase/supabase-js@2", supabaseJs));
@@ -23,7 +23,7 @@ const E = await load("collect-sync/engine");
 const R = await load("collect-sync/reader");
 
 // What the SQL file really offers to the function.
-const sql = readFileSync(join(functions, "..", "2026-12-collect.sql"), "utf8").replace(/--.*$/gm, "");
+const sql = ["2026-12-collect.sql", "2026-12-mirror.sql"].map((f) => readFileSync(join(functions, "..", f), "utf8")).join("\n").replace(/--.*$/gm, "");
 const signature = new Map([...sql.matchAll(/create or replace function public\.(collect_\w+)\(([^)]*)\)/g)].map(([, name, args]) => [name, args.split(",").map((a) => a.trim().split(/\s+/)[0]).filter(Boolean)]));
 const granted = new Set([...sql.slice(sql.indexOf("grant execute")).matchAll(/grant execute on function([^;]*?)to service_role;/g)].flatMap((m) => [...m[1].matchAll(/public\.(\w+)\(/g)].slice(0).map((x) => x[1])));
 assert.ok(signature.size > 15 && granted.size > 10, "the SQL file could not be read");
@@ -55,7 +55,7 @@ const answer = (status, body) => new Response(typeof body === "string" ? body : 
 const db = {
   _get_inventory_cron_secret: () => CRON,
   _get_rivhit_token: () => w.token ?? TOKEN,
-  collect_work: () => ({ enabled: w.enabled, types: !w.known.length, debts: true, balances: true, pnl: true, year: 2026, docs: w.months, receipts: w.months, lines: 0, known: w.known, ...w.due }),
+  collect_work: () => ({ enabled: w.enabled, types: !w.known.length, debts: true, balances: true, pnl: true, year: 2026, docs: w.months, receipts: w.months, lines: 0, quotes: w.quotes?.length ?? 0, known: w.known, ...w.due }),
   collect_begin: ({ p_token }) => (w.lease ? false : ((w.lease = p_token), true)),
   collect_end: ({ p_token }) => { if (w.lease === p_token) w.lease = null; return null; },
   collect_fail: ({ p_part, p_code }) => { w.fails.push(`${p_part} ${p_code}`); return null; },
@@ -67,6 +67,9 @@ const db = {
   collect_docs_wait: ({ p_limit }) => [...w.stored.docs.values()].filter((d) => !w.stored.lines.has(d.number)).slice(0, p_limit).map((d) => ({ doc_type: d.type, doc_number: d.number, amount: d.amount })),
   collect_store_lines: ({ p_number, p_rows, p_error }) => { w.stored.lines.set(p_number, p_error ?? p_rows); return p_error ? "failed" : "ok"; },
   collect_store_pnl: ({ p_year, p_rows }) => { (w.stored.pnl ??= {})[p_year] = p_rows; return "ok"; },
+  collect_quotes_wait: ({ p_limit }) => (w.quotes ?? []).filter((n) => !w.copied?.has(n) && !w.badQuotes?.has(n)).slice(0, p_limit),
+  collect_quote_failed: ({ p_number, p_error }) => { (w.badQuotes ??= new Map()).set(p_number, p_error); return null; },
+  quotes_store_details: ({ p_number, p_details, p_hash }) => { assert.ok(p_hash); (w.copied ??= new Map()).set(p_number, p_details); return { dropped_marks: [] }; },
   collect_save_probe: (p) => { w.probes.push(p); return null; },
 };
 globalThis.fetch = async (input, init = {}) => {
@@ -237,6 +240,30 @@ await test("probe: a key that is no name is a value", {}, async () => {
 await test("probe while Rivhit is down: two questions", { fault: down }, async () => {
   const { body } = await call("probe", manager);
   assert.deepEqual(body.answers.map((a) => a.outcome), ["HTTP:504", "HTTP:504"]);
+});
+const quoteDetails = (n, more = {}) => ({ document_type: "6", document_number: String(n), is_cancelled: false, is_closed: false, customer_id: 900, customer_name: SECRET_NAME, document_total: 100, items, ...more });
+const both = { "Document.Details": (b) => (b.document_type === 6 ? quoteDetails(b.document_number) : { items, document_total: 118 }) };
+await test("the lines of quotes are copied: the newest first and before the old invoices, one that cannot be read loses its turn", { quotes: Array.from({ length: 45 }, (_, i) => 7800 - i) }, async () => {
+  Object.assign(w.rivhit, both);
+  w.fault = (m, b) => (b.document_number === 7799 ? answer(200, { error_code: 7, client_message: SECRET_NAME }) : b.document_number === 7798 ? answer(200, { error_code: 0, data: quoteDetails(1) }) : null);
+  const { body } = await call("run");
+  assert.equal(body.quotes, 43);
+  assert.equal(body.lines, 3);
+  assert.deepEqual([...w.badQuotes.keys()], [7799, 7798], "a refusal, and an answer about another quote");
+  assert.equal(w.copied.get(7800).items.length, 2);
+  const kinds = w.bodies.filter((_, i) => w.calls[i] === "Document.Details").map((b) => b.document_type);
+  assert.deepEqual([kinds.indexOf(1), kinds.length], [30, 48]);
+});
+await test("Rivhit goes down among the quotes: none of them is blamed", { quotes: [5, 4, 3] }, async () => {
+  Object.assign(w.rivhit, both);
+  w.fault = (m, b) => (b.document_type === 6 ? down() : null);
+  const { body } = await call("run");
+  assert.equal(body.outcome, "down");
+  assert.equal(w.badQuotes, undefined);
+});
+await test("a person who waits does not wait for quotes", { quotes: [5] }, async () => {
+  await call("refresh", manager);
+  assert.equal(w.copied, undefined);
 });
 await test("the reader cannot write", {}, async () => {
   const read = R.rivhitReader({ token: TOKEN });

@@ -1,4 +1,4 @@
-// collect-sync — reads from Rivhit what customers owe and what they bought. Never writes to Rivhit (reader.ts).
+// collect-sync — reads from Rivhit what customers owe, what they bought, and the lines of the quotes. Never writes to Rivhit (reader.ts).
 //
 //   {"mode": "probe"}    asks once for every kind of answer and stores the names and types of the fields, no value.
 //                        By hand on the first day: docs/collect/RUNBOOK.md. Managers, and pg_cron.
@@ -13,6 +13,7 @@
 import { createClient } from 'jsr:@supabase/supabase-js@2'
 import { fetchRivhitToken } from '../quotes/rivhit.ts'
 import { type Db, probe, sync } from './engine.ts'
+import { quoteCopier } from './quotes.ts'
 import { rivhitReader } from './reader.ts'
 
 const cors = {
@@ -63,6 +64,8 @@ Deno.serve(async (req) => {
     waiting: async (limit) => (await rpc<{ doc_type: number; doc_number: number; amount: number }[] | null>('collect_docs_wait', { p_limit: limit })) ?? [],
     lines: (type, number, rows, error) => rpc('collect_store_lines', { p_type: type, p_number: number, p_rows: rows, p_error: error }),
     pnl: (year, rows) => rpc('collect_store_pnl', { p_year: year, p_rows: rows }),
+    quotesWaiting: async (limit) => (await rpc<number[] | null>('collect_quotes_wait', { p_limit: limit })) ?? [],
+    quoteFailed: (number, code) => rpc('collect_quote_failed', { p_number: number, p_error: code }),
     probe: (method, outcome, fields) => rpc('collect_save_probe', { p_method: method, p_outcome: outcome, p_fields: fields }),
   }
 
@@ -79,7 +82,12 @@ Deno.serve(async (req) => {
     }
     const token = await fetchRivhitToken(admin)
     if (!token) { log({ outcome: 'no token' }); return json({ error: 'no Rivhit token' }, 500) }
-    const deps = { db, read: rivhitReader({ token }) }
+    const read = rivhitReader({ token })
+    const copyQuote = quoteCopier(read, async (number, details, hash) => {
+      const r = await rpc<{ dropped_marks?: unknown[] } | null>('quotes_store_details', { p_number: number, p_details: details, p_hash: hash })
+      return { dropped_marks: r?.dropped_marks ?? [] }
+    })
+    const deps = { db, read, copyQuote }
     if (mode === 'probe') {
       const at = new Date(started)
       // Last month: the first days of a month may have no invoice yet.
@@ -90,7 +98,7 @@ Deno.serve(async (req) => {
     }
     const person = mode !== 'run'
     const r = await sync(deps, { deadline: started + (person ? PERSON_MS : BUDGET_MS), person, accept: mode === 'accept' })
-    log({ outcome: r.outcome, done: r.done.length, lines: r.lines, failed: r.failed })
+    log({ outcome: r.outcome, done: r.done.length, lines: r.lines, quotes: r.quotes, failed: r.failed })
     return json(r)
   } catch (e) {
     log({ outcome: 'exception', what: String((e as Error)?.message ?? '').slice(0, 80) })

@@ -17,7 +17,7 @@ type Row = Record<string, unknown>
 export interface Work {
   enabled: boolean; types: boolean; debts: boolean; balances: boolean; pnl: boolean; year: number
   /** First days of months, newest first. */
-  docs: string[]; receipts: string[]; lines: number; known: { type: number; role: string }[]
+  docs: string[]; receipts: string[]; lines: number; /** More than 0: the lines of a quote are missing. */ quotes?: number; known: { type: number; role: string }[]
 }
 export interface Db {
   work(person: boolean): Promise<Work>
@@ -32,10 +32,13 @@ export interface Db {
   waiting(limit: number): Promise<{ doc_type: number; doc_number: number; amount: number | string }[]>
   lines(type: number, number: number, rows: Row[], error: string | null): Promise<string>
   pnl(year: number, rows: Row[]): Promise<string>
+  /** Numbers of quotes whose lines are missing, newest first. */
+  quotesWaiting(limit: number): Promise<number[]>
+  quoteFailed(number: number, code: string): Promise<void>
   probe(method: string, outcome: string, fields: Row): Promise<void>
 }
-export interface Deps { read: Reader; db: Db; now?: () => number }
-export interface Report { outcome: 'ok' | 'off' | 'busy' | 'down' | 'later'; done: string[]; failed: Record<string, string>; lines: number }
+export interface Deps { read: Reader; db: Db; now?: () => number; /** quotes.ts: "ok", "down", or what was wrong. */ copyQuote?: (number: number) => Promise<string> }
+export interface Report { outcome: 'ok' | 'off' | 'busy' | 'down' | 'later'; done: string[]; failed: Record<string, string>; lines: number; quotes: number }
 
 /** An answer in a shape that we do not know. `at` is the name of a field, never what stood in it. */
 export class Shape extends Error {
@@ -189,6 +192,8 @@ const codeOf = (r: Exclude<RivhitResult<unknown>, { kind: 'ok' }>): string =>
   r.kind === 'refused' ? `REFUSED:${r.code}` : r.kind === 'duplicate' ? 'REFUSED:-107' : r.why === 'http' ? r.message.replace(' ', ':') : r.why.toUpperCase()
 
 const DETAILS_AT_ONCE = 50
+/** The newest quotes are what people work on today: so many come before the old invoices. */
+const QUOTES_FIRST = 30
 
 /** Everything that is open. Left out, "until" is today, and it is not documented whether that cuts off what falls due later. */
 export const openQuestion = (year: number) => ({ accounting_only: true, until_date: `31/12/${year + 2}` })
@@ -196,7 +201,7 @@ export const openQuestion = (year: number) => ({ accounting_only: true, until_da
 /** `person`: a manager waits for it, so only what changes from hour to hour. `accept`: he believes what was held. */
 export async function sync(d: Deps, o: { deadline: number; person?: boolean; accept?: boolean }): Promise<Report> {
   const now = d.now ?? (() => Date.now())
-  const rep: Report = { outcome: 'ok', done: [], failed: {}, lines: 0 }
+  const rep: Report = { outcome: 'ok', done: [], failed: {}, lines: 0, quotes: 0 }
   let work = await d.db.work(o.person === true)
   if (!work.enabled) return { ...rep, outcome: 'off' }
   if (!(await d.db.begin())) return { ...rep, outcome: 'busy' }
@@ -212,6 +217,21 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
   }
   async function failed(part: string, code: string) { rep.failed[part] = code; await d.db.fail(part, code) }
   const stop = () => silent >= 2 || now() > o.deadline
+  /** The lines of quotes, up to `most`. A quote that cannot be read loses its turn, Rivhit that is down does not cost it. */
+  async function quotes(most: number) {
+    if (!d.copyQuote || !work.quotes || o.person) return
+    for (let left = most; left > 0 && !stop();) {
+      const wait = await d.db.quotesWaiting(Math.min(left, DETAILS_AT_ONCE))
+      if (wait.length === 0) return
+      for (const number of wait) {
+        if (stop()) return
+        const said = await d.copyQuote(number)
+        silent = said === 'down' ? silent + 1 : 0
+        if (said === 'ok') { rep.quotes++; left-- }
+        else if (said !== 'down') { rep.failed.quotes = said; left--; await d.db.quoteFailed(number, said) }
+      }
+    }
+  }
   /** Reads, understands, stores. Anything that does not fit is written down with its name. */
   async function step(part: string, method: Parameters<Reader>[0], body: Row, empty: unknown, store: (data: unknown) => Promise<string>): Promise<boolean> {
     const a = await ask(part, method, body, empty)
@@ -250,6 +270,7 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
         if (stop()) break
         await step('pnl', 'Accounting.PnLReport', { year, from_month: 1, to_month: 12 }, null, (x) => d.db.pnl(year, parsePnl(x)))
       }
+      await quotes(QUOTES_FIRST)
       // The lines, one invoice after the other, until the time is over. The rest waits for the next run.
       while (!stop() && !o.person) {
         const wait = (await d.db.waiting(DETAILS_AT_ONCE)).filter((w) => known.has(w.doc_type))
@@ -267,6 +288,7 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
           if (error) rep.failed.lines = error; else rep.lines++
         }
       }
+      await quotes(Infinity)
     }
   } finally { await d.db.end() }
   return { ...rep, outcome: silent >= 2 ? 'down' : now() > o.deadline ? 'later' : 'ok' }

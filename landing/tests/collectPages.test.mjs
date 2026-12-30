@@ -26,7 +26,7 @@ for (const [field, phone, mobile] of [
 assert.equal(C.whatsapp("0500000123", "א ב"), "https://wa.me/972500000123?text=%D7%90%20%D7%91");
 assert.equal(C.bookDay("2026-02-03"), "3.2.2026");
 assert.equal(C.bookDay(null), "");
-assert.deepEqual([1, 12, 59, 60, 400].map(C.lateHe), ["באיחור יום אחד", "באיחור 12 ימים", "באיחור 59 ימים", "באיחור 2 חודשים", "באיחור 13 חודשים"]);
+assert.deepEqual([61, 84, 119, 120, 400].map(C.lateHe), ["פתוח כבר 61 ימים", "פתוח כבר 84 ימים", "פתוח כבר 119 ימים", "פתוח כבר 4 חודשים", "פתוח כבר 13 חודשים"]);
 assert.equal(C.monthName("2026-12-01"), "דצמבר 2026");
 
 const text = C.reminder({ debt: 1234.5, card_balance: 1234.5 }, "2026-12-26T23:30:00Z");
