@@ -56,6 +56,8 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, ca
     if (r.method() === "POST") { const o = { id: `0000000${s.orders.length + 1}-2222-3333-4444-555555555555`, ...(body as object) }; s.orders.push(o); return json(route, 201, { id: o.id }); }
     if (r.method() === "GET" && r.url().includes("maybeSingle")) return json(route, 200, s.orders[0]);
     const id = new URL(r.url()).searchParams.get("id")?.slice(3);
+    // What he changed is stored, or a list that is read again right after it would bring back the old one.
+    if (r.method() === "PATCH") Object.assign(s.orders.find((o) => o.id === id) ?? {}, body);
     return json(route, 200, id ? s.orders.find((o) => o.id === id) ?? null : s.orders);
   });
   await context.route(/functions\/v1\/rivhit-push/, (route) => json(route, ...s.push()));

@@ -57,7 +57,6 @@ function Sheet({ id }: { id: number }) {
   const a = useAsk<CustomerSheet | null>("collect_customer", { p_customer: id });
   if (!a.data) return a.state === "ok" ? <><Title>כרטיס לקוח</Title><p role="status" style={small}>אין לקוח עם המספר {id}.</p><Link href="/admin/customer/" style={button}>חיפוש לקוח</Link></> : <><Title>כרטיס לקוח</Title><Waiting a={a} again={a.again} /></>;
   const d = a.data, phone = mobileOf(d.card.phone) ?? phoneOf(d.card.phone), known = !!d.state.parts.docs.ok_at;
-  const paid = typeof d.bought === "number" && d.debt !== null ? Math.round((d.bought - d.debt) * 100) / 100 : null;
   const last = d.purchases.find((p) => !p.cancelled && p.amount > 0), rest = d.purchases.filter((p) => p !== last);
   return (
     <>
@@ -73,9 +72,10 @@ function Sheet({ id }: { id: number }) {
       <AsOf s={d.state} part="debts" again={a.again} />
       {d.debt !== null && (
         <div style={card}>
-          <Three bought={d.bought} paid={paid} left={d.debt} late={d.open?.some((o) => o.late_days !== null)} />
+          <Three bought={d.bought} paid={d.paid} before={d.before} left={d.debt} late={d.open?.some((o) => o.late_days !== null)} />
           {d.debt === 0 && <p style={{ ...small, margin: "0.4rem 0 0" }}>אין חוב פתוח.</p>}
           {differs(d.debt, d.card_balance) && <p style={{ ...small, color: "#7A4200" }}>בכרטיס שלו ברווחית רשומה יתרה של {ils(d.card_balance ?? 0)}. אולי יש תשלום שלא שויך לחשבונית.</p>}
+          {d.exact === false && d.debt > 0 && <p style={{ ...small, margin: "0.4rem 0 0", color: "#7A4200" }}>ברווחית לא רשום על איזו חשבונית כל תשלום. לכן התשלומים מכסים כאן קודם את החשבוניות הישנות, והחדשות נשארות פתוחות.</p>}
           {!!d.open?.length && <OpenDocs docs={d.open} />}
         </div>
       )}

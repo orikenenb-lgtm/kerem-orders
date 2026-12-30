@@ -20,13 +20,13 @@ const open_ = (number: number, balance: number, more = {}): OpenDoc => ({ type: 
 const debts = (): Debts => ({
   state: state(), today: "2026-12-27", total: 48_210.5, late: 21_000, in_credit: { count: 1, sum: 300 },
   customers: [
-    debtor(301, "צעצועי הצפון בע\"מ", 30_000, { late: 20_000, late_since: "2026-10-28", late_days: 56, docs: 3 }), debtor(302, "קיוסק הנמל", 12_210.5, { city: "עכו", phone: "04-0000002" }),
+    debtor(301, "צעצועי הצפון בע\"מ", 30_000, { late: 20_000, late_since: "2026-10-28", late_days: 84, docs: 3 }), debtor(302, "קיוסק הנמל", 12_210.5, { city: "עכו", phone: "04-0000002" }),
     debtor(303, "עולם הילד", 5_000, { late: 1_000, late_since: "2026-12-26", late_days: 1, card_balance: 800, docs: 1 }), debtor(304, "חנות בלי טלפון", 1_000, { phone: "" }),
   ],
 });
 const sheet = (): CustomerSheet => ({
   state: state({ lines_left: 3 }), today: "2026-12-27", card: { id: 301, name: "צעצועי הצפון בע\"מ", city: "חיפה", phone: "04-0000001 / 050-0000001", active: true }, debt: 30_000, card_balance: 30_000,
-  open: [open_(5001, 20_000, { total: 25_000, paid: 5_000, late_days: 56 }), open_(5002, 10_000, { due: "2027-01-30" })],
+  open: [open_(5001, 20_000, { total: 25_000, paid: 5_000, late_days: 84 }), open_(5002, 10_000, { due: "2027-01-30" })],
   purchases: [
     { type: 3, type_name: "חשבונית זיכוי", number: 90, date: "2026-12-20", amount: -118, cancelled: false, lines: 1 }, { type: 1, type_name: "חשבונית מס", number: 5002, date: "2026-12-14", amount: 10_000, cancelled: false, lines: 2 },
     { type: 1, type_name: "חשבונית מס", number: 5001, date: "2026-10-01", amount: 25_000, cancelled: false, lines: null }, { type: 1, type_name: "חשבונית מס", number: 4800, date: "2026-08-01", amount: 700, cancelled: true, lines: 4 },
@@ -58,7 +58,7 @@ async function open(browser: Browser, baseURL: string | undefined, w: World, pat
     w.asked.push({ name, body });
     if (w.status[name]) return json(route, { code: w.status[name] === 404 ? "PGRST202" : "XX000", message: "x" }, w.status[name]);
     if (name === "manager_customers") return json(route, [{ rivhit_id: 301, name: "צעצועי הצפון בע\"מ", city: "חיפה", phone: "050-0000001", discount_percent: 10, user_id: null, last_order_at: null }]);
-    if (name === "collect_open_docs") return json(route, [open_(5001, 20_000, { total: 25_000, paid: 5_000, late_days: 56 }), open_(5002, 10_000, { due: "2027-01-30" }), open_(8, -100, { type_name: "חשבונית זיכוי" })]);
+    if (name === "collect_open_docs") return json(route, [open_(5001, 20_000, { total: 25_000, paid: 5_000, late_days: 84 }), open_(5002, 10_000, { due: "2027-01-30" }), open_(8, -100, { type_name: "חשבונית זיכוי" })]);
     if (name === "collect_document") return json(route, body.p_number === 5001 ? null : [{ line: 1, item: 100, name: "כדור גומי", sku: "1", quantity: 24, price: 12.5, total: 300 }, { line: 2, item: 0, name: "הערה בלי מחיר", sku: "", quantity: 1, price: 0, total: 0 }]);
     return json(route, name === "collect_debts" ? w.debts : name === "collect_customer" ? w.sheet : w.reports);
   });
@@ -83,8 +83,8 @@ test("who owes: the whole sum, the highest first, red for late, and a text that 
   await expect(page.locator("[data-testid^=debtor-]")).toHaveCount(4);
   expect(await page.locator("[data-testid^=debtor-]").evaluateAll((x) => x.map((e) => e.getAttribute("data-testid")))).toEqual(["debtor-301", "debtor-302", "debtor-303", "debtor-304"]);
   const first = page.getByTestId("debtor-301");
-  await expect(first.getByText("באיחור 56 ימים")).toHaveCSS("color", "rgb(176, 0, 32)");
-  await expect(page.getByTestId("debtor-302")).not.toContainText("באיחור");
+  await expect(first.getByText("פתוח כבר 84 ימים")).toHaveCSS("color", "rgb(176, 0, 32)");
+  await expect(page.getByTestId("debtor-302")).not.toContainText("פתוח כבר");
   await noSideways(page);
   await fingers(page);
   await picture(page, "1-list");
@@ -109,7 +109,7 @@ test("who owes: the whole sum, the highest first, red for late, and a text that 
   await odd.getByRole("button").first().tap();
   await expect(odd).toContainText("לבדוק לפני שפונים");
   expect(new URL((await odd.getByRole("link", { name: /וואטסאפ/ }).getAttribute("href"))!).searchParams.get("text")).not.toContain("₪");
-  await page.getByRole("button", { name: "רק באיחור" }).tap();
+  await page.getByRole("button", { name: "רק מעל 60 יום" }).tap();
   await expect(page.locator("[data-testid^=debtor-]")).toHaveCount(2);
   await page.getByRole("button", { name: "כל החובות" }).tap();
   await page.getByRole("searchbox").fill("0500000001");
@@ -263,7 +263,8 @@ test("bought, paid and left: of everybody, of one, and invoice by invoice; a quo
   const d = debts(), x = sheet();
   Object.assign(d, { bought: 300_000, paid: 251_789.5 });
   Object.assign(d.customers![0], { bought: 120_000, paid: 90_000 });
-  Object.assign(x, { bought: 120_000 });
+  Object.assign(x, { bought: 110_000, paid: 90_000, before: 10_000, exact: false });
+  d.old = { count: 3, sum: 7_500 };
   const left: Record<number, number | null> = { 90: null, 5002: 10_000, 5001: 20_000, 4800: null };
   x.purchases = [...x.purchases.map((p) => ({ ...p, left: left[p.number] })), { type: 1, type_name: "חשבונית מס", number: 4700, date: "2026-07-01", amount: 900, cancelled: false, lines: 1, left: 0 }];
   x.quotes = [{ number: 7613, date: "2026-12-26", amount: 1_200 }, { number: 7612, date: "2026-12-26", amount: 1_200 }, { number: 7500, date: "2026-12-20", amount: 1_200 }];
@@ -273,8 +274,11 @@ test("bought, paid and left: of everybody, of one, and invoice by invoice; a quo
   await expect(page.getByTestId("all-paid")).toHaveText("₪251,789.50");
   await expect(page.getByTestId("debtor-301")).toContainText("קנה ₪120,000.00 · שילם ₪90,000.00");
   await expect(page.getByTestId("debtor-302")).not.toContainText("שילם"); // not known, so not 0
+  await expect(page.locator("main")).toContainText("ועוד ₪7,500.00 אצל 3 לקוחות שמסומנים ברווחית כלא פעילים");
   await page.goto("admin/customer/?id=301");
-  await expect(page.getByTestId("bought")).toHaveText("₪120,000.00");
+  await expect(page.getByTestId("bought")).toHaveText("₪110,000.00");
+  await expect(page.locator("main")).toContainText("לפני כן כבר היה חייב ₪10,000.00.");
+  await expect(page.locator("main")).toContainText("לא רשום על איזו חשבונית כל תשלום");
   await expect(page.getByTestId("paid")).toHaveText("₪90,000.00");
   await expect(page.getByTestId("debt")).toHaveText("₪30,000.00");
   await expect(page.getByTestId("bill-5002")).toContainText("לא שולם");

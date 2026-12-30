@@ -10,7 +10,7 @@
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import PaperNote from "../components/PaperNote";
 import { PAGE, useFromTheStart, useLinkToHere, usePages, useUrlCategory } from "../components/usePages";
-import { runQuery, type Query } from "../../lib/catalogQuery";
+import { shownFor, type Query } from "../../lib/catalogQuery";
 import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
 import { cartSum, useCart } from "../../lib/cartStore";
 import { refreshCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
@@ -82,18 +82,20 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   // The letter is drawn at once; the grid follows when there is time for it.
   const text = useDeferredValue(input);
   const searching = text.trim().length >= 2;
+  /** The words for which he asked to look in all categories. Other words begin in his category again. */
+  const [everywhere, setEverywhere] = useState<string | null>(null);
   // An unknown or stale name in a link, or a category that was closed: "הכל",
   // or he could not leave it (there would be no chip that is lit).
   const activeCat = c.categories.some((x) => x.category === category) ? category : "all";
   const bucket = PRICE_BUCKETS.find((b) => b.key === bucketKey) ?? PRICE_BUCKETS[0];
   const ready = c.status === "ready";
   const found = useMemo(
-    () => runQuery({ rows: c.rows }, { text, category: activeCat, lo: ffFilters ? bucket.lo : undefined, hi: ffFilters ? bucket.hi : undefined, sort }, "member",
+    () => shownFor({ rows: c.rows }, { text, category: activeCat, lo: ffFilters ? bucket.lo : undefined, hi: ffFilters ? bucket.hi : undefined, sort }, everywhere === text,
       (r) => priceOf(r, { priceMap: c.priceMap, discount: c.discount }).pays),
-    [c.rows, c.priceMap, c.discount, text, activeCat, bucket, sort],
+    [c.rows, c.priceMap, c.discount, text, activeCat, bucket, sort, everywhere],
   );
   const total = found.rows.length;
-  const question = ready ? [activeCat, bucket.key, sort, sanitizeQuery(text)].join("|") : "";
+  const question = ready ? [activeCat, bucket.key, sort, sanitizeQuery(text), searching && activeCat !== "all" && !found.only ? "+" : ""].join("|") : "";
 
   // What he typed before the code was here: the field shows it, and nobody has looked for it yet.
   const field = useRef<HTMLInputElement>(null);
@@ -219,7 +221,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             // A real programmatic name — placeholder alone is not a label
             // (it vanishes on input and many screen readers skip it).
             aria-label="חיפוש מוצר לפי שם, קוד פריט או ברקוד"
-            placeholder="חיפוש לפי שם, קוד פריט או ברקוד…"
+            placeholder={activeCat === "all" ? "חיפוש לפי שם, קוד פריט או ברקוד…" : `חיפוש ב״${activeCat}״…`}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             // Wave 5 (ff_mobile_polish): a real search keyboard, and Enter closes
@@ -232,14 +234,21 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setInput(""); field.current?.focus(); }} className={css.searchClear}>×</button>
           )}
         </div>
-        {/* Category chips apply while browsing. A text search runs across ALL
-            categories, so the chips are hidden during search — leaving them
-            visible and highlighted would falsely imply the results are filtered.
+        {/* Category chips apply while browsing. A search stays in the category
+            he stands in (D-047), and one line says which. All the chips would
+            take the place of the results.
             The chip row stays a single scrolling line while collapsed: wrapping 6
             chips took three rows at 390px. Expanded, the row wraps so all 24 are
             laid out at once — but CAPPED at 38vh and scrolled internally, which
             keeps products visible and the close button on screen. */}
         {catsExpanded && catToggle && <div style={{ marginTop: "0.35rem" }}>{catToggle}</div>}
+        {searching && activeCat !== "all" && ready && (
+          <div className={css.within}>
+            <span className={css.withinText}>{found.only ? <>מחפשים רק ב<b>״{activeCat}״</b></> : found.notHere ? <>אין ב<b>״{activeCat}״</b>. מוצג מה שיש בקטגוריות אחרות</> : everywhere === text ? "מוצג מכל הקטגוריות" : <>אין ב<b>״{activeCat}״</b></>}</span>
+            {found.only && <button type="button" onClick={() => setEverywhere(text)} className={css.withinBtn}>בכל הקטגוריות{found.more > 0 ? ` (עוד ${num(found.more)})` : ""}</button>}
+            {everywhere === text && <button type="button" onClick={() => setEverywhere(null)} className={css.withinBtn}>רק ב״{activeCat}״</button>}
+          </div>
+        )}
         {!searching && (c.categories.length > 0 ? (
           <div className={css.catLine}>
             <div ref={chips} role="group" aria-label="סינון לפי קטגוריה" className={css.catRow} style={{ display: "flex", gap: "0.45rem", flexWrap: wrapped ? "wrap" : "nowrap", overflowX: wrapped ? "visible" : "auto", maxHeight: wrapped ? "38vh" : undefined, overflowY: wrapped ? "auto" : undefined }}>

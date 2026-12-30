@@ -114,3 +114,21 @@ export function runQuery(c: Pick<Catalog, "rows">, q: Query, rules: "member" | "
   const fuzzy = s.length >= 2 && list.length > 0 && !list.slice(0, BLOCK).some(([, rank]) => rank >= 0.55);
   return { rows, search: true, fuzzy };
 }
+
+export type Shown = Found & {
+  /** Only the chosen category was searched. */
+  only: boolean;
+  /** He searched in a category that has nothing like it, and sees the others instead. */
+  notHere: boolean;
+  /** How many more the other categories have. */
+  more: number;
+};
+/** What a customer sees. A search stays in the category he stands in; `everywhere`: he asked for all of them. */
+export function shownFor(c: Pick<Catalog, "rows">, q: Query, everywhere: boolean, pays?: (r: CatalogRow) => number | null): Shown {
+  const all = runQuery(c, q, "member", pays);
+  if (!all.search || q.category === "all" || everywhere) return { ...all, only: false, notHere: false, more: 0 };
+  const here = runQuery({ rows: c.rows.filter((r) => r.category === q.category) }, q, "member", pays);
+  // Only something similar here, and the thing itself somewhere else: that is what he looks for.
+  if (!here.rows.length || (here.fuzzy && !all.fuzzy)) return { ...all, only: false, notHere: all.rows.length > 0, more: 0 };
+  return { ...here, only: true, notHere: false, more: Math.max(0, all.rows.length - here.rows.length) };
+}

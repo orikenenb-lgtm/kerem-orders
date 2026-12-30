@@ -54,7 +54,7 @@ export function MoneyPage({ title, up, children }: { title: string; up?: { href:
 export const Title = ({ children }: { children: ReactNode }) => <h1 style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "clamp(1.5rem,4vw,2.2rem)", color: tokens.text, margin: "0 0 0.6rem", overflowWrap: "anywhere" }}>{children}</h1>;
 
 /** Bought, paid, left: the three numbers in one row. Without the first two as long as an invoice may be missing in them. */
-export function Three({ bought, paid, left, late }: { bought: number | null | undefined; paid: number | null | undefined; left: number; late?: boolean }) {
+export function Three({ bought, paid, before, left, late }: { bought: number | null | undefined; paid: number | null | undefined; before?: number | null; left: number; late?: boolean }) {
   const known = typeof bought === "number" && typeof paid === "number";
   const cell = (name: string, id: string, n: number, color: string) => (
     <div style={{ minWidth: 0, flex: "1 1 7.5rem" }}>
@@ -70,7 +70,7 @@ export function Three({ bought, paid, left, late }: { bought: number | null | un
         {cell(left < 0 ? "לזכותו" : "נשאר לשלם", "debt", Math.abs(left), left > 0 ? (late ? RED : "#8A4B00") : tokens.text)}
       </div>
       {!known && <p style={{ ...small, margin: "0.4rem 0 0" }}>כמה קנה וכמה שילם יופיע אחרי שכל החשבוניות ייקראו מרווחית.</p>}
-      {known && <p style={{ ...small, margin: "0.4rem 0 0" }}>חשבוניות מאז ינואר 2025, אחרי זיכויים.</p>}
+      {known && <p style={{ ...small, margin: "0.4rem 0 0" }}>מאז ינואר 2025, אחרי זיכויים.{Math.abs(before ?? 0) > 1 && (before! > 0 ? ` לפני כן כבר היה חייב ${ils(before!)}.` : ` לפני כן הייתה לזכותו יתרה של ${ils(-before!)}.`)}</p>}
     </>
   );
 }

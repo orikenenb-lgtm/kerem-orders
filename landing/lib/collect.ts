@@ -14,13 +14,13 @@ export type CollectState = {
   parts: Record<"types" | "debts" | "balances" | "docs" | "receipts" | "lines" | "pnl", Part>;
 };
 export type Debtor = { customer_id: number; name: string; city: string; phone: string; debt: number; docs: number; late: number; late_since: string | null; late_days: number | null; card_balance: number | null; /** null = not all his invoices were read. */ bought?: number | null; paid?: number | null };
-export type Debts = { state: CollectState; today: string; total: number | null; late: number | null; in_credit: { count: number; sum: number } | null; customers: Debtor[] | null; /** Of those who owe. */ bought?: number | null; paid?: number | null };
-export type OpenDoc = { type: number; type_name: string | null; number: number; issued: string | null; due: string | null; total: number; paid: number; balance: number; late_days: number | null };
+export type Debts = { state: CollectState; today: string; total: number | null; late: number | null; in_credit: { count: number; sum: number } | null; customers: Debtor[] | null; /** Of those who owe. debt = before + bought − paid. */ bought?: number | null; paid?: number | null; before?: number | null; /** Cards marked as not active in Rivhit: not in the total. */ old?: { count: number; sum: number } | null };
+export type OpenDoc = { type: number; type_name: string | null; number: number | null; issued: string | null; due: string | null; total: number; paid: number; balance: number; late_days: number | null };
 export type Purchase = { type: number; type_name: string; number: number; date: string; amount: number; cancelled: boolean; lines: number | null; /** What is left to pay of it: 0 = paid, null = not known, or nothing to pay (a credit, a cancelled one). */ left?: number | null };
 export type Bought = { item: number; name: string; sku: string; price: number; quantity: number; date: string; units: number; times: number; picture_link: string | null; rotation_override: number | null; on_site: boolean };
 export type CustomerSheet = {
   state: CollectState; today: string; card: { id: number; name: string; city: string; phone: string; active: boolean };
-  debt: number | null; /** All his invoices less his credits. null = not all of them were read. */ bought?: number | null; card_balance: number | null; open: OpenDoc[] | null;
+  debt: number | null; /** Since January 2025, less his credits. null = not all of it was read. */ bought?: number | null; paid?: number | null; /** Open from before that. */ before?: number | null; /** false: Rivhit does not know which invoices he paid. */ exact?: boolean | null; card_balance: number | null; open: OpenDoc[] | null;
   purchases: Purchase[]; purchases_total: number; year: number; products: Bought[];
   receipts: { number: number; date: string; amount: number }[]; quotes: { number: number | null; date: string | null; amount: number }[];
 };
@@ -54,8 +54,9 @@ export function withTwins(rows: CustomerSheet["quotes"]): QuoteRow[] {
 export const bookDay = (iso: string | null): string => { const [y, m, d] = (iso ?? "").split("-").map(Number); return d ? `${d}.${m}.${y}` : ""; };
 const MONTHS = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
 export const monthName = (iso: string): string => { const [y, m] = iso.split("-").map(Number); return `${MONTHS[m - 1]} ${y}`; };
-/** "באיחור יום אחד", "באיחור 12 ימים", and from two months on in months. */
-export const lateHe = (days: number): string => `באיחור ${days === 1 ? "יום אחד" : days < 60 ? `${num(days)} ימים` : `${num(Math.floor(days / 30))} חודשים`}`;
+/** From 60 days on (_collect_old_days in the database). Rivhit has no due dates here: each is the day of the invoice.
+ *  "פתוח כבר 84 ימים", and from four months on in months. */
+export const lateHe = (days: number): string => `פתוח כבר ${days < 120 ? `${num(days)} ימים` : `${num(Math.floor(days / 30))} חודשים`}`;
 /** A quantity: 12, and 2.5 where Rivhit has a half. */
 export const qty = (n: number): string => (Number.isInteger(Number(n)) ? num(Math.abs(Number(n))) : Math.abs(Number(n)).toLocaleString("he-IL"));
 

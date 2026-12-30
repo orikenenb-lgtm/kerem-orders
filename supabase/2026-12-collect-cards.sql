@@ -6,6 +6,9 @@
 -- is right: for two of three customers it is, to the agora, all invoices less all receipts since 2025, and for the others the same with
 -- what stood there before 2025.
 --
+-- And no invoice there has a due date of its own: it is always the day of the invoice, so all of them would be "late" the next day. So
+-- they are called old instead, from 60 days on (_collect_old_days).
+--
 -- ROLLBACK: run 2026-12-collect-paid.sql again. The type "חשבונית קניות למלאי" then has to stay 'other' by hand (collect_types).
 
 /** What we buy from a supplier is an invoice too, and no sale. */
@@ -21,6 +24,8 @@ begin
   return 'ok';
 end $$;
 update public.collect_types set role = 'other' where name like '%קניות%' and role <> 'other';
+
+create or replace function public._collect_old_days() returns integer language sql immutable set search_path to 'public' as $$ select 60 $$;
 
 /**
  * One row for every customer (kind 1 and 2; 98 = marked as not active, `old`). debt = the balance of the card. bought and paid: since the
@@ -59,22 +64,22 @@ language sql stable security definer set search_path to 'public' as $$
     from s join public.collect_docs d on d.customer_id = s.customer_id join public.collect_types t on t.doc_type = d.doc_type and t.role = 'sale'
     where not s.exact and s.debt > 0 and not d.is_cancelled and d.amount > 0),
   cut as (select i.*, least(i.amount, i.debt - i.newer) as rest from inv i where i.debt > i.newer)
-  select o.customer_id, o.doc_type, o.doc_number, o.is_receipt, o.issue_date, o.due_date, o.total, o.paid, o.balance
+  select o.customer_id, o.doc_type, o.doc_number, o.is_receipt, o.issue_date, case when o.due_date > o.issue_date then o.due_date end, o.total, o.paid, o.balance
     from s join public.collect_open o on o.customer_id = s.customer_id left join public.collect_types t on t.doc_type = o.doc_type where s.exact and t.role is distinct from 'other'
   union all
-  select c.customer_id, c.doc_type, c.doc_number, false, c.doc_date, (select max(o.due_date) from public.collect_open o where o.doc_type = c.doc_type and o.doc_number = c.doc_number), c.amount, c.amount - c.rest, c.rest from cut c
+  select c.customer_id, c.doc_type, c.doc_number, false, c.doc_date, (select max(o.due_date) from public.collect_open o where o.doc_type = c.doc_type and o.doc_number = c.doc_number and o.due_date > o.issue_date), c.amount, c.amount - c.rest, c.rest from cut c
   union all
-  select s.customer_id, null, null, false, null, (select min(m) from public._collect_months() m) - 1, x.rest, 0, x.rest
+  select s.customer_id, null, null, false, (select min(m) from public._collect_months() m) - 1, null, x.rest, 0, x.rest
     from s cross join lateral (select s.debt - coalesce((select sum(c.rest) from cut c where c.customer_id = s.customer_id), 0) as rest) x where not s.exact and s.debt > 0 and x.rest > 0.01
 $$;
 revoke all on function public._collect_left(integer) from public, anon, authenticated;
 
-/** What is left to pay of one customer, the oldest due date first. */
+/** What is left to pay of one customer, the oldest first. late_days: how long it has been open, once that is long. */
 create or replace function public._collect_open_of(p_customer integer) returns jsonb
 language sql stable security definer set search_path to 'public' as $$
-  select coalesce(jsonb_agg(jsonb_build_object('type', o.doc_type, 'type_name', case when o.doc_number is null then 'חוב מלפני ינואר 2025' when o.is_receipt then 'תשלום שלא שויך לחשבונית' else t.name end, 'number', o.doc_number, 'issued', o.issue_date,
-    'due', case when o.doc_number is not null then o.due_date end, 'total', o.total, 'paid', o.paid, 'balance', o.balance,
-    'late_days', case when o.balance > 0 and o.due_date < public._collect_today() then public._collect_today() - o.due_date end) order by o.due_date nulls last, o.issue_date, o.doc_number), '[]')
+  select coalesce(jsonb_agg(jsonb_build_object('type', o.doc_type, 'type_name', case when o.doc_number is null then 'חוב מלפני ינואר 2025' when o.is_receipt then 'תשלום שלא שויך לחשבונית' else t.name end, 'number', o.doc_number, 'issued', case when o.doc_number is not null then o.issue_date end,
+    'due', o.due_date, 'total', o.total, 'paid', o.paid, 'balance', o.balance,
+    'late_days', case when o.balance > 0 and o.issue_date < public._collect_today() - public._collect_old_days() then public._collect_today() - o.issue_date end) order by o.issue_date nulls last, o.doc_number), '[]')
   from public._collect_left(p_customer) o left join public.collect_types t on t.doc_type = o.doc_type
 $$;
 
@@ -88,13 +93,13 @@ begin
     with st as (select public._collect_state() as j), known as (select st.j->'parts'->'balances'->>'ok_at' is not null as yes from st),
     sums as (select * from public._collect_sums(null)),
     rest as (select * from public._collect_left(null)),
-    -- What he has to his credit comes off the oldest invoices first: nobody is called late for a sum that is covered.
+    -- What he has to his credit comes off the oldest invoices first: nobody is called about a sum that is covered.
     inv as (
-      select o.customer_id, o.due_date, o.balance, sum(o.balance) over (partition by o.customer_id order by o.due_date nulls last, o.issue_date, o.doc_number, o.doc_type) as upto,
+      select o.customer_id, o.issue_date, o.balance, sum(o.balance) over (partition by o.customer_id order by o.issue_date nulls last, o.doc_number, o.doc_type) as upto,
         coalesce((select -sum(c.balance) from rest c where c.customer_id = o.customer_id and c.balance < 0), 0) as credit
       from rest o where o.balance > 0),
     behind as (
-      select customer_id, sum(least(balance, upto - credit)) as late, min(due_date) as late_since from inv where due_date < v_today and upto > credit group by customer_id),
+      select customer_id, sum(least(balance, upto - credit)) as late, min(issue_date) as late_since from inv where issue_date < v_today - public._collect_old_days() and upto > credit group by customer_id),
     owes as (
       select s.customer_id, coalesce(nullif(btrim(k.name), ''), 'לקוח ' || s.customer_id) as name, coalesce(k.city, '') as city, coalesce(k.phone, '') as phone, s.debt,
         (select count(*) from rest o where o.customer_id = s.customer_id and o.balance > 0) as docs, coalesce(h.late, 0) as late, h.late_since, s.debt as card_balance, s.bought, s.paid, s.before

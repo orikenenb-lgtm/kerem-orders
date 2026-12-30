@@ -402,6 +402,31 @@
   gap: 0.55rem;
   margin-top: 0.55rem;
 }
+/* Where a search looks. */
+.within {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.2rem 0.6rem;
+  margin-top: 0.45rem;
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.95rem;
+  color: var(--kp-ink, #27163F);
+}
+.withinText { min-width: 0; overflow-wrap: anywhere; }
+.withinBtn {
+  min-height: 44px;
+  padding: 0 1rem;
+  border: 1.5px solid rgba(109, 40, 217, 0.35);
+  border-radius: 999px;
+  background: #fff;
+  color: #4C1D95;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.withinBtn:focus-visible { outline: 3px solid var(--kp-ink, #27163F); outline-offset: 2px; }
 .catRow {
   flex: 0 1 auto;
   min-width: 0;
