@@ -1,6 +1,7 @@
 -- Tests for supabase/2026-12-customer-link.sql. THROWAWAY local database only, made as finished-products.test.sql says:
 --   psql -h $MOVE_TEST_DIR -p $OLD_PORT -U postgres -d postgres -X -q -v ON_ERROR_STOP=1 -f supabase/tests/customer-link.test.sql
 -- Everything is rolled back. The first failure stops the run; success ends with ALL CUSTOMER-LINK TESTS PASSED.
+-- The tables of Supabase Auth that the throwaway server lacks: auth-tables.sql first. Without them these checks are left out, and it says so.
 -- What needs two sessions at once (two first openings, cancelling during a sign-in, a line during an approval): customer-link-race.sh.
 \set ON_ERROR_STOP 1
 set client_min_messages = warning;
@@ -67,6 +68,27 @@ create function pg_temp.due() returns text language sql as $$ select coalesce(st
 create function pg_temp.claim(n integer, p_person boolean) returns text language sql as $$
   select (public.orders_push_claim(pg_temp.oid(n), gen_random_uuid(), p_person, true) is not null)::text || (public.orders_push_claim(pg_temp.oid(n), gen_random_uuid(), p_person) is not null)::text $$;
 
+-- ------------------------------------------ orders of customers from before the file
+create function pg_temp.old(n integer, p_who integer, p_line boolean, p_set text) returns void language plpgsql as $$ begin
+  perform pg_temp.place(p_who, n);
+  if p_line then perform pg_temp.line(p_who, n, 1, 9); end if;
+  execute format('update public.orders set approval = null, push_next_at = now() - interval ''1 second'', %s where id = %L', p_set, pg_temp.oid(n));
+end $$;
+select pg_temp.old(60, 6, true, 'status = ''cancelled'''), pg_temp.old(61, 6, false, 'total = 0'), pg_temp.old(62, 6, true, 'note = ''x'''), pg_temp.old(63, 2, true, 'status = ''cancelled'''), pg_temp.old(67, 2, false, 'total = 0'),
+  pg_temp.old(64, 6, true, 'status = ''cancelled'', push_state = ''unsure'', push_first_at = now()'), pg_temp.old(65, 6, true, 'status = ''cancelled'', push_state = null, rivhit_error = ''504'''),
+  pg_temp.old(66, 6, true, 'status = ''cancelled'', push_lease = now() + interval ''1 minute''');
+\ir ../2026-12-customer-link.sql
+create function pg_temp.stand(n integer) returns text language sql as $$ select concat_ws(' ', o.status, coalesce(o.approval, '-'), coalesce(o.push_state, '-')) from public.orders o where o.id = pg_temp.oid(n) $$;
+select pg_temp.eq('cancelled, or without a line: never', pg_temp.stand(60) || ', ' || pg_temp.stand(61), 'cancelled declined -, cancelled declined -');
+select pg_temp.eq('waiting for Rivhit, of an agent, on its way, or maybe there: as they were', (select string_agg(pg_temp.stand(n), ', ' order by n) from generate_series(62, 67) n),
+  'new - waiting, cancelled - waiting, cancelled - unsure, cancelled - -, cancelled - waiting, new - waiting');
+select pg_temp.eq('nothing comes into one of a customer any more', string_agg(pg_temp.line(6, n, 2, 18, 500), ',' order by n), 'ORDER_ANSWERED,ORDER_ANSWERED,ORDER_ANSWERED,ORDER_ANSWERED') from unnest(array[60, 61, 62, 64]) n;
+select pg_temp.eq('nor what is no product', pg_temp.run(6, format('insert into public.order_items (order_id, product_name, unit_price, quantity) values (%L, ''x'', -100, 1) returning ''in''', pg_temp.oid(62))), 'ORDER_ANSWERED');
+select pg_temp.eq('of an agent as before', pg_temp.line(2, 67, 1, 9), 'x');
+select pg_temp.eq('what waited goes', (select string_agg(right(x::text, 2), ',' order by x) from public.orders_push_due() x), '62,67');
+select pg_temp.eq('a cancelled one is given out only when a person asks', (public.orders_push_claim(pg_temp.oid(63), gen_random_uuid(), false, true) is null)::text || (public.orders_push_claim(pg_temp.oid(63), gen_random_uuid(), true, true) is null), 'truefalse');
+delete from public.orders where id in (select pg_temp.oid(n) from generate_series(60, 67) n);
+
 -- --------------------------------------------------- who waits, and who says so
 select pg_temp.eq('manager', pg_temp.place(1, 1) || coalesce(pg_temp.o(1, 'approval'), ' -'), 'ok -');
 select pg_temp.eq('agent, as before', pg_temp.place(2, 2) || coalesce(pg_temp.o(2, 'approval'), ' -'), 'ok -');
@@ -110,6 +132,7 @@ select pg_temp.eq('another sum', pg_temp.answer(1, 3, true, 2, 26), 'ORDER_CHANG
 select pg_temp.eq('nothing said', pg_temp.answer(1, 3, null, 2, 27) || pg_temp.answer(1, 3, true, null, null), 'ORDER_BAD_INPUTORDER_CHANGED');
 select pg_temp.eq('still waits', pg_temp.o(3, 'approval'), 'waiting');
 select pg_temp.eq('approved', pg_temp.answer(1, 3, true, 2, 27), 'approved');
+select pg_temp.eq('for the card of his account', pg_temp.o(3, 'rivhit_customer_id') || pg_temp.o(3, 'customer_name'), '900חנות הבדיקה');
 select pg_temp.eq('who and when', (pg_temp.o(3, 'approval_by') = pg_temp.who(1)::text and pg_temp.o(3, 'approval_at') is not null)::text, 'true');
 select pg_temp.eq('once', pg_temp.answer(1, 3, false) || pg_temp.answer(1, 3, true, 2, 27), 'ORDER_ANSWEREDORDER_ANSWERED');
 select pg_temp.eq('no line after that', pg_temp.line(6, 3, 1, 9), 'ORDER_ANSWERED');
@@ -121,6 +144,51 @@ select pg_temp.eq('also when somebody opens it again', pg_temp.run(1, format('up
 select pg_temp.run(1, format('update public.orders set status = ''cancelled'' where id = %L returning status', pg_temp.oid(6)));
 select pg_temp.eq('a cancelled one is not approved', pg_temp.answer(1, 6, true), 'ORDER_CANCELLED');
 select pg_temp.eq('nor counted', pg_temp.run(1, 'select public.orders_to_approve()::text'), '0');
+
+-- ------------------------------------------------- for which card, when he has none
+create function pg_temp.typed(n integer, p text) returns text language sql as $$ select pg_temp.run(1, format('select public.order_set_new_customer(%L, %L)::text', pg_temp.oid(n), p)) $$;
+insert into auth.users (id, email) values (pg_temp.who(5), 'k5@t.invalid');
+insert into public.profiles (id, role) values (pg_temp.who(5), 'customer') on conflict (id) do nothing;
+update public.profiles set phone = '050-1230000', business_name = 'חנות הבדיקה' where id = pg_temp.who(5);
+select pg_temp.eq('no card, no name', pg_temp.place(5, 50) || coalesce(pg_temp.o(50, 'customer_name'), ' -') || pg_temp.line(5, 50, 1, 10), 'ok -כדור');
+select pg_temp.eq('not on the card that he wrote the telephone of', pg_temp.answer(1, 50, true, 1, 10) || pg_temp.o(50, 'approval'), 'ORDER_NO_CARDwaiting');
+savepoint no_card;
+select pg_temp.eq('a manager chose one', pg_temp.run(1, format('select public.order_set_customer(%L, 901)::text', pg_temp.oid(50))) || pg_temp.answer(1, 50, true, 1, 10) || pg_temp.o(50, 'rivhit_customer_id') || pg_temp.o(50, 'customer_name'), 'approved901קיוסק הבדיקה');
+update public.profiles set phone = '050-1231111', rivhit_customer_id = 904 where id = pg_temp.who(5);
+select pg_temp.eq('whatever he writes and gets later', public.orders_push_claim(pg_temp.oid(50), gen_random_uuid(), true, true)->>'customer_id', '901');
+rollback to savepoint no_card;
+update public.profiles set rivhit_customer_id = 904 where id = pg_temp.who(5);
+select pg_temp.eq('a manager linked the account: the order that waits says so', pg_temp.o(50, 'customer_name'), 'בלי חשבון');
+select pg_temp.eq('and goes there', pg_temp.answer(1, 50, true, 1, 10) || pg_temp.o(50, 'rivhit_customer_id'), 'approved904');
+rollback to savepoint no_card;
+update public.profiles set rivhit_customer_id = 903 where id = pg_temp.who(5);
+select pg_temp.eq('a closed card is none', coalesce(pg_temp.o(50, 'customer_name'), '- ') || pg_temp.answer(1, 50, true, 1, 10), '- ORDER_NO_CARD');
+update public.profiles set rivhit_customer_id = null where id = pg_temp.who(5);
+update public.customers set vat_number = '012345678' where rivhit_id = 901;
+select pg_temp.eq('"new", and there is a card: ' || p, pg_temp.typed(50, p), 'ORDER_CARD_EXISTS') from unnest(array['{"name": "אחר", "phone": "972-50-1230000"}', '{"name": "אחר", "vat_number": "12345678"}', '{"name": "קיוסק הבדיקה בע\"מ"}']) p;
+select pg_temp.eq('nobody else says it', pg_temp.run(p, format('select public.order_set_new_customer(%L, ''{"name": "x"}'')::text', pg_temp.oid(50))), 'ORDER_FORBIDDEN') from unnest(array[2, 5]) p;
+select pg_temp.eq('without a name, and for one that does not wait', pg_temp.typed(50, '{"name": " "}') || pg_temp.typed(50, 'null') || pg_temp.typed(3, '{"name": "חדש"}'), 'ORDER_BAD_NEW_CUSTOMERORDER_BAD_NEW_CUSTOMERORDER_ANSWERED');
+select pg_temp.eq('new, with the name of another one and a telephone of his own', pg_temp.typed(50, '{"name": "חנות הבדיקה", "phone": "050-9990000"}') || pg_temp.o(50, 'customer_name') || pg_temp.answer(1, 50, true, 1, 10), 'חנות הבדיקהapproved');
+select pg_temp.eq('as rivhit-push needs it', (select concat_ws(' ', c->>'customer_id', c->'new_customer'->>'phone') from public.orders_push_claim(pg_temp.oid(50), gen_random_uuid(), false, true) c), '050-9990000');
+rollback to savepoint no_card;
+
+-- ------------------------------------------------------- nobody told the owner of it
+create function pg_temp.tell() returns text language sql as $$ select coalesce(string_agg(right(x::text, 2), ',' order by x), '') || ' ' || public.orders_cron_tick() from public.orders_to_tell() x $$;
+update public.orders set rivhit_doc_id = 1, push_state = 'sent' where id <> pg_temp.oid(50);
+update public.order_push_settings set notify_email = 'office@t.invalid';
+select pg_temp.eq('not in the first minute: the page tells', pg_temp.tell(), ' 0');
+update public.orders set push_next_at = now() - interval '1 second' where id = pg_temp.oid(50);
+select pg_temp.eq('then the job, and the tick starts for it alone', pg_temp.tell(), '50 1');
+update public.order_push_settings set notify_email = '';
+select pg_temp.eq('nobody to tell', pg_temp.tell(), ' 0');
+update public.order_push_settings set notify_email = 'office@t.invalid';
+savepoint t; update public.orders set push_told_at = now() where id = pg_temp.oid(50); select pg_temp.eq('told', pg_temp.tell(), ' 0'); rollback to savepoint t;
+update public.orders set status = 'cancelled' where id = pg_temp.oid(50); select pg_temp.eq('cancelled', pg_temp.tell(), ' 0'); rollback to savepoint t;
+delete from public.order_items where order_id = pg_temp.oid(50); select pg_temp.eq('no lines', pg_temp.tell(), ' 0'); rollback to savepoint t;
+select pg_temp.answer(1, 50, false); select pg_temp.eq('answered', pg_temp.tell(), ' 0');
+rollback to savepoint no_card;
+delete from public.orders where id = pg_temp.oid(50);
+
 -- An order that waited two days for a manager, and went in at once then, did not wait for Rivhit.
 delete from public.rivhit_sync_runs; delete from public.rivhit_alerts;
 update public.order_push_settings set notify_email = 'office@t.invalid';
@@ -187,36 +255,77 @@ select pg_temp.eq('counted anew', (select hour_n::text from public.customer_link
 
 -- ------------------------------------------------------- "ביטול כל הקישורים"
 select pg_temp.eq('customer', pg_temp.run(6, 'select public.customer_link_cancel(900)'), 'LINK_FORBIDDEN');
+-- Functions, so that each is asked after what stands before it in the same line.
+create function pg_temp.sessions(k integer) returns text language sql as $$ select count(*)::text from auth.sessions where user_id = pg_temp.who(k) $$;
+create function pg_temp.password(k integer) returns text language sql as $$ select encrypted_password::text from auth.users where id = pg_temp.who(k) $$;
+-- What Supabase Auth keeps besides: of 9 from before the link was opened (o) and after (n), and one of somebody else (7).
+create temp table extra (t text, since text);
+insert into extra select v.t, v.since from (values ('one_time_tokens', null), ('flow_state', null), ('mfa_factors', 'created_at'), ('webauthn_credentials', 'created_at'), ('mfa_recovery_code_sets', 'created_at'), ('oauth_authorizations', 'created_at'), ('oauth_consents', 'granted_at')) v(t, since) where to_regclass('auth.' || v.t) is not null;
 savepoint before_cancel;
 -- Whoever has the link set a password, an address and a Google sign-in of his own, and keeps a token that he did not use.
 update auth.users set encrypted_password = 'his own', email = 'thief-' || id || '@t.invalid', email_change = 'x@t.invalid', recovery_token = 'unused' where id in (pg_temp.who(6), pg_temp.who(9));
 insert into auth.identities (provider_id, user_id, identity_data, provider, created_at) values ('g', pg_temp.who(9), '{"email": "thief@t.invalid"}', 'google', now()), ('e', pg_temp.who(9), '{"email": "thief@t.invalid"}', 'email', now());
--- Two tables that platform.sql does not have (a real project does): made by hand as supabase_admin they are tested too.
-create function pg_temp.extra(p text) returns text language plpgsql as $$ declare v text := ''; begin
-  if to_regclass('auth.one_time_tokens') is not null and to_regclass('auth.mfa_factors') is not null then execute p into v; end if; return v; end $$;
-select pg_temp.extra(format('with a as (insert into auth.one_time_tokens (user_id, token_hash) select id, ''h'' from auth.users where id in (%L, %L)), b as (insert into auth.mfa_factors (user_id) values (%L)) select 1', pg_temp.who(9), pg_temp.who(7), pg_temp.who(9)));
+create function pg_temp.extra_make() returns void language plpgsql as $$ declare r record; begin
+  for r in select * from extra loop
+    execute format('insert into auth.%I (user_id%s) select u, %s from (values (%L::uuid), (%L)) v(u)', r.t, case r.t when 'one_time_tokens' then ', token_hash' else ', ' || coalesce(r.since, 'created_at') end, case r.t when 'one_time_tokens' then '''h''' else 'now()' end, pg_temp.who(9), pg_temp.who(7));
+    if r.since is not null then execute format('insert into auth.%I (user_id, %I) values (%L, now() - interval ''1 day'')', r.t, r.since, pg_temp.who(9)); end if;
+  end loop; end $$;
+create function pg_temp.extra_left() returns text language plpgsql as $$ declare r record; n integer; v text := ''; begin
+  for r in select * from extra order by t loop
+    execute format('select count(*) filter (where user_id = %L) * 10 + count(*) filter (where user_id = %L) from auth.%I', pg_temp.who(9), pg_temp.who(7), r.t) into n;
+    if n <> (case when r.since is null then 1 else 11 end) then v := v || r.t || ' ' || n || ' '; end if;
+  end loop; return v; end $$;
+select pg_temp.extra_make();
 select pg_temp.eq('cancelled, and he needs a new password', pg_temp.run(1, 'select public.customer_link_cancel(900)') || pg_temp.run(1, 'select public.customer_link_cancel(904)'), 'passwordok');
 select pg_temp.eq('nothing of his is left', (select string_agg(email || '|' || encrypted_password || '|' || email_change || recovery_token, ' ' order by id) from auth.users where id in (pg_temp.who(6), pg_temp.who(9))), 'k6@t.invalid|| link-9@t.invalid||');
-select pg_temp.eq('nor a token or a second factor', nullif(pg_temp.extra(format('select (select count(*) from auth.one_time_tokens) || '' '' || (select count(*) from auth.mfa_factors)')), ''), case when to_regclass('auth.one_time_tokens') is not null and to_regclass('auth.mfa_factors') is not null then '1 0' end);
+select pg_temp.eq('nor a token, a half sign-in, a second factor or a consent; and what was there before is', pg_temp.extra_left(), '');
 select pg_temp.eq('no other way in', (select string_agg(provider || ' ' || email, ',') from auth.identities where user_id = pg_temp.who(9)), 'email link-9@t.invalid');
 rollback to savepoint before_cancel;
+-- The address was changed, and somebody else signed up with the old one.
+update auth.users set email = 'thief@t.invalid' where id = pg_temp.who(6);
+insert into auth.users (id, email) values (pg_temp.who(30), 'k6@t.invalid');
+insert into auth.identities (provider_id, user_id, identity_data, provider, created_at) values ('e', pg_temp.who(6), '{"email": "thief@t.invalid"}', 'email', now());
+select pg_temp.eq('cancelled all the same', pg_temp.run(1, 'select public.customer_link_cancel(900)') || (pg_temp.find(1) is null) || pg_temp.sessions(6), 'passwordtrue0');
+select pg_temp.eq('with an address that nobody has, everywhere', (select (u.email ~ '^link-[0-9a-f-]{36}@phone\.kerem-toys\.invalid$' and i.identity_data->>'email' = u.email)::text || u.encrypted_password from auth.users u join auth.identities i on i.user_id = u.id where u.id = pg_temp.who(6)), 'true');
+select pg_temp.eq('the other one keeps his', (select email from auth.users where id = pg_temp.who(30)), 'k6@t.invalid');
+rollback to savepoint before_cancel;
+-- A sign-in that Supabase Auth had begun before the cancelling, and finished after it.
+select pg_temp.run(1, 'select public.customer_link_cancel(900)');
+insert into auth.sessions (id, user_id, created_at) values (pg_temp.sid(21), pg_temp.who(6), clock_timestamp()), (pg_temp.sid(22), pg_temp.who(7), clock_timestamp());
+update auth.users set encrypted_password = 'his own' where id = pg_temp.who(6);
+savepoint slipped;
+select pg_temp.eq('the job ends it, and what it set; nobody else', (public.orders_cron_tick() is not null)::text || pg_temp.sessions(6) || pg_temp.sessions(7) || pg_temp.password(6), 'true02');
+rollback to savepoint slipped;
+select pg_temp.eq('so does a second cancelling', pg_temp.run(1, 'select public.customer_link_cancel(900)') || pg_temp.sessions(6), 'password0');
+rollback to savepoint slipped;
+-- Later on he is his own master again.
+update public.customer_link_accounts set ended_at = now() - interval '20 minutes' where user_id = pg_temp.who(6);
+select public.orders_cron_tick();
+select pg_temp.eq('a session of an hour later stays', pg_temp.sessions(6), '1');
+select pg_temp.eq('and a second cancelling leaves his password', pg_temp.run(1, 'select public.customer_link_cancel(900)') || pg_temp.password(6), 'okhis own');
+rollback to savepoint before_cancel;
+select pg_temp.place(6, 43, '', '', 1), pg_temp.line(6, 43, 1, 9);
 select pg_temp.eq('cancelled', pg_temp.run(1, 'select public.customer_link_cancel(900)'), 'ok');
 select pg_temp.eq('all links of this card, no other', (pg_temp.find(1) is null)::text || (pg_temp.find(2) is null) || (pg_temp.find(5) is not null), 'truetruetrue');
 select pg_temp.eq('his password is the one he had', (select encrypted_password || ' ' || email from auth.users where id = pg_temp.who(6)), 'hash-6 k6@t.invalid');
 select pg_temp.eq('his sessions, no other', (select string_agg(right(id::text, 1), ',' order by id) from auth.sessions where user_id in (pg_temp.who(6), pg_temp.who(7), pg_temp.who(9))), '2,3');
 select pg_temp.eq('a token that is still good does not order', pg_temp.place(6, 41, '', '', 1), 'SESSION_ENDED');
+select pg_temp.eq('nor adds to one that waits', pg_temp.run(6, format('insert into public.order_items (order_id, product_id, product_name, unit_price, quantity) values (%L, %L, ''x'', 18, 700) returning ''in''', pg_temp.oid(43), pg_temp.pid(2)), 1), 'SESSION_ENDED');
+select pg_temp.eq('nor changes who he is', pg_temp.run(6, format('update public.profiles set phone = ''050-9999999'' where id = %L returning phone', pg_temp.who(6)), 1), 'SESSION_ENDED');
 select pg_temp.eq('nor read', pg_temp.run(6, 'select public.my_usual()::text', 1), null);
 select pg_temp.eq('nor does a token that was on its way', public.customer_link_ready(pg_temp.link(1), pg_temp.who(6))::text || public.customer_link_make(pg_temp.link(1), pg_temp.sid(93)), 'falsegone');
 select pg_temp.enter(6, 4);
 select pg_temp.eq('with his password he goes on', pg_temp.place(6, 42, '', '', 4), 'ok');
-select pg_temp.eq('a link that nobody opened ends nobody', pg_temp.run(1, 'select public.customer_link_new(900)') is not null || pg_temp.run(1, 'select public.customer_link_cancel(900)') || (select count(*) from auth.sessions where user_id = pg_temp.who(6)), 'trueok1');
+select pg_temp.eq('and changes his telephone', pg_temp.run(6, format('update public.profiles set phone = ''050-9999999'' where id = %L returning phone', pg_temp.who(6)), 4), '050-9999999');
+select pg_temp.eq('a link that nobody opened ends nobody', pg_temp.run(1, 'select public.customer_link_cancel(901)') || pg_temp.sessions(7), 'ok1');
+insert into t select 3, pg_temp.run(1, 'select public.customer_link_new(901)');
 insert into t select 7, pg_temp.run(1, 'select public.customer_link_new(904)');
 select pg_temp.run(1, 'select public.customer_link_cancel(904)');
 insert into t select 8, pg_temp.run(1, 'select public.customer_link_new(904)');
 select pg_temp.eq('a new link goes to the same account', (pg_temp.find(7) is null)::text || (pg_temp.find(8)->>'user' = pg_temp.who(9)::text) || public.customer_link_ready(pg_temp.link(8), pg_temp.who(9)), 'truetruetrue');
 
 -- ------------------------------------------ the account becomes something else
-create function pg_temp.sessions(k integer) returns text language sql as $$ select count(*)::text from auth.sessions where user_id = pg_temp.who(k) $$;
+create function pg_temp.staff(p_sql text) returns text language plpgsql as $$ begin execute p_sql; return 'yes'; exception when others then return left(sqlerrm, 16); end $$;
 savepoint other;
 select pg_temp.enter(9, 11);
 select pg_temp.eq('signed in', pg_temp.sessions(9), '1');
@@ -225,17 +334,29 @@ select pg_temp.eq('another name changes nothing', pg_temp.sessions(9), '1');
 update public.profiles set rivhit_customer_id = 901 where id = pg_temp.who(9);
 select pg_temp.eq('another card: he is out', pg_temp.sessions(9), '0');
 rollback to savepoint other;
+-- "ביטול כל הקישורים" of the card that he has now, not of the one from before.
 select pg_temp.enter(9, 12);
-update public.profiles set role = 'agent' where id = pg_temp.who(9);
-select pg_temp.eq('an agent: he is out, and the link is not for him', pg_temp.sessions(9) || coalesce(pg_temp.find(8)->>'user', ' -'), '0 -');
+delete from t where n = 9;
+insert into t select 9, pg_temp.run(1, 'select public.customer_link_new(901)');
+update public.profiles set rivhit_customer_id = null where id = pg_temp.who(7);
+update public.profiles set rivhit_customer_id = 901 where id = pg_temp.who(9);
+select pg_temp.eq('he opens a link of the new card', public.customer_link_ready(pg_temp.link(9), pg_temp.who(9))::text, 'true');
+select pg_temp.enter(9, 15);
+select pg_temp.eq('and is out with it', pg_temp.run(1, 'select public.customer_link_cancel(901)') || pg_temp.sessions(9), 'ok0');
 rollback to savepoint other;
-select pg_temp.enter(9, 13);
-insert into public.staff_access (user_id, level) values (pg_temp.who(9), 'viewer');
-select pg_temp.eq('a worker of the count', pg_temp.sessions(9) || public.customer_link_ready(pg_temp.link(8), pg_temp.who(9)), '0false');
+-- The token of an ended session would be one of a manager for up to an hour.
+create temp table jobs as select format(q, pg_temp.who(9)) as q from unnest(array['update public.profiles set role = ''manager'' where id = %L', 'update public.profiles set role = ''agent'' where id = %L',
+  'insert into public.staff_access (user_id, level) values (%L, ''viewer'')', 'insert into public.quote_access (user_id, level) values (%L, ''worker'')']) q;
+select pg_temp.eq('he becomes none of the staff', string_agg(pg_temp.staff(q), ','), 'נכנסו לחשבון הזה,נכנסו לחשבון הזה,נכנסו לחשבון הזה,נכנסו לחשבון הזה') from jobs;
+select pg_temp.run(1, 'select public.customer_link_cancel(904)');
+select pg_temp.eq('nor right after a cancelling', string_agg(distinct pg_temp.staff(q), ','), 'נכנסו לחשבון הזה') from jobs;
+update public.customer_link_accounts set ended_at = now() - interval '61 minutes' where user_id = pg_temp.who(9);
+select pg_temp.eq('nor an hour after it: a session may have slipped in', string_agg(distinct pg_temp.staff(q), ','), 'נכנסו לחשבון הזה') from jobs;
+update public.customer_link_accounts set ended_at = now() - interval '66 minutes' where user_id = pg_temp.who(9);
+select pg_temp.eq('later he may', pg_temp.staff(q), 'yes') from jobs;
+select pg_temp.eq('and no link opens him any more', coalesce(pg_temp.find(8)->>'user', ' -') || public.customer_link_ready(pg_temp.link(8), pg_temp.who(9)), ' -false');
 rollback to savepoint other;
-select pg_temp.enter(9, 14);
-insert into public.quote_access (user_id, level) values (pg_temp.who(9), 'worker');
-select pg_temp.eq('or of the quotes', pg_temp.sessions(9) || coalesce(pg_temp.find(8)->>'user', ' -'), '0 -');
+select pg_temp.eq('somebody whom no link opened, as ever', pg_temp.staff(format('update public.profiles set role = ''agent'' where id = %L', pg_temp.who(7))), 'yes');
 rollback to savepoint other;
 update auth.users set banned_until = now() + interval '1 day' where id = pg_temp.who(9);
 select pg_temp.eq('a closed account stays closed', public.customer_link_ready(pg_temp.link(8), pg_temp.who(9))::text, 'false');
@@ -262,10 +383,10 @@ select pg_temp.eq('a customer without a card', pg_temp.run(7, 'select public.my_
 select pg_temp.eq(f, (pg_temp.run(w, q) like 'permission denied%')::text, 'true') from unnest(array[0, 1, 6]) w, (values
   ('find', 'select public.customer_link_find(''x'', ''y'')::text'), ('make', format('select public.customer_link_make(%L, %L)', pg_temp.oid(1), pg_temp.oid(1))),
   ('bind', format('select public.customer_link_bind(%L, %L, %L)::text', pg_temp.oid(1), pg_temp.oid(1), pg_temp.oid(1))), ('email', format('select public.customer_link_email(%L, %L)', pg_temp.oid(1), pg_temp.oid(1))),
-  ('ready', format('select public.customer_link_ready(%L, %L)::text', pg_temp.oid(1), pg_temp.oid(1))), ('close', format('select public._link_close(%L)::text', pg_temp.who(6))), ('account', 'select public._link_account(900)::text'),
+  ('ready', format('select public.customer_link_ready(%L, %L)::text', pg_temp.oid(1), pg_temp.oid(1))), ('close', format('select public._link_close(%L)::text', pg_temp.who(6))), ('account', 'select public._link_account(900)::text'), ('sweep', 'select public._link_sweep()::text'), ('tell', 'select public.orders_to_tell()::text'), ('tick', 'select public.orders_cron_tick()::text'),
   ('links', 'select token_hash from public.customer_links'), ('accounts', 'select email from public.customer_link_accounts'), ('misses', 'select who from public.customer_link_misses'), ('making', 'select token::text from public.customer_link_making')) v(f, q);
 select pg_temp.eq('the server may: ' || f, has_function_privilege('service_role', f, 'execute')::text, 'true') from unnest(array['public.customer_link_find(text, text)', 'public.customer_link_make(uuid, uuid)',
-  'public.customer_link_bind(uuid, uuid, uuid)', 'public.customer_link_email(uuid, uuid)', 'public.customer_link_ready(uuid, uuid)', 'public.orders_push_due()', 'public.orders_push_claim(uuid, uuid, boolean, boolean)']) f;
+  'public.customer_link_bind(uuid, uuid, uuid)', 'public.customer_link_email(uuid, uuid)', 'public.customer_link_ready(uuid, uuid)', 'public.orders_push_due()', 'public.orders_to_tell()', 'public.orders_push_claim(uuid, uuid, boolean, boolean)']) f;
 \o
-select 'ALL CUSTOMER-LINK TESTS PASSED (' || (nextval('passed') - 1) || ' checks)' as result;
+select 'ALL CUSTOMER-LINK TESTS PASSED (' || (nextval('passed') - 1) || ' checks)' || case when (select count(*) from extra) < 7 then ', without auth-tables.sql' else '' end as result;
 rollback;

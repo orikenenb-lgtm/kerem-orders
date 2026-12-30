@@ -17,13 +17,14 @@ for (const file of ["quotes/engine", "quotes/rivhit", "rivhit-push/engine", "riv
   writeFileSync(join(tmp, `${file}.mjs`), js.replace(/(from ['"][^'"]+)\.ts(['"])/g, "$1.mjs$2").replace("jsr:@supabase/supabase-js@2", supabaseJs));
 }
 const ORDER = "11111111-0000-4000-8000-000000000001";
-let handler, o, calls, mails, mailStatus;
+const CRON = "c".repeat(40);
+let handler, o, calls, mails, mailStatus, claims, toTell, token;
 globalThis.Deno = { env: { get: (k) => ({ SUPABASE_URL: "http://supabase.test", SUPABASE_SERVICE_ROLE_KEY: "service" })[k] }, serve: (f) => { handler = f; } };
 const print = console.log;
 console.log = () => {};
 const world = (more = {}) => {
-  o = { id: ORDER, user_id: "customer", rivhit_doc_id: null, push_state: "waiting", approval: "waiting", push_told_at: null, customer_name: "חנות", total: 90, order_items: [{ name: "כדור", quantity: 10, price: 9 }], ...more };
-  calls = []; mails = []; mailStatus = 200;
+  o = { id: ORDER, user_id: "customer", rivhit_doc_id: null, push_state: "waiting", push_attempts: 0, push_next_at: "later", status: "new", approval: "waiting", push_told_at: null, customer_name: "חנות", total: 90, order_items: [{ name: "כדור", quantity: 10, price: 9 }], ...more };
+  calls = []; mails = []; claims = []; mailStatus = 200; toTell = [ORDER]; token = "token";
 };
 const answer = (status, body) => new Response(body === undefined ? null : JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 globalThis.fetch = async (input, init = {}) => {
@@ -42,14 +43,21 @@ globalThis.fetch = async (input, init = {}) => {
     if (fits) Object.assign(o, body);
     return answer(200, fits ? [o] : []);
   }
-  if (name === "_get_rivhit_token") return answer(200, "token");
-  if (name === "orders_push_claim") return answer(200, null);
+  if (name === "_get_rivhit_token") return answer(200, token);
+  if (name === "orders_push_claim") { claims.push({ person: body.p_person, next_at: o.push_next_at }); return answer(200, null); }
+  if (name === "_get_inventory_cron_secret") return answer(200, CRON);
+  if (name === "orders_push_due") return answer(200, []);
+  if (name === "orders_to_tell") return toTell ? answer(200, toTell) : answer(404, { code: "PGRST202", message: "no such function" });
   throw new Error(`${method} ${url}`);
 };
 await import(pathToFileURL(join(tmp, "rivhit-push/index.mjs")).href);
 async function push(who) {
   const r = await handler(new Request("http://f/x", { method: "POST", body: JSON.stringify({ action: "push_order", order_id: ORDER }), headers: { authorization: `Bearer ${who}` } }));
   return { http: r.status, ...(await r.json()) };
+}
+async function job() {
+  const r = await handler(new Request("http://f/x", { method: "POST", body: JSON.stringify({ action: "run_due" }), headers: { "x-inventory-cron": CRON } }));
+  return r.status;
 }
 const WAITS = { http: 200, ok: true, waiting: true, state: "approval" };
 
@@ -76,5 +84,41 @@ for (const approval of [null, "approved"]) {
   world({ approval });
   assert.equal((await push("boss")).state, "busy");
   assert.ok(calls.includes("POST orders_push_claim"), `${approval}: goes the way of every order`);
+}
+
+// The page was closed before it said anything: the job tells the owner, once, also while there is no way to Rivhit.
+world(); token = null;
+assert.equal(await job(), 500);
+assert.equal(mails.length, 1);
+assert.match(mails[0], /מחכה לאישור שלכם/);
+token = "token";
+assert.equal(await job(), 200);
+assert.deepEqual(await push("customer"), WAITS);
+assert.equal(mails.length, 1, "told once, whoever asks");
+world({ approval: "approved" });
+await job();
+assert.equal(mails.length, 0, "answered in this second");
+// The mail did not leave: not every two minutes from now on.
+world(); mailStatus = 422;
+await job();
+assert.equal(o.push_told_at, null);
+assert.ok(Date.parse(o.push_next_at) > Date.now() + 10 * 60_000);
+// The orders for Rivhit do not depend on it.
+world(); toTell = null;
+assert.equal(await job(), 200);
+assert.ok(calls.includes("POST orders_push_due"));
+
+// Only a manager asks "as a person", which also sends what was cancelled or refused. An agent's new order is due at once.
+world({ approval: null });
+await push("boss");
+assert.deepEqual(claims, [{ person: true, next_at: "later" }]);
+world({ approval: null });
+await push("customer");
+assert.equal(claims[0].person, false);
+assert.ok(Date.parse(claims[0].next_at) < Date.now(), "not a minute later");
+for (const more of [{ push_attempts: 2 }, { push_state: "refused" }]) {
+  world({ approval: null, ...more });
+  await push("customer");
+  assert.deepEqual(claims, [{ person: false, next_at: "later" }], JSON.stringify(more));
 }
 print("orderApproval: passed");

@@ -2,7 +2,8 @@
 --
 -- 1. orders.approval. null: as until now, an order of a manager or an agent. An order that a customer makes himself begins as
 --    'waiting', whatever his page sends. Nothing sends it to Rivhit before a manager approved it: not the page, not the job,
---    not the button (orders_push_due, orders_push_claim). A manager answers once (order_approve).
+--    not the button (orders_push_due, orders_push_claim). A manager answers once (order_approve), and always for a card that he can
+--    see: that of the account, or the one that he chose. Until he does, the job tells the owner of it (orders_to_tell).
 -- 2. customer_links: a personal link for one card of Rivhit. Only the hash of its secret is stored. supabase/functions/
 --    customer-link turns the secret into a sign-in, into an ordinary customer account that is bound to this card.
 -- 3. my_usual(): what the signed-in customer bought before, for his own card only.
@@ -10,17 +11,29 @@
 -- Goes after 2026-12-order-prices-and-new-customers.sql, 2026-12-collect.sql and 2026-12-last-bought.sql, and replaces some
 -- functions of the first: do not run that one again after this one. The page and the rivhit-push from before go on working with it:
 -- an order that waits is "busy" for them.
+-- Nothing in it needs a commit of its own, so all of it can be one transaction.
 -- Holds no address and no key. Can be run again. Tests: supabase/tests/customer-link.test.sql. Way back: docs/orders/LINK.md.
 
--- The functions below read and end sessions. On a server where `postgres` may not, stop here and not at the first order.
-do $$ begin
-  if not (has_table_privilege('auth.sessions', 'select') and has_table_privilege('auth.sessions', 'delete')
-      and has_table_privilege('auth.users', 'select') and has_table_privilege('auth.users', 'update')
-      and has_table_privilege('auth.identities', 'update') and has_table_privilege('auth.identities', 'delete')
-      and (to_regclass('auth.one_time_tokens') is null or has_table_privilege('auth.one_time_tokens', 'delete'))
-      and (to_regclass('auth.mfa_factors') is null or has_table_privilege('auth.mfa_factors', 'delete'))) then
-    raise exception 'postgres may not read or end sessions here';
-  end if;
+/** What Supabase Auth keeps about a user besides his sessions, and what of it a link could have made: everything (since is null), or
+ *  what was made after the link was opened. Only the tables that this server has. */
+create or replace function public._link_auth_tables() returns table (t text, since text)
+language sql stable set search_path to 'public' as $$
+  select v.t, v.since from (values
+    -- On the way to a session: a token that was not used, a sign-in that is half done.
+    ('auth.one_time_tokens', null), ('auth.flow_state', null),
+    ('auth.mfa_factors', 'created_at'), ('auth.webauthn_credentials', 'created_at'), ('auth.mfa_recovery_code_sets', 'created_at'),
+    ('auth.oauth_authorizations', 'created_at'), ('auth.oauth_consents', 'granted_at')) v(t, since)
+  where (select count(*) from pg_attribute a where a.attrelid = to_regclass(v.t) and not a.attisdropped and a.attname in ('user_id', v.since)) = case when v.since is null then 1 else 2 end
+$$;
+
+-- The functions below read and end sessions. On a server where `postgres` may not, stop here and not at the first order. Where row
+-- security holds for it, it would see no session at all, and end none without a word.
+do $$ declare r record; begin
+  for r in select 'auth.sessions' as t, 'select' as may union all select 'auth.sessions', 'delete' union all select 'auth.users', 'select' union all select 'auth.users', 'update'
+      union all select 'auth.identities', x from unnest(array['select', 'update', 'delete']) x
+      union all select l.t, x from public._link_auth_tables() l, unnest(array['select', 'delete']) x loop
+    if not has_table_privilege(r.t, r.may) or row_security_active(r.t) then raise exception 'postgres may not read or end sessions here: % %', r.t, r.may; end if;
+  end loop;
 end $$;
 
 -- ------------------------------------------------------------------- approval --
@@ -80,10 +93,10 @@ begin
     new.rivhit_customer_id := null;
     new.push_state := 'waiting';
   end if;
-  -- The name on his card, and not what the page wrote: the manager approves the order of the one who made it.
+  -- The name on his card, and not what the page wrote: the manager approves the order of the one who made it. null = he has none.
   new.customer_name := null;
   if new.approval is not null then
-    select k.name into new.customer_name from public.profiles p join public.customers k on k.rivhit_id = p.rivhit_customer_id where p.id = new.user_id;
+    select k.name into new.customer_name from public.profiles p join public.customers k on k.rivhit_id = p.rivhit_customer_id and k.is_active where p.id = new.user_id;
   end if;
   if new.rivhit_customer_id is not null then
     select k.name into new.customer_name from public.customers k where k.rivhit_id = new.rivhit_customer_id and k.is_active;
@@ -121,17 +134,19 @@ begin
 end $function$;
 
 /** The lines of a customer's order. He may add some as long as it waits, and never after the manager looked at it. The lock makes
- *  order_approve() wait for a line that is on its way. The name is the one of the product: it is what the manager reads. */
+ *  order_approve() wait for a line that is on its way. The name is the one of the product: it is what the manager reads.
+ *  An order of a customer from before the approvals goes out as it is: whatever came into it now, no manager would see. */
 create or replace function public.order_item_of_customer() returns trigger
 language plpgsql security definer set search_path to 'public' as $function$
 declare
-  v_approval text;
+  o record;
   p record;
 begin
   if auth.uid() is null or public.is_manager() then return new; end if;
-  select o.approval into v_approval from public.orders o where o.id = new.order_id for update;
-  if v_approval is null then return new; end if;
-  if v_approval <> 'waiting' then raise exception 'ORDER_ANSWERED' using errcode = 'P0001'; end if;
+  if not public._session_alive() then raise exception 'SESSION_ENDED' using errcode = '42501'; end if;
+  select x.approval, u.role into o from public.orders x left join public.profiles u on u.id = x.user_id where x.id = new.order_id for update of x;
+  if o.approval is null and o.role is distinct from 'customer' then return new; end if;
+  if o.approval is distinct from 'waiting' then raise exception 'ORDER_ANSWERED' using errcode = 'P0001'; end if;
   select x.name, x.sku into p from public.products x where x.id = new.product_id;
   if not found then raise exception 'product unavailable' using errcode = 'P0001'; end if;
   new.product_name := p.name;
@@ -141,13 +156,60 @@ end $function$;
 drop trigger if exists trg_order_item_of_customer on public.order_items;
 create trigger trg_order_item_of_customer before insert or update on public.order_items for each row execute function public.order_item_of_customer();
 
+-- Orders of customers from before this file that were cancelled, or have no line: they never go. Not those that may be in Rivhit
+-- already (asked for and not answered): nobody may say of them that they are not.
+update public.orders o set approval = 'declined', approval_at = now(), status = 'cancelled', push_state = null
+where o.approval is null and o.rivhit_doc_id is null and (o.push_lease is null or o.push_lease <= now())
+  and (o.status = 'cancelled' or not exists (select 1 from public.order_items i where i.order_id = o.id))
+  and o.push_first_at is null and (o.push_state is not null or o.rivhit_error is null)
+  and exists (select 1 from public.profiles p where p.id = o.user_id and p.role = 'customer');
+
+/** A name as rivhit-push compares it (cardName in lib.ts): without marks, and without what every firm is called. */
+create or replace function public._card_name(p text) returns text
+language sql immutable set search_path to 'public' as $$
+  select btrim(regexp_replace(' ' || lower(btrim(regexp_replace(coalesce(p, ''), '["''׳״`‘’“”.,()\-_/\\\[\]\s]+', ' ', 'g'))) || ' ', ' (חבעמ|בעמ|בע מ|עוסק מורשה|ltd|inc)(?= )', '', 'g'))
+$$;
+
+/** "לקוח חדש" on an order that waits: a card is opened for him on the way to Rivhit. Never when there is one that rivhit-push would take
+ *  for him (matchNew in lib.ts): the customer may have written the telephone of somebody else, so a person chooses that card. */
+create or replace function public.order_set_new_customer(p_order uuid, p_new jsonb) returns void
+language plpgsql security definer set search_path to 'public' as $function$
+declare
+  o public.orders%rowtype;
+  v_new jsonb := public._clean_new_customer(p_new);
+  v_vat text; v_tel text; v_name text; v_there text;
+begin
+  if not public.is_manager() then raise exception 'ORDER_FORBIDDEN' using errcode = '42501'; end if;
+  if v_new is null then raise exception 'ORDER_BAD_NEW_CUSTOMER' using errcode = 'P0001'; end if;
+  select * into o from public.orders where id = p_order for update;
+  if not found then raise exception 'ORDER_NOT_FOUND' using errcode = 'P0001'; end if;
+  if o.approval is distinct from 'waiting' then raise exception 'ORDER_ANSWERED' using errcode = 'P0001'; end if;
+  v_vat := ltrim(regexp_replace(v_new->>'vat_number', '\D', '', 'g'), '0');
+  v_tel := regexp_replace(v_new->>'phone', '\D', '', 'g');
+  v_tel := case when length(v_tel) >= 9 then right(v_tel, 9) else '' end;
+  v_name := public._card_name(v_new->>'name');
+  select k.name into v_there from (
+    select c.name, ltrim(regexp_replace(coalesce(c.vat_number, ''), '\D', '', 'g'), '0') as vat, public._card_name(c.name) as same,
+      case when length(regexp_replace(coalesce(c.phone, ''), '\D', '', 'g')) >= 9 then right(regexp_replace(c.phone, '\D', '', 'g'), 9) else '' end as tel
+    from public.customers c where c.is_active) k
+  where (k.vat <> '' and k.vat = v_vat)
+     or ((k.vat = '' or v_vat = '' or k.vat = v_vat)
+         and ((k.tel <> '' and k.tel = v_tel)
+              or (k.same <> '' and (k.same = v_name or (length(k.same) >= 20 and starts_with(v_name, k.same))) and (k.tel = '' or v_tel = '' or k.tel = v_tel))))
+  order by (k.vat <> '' and k.vat = v_vat) desc, (k.tel <> '' and k.tel = v_tel) desc limit 1;
+  if found then raise exception 'ORDER_CARD_EXISTS' using errcode = 'P0001', detail = v_there; end if;
+  update public.orders set new_customer = v_new, customer_name = v_new->>'name', rivhit_customer_id = null where id = p_order;
+end $function$;
+
 /** The answer of a manager, once. p_lines and p_total: what he saw, so that he never approves more than that.
- *  Approved: it goes to Rivhit like every order, at once. Declined: it is also cancelled, so it counts nowhere. */
+ *  Approved: it is for one card from here on, whatever becomes of the account: the one that he chose, or that of the account. An account
+ *  without a card: he chooses first (order_set_customer, order_set_new_customer). It goes to Rivhit like every order, at once. Declined: it is also cancelled, so it counts nowhere. */
 create or replace function public.order_approve(p_order uuid, p_yes boolean, p_lines integer, p_total numeric) returns text
 language plpgsql security definer set search_path to 'public' as $function$
 declare
   o public.orders%rowtype;
   v_lines integer;
+  k record;
 begin
   if not public.is_manager() then raise exception 'ORDER_FORBIDDEN' using errcode = '42501'; end if;
   select * into o from public.orders where id = p_order for update;
@@ -158,6 +220,11 @@ begin
     if o.status = 'cancelled' then raise exception 'ORDER_CANCELLED' using errcode = 'P0001'; end if;
     select count(*) into v_lines from public.order_items i where i.order_id = p_order;
     if v_lines = 0 or v_lines is distinct from p_lines or o.total is distinct from p_total then raise exception 'ORDER_CHANGED' using errcode = 'P0001'; end if;
+    if o.rivhit_customer_id is null and o.new_customer is null then
+      select c.rivhit_id, c.name into k from public.profiles p join public.customers c on c.rivhit_id = p.rivhit_customer_id and c.is_active where p.id = o.user_id;
+      if not found then raise exception 'ORDER_NO_CARD' using errcode = 'P0001'; end if;
+      update public.orders set rivhit_customer_id = k.rivhit_id, customer_name = k.name where id = p_order;
+    end if;
   end if;
   update public.orders set approval = case when p_yes then 'approved' else 'declined' end, approval_by = auth.uid(), approval_at = now(),
     push_next_at = now(), status = case when p_yes then status else 'cancelled' end
@@ -173,6 +240,17 @@ begin
   return (select count(*) from public.orders o where o.approval = 'waiting' and o.status <> 'cancelled'
     and exists (select 1 from public.order_items i where i.order_id = o.id));
 end $function$;
+
+/** Orders that wait for a manager and nobody told the owner: the page that made them was closed too soon, or the mail did not leave.
+ *  push_next_at: a minute after the order was made, and later when the mail did not leave. */
+create or replace function public.orders_to_tell() returns setof uuid
+language sql stable security definer set search_path to 'public' as $$
+  select o.id from public.orders o
+  where o.approval = 'waiting' and o.status <> 'cancelled' and o.push_told_at is null and o.push_next_at <= now()
+    and exists (select 1 from public.order_items i where i.order_id = o.id)
+    and exists (select 1 from public.order_push_settings s where s.notify_email like '%@%')
+  order by o.created_at, o.id limit 10
+$$;
 
 create or replace function public.orders_push_due() returns setof uuid
 language sql stable security definer set search_path to 'public' as $$
@@ -281,7 +359,10 @@ create table if not exists public.customer_link_accounts (
   made      boolean not null default false,
   email     text,
   password  text,
-  at        timestamptz not null default now());
+  at        timestamptz not null default now(),
+  -- "ביטול כל הקישורים", or he got another card. The row stays, so that a second cancelling ends what slipped in during the first. The
+  -- next link that he opens begins anew.
+  ended_at  timestamptz);
 
 -- One account for a card, also when its link is opened twice in the same second.
 create table if not exists public.customer_link_making (rivhit_id integer primary key, token uuid not null, until timestamptz not null);
@@ -311,51 +392,108 @@ $$;
 
 /** Ends everything that a link gave: the sessions, a one-time token on its way, and a password or address that was set meanwhile.
  *  The row of the user first: a sign-in that is going on right now holds it, and its session is there when we go on.
+ *  Once more on an account that was ended: only the sessions, his password is his own again. For the first 10 minutes also the rest: a
+ *  session that slipped in could have set one.
  *  true = he had a password of his own and it was changed after the link was opened, so it does not work any more. */
 create or replace function public._link_close(p_user uuid) returns boolean
 language plpgsql security definer set search_path to 'public' as $function$
 declare
   a public.customer_link_accounts%rowtype;
   u record;
-  v_reset boolean;
+  r record;
+  v_fresh boolean;
+  v_reset boolean := false;
+  v_email text;
 begin
   select * into a from public.customer_link_accounts x where x.user_id = p_user for update;
   if not found then return false; end if;
   select x.email, x.encrypted_password into u from auth.users x where x.id = p_user for update;
-  v_reset := a.made or u.email is distinct from a.email or public._password_mark(u.encrypted_password) <> a.password;
+  v_fresh := a.ended_at is null or a.ended_at > now() - interval '10 minutes';
+  v_email := u.email;
+  if v_fresh then
+    v_reset := a.made or u.email is distinct from a.email or public._password_mark(u.encrypted_password) <> a.password;
+    v_email := a.email;
+  end if;
+  begin
+    update auth.users x set email = v_email where x.id = p_user and x.email is distinct from v_email;
+  exception when unique_violation then
+    -- Somebody else has his old address by now. The one that was put there meanwhile must not stay either: one that nobody can use.
+    v_email := 'link-' || gen_random_uuid() || '@phone.kerem-toys.invalid';
+    update auth.users x set email = v_email where x.id = p_user;
+  end;
   update auth.users x set recovery_token = '', confirmation_token = '', email_change = '', email_change_token_new = '', email_change_token_current = '',
-    reauthentication_token = '', email = a.email, encrypted_password = case when v_reset then '' else x.encrypted_password end
+    reauthentication_token = '', encrypted_password = case when v_reset then '' else x.encrypted_password end
   where x.id = p_user;
-  if to_regclass('auth.one_time_tokens') is not null then execute 'delete from auth.one_time_tokens where user_id = $1' using p_user; end if;
-  if to_regclass('auth.mfa_factors') is not null then execute 'delete from auth.mfa_factors where user_id = $1 and created_at >= $2' using p_user, a.at; end if;
-  delete from auth.identities i where i.user_id = p_user and i.provider <> 'email' and i.created_at >= a.at;
-  update auth.identities i set identity_data = i.identity_data || jsonb_build_object('email', a.email)
-    where i.user_id = p_user and i.provider = 'email' and i.identity_data->>'email' is distinct from a.email;
+  for r in select t.t, t.since from public._link_auth_tables() t where v_fresh or t.since is null loop
+    execute format('delete from %s where user_id = $1', r.t) || case when r.since is null then '' else format(' and %I >= $2', r.since) end using p_user, a.at;
+  end loop;
+  if v_fresh then
+    delete from auth.identities i where i.user_id = p_user and i.provider <> 'email' and i.created_at >= a.at;
+    update auth.identities i set identity_data = i.identity_data || jsonb_build_object('email', v_email)
+      where i.user_id = p_user and i.provider = 'email' and i.identity_data->>'email' is distinct from v_email;
+  end if;
   delete from auth.sessions s where s.user_id = p_user;
-  -- The next link writes down anew how he signs in.
-  if not a.made then delete from public.customer_link_accounts x where x.user_id = p_user; end if;
+  update public.customer_link_accounts x set email = v_email, password = public._password_mark(case when v_reset then '' else u.encrypted_password end),
+    ended_at = case when v_fresh then coalesce(a.ended_at, clock_timestamp()) else clock_timestamp() end where x.user_id = p_user;
   return v_reset and not a.made;
 end $function$;
 
-/** An account that was opened by a link becomes one of the staff, or gets another card: whoever still holds the link must not be
- *  signed in to that. */
-create or replace function public._link_account_changed() returns trigger
+/** For the job, a minute after a cancelling: Supabase Auth may have been in the middle of a sign-in that it had looked up already. */
+create or replace function public._link_sweep() returns void
+language plpgsql security definer set search_path to 'public' as $function$
+declare
+  r record;
+begin
+  for r in select a.user_id from public.customer_link_accounts a where a.ended_at > now() - interval '10 minutes'
+      and exists (select 1 from auth.sessions s where s.user_id = a.user_id and s.created_at < a.ended_at + interval '1 minute') order by 1 loop
+    perform public._link_close(r.user_id);
+  end loop;
+end $function$;
+
+/** The account gets another card, or loses it: whoever holds a link of the old one must not be signed in to that. And what waits for a
+ *  manager carries the name of the card that it would go on. */
+create or replace function public._link_account_card() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  if old.rivhit_customer_id is not null then perform public._link_close(new.id); end if;
+  update public.orders o set customer_name = (select k.name from public.customers k where k.rivhit_id = new.rivhit_customer_id and k.is_active)
+    where o.user_id = new.id and o.approval = 'waiting' and o.rivhit_customer_id is null and o.new_customer is null;
+  return null;
+end $function$;
+drop trigger if exists trg_link_account_changed on public.profiles;
+create trigger trg_link_account_changed after update on public.profiles for each row
+  when (old.rivhit_customer_id is distinct from new.rivhit_customer_id) execute function public._link_account_card();
+
+/** An account that a link opened never becomes one of the staff: the token of a session goes on being good for up to an hour after it was
+ *  ended, and is_manager() asks only who it is. So also for an hour after a cancelling. In the words that the manager reads. */
+create or replace function public._link_account_staff() returns trigger
 language plpgsql security definer set search_path to 'public' as $function$
 declare
   v_user uuid := (to_jsonb(new)->>tg_argv[0])::uuid;
 begin
   perform 1 from public.profiles p where p.id = v_user for update; -- customer_link_ready() holds it while it looks
-  perform public._link_close(v_user);
+  if exists (select 1 from public.customer_link_accounts a where a.user_id = v_user and (a.ended_at is null or a.ended_at > now() - interval '65 minutes')) then
+    raise exception 'נכנסו לחשבון הזה עם קישור אישי של לקוח, ולכן אי אפשר לתת לו הרשאות. פתחו לעובד חשבון חדש.' using errcode = 'P0001';
+  end if;
   return null;
 end $function$;
-drop trigger if exists trg_link_account_changed on public.profiles;
-create trigger trg_link_account_changed after update on public.profiles for each row
-  when (old.role is distinct from new.role or (old.rivhit_customer_id is not null and old.rivhit_customer_id is distinct from new.rivhit_customer_id))
-  execute function public._link_account_changed('id');
+drop trigger if exists trg_link_account_role on public.profiles;
+create trigger trg_link_account_role after update on public.profiles for each row
+  when (old.role is distinct from new.role and new.role is distinct from 'customer') execute function public._link_account_staff('id');
 drop trigger if exists trg_link_account_staff on public.staff_access;
-create trigger trg_link_account_staff after insert on public.staff_access for each row execute function public._link_account_changed('user_id');
+create trigger trg_link_account_staff after insert on public.staff_access for each row execute function public._link_account_staff('user_id');
 drop trigger if exists trg_link_account_quotes on public.quote_access;
-create trigger trg_link_account_quotes after insert on public.quote_access for each row execute function public._link_account_changed('user_id');
+create trigger trg_link_account_quotes after insert on public.quote_access for each row execute function public._link_account_staff('user_id');
+
+/** A token whose session was ended does not write into the profile: the manager reads there who he is and how to call him. */
+create or replace function public._profile_session() returns trigger
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  if auth.uid() is not null and not public._session_alive() then raise exception 'SESSION_ENDED' using errcode = '42501'; end if;
+  return new;
+end $function$;
+drop trigger if exists trg_profile_session on public.profiles;
+create trigger trg_profile_session before insert or update on public.profiles for each row execute function public._profile_session();
 
 /** A new link for a card. Returns its secret, this once. 192 bits out of two random uuids (122 each). */
 create or replace function public.customer_link_new(p_customer integer) returns text
@@ -471,9 +609,12 @@ begin
     if to_regclass('auth.one_time_tokens') is not null then execute 'delete from auth.one_time_tokens where user_id = $1' using p_user; end if;
     return false;
   end if;
-  insert into public.customer_link_accounts (user_id, rivhit_id, email, password)
+  -- How he signs in is written down at the first opening, and anew after an ending. The card always: "ביטול כל הקישורים" goes by it.
+  insert into public.customer_link_accounts as a (user_id, rivhit_id, email, password)
     select u.id, v_card, u.email, public._password_mark(u.encrypted_password) from auth.users u where u.id = p_user
-    on conflict (user_id) do nothing;
+    on conflict (user_id) do update set rivhit_id = excluded.rivhit_id, ended_at = null,
+      email = case when a.ended_at is null then a.email else excluded.email end, password = case when a.ended_at is null then a.password else excluded.password end,
+      at = case when a.ended_at is null then a.at else excluded.at end;
   update public.customer_links set hour_n = case when hour_at > now() - interval '1 hour' then hour_n + 1 else 1 end,
     hour_at = case when hour_at > now() - interval '1 hour' then hour_at else now() end where id = p_link;
   return true;
@@ -505,13 +646,42 @@ begin
     from (select * from site order by times desc, last_day desc, id limit 200) x);
 end $function$;
 
+-- --------------------------------------------------------------------------- the job --
+-- The tick of 2026-12-orders-for-customers.sql, every 2 minutes. It calls rivhit-push also for an order that waits for a manager and
+-- that nobody told the owner of, and looks once more after a cancelling. Address and gateway key: those of quotes_cron_tick().
+do $do$
+declare
+  v_def text := pg_get_functiondef('public.quotes_cron_tick(text)'::regprocedure);
+  v_url text := substring(v_def from '''(https?://[^'']+/functions/v1/)quotes''');
+  v_key text := substring(v_def from '''(Bearer [^'']+)''');
+begin
+  if v_url is null or v_key is null then raise exception 'quotes_cron_tick has no address or no key'; end if;
+  execute format($f$
+create or replace function public.orders_cron_tick() returns integer
+language plpgsql security definer set search_path to 'public' as $function$
+begin
+  -- Whatever happens there, the orders go.
+  begin perform public._link_sweep(); exception when others then raise warning 'link sweep: %%', sqlstate; end;
+  if not exists (select 1 from public.orders_push_due()) and not exists (select 1 from public.orders_to_tell()) then return 0; end if;
+  perform net.http_post(
+    url := %L,
+    body := '{"action": "run_due"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', %L, 'x-inventory-cron', public._get_inventory_cron_secret()),
+    timeout_milliseconds := 150000);
+  return 1;
+end;
+$function$
+$f$, v_url || 'rivhit-push', v_key);
+end $do$;
+
 -- --------------------------------------------------------------------- who may what --
 revoke all on function public._session_alive(), public.order_item_of_customer(), public._password_mark(text), public._link_account(integer), public._link_close(uuid),
-  public._link_account_changed(), public.customer_link_find(text, text), public.customer_link_make(uuid, uuid), public.customer_link_bind(uuid, uuid, uuid),
+  public._link_auth_tables(), public._link_sweep(), public._link_account_card(), public._link_account_staff(), public._profile_session(), public._card_name(text),
+  public.orders_to_tell(), public.orders_cron_tick(), public.customer_link_find(text, text), public.customer_link_make(uuid, uuid), public.customer_link_bind(uuid, uuid, uuid),
   public.customer_link_email(uuid, uuid), public.customer_link_ready(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.customer_link_find(text, text), public.customer_link_make(uuid, uuid), public.customer_link_bind(uuid, uuid, uuid),
-  public.customer_link_email(uuid, uuid), public.customer_link_ready(uuid, uuid) to service_role;
-revoke all on function public.order_approve(uuid, boolean, integer, numeric), public.orders_to_approve(), public.customer_link_new(integer),
+  public.customer_link_email(uuid, uuid), public.customer_link_ready(uuid, uuid), public.orders_to_tell() to service_role;
+revoke all on function public.order_approve(uuid, boolean, integer, numeric), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
   public.customer_link_cancel(integer), public.my_usual() from public, anon;
-grant execute on function public.order_approve(uuid, boolean, integer, numeric), public.orders_to_approve(), public.customer_link_new(integer),
+grant execute on function public.order_approve(uuid, boolean, integer, numeric), public.order_set_new_customer(uuid, jsonb), public.orders_to_approve(), public.customer_link_new(integer),
   public.customer_link_cancel(integer), public.my_usual() to authenticated;

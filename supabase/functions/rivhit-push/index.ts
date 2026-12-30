@@ -7,7 +7,7 @@
 //
 // How an order is sent without ever being doubled: engine.ts. A customer card: card.ts.
 // An order that a customer made himself waits for a manager first (orders.approval). The database does not give it out before
-// (orders_push_claim); here the owner only hears of it.
+// (orders_push_claim); here the owner only hears of it, from the page that made it or from the job when that page was closed.
 // Needs supabase/2026-12-order-prices-and-new-customers.sql and supabase/2026-12-customer-link.sql.
 // Writes to Rivhit, create only: Customer.New, Document.New (type 6), Document.Send.
 // Logs: one JSON line per request, without names, texts, tokens or addresses.
@@ -34,6 +34,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const START_UNTIL_MS = 45_000
 /** An order of 70 lines takes Rivhit a while, and a call that is cut off says nothing about what it made. */
 const CALL_MS = 30_000
+/** Until a mail about an order that waits for him is tried again. */
+const TELL_AGAIN_MS = 15 * 60_000
 
 /** Same time for every wrong guess of the same length. */
 function sameSecret(a: string, b: string): boolean {
@@ -133,11 +135,15 @@ Deno.serve(async (req) => {
     }
   }
 
+  /** A function of the database that answers with ids: as strings, or as rows with one field. */
+  const ids = async (fn: string): Promise<string[]> =>
+    ((await rpc<unknown[]>(fn)) ?? []).map((x) => (typeof x === 'string' ? x : String((x as Record<string, unknown> | null)?.[fn] ?? ''))).filter(Boolean)
+
   function deps(token: string): Deps {
     return {
       rivhit: liveRivhit({ token, timeoutMs: CALL_MS }) as unknown as Deps['rivhit'],
       db: {
-        due: async () => ((await rpc<unknown[]>('orders_push_due')) ?? []).map((x) => (typeof x === 'string' ? x : String((x as { orders_push_due?: unknown })?.orders_push_due ?? ''))).filter(Boolean),
+        due: () => ids('orders_push_due'),
         claim: (id, t, person) => rpc('orders_push_claim', { p_id: id, p_token: t, p_person: person, p_new: true }),
         save: (id, t, patch, release) => rpc('orders_push_save', { p_id: id, p_token: t, p_patch: patch, p_release: release }),
         taken: async (numbers, but) => ((await rpc<unknown[]>('orders_docs_taken', { p_numbers: numbers, p_but: but })) ?? []).map(Number),
@@ -166,8 +172,18 @@ Deno.serve(async (req) => {
     const items = (o?.order_items ?? []) as unknown as { name: string | null; quantity: number; price: number }[]
     if (!o) return
     const { subject, text } = orderMail(o, items, { outcome: 'approval' }, false)
-    // Without lines it is not an order yet; and a mail that certainly did not leave may be tried again.
-    if (!items.length || await mail(subject, text) === 'no') await admin.from('orders').update({ push_told_at: null }).eq('id', id)
+    // Without lines it is not an order yet: the job looks again. A mail that certainly did not leave: again later.
+    const again = !items.length ? {} : await mail(subject, text) === 'no' ? { push_next_at: new Date(Date.now() + TELL_AGAIN_MS).toISOString() } : null
+    if (again) await admin.from('orders').update({ push_told_at: null, ...again }).eq('id', id).eq('approval', 'waiting')
+  }
+
+  /** For the job: those that nobody told him of. Never holds up the orders that go to Rivhit. */
+  async function tellAllWaiting(): Promise<number> {
+    try {
+      const list = await ids('orders_to_tell')
+      await Promise.all(list.map((id) => tellWaiting(id).catch(() => log({ action: 'tell_waiting', id, failed: true }))))
+      return list.length
+    } catch (e) { log({ action: 'tell_waiting', failed: String((e as Error)?.message ?? '').slice(0, 40) }); return 0 }
   }
 
   /** Rivhit went away or came back: one mail. Taken from the database before it leaves, so a second call finds nothing. */
@@ -189,11 +205,12 @@ Deno.serve(async (req) => {
         log({ action, result })
         return json({ result })
       }
+      const told = tellAllWaiting() // needs no Rivhit
       const token = await fetchRivhitToken(admin)
-      if (!token) return json({ error: 'no Rivhit token' }, 500)
+      if (!token) { await told; return json({ error: 'no Rivhit token' }, 500) }
       const done = await runDue(deps(token), started + START_UNTIL_MS)
       await Promise.all(done.map(tell))
-      log({ action, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
+      log({ action, told: await told, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
       return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
     }
 
@@ -207,7 +224,7 @@ Deno.serve(async (req) => {
     if (action === 'push_order') {
       const id = body.order_id
       if (typeof id !== 'string' || !UUID.test(id)) return json({ error: 'missing order_id' }, 400)
-      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state,approval,push_told_at').eq('id', id).maybeSingle()
+      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state,push_attempts,approval,push_told_at').eq('id', id).maybeSingle()
       if (!o) return json({ error: 'order not found' }, 404)
       if (o.user_id !== uid && !isManager) return json({ error: 'forbidden' }, 403)
       if (o.rivhit_doc_id) return json({ ok: true, already: true, doc_id: o.rivhit_doc_id })
@@ -216,8 +233,13 @@ Deno.serve(async (req) => {
         log({ action, id, outcome: o.approval })
         return json({ ok: true, waiting: true, state: 'approval' })
       }
+      // Only a manager who asks may send one that was cancelled or refused, or that has to wait. The order that somebody (an agent) made
+      // just now is due at once: the minute before the job takes it is for a page that was closed. The database decides, in one step.
+      if (!isManager && o.push_state === 'waiting' && !o.push_attempts) {
+        await admin.from('orders').update({ push_next_at: new Date(Date.now() - 60_000).toISOString() }).eq('id', id).eq('push_state', 'waiting').eq('push_attempts', 0)
+      }
       // The page may be closed right after the tap. Let it finish anyway.
-      const run = (async () => { const r = await pushOrder(deps(token), id, isManager || o.push_state === 'waiting'); await tell(r); return r })()
+      const run = (async () => { const r = await pushOrder(deps(token), id, isManager); await tell(r); return r })()
       const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
       edge?.waitUntil?.(run.catch(() => {}))
       const r = await run
