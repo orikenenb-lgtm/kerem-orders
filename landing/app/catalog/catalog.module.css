@@ -1753,7 +1753,7 @@
 }
 /* What gets the cursor stops above it, and under the head. Its own button is always in sight. (--foot: tellFoot in CartDrawer.tsx.) */
 .drawer:has(.foot) {
-  scroll-padding: 76px 0 calc(var(--foot, 130px) + 8px);
+  scroll-padding: calc(var(--head, 76px) + 8px) 0 calc(var(--foot, 130px) + 8px);
 }
 .foot button {
   scroll-margin-bottom: calc(-8px - var(--foot, 130px));

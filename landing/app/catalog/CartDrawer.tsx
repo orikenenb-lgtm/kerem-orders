@@ -73,12 +73,13 @@ function Thing({ at, label, children }: { at: (() => void) | null; label?: strin
  *  catalogue. The step says whose cart it is: whoever signs in next in this page does not find it open. */
 const cartStep = () => (window.history.state as { ktCart?: string } | null)?.ktCart;
 
-/** What gets the cursor stops above the end of the cart, which is higher with big letters (.foot in catalog.module.css). */
+/** What gets the cursor stops between the head and the end of the cart, which are higher with big letters (catalog.module.css). */
 const tellFoot = (foot: HTMLElement | null) => {
-  const cart = foot?.closest<HTMLElement>("[role=dialog]");
-  if (!foot || !cart || typeof ResizeObserver === "undefined") return;
-  const seen = new ResizeObserver(() => cart.style.setProperty("--foot", `${foot.offsetHeight}px`));
+  const cart = foot?.closest<HTMLElement>("[role=dialog]"), head = cart?.querySelector<HTMLElement>(`.${css.drawerHead}`);
+  if (!foot || !cart || !head || typeof ResizeObserver === "undefined") return;
+  const seen = new ResizeObserver(() => { cart.style.setProperty("--foot", `${foot.offsetHeight}px`); cart.style.setProperty("--head", `${head.offsetHeight}px`); });
   seen.observe(foot);
+  seen.observe(head);
   return () => seen.disconnect();
 };
 
