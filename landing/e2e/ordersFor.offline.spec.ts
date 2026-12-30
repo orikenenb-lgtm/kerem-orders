@@ -221,6 +221,26 @@ test("a quantity is typed: the field is empty and has the cursor, on the card, i
   await done();
 });
 
+test("a search inside a category, with the keyboard of the tablet open: where it looks and a whole row of products are above it", async ({ browser, baseURL }) => {
+  const s = new Server();
+  s.before = { as_of: null, complete: true, products: Object.fromEntries(PRODUCTS.map((p) => [p.id, [["invoice", "2026-11-03", 144, 26]]])) };
+  const { page, done } = await open(browser, baseURL, s, {}, "catalog/", { width: 800, height: 1280 });
+  await page.getByRole("button", { name: /^לאיזה לקוח/ }).tap();
+  await who(page).getByRole("searchbox").fill("הצפון");
+  await who(page).getByRole("button", { name: /צעצועי הצפון/ }).tap();
+  // A name of an ordinary length and in packs: the highest cards there are.
+  await page.getByRole("button", { name: /^עוד \d+ קטגוריות/ }).tap();
+  await page.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button", { name: /^לגו מותגים/ }).tap();
+  await page.getByRole("searchbox", { name: /חיפוש מוצר/ }).tap();
+  await page.keyboard.type("לגו");
+  await expect(page.getByText(/מחפשים רק ב/)).toBeVisible();
+  // It takes at most 45% of the screen.
+  const free = 1280 * 0.55, end = async (l: ReturnType<typeof price>) => { const b = (await l.boundingBox())!; expect(b.y).toBeGreaterThanOrEqual(0); return b.y + b.height; };
+  expect(await end(page.getByText(/מחפשים רק ב/))).toBeLessThan(free);
+  expect(await end(price(page, LEGO.id))).toBeLessThan(free);
+  await done();
+});
+
 test("without a customer nothing goes, and he is chosen right in the cart", async ({ browser, baseURL }) => {
   const s = new Server();
   const { page, done } = await open(browser, baseURL, s);

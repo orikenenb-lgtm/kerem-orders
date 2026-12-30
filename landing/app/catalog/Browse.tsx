@@ -108,6 +108,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   const results = useRef<HTMLDivElement>(null);
   useFromTheStart(question, bar, results);
 
+  // With the tablet's keyboard open only the upper half of the screen is left. So when a manager begins to write, the bar goes to
+  // where it sticks: under it stand the line that says where he looks, and a whole row of products.
+  useLayoutEffect(() => {
+    const b = bar.current;
+    if (!searching || !isManager || !b || !window.matchMedia("(pointer: coarse)").matches) return;
+    const over = b.getBoundingClientRect().top - (parseFloat(getComputedStyle(b).top) || 0);
+    if (over > 0) window.scrollBy({ top: over, behavior: "instant" });
+  }, [searching, isManager]);
+
   // Remembers this view, for a way back that leads over the product PAGE (he
   // loads the product again, or opened it by a link). Never twice.
   useEffect(clearCatalogReturn, []);
@@ -140,9 +149,9 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
     const a = lit.getBoundingClientRect(), b = row.getBoundingClientRect();
     row.scrollLeft += a.left + a.width / 2 - (b.left + b.width / 2);
   }, [activeCat, catsExpanded, searching, c.categories]);
-  // He writes the name of a category: "מבצעים" is in no product, and in the category there are 145.
+  // He writes the name of a category: "מבצעים" is in no product, and in the category there are 145. (A manager is not offered the one he stands in: it took the place of a row.)
   const words = normalizeHe(text);
-  const named = searching && words.length >= 3 ? c.categories.filter((x) => ` ${normalizeHe(x.category)}`.includes(` ${words}`)) : [];
+  const named = searching && words.length >= 3 ? c.categories.filter((x) => !(isManager && x.category === activeCat) && ` ${normalizeHe(x.category)}`.includes(` ${words}`)) : [];
 
   // The price-bucket row and the tools row ("בשורה" + "מיון"). With
   // ff_lean_sticky they render right UNDER the sticky block, so they are there
@@ -300,7 +309,8 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       )}
       {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={cx(css.tools, lean)} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
-      <div ref={results}>
+      {/* As long as the screen, or an answer of two products leaves nothing to scroll and the bar can not go up. */}
+      <div ref={results} style={{ minHeight: isManager && searching ? "100vh" : undefined }}>
         {/* The names of the products are h3. */}
         <h2 className={css.srOnly}>המוצרים</h2>
         <p role="status" className={css.srOnly}>{ready ? countLabel(total) : ""}</p>
