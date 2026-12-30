@@ -1,0 +1,108 @@
+/* One row that is moved sideways by itself; the page is not. */
+.box {
+  margin: 0.8rem 0 0.4rem;
+}
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.8rem;
+}
+.title {
+  margin: 0;
+  font-family: var(--font-rubik), system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 1.15rem;
+  color: var(--kt-text, #27163F);
+}
+.all,
+.add {
+  min-height: 44px;
+  font-family: var(--font-rubik), system-ui, sans-serif;
+  font-weight: 700;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.all {
+  padding: 0 1.1rem;
+  font-size: 0.92rem;
+  color: var(--kp-purple, #6D28D9);
+  background: #fff;
+  border: 1.5px solid rgba(109, 40, 217, 0.45);
+}
+.add {
+  width: 100%;
+  margin-top: auto;
+  padding: 0.3rem 0.5rem;
+  font-size: 0.88rem;
+  line-height: 1.2;
+  color: #fff;
+  background: var(--kp-purple, #6D28D9);
+  border: 1.5px solid transparent;
+}
+.all:disabled,
+.add:disabled {
+  color: #125C39;
+  background: #E3F7EE;
+  border-color: transparent;
+  cursor: default;
+}
+.all:focus-visible,
+.add:focus-visible {
+  outline: 3px solid var(--kp-purple, #6D28D9);
+  outline-offset: 2px;
+}
+.row {
+  display: flex;
+  gap: 0.7rem;
+  margin: 0.6rem 0 0;
+  padding: 0 0 0.6rem;
+  list-style: none;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+.one {
+  flex: 0 0 156px;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.6rem;
+  background: #fff;
+  border: 1px solid var(--kt-border, rgba(39, 22, 63, 0.1));
+  border-radius: 18px;
+}
+.photo {
+  display: grid;
+  place-items: center;
+  height: 96px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--kp-lav, #EEE5FF);
+}
+.photo img {
+  mix-blend-mode: multiply;
+}
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-height: 2.5em;
+  overflow: hidden;
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 0.92rem;
+  line-height: 1.25;
+  color: var(--kt-text, #27163F);
+}
+.price {
+  font-family: var(--font-rubik), system-ui, sans-serif;
+  font-weight: 800;
+  font-size: 1rem;
+  color: var(--kt-text, #27163F);
+}
+@media print {
+  .box {
+    display: none;
+  }
+}

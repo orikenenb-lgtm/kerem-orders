@@ -7,7 +7,15 @@ const STATUS_HE: Record<string, string> = {
   processing: "בטיפול",
   done: "הושלמה",
   cancelled: "בוטלה",
+  // An order that a customer made himself, until somebody works on it (orders.approval).
+  waiting: "מחכה לאישור",
+  approved: "אושרה",
+  declined: "לא אושרה",
 };
+
+/** One word for where an order stands. `approval`: null for an order of a manager. */
+export const standing = (status: string, approval?: string | null): string =>
+  approval === "declined" ? "declined" : status === "new" && approval ? approval : status;
 
 // Two colours per status, not one.
 //
@@ -22,6 +30,9 @@ const STYLES: Record<string, { ink: string; tint: string }> = {
   processing: { ink: "#8A4A00", tint: "#FFF4E7" }, // 6.32:1
   done: { ink: "#0F7A4C", tint: "#EAFAF3" }, // 4.98:1
   cancelled: { ink: "#5C5A66", tint: "#F4F4F5" }, // 6.14:1
+  waiting: { ink: "#8A4A00", tint: "#FFF4E7" },
+  approved: { ink: "#0F7A4C", tint: "#EAFAF3" },
+  declined: { ink: "#A10F33", tint: "#FFF1F4" }, // 7.1:1
 };
 
 export function StatusBadge({ status }: { status: string }) {
