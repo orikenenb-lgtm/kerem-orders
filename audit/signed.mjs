@@ -221,12 +221,12 @@ await (async () => {
   {
     const open = p.getByRole("button", { name: "דיבור או הדבקה" }), sheet = p.getByRole("dialog", { name: "דיבור או הדבקה" });
     say("speech: one button beside the search", (await open.count()) === 1);
-    const names = await p.locator("[data-pid]").evaluateAll((all) => all.slice(0, 40).map((e) => (e.querySelector("h2, h3")?.textContent ?? "").trim()).filter((t) => t.length > 5));
+    const names = await p.locator("[data-pid]").evaluateAll((all) => all.slice(0, 40).map((e) => (e.querySelector("h3[title]")?.getAttribute("title") ?? "").replace(/\s+/g, " ").trim()).filter((t) => t.length > 5));
     const eight = [...new Set(names)].slice(0, 8), had = await p.evaluate(() => localStorage.getItem("kt_cart_v2"));
     await open.tap(); await sheet.waitFor(); const t0 = Date.now();
     await sheet.getByLabel("מוצרים וכמויות").fill(eight.map((n) => `${n} 48`).join("\n"));
     const rows = sheet.getByRole("list", { name: "מה הבנו" }).locator(":scope > li"); await rows.first().waitFor({ timeout: 15_000 }); const ms = Date.now() - t0; await p.waitForTimeout(800);
-    const read = await rows.evaluateAll((all) => all.map((e) => ({ asks: e.hasAttribute("data-asks"), said: e.querySelector("span[class*=said]")?.textContent ?? "", got: e.querySelector("b[class*=name]")?.textContent ?? "" })));
+    const read = await rows.evaluateAll((all) => all.map((e) => ({ asks: e.hasAttribute("data-asks"), said: e.querySelector("span[class*=said]")?.textContent ?? "", got: (e.querySelector("b[class*=name]")?.textContent ?? "").replace(/\s+/g, " ") })));
     const sure = read.filter((r) => !r.asks), wrong = sure.filter((r) => !eight.some((n) => n === r.got.trim() && r.said.includes(n)));
     say("speech: a pasted message is understood, and nothing wrong is sure", eight.length > 4 && sure.length > 0 && !wrong.length, `${eight.length} names, ${read.length} lines, ${sure.length} sure, ${read.length - sure.length} asked, ${wrong.length} wrong, ${ms} ms`);
     say("speech: the microphone is there", (await sheet.getByRole("button", { name: /לחצו ודברו/ }).count()) === 1, "the browser here has no voice");
