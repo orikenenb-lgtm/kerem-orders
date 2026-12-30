@@ -206,15 +206,24 @@ await (async () => {
   await box.getByRole("button", { name: /בחירת לקוח|החלפה/ }).first().tap(); await box.locator('input[type="search"]').fill("צעצוע");
   const list = await (await found).json(); say("orders for: customers are found", list.length > 3, `${list.length} found, ${list.filter((c) => !c.user_id).length} without an account`);
   const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
+  const before = p.waitForResponse((r) => /rpc\/bought_before/.test(r.url()) && r.request().method() === "POST", { timeout: 15_000 }).catch(() => null);
   await box.locator("li button").nth(list.indexOf(pick)).tap();
   say("orders for: one is chosen", await box.getByText("הזמנה עבור").waitFor({ timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
   // What this customer bought, asked with the manager's own sign-in. Only numbers go into the report.
-  { const r = await p.waitForFunction(() => true).then(() => p.evaluate(async ([url]) => performance.getEntriesByType("resource").filter((e) => e.name.includes("rpc/bought_before")).map((e) => [e.responseStatus, Math.round(e.duration)]), [SITE])); say("bought before: the server answers", r.length > 0 && r.every((x) => x[0] === 200), JSON.stringify(r)); }
+  { const b = await before; let got = null; try { got = b && (await b.json()); } catch { /* no answer */ } say("bought before: the server answers", !!got?.products, got ? `${b.status()}, ${Object.keys(got.products).length} products, complete ${got.complete}` : "no answer"); }
   if (!late) { await add(); await toCart(); }
   if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
   if (late) say("the end of the order: no phone field", (await cart.getByLabel("טלפון", { exact: true }).count()) === 0);
   say("orders for: a small sum can be sent", await cart.getByRole("button", { name: "שליחת ההזמנה" }).isEnabled() && !(await cart.getByRole("progressbar").count()));
   await p.evaluate(() => { localStorage.removeItem("kt_cart_v2"); for (const k of Object.keys(localStorage)) if (k.startsWith("kt_order_for:") || k.startsWith("kt_order_terms:")) localStorage.removeItem(k); });
+  // A search in a category stays there. The debts, the card of one customer, and the copy of Rivhit: only whether they are there, no name and no sum.
+  if (!kit) {
+    await p.goto(`${SITE}catalog/`); await p.locator("[data-pid]").first().waitFor(); const chips = p.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button"); await chips.nth(1).tap(); await p.waitForTimeout(500);
+    await p.getByRole("searchbox").first().fill("של"); say("search in a category: it says where it looks", await p.getByText(/מחפשים רק ב|אין ב״/).first().waitFor({ timeout: 8000 }).then(() => true, () => false)); await p.getByRole("searchbox").first().fill("");
+    await p.goto(`${SITE}admin/collect/`); say("debts: the total, bought and paid are there", await p.getByTestId("all-paid").waitFor({ timeout: 15_000 }).then(() => true, () => false)); say("debts: customers are listed", (await p.locator('[data-testid^="debtor-"]').count()) > 20);
+    const card = await p.locator('[data-testid^="debtor-"]').first().getAttribute("data-testid"); await p.goto(`${SITE}admin/customer/?id=${card.replace(/\D/g, "")}`); say("one customer: bought, paid, left", await p.getByTestId("paid").waitFor({ timeout: 15_000 }).then(() => true, () => false) && (await p.getByTestId("debt").isVisible())); say("one customer: products with their last price", (await p.locator('[data-testid^="bought-"]').count()) > 0);
+    await p.goto(`${SITE}admin/?tab=products`); const mirror = p.getByRole("region", { name: "עותק של רווחית" }); say("the copy of Rivhit is whole", await mirror.getByText("הכול שמור אצלנו").waitFor({ timeout: 15_000 }).then(() => true, () => false), (await mirror.innerText().catch(() => "")).replace(/\s+/g, " ").slice(0, 330));
+  }
   // The paper of an order: read only. Numbers only in the report.
   await p.goto(`${SITE}admin/`); const paper = p.getByRole("link", { name: /^הדפסת הזמנה/ }).first(); await paper.waitFor(); await paper.tap();
   await p.locator("article [data-row]").first().waitFor(); await p.waitForTimeout(1500); const sheet = (await p.locator("article").innerText()).replace(/\s+/g, " ");
