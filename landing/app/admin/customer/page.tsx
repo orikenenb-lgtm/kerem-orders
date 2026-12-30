@@ -3,7 +3,7 @@
 // Manager screen: one customer. What he owes, what he bought last and before, and what every product cost him last.
 // /admin/customer/?id=<number of the card in Rivhit>; without a number: a search among all cards.
 
-import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProductImage from "../../components/ProductImage";
@@ -11,7 +11,8 @@ import { AsOf, MoneyPage, OpenDocs, RED, Three, Title, Waiting, button, card, h2
 import { hasWords } from "../../../lib/adminLists";
 import { getCart } from "../../../lib/cartStore";
 import { bookDay, differs, mobileOf, phoneOf, qty, settled, withTwins, type Bought, type CustomerSheet, type DocLine, type Purchase } from "../../../lib/collect";
-import { chooseCustomer, findCustomers, getOrderFor, type CustomerCard } from "../../../lib/orderFor";
+import { cancelChoice, chooseCustomer, findCustomers, getOrderFor, type CustomerCard } from "../../../lib/orderFor";
+import { beginOrder } from "../../../lib/newOrder";
 import { countHe, ils, tokens } from "../../../lib/ui";
 
 const UP = { href: "/admin/collect/", name: "גבייה" };
@@ -121,13 +122,20 @@ function StartOrder({ id, name, active }: { id: number; name: string; active: bo
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState("");
+  /** He may go on to another screen meanwhile: then nothing begins. */
+  const here = useRef(false);
+  useEffect(() => { here.current = true; return () => { here.current = false; cancelChoice(); }; }, []);
   async function start() {
     const inCart = Object.keys(getCart()).length, other = getOrderFor();
     if (inCart > 0 && other?.rivhit_id !== id && !window.confirm(`בעגלה יש כבר ${countHe(inCart, "מוצר אחד", "מוצרים")}${other ? ` להזמנה של ${other.name}` : ""}. להעביר ${inCart === 1 ? "אותו" : "אותם"} להזמנה של ${name}?`)) return;
     setBusy(true); setBad("");
     const c = (await findCustomers(String(id)).catch(() => null))?.find((x) => x.rivhit_id === id);
-    if (c && (await chooseCustomer(c).catch(() => false))) { router.push("/catalog"); return; }
+    if (!here.current) return;
+    if (c) beginOrder();
+    const got = c ? await chooseCustomer(c) : "failed";
+    if (got === "chosen") { router.push("/catalog"); return; }
     setBusy(false);
+    if (got === "late") return;
     setBad("לא הצלחנו להתחיל הזמנה. בדקו את החיבור ונסו שוב.");
   }
   if (!active) return <p style={{ ...small, margin: 0 }}>הכרטיס לא פעיל ברווחית, ולכן אי אפשר להזמין עבורו.</p>;

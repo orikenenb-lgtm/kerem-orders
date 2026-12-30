@@ -6,46 +6,55 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { addCustomer, chooseCustomer, clearCustomer, findCustomers, useOrderFor, useTerms, type CustomerCard, type NewCustomer, type OrderFor } from "../../lib/orderFor";
+import { addCustomer, cancelChoice, chooseCustomer, clearCustomer, customerIsOld, findCustomers, keepCustomer, useComing, useOrderFor, useTerms, type CustomerCard, type NewCustomer, type OrderFor } from "../../lib/orderFor";
 import { askForWhom, asked } from "../../lib/newOrder";
+import { useBackCloses } from "../admin/components/backCloses";
 import win from "./boughtBefore.module.css";
 import css from "./orderFor.module.css";
 
 const where = (c: { city: string | null; rivhit_id: number }) => [c.city?.trim(), `לקוח ${c.rivhit_id}`].filter(Boolean).join(" · ");
 
-/** The search and what it found. Also on the order that has not gone to Rivhit yet (app/admin). */
-export function CustomerSearch({ onPick, busy }: { onPick: (c: CustomerCard) => void; busy?: boolean }) {
+/** So long without an answer: he is told that it takes time. */
+const SLOW_MS = 3000;
+
+/** The search and what it found. Also on the order that has not gone to Rivhit yet (app/admin). `coming`: the one he pressed, whose
+ *  prices are on their way. He can still press another one. */
+export function CustomerSearch({ onPick, busy, coming = null }: { onPick: (c: CustomerCard) => void; busy?: boolean; coming?: number | null }) {
   const id = useId();
   const [q, setQ] = useState("");
   const [answer, setAnswer] = useState<{ q: string; rows: CustomerCard[] | null } | null>(null);
+  const [slow, setSlow] = useState(false);
   const [again, setAgain] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   const term = q.trim();
   useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
   useEffect(() => {
     let live = true;
-    const t = setTimeout(() => { void findCustomers(term).then((rows) => { if (live) setAnswer({ q: term, rows }); }, () => { if (live) setAnswer({ q: term, rows: null }); }); }, term ? 250 : 0);
-    return () => { live = false; clearTimeout(t); };
+    const got = (rows: CustomerCard[] | null) => { if (!live) return; clearTimeout(late); setSlow(false); setAnswer({ q: term, rows }); };
+    const t = setTimeout(() => { void findCustomers(term).then(got, () => got(null)); }, term ? 250 : 0), late = setTimeout(setSlow, SLOW_MS, true);
+    return () => { live = false; clearTimeout(t); clearTimeout(late); setSlow(false); };
   }, [term, again]);
-  const shown = answer?.q === term ? answer : null;
+  /** What he sees is the answer to what he wrote. Until that is here the rows of before stay, so nothing jumps under his fingers. */
+  const ready = answer?.q === term, rows = answer?.rows ?? null, failed = ready && rows === null;
+  const chosen = rows?.find((c) => c.rivhit_id === coming);
   return (
     <div className={css.search}>
       <label htmlFor={id} className={css.label}>חיפוש לקוח</label>
-      <input ref={field} id={id} type="search" value={q} onChange={(e) => setQ(e.target.value)} autoComplete="off" enterKeyHint="search"
+      <input ref={field} id={id} type="search" value={q} onChange={(e) => { setQ(e.target.value); if (coming !== null) cancelChoice(); }} autoComplete="off" enterKeyHint="search"
         onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur(); } }}
         placeholder="שם, עיר, טלפון או מספר לקוח" data-autoupdate="ignore" className={css.field} />
       <p role="status" className={css.say}>
-        {!shown ? (term ? "מחפש…" : "") : shown.rows === null ? "" : !term ? (shown.rows.length ? "לקוחות אחרונים שהזמנתם להם:" : "כל הלקוחות מרווחית כאן, גם מי שעוד לא נרשם לאתר.") : shown.rows.length ? "" : "לא נמצא לקוח כזה. נסו חלק מהשם או מספר טלפון."}
+        {chosen ? `טוען את המחירים של ${chosen.name}…` : failed ? "" : !ready ? (slow ? "החיבור איטי, עוד רגע…" : term ? "מחפש…" : "טוען את הלקוחות האחרונים…") : !term ? (rows?.length ? "לקוחות אחרונים שהזמנתם להם:" : "כל הלקוחות מרווחית כאן, גם מי שעוד לא נרשם לאתר.") : rows?.length ? "הלקוחות שנמצאו:" : "לא נמצא לקוח כזה. נסו חלק מהשם או מספר טלפון."}
       </p>
-      {shown?.rows === null && <p role="alert" className={css.say}>החיפוש לא הצליח. <button type="button" onClick={() => { setAnswer(null); setAgain((n) => n + 1); }} className={css.link}>נסו שוב</button></p>}
-      {!!shown?.rows?.length && (
-        <ul className={css.rows}>
-          {shown.rows.map((c) => (
+      {failed && <p role="alert" className={css.say}>{term ? "החיפוש לא הצליח." : "רשימת הלקוחות לא נטענה."} <button type="button" onClick={() => { setAnswer(null); setAgain((n) => n + 1); }} className={css.link}>נסו שוב</button></p>}
+      {!!rows?.length && (
+        <ul className={css.rows} aria-busy={!ready}>
+          {rows.map((c) => (
             <li key={c.rivhit_id}>
-              <button type="button" disabled={busy} onClick={() => onPick(c)} className={css.row}>
+              <button type="button" disabled={busy} onClick={() => { if (c !== chosen) onPick(c); }} aria-busy={c === chosen || undefined} className={css.row}>
                 <span className={css.name}>{c.name}</span>
                 <span className={css.meta}>{where(c)}{c.phone ? <> · <bdi dir="ltr">{c.phone}</bdi></> : null}</span>
-                {c.discount_percent > 0 && <span className={css.pill}>הנחה {c.discount_percent}%</span>}
+                {c === chosen ? <span className={css.pill}>טוען…</span> : c.discount_percent > 0 && <span className={css.pill}>הנחה {c.discount_percent}%</span>}
               </button>
             </li>
           ))}
@@ -61,7 +70,7 @@ function NewCustomerForm({ was, onDone }: { was?: NewCustomer; onDone: (c: NewCu
   const [c, setC] = useState<NewCustomer>(was ?? { name: "", phone: "", city: "", vat_number: "" });
   const [err, setErr] = useState("");
   const first = useRef<HTMLInputElement>(null);
-  useEffect(() => { first.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => { first.current?.focus({ preventScroll: true }); first.current?.form?.scrollIntoView({ block: "start" }); }, []);
   const save = (e: FormEvent) => {
     e.preventDefault();
     const x: NewCustomer = { name: c.name.trim(), phone: c.phone.trim(), city: c.city.trim(), vat_number: c.vat_number.replace(/\D/g, "") };
@@ -77,7 +86,7 @@ function NewCustomerForm({ was, onDone }: { was?: NewCustomer; onDone: (c: NewCu
     </div>
   );
   return (
-    <form onSubmit={save} noValidate aria-label="לקוח חדש" className={css.search}>
+    <form onSubmit={save} noValidate aria-label="לקוח חדש" className={css.fresh}>
       {field("name", "שם הלקוח או העסק (חובה)", { "aria-required": true })}
       {field("phone", "טלפון", { inputMode: "tel", dir: "ltr", style: { textAlign: "right" }, maxLength: 20 })}
       {field("city", "עיר")}
@@ -96,18 +105,22 @@ function pricesNote(f: OrderFor, pct: number): string {
   return f.overrides.length ? `המחירים עודכנו לפי המחירים המיוחדים של ${f.name}.` : "";
 }
 
+const NO_PRICES = "המחירים של הלקוח לא נטענו, ולכן הוא לא נבחר. נסו שוב.";
+
 export default function OrderForBox() {
-  const f = useOrderFor(), { pct } = useTerms();
+  const f = useOrderFor(), { pct } = useTerms(), coming = useComing();
   const [open, setOpen] = useState<"" | "find" | "new">("");
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const button = useRef<HTMLButtonElement>(null);
-  const close = () => { setOpen(""); setErr(""); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
+  /** Also from one to the other: whoever is still on his way does not come any more. */
+  const show = (what: "" | "find" | "new") => { cancelChoice(); setErr(""); setOpen(what); };
+  const close = () => { show(""); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
   const pick = async (c: CustomerCard) => {
-    setBusy(true);
-    const ok = await chooseCustomer(c).catch(() => false);
-    setBusy(false);
-    if (ok) close(); else setErr("המחירים של הלקוח לא נטענו, ולכן הוא לא נבחר. נסו שוב.");
+    setErr("");
+    const got = await chooseCustomer(c);
+    if (got === "chosen") close();
+    // He closed the cart meanwhile, and would not see that it is still the one before.
+    else if (got === "failed") { if (button.current) setErr(NO_PRICES); else askForWhom(); }
   };
   const note = f && pricesNote(f, pct);
   return (
@@ -119,10 +132,10 @@ export default function OrderForBox() {
       </div>
       <p role="status" className={css.note}>{note}</p>
       <div className={css.head}>
-        <button ref={button} type="button" aria-expanded={open === "find"} onClick={() => (open === "find" ? close() : setOpen("find"))} className={css.change}>{open === "find" ? "סגירה" : f ? "החלפה" : "בחירת לקוח"}</button>
-        <button type="button" aria-expanded={open === "new"} onClick={() => (open === "new" ? close() : setOpen("new"))} className={css.change}>{open === "new" ? "סגירה" : f?.added ? "תיקון הפרטים" : "לקוח חדש"}</button>
+        <button ref={button} type="button" aria-expanded={open === "find"} onClick={() => (open === "find" ? close() : show("find"))} className={css.change}>{open === "find" ? "סגירה" : f ? "החלפה" : "בחירת לקוח"}</button>
+        <button type="button" aria-expanded={open === "new"} onClick={() => (open === "new" ? close() : show("new"))} className={css.change}>{open === "new" ? "סגירה" : f?.added ? "תיקון הפרטים" : "לקוח חדש"}</button>
       </div>
-      {open === "find" && <CustomerSearch onPick={(c) => void pick(c)} busy={busy} />}
+      {open === "find" && <CustomerSearch onPick={(c) => void pick(c)} coming={coming} />}
       {open === "new" && <NewCustomerForm was={f?.added} onDone={(c) => { addCustomer(c); close(); }} />}
       {open && f && <button type="button" onClick={() => { clearCustomer(); close(); }} className={css.link}>ביטול הבחירה</button>}
       {err && <p role="alert" className={css.say}>{err}</p>}
@@ -132,21 +145,21 @@ export default function OrderForBox() {
 
 /** The mark over the products: chosen or not. Whoever wants to see him, or another one, presses it. */
 export function WhoMark() {
-  const f = useOrderFor();
+  const f = useOrderFor(), coming = useComing();
   return (
     <button type="button" aria-haspopup="dialog" onClick={askForWhom} className={css.mark} data-chosen={f ? "" : undefined}>
-      <span aria-hidden="true">👤</span>{f ? <>הלקוח נבחר <span aria-hidden="true">✓</span></> : "לאיזה לקוח?"}
+      <span aria-hidden="true">👤</span>{coming !== null ? "טוען את הלקוח…" : f ? <>הלקוח נבחר <span aria-hidden="true">✓</span></> : "לאיזה לקוח?"}
     </button>
   );
 }
 
 /** The first step of an order. */
 export function WhoFirst() {
-  const f = useOrderFor();
+  const f = useOrderFor(), coming = useComing();
   const box = useRef<HTMLDialogElement>(null);
   const [fresh, setFresh] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState(false);
+  const [old] = useState(customerIsOld);
   useEffect(() => {
     const d = box.current;
     if (!d || d.open) return;
@@ -154,26 +167,31 @@ export function WhoFirst() {
     // With a finger the last customers are right here, and the keyboard would cover them.
     if (window.matchMedia("(pointer: fine)").matches) d.querySelector("input")?.focus();
   }, []);
-  const close = () => box.current?.close();
+  const close = () => { cancelChoice(); box.current?.close(); };
+  useBackCloses(close);
+  /** In whatever way it was closed. A customer of yesterday stays only with "להמשיך עם" (lib/newOrder.ts). */
+  const closed = () => { cancelChoice(); if (customerIsOld()) clearCustomer(); asked(); };
   const pick = async (c: CustomerCard) => {
-    setBusy(true); setBad(false);
-    const ok = await chooseCustomer(c).catch(() => false);
-    setBusy(false); setBad(!ok);
-    if (ok) close();
+    setBad(false);
+    const got = await chooseCustomer(c);
+    if (got === "chosen") close(); else setBad(got === "failed");
   };
   return createPortal(
     // The cart listens to the keys of the whole page; what is pressed in here is not for it.
-    <dialog ref={box} aria-label="לאיזה לקוח ההזמנה?" onClose={asked} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === box.current) close(); }} className={win.dialog}>
+    <dialog ref={box} aria-label="לאיזה לקוח ההזמנה?" onClose={closed} onKeyDown={(e) => e.stopPropagation()}
+      // A tap beside it closes the question, but does not throw away a customer who is half written.
+      onClick={(e) => { e.stopPropagation(); if (e.target === box.current && !fresh) close(); }} className={`${win.dialog} ${css.high}`}>
       <div className={win.inside}>
         <div className={win.head}>
           <h2 className={win.title}>לאיזה לקוח ההזמנה?</h2>
           <button type="button" onClick={close} aria-label="סגירה" className={win.close}>×</button>
         </div>
-        {f && !fresh && <button type="button" onClick={close} className={css.keep}>להמשיך עם {f.name}</button>}
-        {fresh ? <NewCustomerForm was={f?.added} onDone={(c) => { addCustomer(c); close(); }} /> : <CustomerSearch onPick={(c) => void pick(c)} busy={busy} />}
-        {bad && <p role="alert" className={win.bad}>המחירים של הלקוח לא נטענו, ולכן הוא לא נבחר. נסו שוב.</p>}
+        {f && !fresh && <button type="button" onClick={() => { keepCustomer(); close(); }} className={css.keep}>להמשיך עם {f.name}{old ? "?" : ""}</button>}
+        {f && !fresh && old && <p className={win.say}>הלקוח נבחר לפני יותר מ־12 שעות, והעגלה עוד פתוחה.</p>}
+        {fresh ? <NewCustomerForm was={f?.added} onDone={(c) => { addCustomer(c); close(); }} /> : <CustomerSearch onPick={(c) => void pick(c)} coming={coming} />}
+        {bad && <p role="alert" className={win.bad}>{NO_PRICES}</p>}
         <div className={css.head}>
-          <button type="button" onClick={() => { setBad(false); setFresh(!fresh); }} className={win.all}>{fresh ? "חזרה לחיפוש" : "לקוח חדש"}</button>
+          <button type="button" onClick={() => { cancelChoice(); setBad(false); setFresh(!fresh); }} className={win.all}>{fresh ? "חזרה לחיפוש" : "לקוח חדש"}</button>
           <button type="button" onClick={() => { clearCustomer(); close(); }} className={win.all}>בלי לקוח בינתיים</button>
         </div>
       </div>

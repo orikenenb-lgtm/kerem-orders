@@ -17,6 +17,7 @@ import { cameFromProductPage, clearCatalogReturn, readCatalogReturn, type Catalo
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { startOrder } from "../../lib/newOrder";
+import { writeUrlCategory } from "../../lib/urlCategory";
 import { leaveProducts, openProduct, opensHere, productHref, productInAddress, useOpenProduct } from "../product/address";
 import type ProductViewType from "../product/ProductView";
 import Browse, { hold, spotOf, type Spot } from "./Browse";
@@ -67,7 +68,7 @@ export default function Catalog() {
   useEffect(() => { whenIdle(() => { void fetchProductView().catch(() => { /* asked again at the tap */ }); }); }, []);
 
   const [placed, setPlaced] = useState<Placed | null>(null);
-  const [restored] = useState(readReturn);
+  const [restored, setRestored] = useState(readReturn);
   const list = useRef<HTMLElement>(null);
   /** Where the card was that he opened. */
   const spot = useRef<Spot | null>(restored);
@@ -139,10 +140,12 @@ export default function Catalog() {
   }, []);
 
   if (placed) {
+    /** The next order of a manager begins with all products, and not in the category where the last one ended. */
+    const next = () => { if (placed.forWhom) { writeUrlCategory("all"); setRestored(null); } setPlaced(null); };
     return (
       <>
         {/* "קטלוג" in the menu leads to the address he is already at. */}
-        <div style={{ display: "contents" }} onClick={(e) => { if (opensHere(e) && (e.target as HTMLElement).closest('a[href$="/catalog/"], a[href$="/catalog"]')) setPlaced(null); }}>
+        <div style={{ display: "contents" }} onClick={(e) => { if (opensHere(e) && (e.target as HTMLElement).closest('a[href$="/catalog/"], a[href$="/catalog"]')) next(); }}>
           <SiteHeader />
         </div>
         <main id="main-content" tabIndex={-1} aria-labelledby="kt-placed" className={css.placed} data-autoupdate="wait">
@@ -156,7 +159,7 @@ export default function Catalog() {
             {placed.pushed && <InRivhit pushed={placed.pushed} />}
             <div className={css.placedActions}>
               {/* A manager goes on to the next customer; a customer looks at what he sent. */}
-              <button onClick={() => { setPlaced(null); if (placed.forWhom) startOrder(); }} className={placed.forWhom ? css.btnPrimary : css.btnGhost}>להזמנה נוספת</button>
+              <button onClick={() => { next(); if (placed.forWhom) startOrder(); }} className={placed.forWhom ? css.btnPrimary : css.btnGhost}>להזמנה נוספת</button>
               {/* Only a manager's order has a customer: the page of the print is his. */}
               {placed.forWhom && <button onClick={() => router.push(`/admin/print/?order=${placed.id}`)} className={css.btnGhost}>🖨 הדפסה</button>}
               {placed.forWhom ? <button onClick={() => router.push("/admin")} className={css.btnGhost}>כל ההזמנות</button>
