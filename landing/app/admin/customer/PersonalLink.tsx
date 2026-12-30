@@ -3,7 +3,7 @@
 // "קישור אישי להזמנה" on the card of a customer: one press makes a link, the second sends it by WhatsApp or copies it. And the way to
 // end all of them. What a link is: lib/customerLink.ts.
 
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { RED, button, card, mainButton, small } from "../components/collectParts";
 import { mobileOf, whatsapp } from "../../../lib/collect";
 import { linkOf, linkText } from "../../../lib/customerLink";
@@ -22,6 +22,9 @@ export default function PersonalLink({ id, name, phone }: { id: number; name: st
   const [said, setSaid] = useState<{ text: string; bad?: boolean } | null>(null);
   const [byHand, setByHand] = useState(false);
   const mobile = mobileOf(phone), text = link && linkText(name, link);
+
+  /** The button that he pressed is gone, and this is the next step. */
+  const first = useCallback((el: HTMLAnchorElement | null) => { el?.focus({ preventScroll: true }); }, []);
 
   async function make() {
     setBusy(true); setSaid(null); setLink(""); setByHand(false); setOpen(true);
@@ -45,14 +48,14 @@ export default function PersonalLink({ id, name, phone }: { id: number; name: st
 
   return (
     <>
-      <button type="button" onClick={() => void make()} disabled={busy} style={{ ...button, opacity: busy ? 0.6 : 1 }}>{busy && !link ? "רגע…" : link ? "🔗 קישור נוסף" : "🔗 קישור אישי להזמנה"}</button>
+      {!link && <button type="button" onClick={() => void make()} disabled={busy} style={{ ...button, opacity: busy ? 0.6 : 1 }}>{busy ? "רגע…" : "🔗 קישור אישי להזמנה"}</button>}
       {open && (
         <section aria-label="קישור אישי להזמנה" style={{ ...card, flexBasis: "100%", minWidth: 0, display: "grid", gap: "0.6rem" }}>
           {link && (
             <>
               <p style={{ ...small, margin: 0 }}>הקישור מוכן. מי שפותח אותו מזמין בשם <strong style={{ color: tokens.text }}>{name}</strong>, במחירים שלו, וההזמנה מחכה לאישור שלכם.</p>
               <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
-                <a href={mobile ? whatsapp(mobile, text) : `https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" style={mainButton}>💬 שליחה בוואטסאפ</a>
+                <a href={mobile ? whatsapp(mobile, text) : `https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer" ref={first} style={mainButton}>💬 שליחה בוואטסאפ</a>
                 <button type="button" onClick={() => void copy()} style={button}>העתקה</button>
               </div>
               {byHand && <input readOnly value={link} dir="ltr" aria-label="הקישור" onFocus={(e) => e.target.select()} style={{ width: "100%", minHeight: 44, fontSize: "1rem", padding: "0 0.7rem", border: `1px solid ${tokens.dim}`, borderRadius: 10, color: tokens.text, background: "#fff" }} />}

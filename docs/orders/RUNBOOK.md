@@ -3,6 +3,9 @@
 How an order reaches Rivhit, what is seen when it does not, and how to stop or undo it. The rules are in the head of
 `supabase/functions/rivhit-push/engine.ts` (R1 to R6), the database part in `supabase/2026-12-orders-for-customers.sql` and, on top of it, `supabase/2026-12-order-prices-and-new-customers.sql`.
 
+An order that a customer made himself waits for the approval of a manager before any of this: `docs/orders/LINK.md`. After
+`supabase/2026-12-customer-link.sql` the two files above are not run again: it replaces some of their functions.
+
 ## The way of one order
 
 1. The site stores the order and its lines. From here on it cannot be lost.

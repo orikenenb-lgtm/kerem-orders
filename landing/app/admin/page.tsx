@@ -6,7 +6,7 @@ import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
 import ProductImage from "../components/ProductImage";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, standing } from "../components/StatusBadge";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuth } from "../../lib/auth";
 import { tokens, ils, discountPct, num } from "../../lib/ui";
@@ -453,7 +453,7 @@ const OrderCard = memo(function OrderCard({ o, twin, pushing, answering, onAnswe
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem", marginInlineStart: "auto" }}>
-          <StatusBadge status={o.status} />
+          <StatusBadge status={standing(o.status, o.approval)} />
           <select value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label={`סטטוס הזמנה ${o.id.slice(0, 8)}`} style={selStyle}>
             {STATUSES.map((s) => (
               <option key={s} value={s}>{STATUS_HE[s]}</option>

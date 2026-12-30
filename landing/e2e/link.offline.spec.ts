@@ -59,7 +59,9 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, pa
   });
   await context.route(/\/rest\/v1\/orders/, (route) => {
     const u = new URL(route.request().url()), id = u.searchParams.get("id")?.slice(3), rows = s.orders.filter((o) => !id || o.id === id);
-    return json(route, 200, /pgrst\.object/.test(route.request().headers().accept ?? "") ? rows[0] ?? null : rows);
+    // As the real server: only the columns that were asked for. The answer of the manager is not read back after sending.
+    const cols = u.searchParams.get("select") ?? "*", one = (o: Order) => (/^[\w,]+$/.test(cols) ? Object.fromEntries(cols.split(",").map((c) => [c, o[c] ?? null])) : o);
+    return json(route, 200, /pgrst\.object/.test(route.request().headers().accept ?? "") ? rows.map(one)[0] ?? null : rows.map(one));
   });
   await context.route(/functions\/v1\/rivhit-push/, (route) => { s.pushed.push(route.request().postDataJSON()); return json(route, 200, { ok: true, waiting: true, state: "waiting" }); });
   if (role) await seedSession(context, {});
@@ -221,6 +223,8 @@ test("a manager makes a link and sends it by himself; and ends all of them", asy
   expect(s.rpc.map((r) => r.name)).not.toContain("customer_link_new");
   await make.tap();
   await expect(box).toContainText("הקישור מוכן");
+  await expect(make).toHaveCount(0); // one press, one link
+  await expect(box.getByRole("link", { name: /וואטסאפ/ })).toBeFocused();
   expect(s.rpc.filter((r) => r.name === "customer_link_new").map((r) => r.body)).toEqual([{ p_customer: 301 }]);
   const wa = new URL((await box.getByRole("link", { name: /וואטסאפ/ }).getAttribute("href"))!), text = wa.searchParams.get("text")!;
   expect(wa.origin + wa.pathname).toBe("https://wa.me/972500000001");

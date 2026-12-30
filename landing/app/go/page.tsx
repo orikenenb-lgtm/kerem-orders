@@ -76,7 +76,7 @@ export default function GoPage() {
             <p className={s.text}>{text}</p>
             {step !== "wait" && (
               <div className={s.actions}>
-                <a href={`tel:${PHONE_TEL}`} className={step === "lost" ? s.secondary : s.primary}>📞 <bdi dir="ltr">{PHONE_DISPLAY}</bdi></a>
+                <a href={`tel:${PHONE_TEL}`} className={step === "lost" ? s.secondary : s.primary} style={{ gap: "0.5rem" }}><span aria-hidden="true">📞</span><bdi dir="ltr">{PHONE_DISPLAY}</bdi></a>
                 {(step === "lost" || step === "busy") && <button type="button" onClick={() => again()} className={step === "lost" ? s.primary : s.secondary}>נסו שוב</button>}
               </div>
             )}

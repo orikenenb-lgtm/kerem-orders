@@ -105,6 +105,7 @@ select pg_temp.eq('not for customers', pg_temp.run(6, 'select public.orders_to_a
 select pg_temp.eq('without lines', pg_temp.answer(1, 5, true, 0, 0), 'ORDER_CHANGED');
 select pg_temp.eq('one of a manager has no answer', pg_temp.answer(1, 1, true), 'ORDER_NOT_FOUND');
 select pg_temp.eq('he added a line since', pg_temp.line(6, 3, 2, 18) || pg_temp.answer(1, 3, true), 'בובהORDER_CHANGED');
+select pg_temp.eq('the same sum in another number of lines', pg_temp.answer(1, 3, true, 1, 27), 'ORDER_CHANGED');
 select pg_temp.eq('another sum', pg_temp.answer(1, 3, true, 2, 26), 'ORDER_CHANGED');
 select pg_temp.eq('nothing said', pg_temp.answer(1, 3, null, 2, 27) || pg_temp.answer(1, 3, true, null, null), 'ORDER_BAD_INPUTORDER_CHANGED');
 select pg_temp.eq('still waits', pg_temp.o(3, 'approval'), 'waiting');

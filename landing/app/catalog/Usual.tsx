@@ -22,7 +22,7 @@ const put = (x: Item) => putInCart(x.row, x.pays, (have) => Math.max(have, x.las
 
 export default function Usual() {
   const { session, profile, isManager, isAgent } = useAuth();
-  const usual = useUsual(!!session && !!profile && !isManager && !isAgent);
+  const usual = useUsual(session && profile && !isManager && !isAgent ? session.user.id : null);
   const { byId, priceMap, discount } = useShopCatalog();
   const items = useMemo(() => usual.flatMap((u): Item[] => {
     const row = byId.get(u.id), pays = row ? priceOf(row, { priceMap, discount }).pays : null;
@@ -43,7 +43,7 @@ export default function Usual() {
 function All({ items }: { items: Item[] }) {
   const cart = useCart();
   const left = items.filter((x) => (cart[x.id]?.qty ?? 0) < x.last).length;
-  return <button type="button" disabled={!left} onClick={() => items.forEach(put)} className={css.all}>{left ? `הוספת כל ${num(items.length)} המוצרים` : "✓ הכול בעגלה"}</button>;
+  return <button type="button" disabled={!left} onClick={() => items.forEach(put)} className={css.all}>{left ? (items.length === 2 ? "הוספת שני המוצרים" : `הוספת כל ${num(items.length)} המוצרים`) : "✓ הכול בעגלה"}</button>;
 }
 
 function One({ x }: { x: Item }) {

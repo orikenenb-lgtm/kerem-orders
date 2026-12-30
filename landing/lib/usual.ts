@@ -43,11 +43,12 @@ export async function askUsual(): Promise<void> {
 
 const subscribe = (f: () => void) => {
   listeners.add(f);
-  const off = onIdentity(() => { if (currentUid() !== whose) { void askUsual(); ring(); } });
+  const off = onIdentity(f); // somebody else: his list is not that of the one before him
   return () => { listeners.delete(f); off(); };
 };
-export function useUsual(on: boolean): readonly UsualRow[] {
-  useEffect(() => { if (on) void askUsual(); }, [on]);
+/** `uid`: the customer who is signed in; null = nobody, or no customer, and then nothing is asked. */
+export function useUsual(uid: string | null): readonly UsualRow[] {
+  useEffect(() => { if (uid) void askUsual(); }, [uid]);
   const now = useSyncExternalStore(subscribe, () => (whose === currentUid() ? rows : NONE), () => NONE);
-  return on ? now : NONE;
+  return uid ? now : NONE;
 }
