@@ -330,6 +330,26 @@ test("a refused update and a refused check are said, in Hebrew, where he pressed
   await x.done();
 });
 
+test("Rivhit named only a part of the shop: nothing changed, and only he can say that it is so", async ({ browser, baseURL }) => {
+  const db = new Db();
+  db.runs = [{ ...db.runs[0], status: "error", error: "SHORT_LIST: רווחית החזירה רשימה חלקית: היו באתר 726 מוצרים, ורק 150 מהם ברשימה. לא שונה כלום." }];
+  const x = await visit(browser, baseURL, db);
+  await toTab(x.page, "קטלוג");
+  await expect(x.page.getByText("רווחית החזירה רשימה חלקית: היו באתר 726 מוצרים, ורק 150 מהם ברשימה. לא שונה כלום.").first()).toBeVisible(); // and in the list of the runs
+  await expect(x.page.locator("main")).not.toContainText("SHORT_LIST");
+  db.odd["rivhit-sync"] = () => [200, {}];
+  await btn(x.page, "עדכון עכשיו").click();
+  await expect.poll(() => db.of("POST rivhit-sync")).toEqual([{ mode: "sync", what: "both" }]);
+  x.dialogs.answer = false;
+  await btn(x.page, "בדקתי ברווחית, לעדכן בכל זאת").click();
+  expect(x.dialogs.seen).toHaveLength(1);
+  expect(db.of("POST rivhit-sync")).toHaveLength(1);
+  x.dialogs.answer = true;
+  await btn(x.page, "בדקתי ברווחית, לעדכן בכל זאת").click();
+  await expect.poll(() => db.of("POST rivhit-sync")[1]).toEqual({ mode: "sync", what: "both", accept: true });
+  await x.done();
+});
+
 test("before the server has answered nothing is claimed; the number at the top is the whole catalogue's, whatever is searched", async ({ browser, baseURL }) => {
   const db = new Db();
   let open!: () => void;

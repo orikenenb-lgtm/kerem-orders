@@ -550,3 +550,34 @@ test("management: Rivhit is down, an old order gets its customer and goes", asyn
   await noSideways(page);
   await done();
 });
+
+test("management: an order that was typed again the next day says so, and does not go by one slip of the finger", async ({ browser, baseURL }) => {
+  const s = new Server();
+  const at = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const lines = (from: number, to: number) => PRODUCTS.slice(from, to).map((p, i) => ({ id: `${from}-${i}`, product_id: p.id, product_name: p.name, product_sku: "1", unit_price: p.price, quantity: 12 }));
+  const row = (n: number, more: object) => ({ id: `0000000${n}-2222-3333-4444-555555555555`, user_id: USER.id, status: "new", total: 5000, note: "", created_at: at(1), business_name: "כרם טויס", contact_name: "אבי", contact_phone: "", contact_email: "",
+    rivhit_doc_id: null, rivhit_error: null, push_state: null, rivhit_customer_id: null, order_items: lines(0, 5), ...more });
+  s.orders = [row(2, { created_at: at(0), total: 6000, rivhit_customer_id: 301, customer_name: "צעצועי הצפון", push_state: "unsure", order_items: lines(0, 6) }), row(1, { rivhit_error: "Document.New: HTTP 504: x" })];
+  let sent = 0;
+  s.push = () => { sent++; return [200, { ok: true, waiting: true, state: "unsure" }]; };
+  const { page, done } = await open(browser, baseURL, s, {}, "admin/");
+  const old = page.getByTestId("push-00000001"), again = page.getByTestId("push-00000002");
+  await expect(old.getByRole("note")).toContainText("אולי ההזמנה הזאת הוקלדה פעמיים");
+  await expect(old.getByRole("note")).toContainText("צעצועי הצפון");
+  await expect(old.getByRole("note")).toContainText("5 מתוך 5 המוצרים זהים");
+  await expect(again.getByRole("note")).toHaveCount(0);
+  await noSideways(page);
+  const said: string[] = [];
+  page.once("dialog", (d) => { said.push(d.message()); void d.dismiss(); });
+  await old.getByRole("button", { name: "בדיקה ושליחה" }).tap();
+  await expect.poll(() => said.length).toBe(1);
+  expect(said[0]).toContain("פעמיים");
+  expect(sent).toBe(0);
+  page.once("dialog", (d) => void d.accept());
+  await old.getByRole("button", { name: "בדיקה ושליחה" }).tap();
+  await expect.poll(() => sent).toBe(1);
+  // Cancelled: there is nothing left to say.
+  await page.getByLabel("סטטוס הזמנה 00000001").selectOption("cancelled");
+  await expect(old.getByRole("note")).toHaveCount(0);
+  await done();
+});

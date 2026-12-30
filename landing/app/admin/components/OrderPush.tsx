@@ -30,7 +30,7 @@ const WHY: Record<string, string> = {
   ORDER_NO_CUSTOMER: "הכרטיס של הלקוח הזה לא פעיל.",
 };
 
-export default function OrderPush({ o, pushing, onPush, onCustomer }: { o: Row; pushing: boolean; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void }) {
+export default function OrderPush({ o, twin, pushing, onPush, onCustomer }: { o: Row; /** The order that looks like this one, in words (lib/twinOrder.ts). */ twin?: string; pushing: boolean; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -45,10 +45,15 @@ export default function OrderPush({ o, pushing, onPush, onCustomer }: { o: Row; 
     onCustomer(o.id, c);
   };
   // A document for an order that was cancelled is never made by one slip of the finger.
-  const send = () => { if (o.status !== "cancelled" || window.confirm("ההזמנה הזאת בוטלה. לשלוח אותה לרווחית בכל זאת?")) onPush(o.id); };
+  const send = () => {
+    if (o.status === "cancelled" && !window.confirm("ההזמנה הזאת בוטלה. לשלוח אותה לרווחית בכל זאת?")) return;
+    if (twin && !window.confirm(`יש כבר הזמנה דומה מאוד: ${twin}. אם זו אותה הזמנה, היא תירשם ברווחית פעמיים. לשלוח גם את זאת?`)) return;
+    onPush(o.id);
+  };
   return (
     <div data-testid={`push-${o.id.slice(0, 8)}`} style={{ display: "grid", gap: "0.5rem", padding: "0.7rem 0.8rem", marginBottom: "0.8rem", borderRadius: 12, background: tone === "bad" ? "#FFF1F4" : "#FFF9EC", color: tone === "bad" ? "#A10F33" : "#7A4200" }}>
       <p style={line}>{text}</p>
+      {twin && <p role="note" style={{ ...line, color: "#A10F33" }}><strong>⚠ אולי ההזמנה הזאת הוקלדה פעמיים.</strong> יש הזמנה דומה מאוד: {twin}. אם זו אותה הזמנה, אל תשלחו את זאת, ושנו את המצב שלה ל״בוטלה״.</p>}
       <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem" }}>
         <button type="button" onClick={send} disabled={pushing || busy} style={{ ...btn, opacity: pushing ? 0.6 : 1 }}>{pushing ? "בודק ושולח…" : o.push_state || !o.rivhit_error ? "שליחה עכשיו" : "בדיקה ושליחה"}</button>
         <button type="button" onClick={() => setOpen((x) => !x)} aria-expanded={open} disabled={pushing} style={btn}>{open ? "סגירה" : o.rivhit_customer_id ? "החלפת לקוח" : "בחירת לקוח"}</button>
