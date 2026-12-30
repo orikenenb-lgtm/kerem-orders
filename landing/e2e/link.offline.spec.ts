@@ -46,7 +46,7 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, pa
     s.verified.push(route.request().postDataJSON());
     return next(s.verify) ? json(route, 200, theShop) : json(route, 403, { code: 403, error_code: "otp_expired", msg: "Email link is invalid or has expired" });
   });
-  await context.route(/\/rpc\/(app_bootstrap|my_usual|customer_link_\w+|order_approve|orders_to_approve|collect_customer|rivhit_state|quotes_pending|mirror_state)$/, (route) => {
+  await context.route(/\/rpc\/(app_bootstrap|my_usual|customer_link_\w+|order_approve|order_set_customer|order_set_new_customer|manager_customers|orders_to_approve|collect_customer|rivhit_state|quotes_pending|mirror_state)$/, (route) => {
     const name = route.request().url().split("/").pop()!, body = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
     // Whoever signed in by the link is another user, with his own profile.
     if (name === "app_bootstrap") {
@@ -274,7 +274,9 @@ test("an order of a customer waits for a manager: first in the list, two buttons
   await expect(page.locator("[data-testid^=answer-], [data-testid^=push-]").first()).toHaveAttribute("data-testid", "answer-00000002");
   await expect(first.getByRole("button")).toHaveText(["✓ אישור", "לא לאשר"]);
   await expect(page.getByTestId("push-00000002")).toHaveCount(0);
+  // No card: whom he approves nobody knows yet.
   await expect(second).toContainText("לא מקושר לכרטיס ברווחית");
+  await expect(second.getByRole("button")).toHaveText(["בחירת לקוח", "לקוח חדש", "לא לאשר"]);
   await expect(first).not.toContainText("לא מקושר");
   await expect(page.getByTestId("push-00000004")).toHaveText("לא אושרה, ולכן לא תיכנס לרווחית.");
   await noSideways(page);
@@ -293,6 +295,50 @@ test("an order of a customer waits for a manager: first in the list, two buttons
   await expect(page.getByTestId("push-00000003")).toContainText("לא אושרה");
   expect(dialogs).toHaveLength(1);
   expect(s.pushed).toHaveLength(1);
+  await done();
+});
+
+test("an account without a card: the manager says for whom, and only then it can be approved", async ({ browser, baseURL }) => {
+  const s = new Server(), card = { rivhit_id: 301, name: "כרטיס הבדיקה", city: "עיר הבדיקה", phone: "0509990000", discount_percent: 0, user_id: null, last_order_at: null };
+  s.orders = [order(1, { approval: "waiting", customer_name: null }), order(2, { approval: "waiting", customer_name: null })];
+  const put = (n: number, more: Partial<Order>) => () => { Object.assign(s.orders[n], more); return [204, null] as [number, unknown]; };
+  s.answers = {
+    manager_customers: () => [200, [card]], order_approve: () => [200, "approved"], order_set_customer: put(0, { rivhit_customer_id: 301, customer_name: card.name }),
+    order_set_new_customer: () => [400, { code: "P0001", message: "ORDER_CARD_EXISTS", details: card.name, hint: null }],
+  };
+  const { page, dialogs, done } = await open(browser, baseURL, s, "admin/", { role: "manager", width: 360 });
+  const first = page.getByTestId("answer-00000001"), second = page.getByTestId("answer-00000002");
+  await first.getByRole("button", { name: "בחירת לקוח" }).tap();
+  await first.getByRole("button", { name: /כרטיס הבדיקה/ }).tap();
+  await expect(first.getByRole("button")).toHaveText(["✓ אישור", "לא לאשר", "החלפת לקוח"]);
+  await expect(first).not.toContainText("לא מקושר");
+  await first.getByRole("button", { name: "אישור" }).tap();
+  await expect.poll(() => s.pushed).toHaveLength(1);
+  // A new one. There is a card with his telephone: it is not taken without a word.
+  await second.getByRole("button", { name: "לקוח חדש" }).tap();
+  await second.getByLabel("שם הלקוח או העסק (חובה)").fill("לקוח הבדיקה");
+  await second.getByLabel("טלפון").fill("0509990000");
+  await noSideways(page);
+  await fingers(page, "[data-testid^=answer-]");
+  await picture(page, "manager-new-customer");
+  await second.getByRole("button", { name: "שמירת הלקוח" }).tap();
+  await expect(second.getByRole("alert")).toContainText("יש כבר לקוח עם הפרטים האלה: כרטיס הבדיקה");
+  await expect(second.getByRole("button", { name: "אישור" })).toHaveCount(0);
+  s.answers.order_set_new_customer = put(1, { customer_name: "לקוח הבדיקה" });
+  await second.getByLabel("טלפון").fill("0509990001");
+  await second.getByRole("button", { name: "שמירת הלקוח" }).tap();
+  await expect(second.getByRole("button")).toHaveText(["✓ אישור", "לא לאשר", "החלפת לקוח"]);
+  expect(s.rpc.filter((r) => r.name.startsWith("order_set")).map((r) => r.body)).toEqual([
+    { p_order: s.orders[0].id, p_customer: 301 },
+    ...["0509990000", "0509990001"].map((phone) => ({ p_order: s.orders[1].id, p_new: { name: "לקוח הבדיקה", phone, city: "", vat_number: "" } })),
+  ]);
+  // His card was closed in this second: he chooses again.
+  s.answers.order_approve = () => [400, { code: "P0001", message: "ORDER_NO_CARD" }];
+  await second.getByRole("button", { name: "אישור" }).tap();
+  await expect(page.getByText("בחרו לאיזה לקוח ההזמנה, ואשרו שוב.")).toBeVisible();
+  await expect(second.getByRole("button", { name: "בחירת לקוח" })).toBeVisible();
+  // The two orders are alike, so he was asked at each approval.
+  expect(dialogs.every((d) => d.includes("הזמנה דומה מאוד"))).toBe(true);
   await done();
 });
 

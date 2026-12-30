@@ -98,6 +98,8 @@ t("staffErrorText maps server errors to Hebrew", () => {
   assert.match(sa.staffErrorText("INV_BAD_INPUT:level"), /לא תקינה/);
   assert.match(sa.staffErrorText("TypeError: Failed to fetch"), /חיבור/);
   assert.match(sa.staffErrorText(undefined), /נכשלה/);
+  const rule = "נכנסו לחשבון הזה עם קישור אישי של לקוח, ולכן אי אפשר לתת לו הרשאות. פתחו לעובד חשבון חדש.";
+  assert.equal(sa.staffErrorText(rule), rule);
 });
 
 t("formatCost", () => {

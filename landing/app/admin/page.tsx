@@ -22,7 +22,7 @@ import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
 import BackupButton from "./components/BackupButton";
 import MirrorCard from "./components/MirrorCard";
-import OrderPush, { isWaiting, OrderAnswer, type PushFields } from "./components/OrderPush";
+import OrderPush, { isWaiting, OrderAnswer, type Chosen, type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
 import Tiles from "./components/Tiles";
@@ -214,6 +214,7 @@ const ANSWER_WHY: Record<string, string> = {
   ORDER_ANSWERED: "כבר ענו על ההזמנה הזאת.",
   ORDER_CHANGED: "הלקוח שינה את ההזמנה בינתיים. בדקו אותה ואשרו שוב.",
   ORDER_CANCELLED: "ההזמנה בוטלה, ולכן אי אפשר לאשר אותה.",
+  ORDER_NO_CARD: "לחשבון הזה אין כרטיס פעיל ברווחית. בחרו לאיזה לקוח ההזמנה, ואשרו שוב.",
 };
 
 function OrdersTab() {
@@ -351,7 +352,11 @@ function OrdersTab() {
       const why = ANSWER_WHY[error.message];
       setErr(why ?? "התשובה לא נשמרה. בדקו את החיבור ונסו שוב.");
       // Somebody was faster, or it is another order by now: he has to see that.
-      if (why) void load().then(() => setErr(why));
+      if (why) void load().then(() => {
+        setErr(why);
+        // The card was closed after the order was made: its name is no choice any more.
+        if (error.message === "ORDER_NO_CARD") setOrders((os) => os.map((x) => (x.id === id ? { ...x, customer_name: null } : x)));
+      });
       return;
     }
     void askWaiting();
@@ -360,8 +365,8 @@ function OrdersTab() {
     if (yes) void pushToRivhit(id);
   }, [load, pushToRivhit]);
 
-  const setCustomer = useCallback((id: string, c: CustomerCard) => {
-    setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_customer_id: c.rivhit_id, customer_name: c.name } : o)));
+  const setCustomer = useCallback((id: string, c: Chosen) => {
+    setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_customer_id: c.rivhit_id, new_customer: c.added ?? null, customer_name: c.name } : o)));
     void readBack(id);
   }, [readBack]);
 
@@ -426,7 +431,7 @@ function OrdersTab() {
 }
 
 const OrderCard = memo(function OrderCard({ o, twin, pushing, answering, onAnswer, onStatus, onPush, onCustomer }: {
-  o: Order; twin?: string; pushing: boolean; answering: boolean; onAnswer: (id: string, yes: boolean) => void; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void;
+  o: Order; twin?: string; pushing: boolean; answering: boolean; onAnswer: (id: string, yes: boolean) => void; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: Chosen) => void;
 }) {
   return (
     <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
@@ -475,7 +480,7 @@ const OrderCard = memo(function OrderCard({ o, twin, pushing, answering, onAnswe
         </div>
       </div>
 
-      {!!o.order_items?.length && isWaiting(o) && <OrderAnswer o={o} twin={twin} busy={answering} onAnswer={onAnswer} />}
+      {!!o.order_items?.length && isWaiting(o) && <OrderAnswer o={o} twin={twin} busy={answering} onAnswer={onAnswer} onCustomer={onCustomer} />}
       {!o.rivhit_doc_id && !!o.order_items?.length && o.approval !== "waiting" && <OrderPush o={o} twin={twin} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
       {o.rivhit_doc_id && o.push_note && <p role="note" style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: "#A10F33", marginBottom: "0.6rem" }}>⚠ {o.push_note}</p>}
 

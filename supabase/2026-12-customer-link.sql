@@ -363,6 +363,7 @@ create table if not exists public.customer_link_accounts (
   -- "ביטול כל הקישורים", or he got another card. The row stays, so that a second cancelling ends what slipped in during the first. The
   -- next link that he opens begins anew.
   ended_at  timestamptz);
+alter table public.customer_link_accounts add column if not exists ended_at timestamptz; -- where an earlier draft of this file was run
 
 -- One account for a card, also when its link is opened twice in the same second.
 create table if not exists public.customer_link_making (rivhit_id integer primary key, token uuid not null, until timestamptz not null);

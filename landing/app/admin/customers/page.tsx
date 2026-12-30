@@ -211,7 +211,7 @@ export default function CustomersAdminPage() {
     const { data, error } = await supabase.from("profiles").update(change).eq("id", userId).select("role").maybeSingle();
     if (!mountedRef.current) return;
     setSavingFor(null);
-    if (error || data?.role !== role) { say(userId, { at: "role", ok: false, text: "השמירה נכשלה. נסו שוב." }); return; }
+    if (error || data?.role !== role) { say(userId, { at: "role", ok: false, text: inHebrew(error?.message, "השמירה נכשלה. נסו שוב.") }); return; }
     setPeople((ps) => ps.map((x) => (x.id === userId ? { ...x, ...change } : x)));
     say(userId, { at: "role", ok: true, text: role === "agent" ? `נשמר: סוכן עד ${cap}%` : "נשמר: לקוח רגיל" });
   }, [say]);
