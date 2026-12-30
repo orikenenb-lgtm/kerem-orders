@@ -8,7 +8,7 @@ import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "r
 import { createPortal } from "react-dom";
 import ProductImage from "../components/ProductImage";
 import { putInCart, useCart } from "../../lib/cartStore";
-import { runQuery } from "../../lib/catalogQuery";
+import { runQuery, whenIdle } from "../../lib/catalogQuery";
 import type { Catalog, CatalogRow } from "../../lib/catalogStore";
 import { useBought } from "../../lib/lastBought";
 import { canListen, listen, type Ended } from "../../lib/listen";
@@ -106,6 +106,9 @@ function Sheet({ text, setText, fixes, setFixes, onClose, onAdded }: {
       letGo();
     };
   }, []);
+
+  // The names are read before the first letter comes, or that letter would wait for them.
+  useEffect(() => { whenIdle(() => { namesOf(c.rows); }); }, [c.rows]);
 
   const speak = () => {
     const before = text.replace(/\s+$/, "");
@@ -215,9 +218,12 @@ function Line({ r: { line, row, units }, c, fix }: { r: Row; c: Catalog; fix: (f
   );
 }
 
+/** So many answers are shown at once: more of them push the next line off a phone. */
+const FIRST = 4;
 /** The products it may be, and a search for all the others. */
 function Choice({ line, c, not, onPick }: { line: SaidLine; c: Catalog; /** This one it is not. */ not?: string; onPick: (id: string) => void }) {
   const [q, setQ] = useState("");
+  const [all, setAll] = useState(false);
   const found = useMemo(() => {
     if (q.trim().length > 1) return runQuery(c, { text: q, category: "all", sort: "name" }, "member").rows.slice(0, 8);
     return line.options.flatMap((o) => (o.id === not ? [] : c.byId.get(o.id) ?? []));
@@ -226,7 +232,7 @@ function Choice({ line, c, not, onPick }: { line: SaidLine; c: Catalog; /** This
     <div className={css.choice}>
       {found.length > 0 && (
         <ul className={css.options}>
-          {found.map((p) => {
+          {found.slice(0, all ? undefined : FIRST).map((p) => {
             const { pays } = priceOf(p, c);
             return (
               <li key={p.id}>
@@ -239,6 +245,7 @@ function Choice({ line, c, not, onPick }: { line: SaidLine; c: Catalog; /** This
           })}
         </ul>
       )}
+      {!all && found.length > FIRST && <button type="button" onClick={() => setAll(true)} className={css.link}>עוד {num(found.length - FIRST)}</button>}
       <input type="search" value={q} onChange={(e) => setQ(e.target.value)} aria-label={`חיפוש מוצר במקום ״${line.said}״`} placeholder="חיפוש מוצר אחר" autoComplete="off" enterKeyHint="search" data-autoupdate="ignore" className={css.search} />
       {q.trim().length > 1 && !found.length && <p role="status" className={css.say}>לא נמצא מוצר כזה.</p>}
     </div>
