@@ -233,6 +233,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       {asking && kit && <kit.WhoFirst />}
 
       <div ref={bar} className={css.sticky}>
+        <div className={css.searchLine}>
         <div className={css.searchWrap}>
           <svg className={css.searchIcon} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
             <circle cx="10.5" cy="10.5" r="6.5" fill="none" stroke="currentColor" strokeWidth="2.2" />
@@ -259,6 +260,8 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           {input && (
             <button type="button" aria-label="ניקוי החיפוש" onClick={() => { setInput(""); field.current?.focus(); }} className={css.searchClear}>×</button>
           )}
+        </div>
+        {kit && <kit.SayOrder />}
         </div>
         {/* Category chips apply while browsing. A search stays in the category
             he stands in (D-047), and one line says which. All the chips would
