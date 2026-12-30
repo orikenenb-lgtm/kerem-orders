@@ -207,6 +207,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       </section>
       {isManager ? (kit ? <kit.OrderPercent top /> : <div aria-hidden="true" className={css.priceWait} />) : <InfoRow discount={c.discount} />}
 
+      {kit && <div style={{ margin: "0 1rem 0.6rem" }}><kit.SayOrder /></div>}
       <div ref={bar} className={css.sticky}>
         <div className={css.searchWrap}>
           <svg className={css.searchIcon} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
