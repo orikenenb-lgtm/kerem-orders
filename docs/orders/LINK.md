@@ -23,6 +23,19 @@ is also `cancelled`. An answer is given once and cannot be taken back; the custo
 
 This is true for EVERY customer, also one who signs in with a password.
 
+**For which card.** The approval writes the card of the account on the order (`rivhit_customer_id`), and from then on it does not matter what the
+customer writes into his profile or whom his account is linked to. An account without a card cannot be approved: the manager first presses
+"בחירת לקוח" or "לקוח חדש". "לקוח חדש" is refused when a card with this telephone, VAT number or name is there (the customer may have written those
+of somebody else); then the manager chooses it by himself. It knows the cards of the last sync: a card that the office opened in Rivhit since
+then, with the same telephone, is found by `rivhit-push` and taken, and its name stands on the order. The choice is for this order. For good:
+link the account in ניהול ← לקוחות.
+
+**The mail.** The page asks for it. When it was closed too soon, or the mail did not leave, the job does it, from a minute after the order
+(`orders_to_tell`, every 2 minutes with `orders-push-2m`; after a mail that did not leave, 15 minutes later).
+
+**Orders of customers from before the SQL** (`approval` is null) go out as before, and take no more lines from him. Those that were
+cancelled or have no line become `declined` and never go, except one that may be in Rivhit already (it was asked for, without an answer).
+
 ## Somebody who should not have it has the link
 
 He can order in the name of the customer (a manager has to approve), and see that customer's prices, orders and usual products. Nothing else:
@@ -31,13 +44,21 @@ no debts, no other customer, no other card. Card → "ביטול כל הקישו
 - every link of the card, also one that is being opened in that second;
 - every session of the account, also the customer's own (he signs in again);
 - a one-time token that was not used yet;
-- a password, address, Google sign-in or second factor that was set since a link was opened first. If the customer had a password of his own
+- a password, address, Google sign-in, second factor, passkey or consent to another app that was given since a link was opened first. If the customer had a password of his own
   and it was changed meanwhile, it is ended too, and the screen says that he has to choose a new one ("שכחתי סיסמה", or by hand for a phone account).
 
 What stays for up to an hour: a token that the browser holds already goes on READING what it could read (its life is one hour, and the
-database does not ask about it). It orders nothing (`SESSION_ENDED`) and `my_usual` says nothing.
+database does not ask about it). It orders nothing, adds nothing to an order and changes nothing in the profile (`SESSION_ENDED`), and `my_usual` says nothing.
 
-An account that a link opened and that becomes an agent, a manager or a worker, or gets another card, loses all its sessions at that moment.
+A sign-in that Supabase Auth had begun in that second may still get a session. The job looks after a minute and ends it, with a password or an
+address that it set. Pressing "ביטול כל הקישורים" again always ends all sessions of the account.
+
+Somebody else signed up meanwhile with the address that the account had: the account gets an address that nobody can use, and no password. He
+comes in by a new link.
+
+An account that gets another card loses all its sessions at that moment; a token that is out already reads the prices of the new card for up to
+an hour. **An account that a link opened never becomes an agent, a manager or a worker**, until an hour after "ביטול כל הקישורים": its token
+would be one of a manager. The manager reads: open a new account for him.
 
 ## Limits
 
@@ -46,8 +67,10 @@ hour. An error of the database is always a no.
 
 ## Putting it up, in this order
 
-1. `supabase/2026-12-customer-link.sql`, on staging in a rolled-back block first. It stops by itself if `postgres` may not end sessions there. After
-   it, do not run `2026-12-orders-for-customers.sql` or `2026-12-order-prices-and-new-customers.sql` again. **From this moment the orders of
+1. `supabase/2026-12-customer-link.sql`, on staging in a rolled-back block first. It stops by itself if `postgres` may not end sessions there, or
+   if row security would hide them from it. **All of it in one transaction, with `set local lock_timeout = '3s'` before it** (the file cannot say
+   that itself: it has no `begin` and no `commit`, and needs none, so it also runs inside a `do` block). It locks `orders`, `order_items`,
+   `profiles`, `staff_access` and `quote_access` until the end of the transaction. A lock timeout: nothing has changed, run it again. After it, do not run `2026-12-orders-for-customers.sql` or `2026-12-order-prices-and-new-customers.sql` again. **From this moment the orders of
    customers wait for an approval**, and only the site of step 4 has the buttons. So the steps follow one after the other. For one that comes in
    between: `select public.order_approve(...)` cannot be used in the SQL editor (it asks who the manager is); it waits for the site.
 2. The function `rivhit-push`, `verify_jwt` as before. Not before 1.
@@ -61,11 +84,37 @@ In Supabase Auth nothing has to be changed. The one-time token uses the email pr
 
 - No more sign-ins by link: `update public.customer_links set cancelled_at = now() where cancelled_at is null;` (sessions stay), or take the function down: the page then says "לא הצלחנו להתחבר" with the telephone.
 - One customer, with his sessions: the button on his card.
-- No approval any more, everything goes as before: run `2026-12-order-prices-and-new-customers.sql` again, and its `orders_push_due` out of
-  `2026-12-orders-for-customers.sql`. **First answer every order that waits**, or they all go to Rivhit:
-  `select id, customer_name, total from public.orders where approval = 'waiting' and status <> 'cancelled';`
-  Then drop the trigger of the lines: `drop trigger trg_order_item_of_customer on public.order_items;`
-- Back: the site (revert), then the functions, then the SQL as above. The new columns and tables can stay.
+
+## Back: no approval any more, everything goes as before
+
+In this order. The SQL is first: the moment the buttons are gone, no order may wait for them any more.
+
+1. Answer every order that waits, on the site:
+   `select id, customer_name, total from public.orders where approval = 'waiting' and status <> 'cancelled';`
+2. Right after it the SQL, in one transaction: all of `2026-12-order-prices-and-new-customers.sql` again, and then this. What was declined never goes; what
+   came in after step 1 goes only when a manager presses "שליחה עכשיו".
+
+<!-- back: supabase/tests/customer-link-race.sh runs this block -->
+```sql
+-- As in 2026-12-orders-for-customers.sql.
+create or replace function public.orders_push_due() returns setof uuid
+language sql stable security definer set search_path to 'public' as $$
+  select o.id from public.orders o
+  where o.rivhit_doc_id is null and o.push_state in ('waiting', 'unsure') and o.status <> 'cancelled'
+    and o.push_next_at <= now() and (o.push_lease is null or o.push_lease <= now())
+    and exists (select 1 from public.order_items i where i.order_id = o.id)
+  order by o.created_at, o.id limit 50
+$$;
+drop trigger if exists trg_order_item_of_customer on public.order_items;
+update public.customer_links set cancelled_at = now() where cancelled_at is null;
+update public.orders set push_state = null where approval in ('waiting', 'declined') and rivhit_doc_id is null;
+```
+
+3. The functions: `rivhit-push` from before, and `customer-link` down.
+4. The site (revert).
+
+The new columns, tables and the other triggers can stay: whoever came in by a link is still signed in, and still must not become a manager.
+One customer out: "ביטול כל הקישורים" on his card, before step 4.
 
 ## Look
 
@@ -79,5 +128,6 @@ select at, sum(n), count(*) from public.customer_link_misses group by 1 order by
 
 ## Tests
 
-`supabase/tests/customer-link.test.sql` (rules and rights), `supabase/tests/customer-link-race.sh` (two at the same moment), `landing/tests/customerLink.test.mjs`
+`supabase/tests/customer-link.test.sql` (rules and rights), `supabase/tests/customer-link-race.sh` (two at the same moment, the file in one
+transaction, a server where it must stop, the way back), `landing/tests/customerLink.test.mjs`
 (the function), `landing/tests/orderApproval.test.mjs` (`rivhit-push`), `landing/e2e/link.offline.spec.ts` and `usual.offline.spec.ts` (the screens).
