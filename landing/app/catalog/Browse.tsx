@@ -19,6 +19,7 @@ import { featureFlags } from "../../lib/featureFlags";
 import { gridColumns, GridDensityPicker, useGridDensity, type GridDensity } from "../../lib/gridDensity";
 import { currentUid } from "../../lib/identity";
 import { useShopCatalog } from "../../lib/orderFor";
+import { useAsking } from "../../lib/newOrder";
 import { regularPrice } from "../../lib/pricing";
 import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
@@ -64,7 +65,7 @@ const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מו
  *  `onOpen`: a card was tapped, and this view is already remembered. */
 const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogReturn | null; onOpen: OpenCard }) {
   const c = useShopCatalog();
-  const { isManager } = useAuth(), kit = useManagerKit(isManager);
+  const { isManager } = useAuth(), kit = useManagerKit(isManager), asking = useAsking();
   const { vatIncluded } = useShopSettings();
   const [input, setInput] = useState(restored?.input ?? "");
   const [category, setCategory] = useState(restored?.activeCat ?? "all");
@@ -205,7 +206,8 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           </ul>
         </div>
       </section>
-      {isManager ? (kit ? <kit.OrderPercent top /> : <div aria-hidden="true" className={css.priceWait} />) : <InfoRow discount={c.discount} />}
+      {isManager ? <div className={css.orderRow}>{kit && <><kit.WhoMark /><kit.OrderPercent top /></>}</div> : <InfoRow discount={c.discount} />}
+      {asking && kit && <kit.WhoFirst />}
 
       <div ref={bar} className={css.sticky}>
         <div className={css.searchWrap}>

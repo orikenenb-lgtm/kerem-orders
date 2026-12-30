@@ -42,7 +42,7 @@ export function OrderPercent({ top }: { /** Above the list. */ top?: boolean }) 
   const button = useRef<HTMLButtonElement>(null);
   const close = () => { setOpen(false); setBad(false); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
   return (
-    <section aria-label="מחיר ההזמנה" className={top ? `${css.box} ${css.top}` : css.box} data-on={pct > 0 ? "" : undefined}>
+    <section aria-label="מחיר ההזמנה" className={top ? `${css.box} ${css.top}` : css.box} data-on={pct > 0 ? "" : undefined} data-open={open ? "" : undefined}>
       <button ref={button} type="button" aria-expanded={open} onClick={() => (open ? close() : setOpen(true))} className={css.head}>
         <span>מחיר</span><b>{pct > 0 ? `הנחה של ${pct}% לכל ההזמנה` : "רגיל"}</b><span aria-hidden="true">{open ? "✕" : "✎"}</span>
       </button>

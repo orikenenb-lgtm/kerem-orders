@@ -9,7 +9,9 @@ import { useAuth } from "../../../lib/auth";
 import { useCart, wantCart } from "../../../lib/cartStore";
 import { MONEY_PAGES } from "../../../lib/config";
 import { featureFlags as ff } from "../../../lib/featureFlags";
+import { startOrder } from "../../../lib/newOrder";
 import { countHe } from "../../../lib/ui";
+import { opensHere } from "../../product/address";
 import css from "./ManagerHome.module.css";
 
 const PLACES = [
@@ -32,8 +34,8 @@ export default function ManagerHome() {
           <span aria-hidden="true" className={css.bigIcon}>▶</span><span><b>המשך ההזמנה</b><small>{countHe(products, "מוצר אחד בפנים", "מוצרים בפנים")}</small></span>
         </Link>
       )}
-      <Link href="/catalog" className={css.big}>
-        <span aria-hidden="true" className={css.bigIcon}>🛒</span><span><b>{products > 0 ? "הוספת מוצרים" : "הזמנה חדשה"}</b><small>{products > 0 ? "חזרה לקטלוג" : "בוחרים מוצרים, ובסוף את הלקוח"}</small></span>
+      <Link href="/catalog" onClick={(e) => { if (opensHere(e)) startOrder(); }} className={css.big}>
+        <span aria-hidden="true" className={css.bigIcon}>🛒</span><span><b>{products > 0 ? "הוספת מוצרים" : "הזמנה חדשה"}</b><small>{products > 0 ? "חזרה לקטלוג" : "בוחרים לקוח, ואז מוצרים"}</small></span>
       </Link>
       <ul className={css.grid}>
         {PLACES.map((x) => x.on && (

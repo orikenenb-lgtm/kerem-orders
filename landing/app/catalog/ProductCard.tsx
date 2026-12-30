@@ -184,7 +184,8 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
               </button>
             )}
           </div>
-          {displaySold && (
+          {/* For a manager one press opens an empty field, and the line above says how many a pack has. */}
+          {displaySold && !typing && (
             <div className={css.hint}>
               {"\u200e+1 "}{packName}
             </div>

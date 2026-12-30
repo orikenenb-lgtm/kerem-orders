@@ -3,9 +3,10 @@
 .tile { width: 100%; min-height: 48px; display: grid; align-content: center; gap: 0.05rem; padding: 0.3rem 0.4rem; border: 1.5px solid #E2D8F5; border-radius: 14px; background: #FAF7FF; line-height: 1.25; text-align: center; cursor: pointer; }
 .tile span { font-size: 0.78rem; color: #5B4A7A; }
 .tile b { font-size: 0.86rem; font-weight: 700; color: #5B21B6; }
-.tile[data-known] { border-color: #E9B44C; background: #FFF6E5; }
-.tile[data-known] span { color: #6B4A12; }
-.tile[data-known] b { font-size: 0.95rem; color: #251541; }
+.tile[data-known] { padding-inline: 0.15rem; border-color: #E9B44C; background: #FFF6E5; }
+/* What he looks for first, so it is read with a tablet on the counter. */
+.tile[data-known] span { font-size: 0.95rem; color: #6B4A12; }
+.tile[data-known] b { font-size: 1.06rem; line-height: 1.2; color: #251541; }
 .inLine { min-height: 44px; margin-block: -0.25rem; padding: 0; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0 0.4rem; border: none; background: none; font-size: 0.85rem; color: #6B4A12; text-align: start; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .dialog { width: min(460px, calc(100vw - 24px)); max-height: min(86dvh, 760px); margin: auto; padding: 0; border: none; border-radius: 20px; background: #fff; overflow-y: auto; overscroll-behavior: contain; }
 .dialog::backdrop { background: rgba(39, 22, 63, 0.55); }

@@ -1,10 +1,14 @@
 "use client";
 
-// For whom is this order? Asked at its end, in the cart: a customer Rivhit knows, or a new one. Only managers see it, and it is
-// loaded only for them (managerKit.ts).
+// For whom is this order? A customer Rivhit knows, or a new one. Asked when an order begins (WhoFirst, one step that can be skipped:
+// without him nobody knows what he bought before), and at its end, in the cart. Between the two only a mark says that he was chosen,
+// and not his name (D-035). Only managers see it, and it is loaded only for them (managerKit.ts).
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { addCustomer, chooseCustomer, clearCustomer, findCustomers, useOrderFor, useTerms, type CustomerCard, type NewCustomer, type OrderFor } from "../../lib/orderFor";
+import { askForWhom, asked } from "../../lib/newOrder";
+import win from "./boughtBefore.module.css";
 import css from "./orderFor.module.css";
 
 const where = (c: { city: string | null; rivhit_id: number }) => [c.city?.trim(), `לקוח ${c.rivhit_id}`].filter(Boolean).join(" · ");
@@ -124,4 +128,54 @@ export default function OrderForBox() {
       {err && <p role="alert" className={css.say}>{err}</p>}
     </section>
   );
+}
+
+/** The mark over the products: chosen or not. Whoever wants to see him, or another one, presses it. */
+export function WhoMark() {
+  const f = useOrderFor();
+  return (
+    <button type="button" aria-haspopup="dialog" onClick={askForWhom} className={css.mark} data-chosen={f ? "" : undefined}>
+      <span aria-hidden="true">👤</span>{f ? <>הלקוח נבחר <span aria-hidden="true">✓</span></> : "לאיזה לקוח?"}
+    </button>
+  );
+}
+
+/** The first step of an order. */
+export function WhoFirst() {
+  const f = useOrderFor();
+  const box = useRef<HTMLDialogElement>(null);
+  const [fresh, setFresh] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState(false);
+  useEffect(() => {
+    const d = box.current;
+    if (!d || d.open) return;
+    d.showModal();
+    // With a finger the last customers are right here, and the keyboard would cover them.
+    if (window.matchMedia("(pointer: fine)").matches) d.querySelector("input")?.focus();
+  }, []);
+  const close = () => box.current?.close();
+  const pick = async (c: CustomerCard) => {
+    setBusy(true); setBad(false);
+    const ok = await chooseCustomer(c).catch(() => false);
+    setBusy(false); setBad(!ok);
+    if (ok) close();
+  };
+  return createPortal(
+    // The cart listens to the keys of the whole page; what is pressed in here is not for it.
+    <dialog ref={box} aria-label="לאיזה לקוח ההזמנה?" onClose={asked} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === box.current) close(); }} className={win.dialog}>
+      <div className={win.inside}>
+        <div className={win.head}>
+          <h2 className={win.title}>לאיזה לקוח ההזמנה?</h2>
+          <button type="button" onClick={close} aria-label="סגירה" className={win.close}>×</button>
+        </div>
+        {f && !fresh && <button type="button" onClick={close} className={css.keep}>להמשיך עם {f.name}</button>}
+        {fresh ? <NewCustomerForm was={f?.added} onDone={(c) => { addCustomer(c); close(); }} /> : <CustomerSearch onPick={(c) => void pick(c)} busy={busy} />}
+        {bad && <p role="alert" className={win.bad}>המחירים של הלקוח לא נטענו, ולכן הוא לא נבחר. נסו שוב.</p>}
+        <div className={css.head}>
+          <button type="button" onClick={() => { setBad(false); setFresh(!fresh); }} className={win.all}>{fresh ? "חזרה לחיפוש" : "לקוח חדש"}</button>
+          <button type="button" onClick={() => { clearCustomer(); close(); }} className={win.all}>בלי לקוח בינתיים</button>
+        </div>
+      </div>
+    </dialog>, document.body);
 }

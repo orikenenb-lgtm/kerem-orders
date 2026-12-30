@@ -25,9 +25,9 @@ class Server {
   buyers: unknown[] = [];
   asked: number[] = [];
 }
-async function open(browser: Browser, baseURL: string | undefined, s: Server, cart: unknown = { [CAR.id]: line(CAR, 3) }, path = "catalog/") {
+async function open(browser: Browser, baseURL: string | undefined, s: Server, cart: unknown = { [CAR.id]: line(CAR, 3) }, path = "catalog/", size?: { width: number; height: number }) {
   const { defaultBrowserType: _, ...phone } = devices["Pixel 7"];
-  const context = await browser.newContext({ ...phone, baseURL, locale: "he-IL" });
+  const context = await browser.newContext({ ...phone, ...(size ? { viewport: size, screen: size } : {}), baseURL, locale: "he-IL" });
   await mockSupabase(context, { rocket: true, shop: s.shop });
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
   await context.route(/\/rpc\/(manager_customers|bought_before|bought_by|order_set_customer|rivhit_state|app_bootstrap|quotes_pending)$/, (route) => {
@@ -48,7 +48,7 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, ca
       return json(route, 204, null);
     }
     s.searches.push(body.p_q);
-    return json(route, 200, body.p_q ? s.cards.filter((c) => `${c.name} ${c.rivhit_id}`.includes(body.p_q)) : []);
+    return json(route, 200, body.p_q ? s.cards.filter((c) => `${c.name} ${c.rivhit_id}`.includes(body.p_q)) : s.cards.filter((c) => c.last_order_at));
   });
   await context.route(/\/rest\/v1\/(orders|order_items)/, (route) => {
     const r = route.request(), body = r.postDataJSON?.() as Record<string, unknown> | Record<string, unknown>[] | null;
@@ -72,6 +72,8 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, ca
   return { page, done: async () => { expect(errors).toEqual([]); await context.close(); } };
 }
 const box = (page: Page) => page.getByRole("region", { name: "לקוח ההזמנה" });
+/** The first step of an order. */
+const who = (page: Page) => page.getByRole("dialog", { name: "לאיזה לקוח ההזמנה?" });
 const drawer = (page: Page) => page.getByRole("dialog", { name: "עגלת הקניות" });
 const pick = async (page: Page, within: ReturnType<typeof box>, q: string, name: string) => {
   await within.getByRole("button", { name: /בחירת לקוח|החלפה/ }).tap();
@@ -121,8 +123,9 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   // Nothing was changed by hand, and then the order is written as it always was.
   expect(Object.keys(s.items[0])).not.toContain("manual_price");
   expect(Object.keys(s.orders[0])).not.toContain("new_customer");
-  // The next order is not for him by accident.
+  // The next order is not for him by accident: it begins with the question for whom.
   await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
+  await who(page).getByRole("button", { name: "בלי לקוח בינתיים" }).tap();
   await expect(price(page, CAR.id)).toContainText("₪38.00");
   await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
   await page.keyboard.type("1");
@@ -130,6 +133,55 @@ test("a customer is chosen: his prices everywhere, a small sum goes, and the ord
   await openCart(page);
   await expect(box(page)).toContainText("לאיזה לקוח ההזמנה?");
   await done();
+});
+
+test("a new order asks for whom, once: then his last purchase and his prices stand on every product, and his name does not", async ({ browser, baseURL }) => {
+  const s = new Server();
+  s.cards[0].last_order_at = "2026-12-20T10:00:00Z" as never;
+  s.before = { as_of: null, complete: true, products: { [CAR.id]: [["invoice", "2026-11-03", 144, 26]] } };
+  for (const size of [undefined, { width: 800, height: 1280 }]) {
+    const { page, done } = await open(browser, baseURL, s, {}, "", size);
+    const mark = page.getByRole("button", { name: /^(הלקוח נבחר|לאיזה לקוח\?)/ });
+    await page.locator("main").getByRole("link", { name: /הזמנה חדשה/ }).tap();
+    // The last customers are here at once, and no keyboard covers them.
+    const his = who(page).getByRole("button", { name: /צעצועי הצפון/ });
+    await expect(his).toBeVisible();
+    await expect(who(page).getByRole("searchbox")).not.toBeFocused();
+    for (const x of await who(page).getByRole("button").all()) expect((await x.boundingBox())!.height).toBeGreaterThanOrEqual(43.5);
+    await noSideways(page);
+    await his.tap();
+    await expect(who(page)).toHaveCount(0);
+    await expect(price(page, CAR.id).locator("button[aria-haspopup=dialog]")).toHaveText("קנה 3.11.26144 יח׳ · ₪26.00");
+    await expect(price(page, CAR.id)).toContainText("₪30.00");
+    await expect(page.getByText("צעצועי הצפון")).toHaveCount(0);
+    await expect(mark).toHaveText(/הלקוח נבחר/);
+    await noSideways(page);
+    // Another one, from the mark, and then none.
+    await mark.tap();
+    await expect(who(page).getByRole("button", { name: "להמשיך עם צעצועי הצפון" })).toBeVisible();
+    await who(page).getByRole("searchbox").fill("עכו");
+    await who(page).getByRole("button", { name: /קיוסק עכו/ }).tap();
+    await expect(price(page, CAR.id)).toContainText("₪38.00");
+    await expect(mark).toHaveText(/הלקוח נבחר/);
+    await mark.tap();
+    await who(page).getByRole("button", { name: "בלי לקוח בינתיים" }).tap();
+    await expect(mark).toHaveText(/לאיזה לקוח\?/);
+    // From the menu, on the very page that it leads to; and a customer nobody knows yet.
+    const again = async () => { await page.getByRole("button", { name: "הזמנות, מסכים" }).tap(); await page.getByRole("navigation", { name: "תפריט הניהול" }).getByRole("link", { name: /הזמנה חדשה/ }).tap(); };
+    await again();
+    await who(page).getByRole("button", { name: "לקוח חדש" }).tap();
+    await who(page).getByLabel(/שם הלקוח/).fill("חנות חדשה");
+    await who(page).getByRole("button", { name: "שמירת הלקוח" }).tap();
+    await expect(mark).toHaveText(/הלקוח נבחר/);
+    // In the middle of an order it is not asked again.
+    await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
+    await page.keyboard.type("2");
+    await page.keyboard.press("Enter");
+    await again();
+    await expect(page.getByRole("button", { name: "הזמנות, מסכים" })).toHaveAttribute("aria-expanded", "false");
+    await expect(who(page)).toHaveCount(0);
+    await done();
+  }
 });
 
 test("a quantity is typed: the field is empty and has the cursor, on the card, in the cart and on the product", async ({ browser, baseURL }) => {
@@ -435,6 +487,7 @@ test("a percentage for the whole order and a price by hand: they stay over a rel
   await sameSum(s, shown);
   // The next order begins with the ordinary prices.
   await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
+  await who(page).getByRole("button", { name: "סגירה" }).tap();
   await expect(order.getByRole("button")).toHaveText(/מחיר\s*רגיל/);
   await expect(price(page, CAR.id)).toContainText("₪38.00");
   await expect(price(page, LEGO.id)).toContainText("₪60.00");

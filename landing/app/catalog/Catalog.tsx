@@ -16,6 +16,7 @@ import { whenIdle } from "../../lib/catalogQuery";
 import { cameFromProductPage, clearCatalogReturn, readCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
+import { startOrder } from "../../lib/newOrder";
 import { leaveProducts, openProduct, opensHere, productHref, productInAddress, useOpenProduct } from "../product/address";
 import type ProductViewType from "../product/ProductView";
 import Browse, { hold, spotOf, type Spot } from "./Browse";
@@ -154,7 +155,7 @@ export default function Catalog() {
             </p>
             {placed.pushed && <InRivhit pushed={placed.pushed} />}
             <div className={css.placedActions}>
-              <button onClick={() => setPlaced(null)} className={css.btnGhost}>להזמנה נוספת</button>
+              <button onClick={() => { setPlaced(null); if (placed.forWhom) startOrder(); }} className={css.btnGhost}>להזמנה נוספת</button>
               {/* Only a manager's order has a customer: the page of the print is his. */}
               {placed.forWhom && <button onClick={() => router.push(`/admin/print/?order=${placed.id}`)} className={css.btnGhost}>🖨 הדפסה</button>}
               <button onClick={() => router.push("/account")} className={css.btnPrimary}>ההזמנות שלי</button>

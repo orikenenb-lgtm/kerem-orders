@@ -9,6 +9,8 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MONEY_PAGES } from "../../lib/config";
 import { featureFlags as ff } from "../../lib/featureFlags";
+import { startOrder } from "../../lib/newOrder";
+import { opensHere } from "../product/address";
 import NumberPad from "./NumberPad";
 import css from "./ManagerMenu.module.css";
 
@@ -68,7 +70,7 @@ export default function ManagerMenu() {
           {GROUPS[at].items.map((x) => x.on !== false && (
             <li key={x.href}>
               {/* The page he is on already: the panel closes, nothing else happens. */}
-              <Link href={x.href} onClick={() => setOpen(null)} aria-current={path === x.href ? "page" : path === x.also ? "true" : undefined} className={css.item}>
+              <Link href={x.href} onClick={(e) => { setOpen(null); if (x.href === "/catalog" && opensHere(e)) startOrder(); }} aria-current={path === x.href ? "page" : path === x.also ? "true" : undefined} className={css.item}>
                 <span aria-hidden="true" className={css.icon}>{x.icon}</span><span><b>{x.name}</b><small>{x.what}</small></span>
               </Link>
             </li>

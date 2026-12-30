@@ -25,5 +25,11 @@
 .name { flex: 1 1 100%; font-weight: 700; font-size: 1rem; overflow-wrap: anywhere; }
 .pill { font-size: 0.8rem; font-weight: 700; color: #176B43; background: #D8F5EB; border-radius: 999px; padding: 0.1rem 0.6rem; }
 .link { border: none; background: none; color: #5B21B6; font: inherit; font-weight: 700; text-decoration: underline; min-height: 44px; padding: 0 0.3rem; cursor: pointer; }
+/* Over the products: for whom, without his name. As high as the price beside it. */
+.mark { flex: 1 1 auto; min-height: 47px; display: flex; align-items: center; gap: 0.5rem; padding: 0 0.85rem; border: 1.5px solid #E9B44C; border-radius: 14px; background: #FFF6E5; color: #251541; font-family: var(--font-assistant), Assistant, sans-serif; font-size: 0.95rem; font-weight: 700; text-align: start; cursor: pointer; }
+.mark[data-chosen] { background: #fff; border-color: #E2D8F5; font-weight: 400; }
+.keep { min-height: 56px; padding: 0.5rem 1rem; border: none; border-radius: 16px; background: #6D28D9; color: #fff; font: inherit; font-size: 1.1rem; font-weight: 700; overflow-wrap: anywhere; cursor: pointer; }
+.mark:focus-visible, .keep:focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
+@media print { .mark { display: none; } }
 .box :is(button, input):focus-visible, .search :is(button, input):focus-visible { outline: 3px solid #6D28D9; outline-offset: 2px; }
 .change:disabled, .row:disabled { opacity: 0.6; }

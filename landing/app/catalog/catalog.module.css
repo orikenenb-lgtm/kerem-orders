@@ -220,14 +220,24 @@
 }
 
 /* On a phone the products come first: the banner is one line beside the button of the tools. Its title is still read out. */
-/* The place of "מחיר" (orderPrice.module.css), until it is here. */
-.priceWait {
-  height: 47px;
+/* A manager's order: for whom, and at what price. Its place is kept until they are here. On a phone two whole products stand under
+   it on the first screen (e2e/phone.offline.spec.ts). */
+.orderRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-height: 47px;
   margin: 0.5rem 0;
 }
 @media screen and (max-width: 639px) {
-  .priceWait {
+  .orderRow {
     margin: -0.5rem 0 0;
+  }
+}
+@media print {
+  .orderRow {
+    display: none;
   }
 }
 .phoneLine {
