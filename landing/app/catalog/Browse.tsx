@@ -29,7 +29,7 @@ import { ils, num } from "../../lib/ui";
 import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
 import { useManagerKit } from "./managerKit";
-import ProductCard, { cx, type OpenCard } from "./ProductCard";
+import ProductCard, { cx, lastRounded, type OpenCard } from "./ProductCard";
 import css from "./catalog.module.css";
 
 // 2026-11 premium redesign: pastel tints rotated across category chips.
@@ -61,6 +61,9 @@ const ffCatSheet = featureFlags.ff_category_sheet;
 const CAT_CHIPS_COLLAPSED = 6;
 
 const countLabel = (n: number) => (n === 1 ? "מוצר אחד" : `${num(n)} מוצרים`);
+
+/** All that is in the cart. */
+const units = () => Object.values(getCart()).reduce((n, l) => n + l.qty, 0);
 
 /** `restored`: the view he left on the way to a product page (lib/catalogReturn.ts).
  *  `onOpen`: a card was tapped, and this view is already remembered. */
@@ -103,13 +106,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
 
   // What he typed before the code was here: the field shows it, and nobody has looked for it yet.
   const field = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => { if (field.current?.value) setInput(field.current.value); }, []);
+  /** How many units were in the cart when the words were written. */
+  const wrote = useRef(0);
+  useLayoutEffect(() => { if (field.current?.value) setInput(field.current.value); wrote.current = units(); }, []);
 
   // A manager who gave a product its quantity looks for the next one: the words that found it are done, and a press on the field
   // (or "הבא" on the number pad) empties it.
-  const units = () => Object.values(getCart()).reduce((n, l) => n + l.qty, 0);
-  const wrote = useRef(-1);
-  const nextProduct = () => { if (isManager && input && wrote.current >= 0 && units() !== wrote.current) { setInput(""); wrote.current = units(); } };
+  /** With the words the card is gone, and what it said about its quantity: said here once more, until he writes. */
+  const [said, setSaid] = useState<{ name: string; units: number } | null>(null);
+  const nextProduct = () => { if (isManager && input && units() !== wrote.current) { setInput(""); wrote.current = units(); setSaid(lastRounded()); } };
 
   const bar = useRef<HTMLDivElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -159,6 +164,12 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   // He writes the name of a category: "מבצעים" is in no product, and in the category there are 145. (A manager is not offered the one he stands in: it took the place of a row.)
   const words = normalizeHe(text);
   const named = searching && words.length >= 3 ? c.categories.filter((x) => !(isManager && x.category === activeCat) && ` ${normalizeHe(x.category)}`.includes(` ${words}`)) : [];
+
+  const toCategory = (x: (typeof named)[number]) => (
+    <button key={x.category} type="button" onClick={() => { setInput(""); choose(x.category); }} className={cx(css.chip, css.chipAll)}>
+      {isManager && "קטגוריה: "}{x.category} <span className={css.chipCount}>({x.n})</span>
+    </button>
+  );
 
   // The price-bucket row and the tools row ("בשורה" + "מיון"). With
   // ff_lean_sticky they render right UNDER the sticky block, so they are there
@@ -248,7 +259,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             aria-label="חיפוש מוצר לפי שם, קוד פריט או ברקוד"
             placeholder={activeCat === "all" ? "חיפוש לפי שם, קוד פריט או ברקוד…" : `חיפוש ב״${activeCat}״…`}
             value={input}
-            onChange={(e) => { setInput(e.target.value); wrote.current = units(); }}
+            onChange={(e) => { setInput(e.target.value); setSaid(null); wrote.current = units(); }}
             onFocus={nextProduct}
             // Wave 5 (ff_mobile_polish): a real search keyboard, and Enter closes
             // it instead of doing nothing — the results already follow every letter.
@@ -267,12 +278,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
             chips took three rows at 390px. Expanded, the row wraps so all 24 are
             laid out at once — but CAPPED at 38vh and scrolled internally, which
             keeps products visible and the close button on screen. */}
+        {said && <p role="status" className={css.said}><b>{said.name}:</b> עיגלנו ל־{num(said.units)} יח׳, מארזים שלמים</p>}
         {catsExpanded && catToggle && <div style={{ marginTop: "0.35rem" }}>{catToggle}</div>}
-        {searching && activeCat !== "all" && ready && (
+        {searching && ready && (activeCat !== "all" || (isManager && named.length > 0)) && (
           <div className={css.within}>
-            <span className={css.withinText}>{found.only ? <>מחפשים רק ב<b>״{activeCat}״</b></> : found.notHere ? <>אין ב<b>״{activeCat}״</b>. מוצג מה שיש בקטגוריות אחרות</> : everywhere === text ? "מוצג מכל הקטגוריות" : <>אין ב<b>״{activeCat}״</b></>}</span>
+            {activeCat !== "all" && <span className={css.withinText}>{found.only ? <>מחפשים רק ב<b>״{activeCat}״</b></> : found.notHere ? <>אין ב<b>״{activeCat}״</b>. מוצג מה שיש בקטגוריות אחרות</> : everywhere === text ? "מוצג מכל הקטגוריות" : <>אין ב<b>״{activeCat}״</b></>}</span>}
             {found.only && <button type="button" onClick={() => setEverywhere(text)} className={css.withinBtn}>בכל הקטגוריות{found.more > 0 ? ` (עוד ${num(found.more)})` : ""}</button>}
             {everywhere === text && <button type="button" onClick={() => setEverywhere(null)} className={css.withinBtn}>רק ב״{activeCat}״</button>}
+            {/* For a manager in this line too: a line of its own took the place of the first products, over the keyboard. */}
+            {isManager && named.map(toCategory)}
           </div>
         )}
         {!searching && (c.categories.length > 0 ? (
@@ -318,19 +332,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       {ffLeanSticky && <div data-closed={toolsOpen ? undefined : ""} className={cx(css.tools, lean)} style={{ marginTop: 0, paddingBottom: "0.3rem" }}>{belowBar}</div>}
 
       {/* As long as the screen, or an answer of two products leaves nothing to scroll and the bar can not go up. */}
-      <div ref={results} style={{ minHeight: isManager && searching ? "100vh" : undefined }}>
+      <div ref={results} data-low={isManager && searching ? "" : undefined} style={{ minHeight: isManager && searching ? "100vh" : undefined }}>
         {/* The names of the products are h3. */}
         <h2 className={css.srOnly}>המוצרים</h2>
         <p role="status" className={css.srOnly}>{ready ? countLabel(total) : ""}</p>
         {c.offline && <p role="status" className={css.offline}>אין חיבור כרגע. מוצג הקטלוג מהביקור האחרון.</p>}
-        {named.length > 0 && (
+        {!isManager && named.length > 0 && (
           <div className={cx(css.fuzzy, css.named)}>
             {named.length === 1 ? "קטגוריה בשם הזה:" : "קטגוריות בשם הזה:"}
-            {named.map((x) => (
-              <button key={x.category} type="button" onClick={() => { setInput(""); choose(x.category); }} className={cx(css.chip, css.chipAll)}>
-                {x.category} <span className={css.chipCount}>({x.n})</span>
-              </button>
-            ))}
+            {named.map(toCategory)}
           </div>
         )}
         {ready ? (
