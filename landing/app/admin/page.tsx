@@ -27,9 +27,10 @@ import StickyAnswer from "./components/StickyAnswer";
 import Tiles from "./components/Tiles";
 import PhoneBar from "../components/PhoneBar";
 import type { CustomerCard } from "../../lib/orderFor";
+import { twinOf } from "../../lib/twinOrder";
 import { toLogin } from "../../lib/wanted";
 
-type OrderItem = { id: string; product_name: string; product_sku: string; unit_price: number; quantity: number };
+type OrderItem = { id: string; product_id?: string | null; product_name: string; product_sku: string; unit_price: number; quantity: number };
 type Order = {
   id: string;
   status: string;
@@ -335,6 +336,11 @@ function OrdersTab() {
     [orders, filter]
   );
   const newCount = orders.filter((o) => o.status === "new").length;
+  /** In words, so that a card whose twin did not change is not drawn again. */
+  const twins = useMemo(() => new Map(orders.filter((o) => !o.rivhit_doc_id).flatMap((o) => {
+    const t = twinOf(o, orders);
+    return t ? [[o.id, `${t.order.customer_name || t.order.business_name || "בלי שם"}, ${dateTimeHe(t.order.created_at)}, ${ils(t.order.total)} (${num(t.same)} מתוך ${num(t.lines)} המוצרים זהים)`] as const] : [];
+  })), [orders]);
   const [drawn, setDrawn] = useState(FIRST_ORDERS);
   useEffect(() => {
     if (!ffFast || drawn >= shown.length) return;
@@ -373,7 +379,7 @@ function OrdersTab() {
         <fieldset disabled={locked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: locked ? 0.6 : 1 }}>
           <div style={{ display: "grid", gap: "1rem" }}>
             {(ffFast ? shown.slice(0, drawn) : shown).map((o) => (
-              <OrderCard key={o.id} o={o} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} onCustomer={setCustomer} />
+              <OrderCard key={o.id} o={o} twin={twins.get(o.id)} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} onCustomer={setCustomer} />
             ))}
           </div>
         </fieldset>
@@ -382,8 +388,8 @@ function OrdersTab() {
   );
 }
 
-const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush, onCustomer }: {
-  o: Order; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void;
+const OrderCard = memo(function OrderCard({ o, twin, pushing, onStatus, onPush, onCustomer }: {
+  o: Order; twin?: string; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void;
 }) {
   return (
     <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
@@ -432,7 +438,7 @@ const OrderCard = memo(function OrderCard({ o, pushing, onStatus, onPush, onCust
         </div>
       </div>
 
-      {!o.rivhit_doc_id && !!o.order_items?.length && <OrderPush o={o} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
+      {!o.rivhit_doc_id && !!o.order_items?.length && <OrderPush o={o} twin={twin} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
       {o.rivhit_doc_id && o.push_note && <p role="note" style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: "#A10F33", marginBottom: "0.6rem" }}>⚠ {o.push_note}</p>}
 
       <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>
@@ -758,10 +764,10 @@ function ProductsTab() {
 
   const selectedIds = useMemo(() => Array.from(selected), [selected]);
 
-  const runSync = async () => {
+  const runSync = async (accept = false) => {
     setSyncing(true); setMsg(null);
     try {
-      const { data, error } = await supabase.functions.invoke("rivhit-sync", { body: { mode: "sync", what: "both" } });
+      const { data, error } = await supabase.functions.invoke("rivhit-sync", { body: { mode: "sync", what: "both", ...(accept ? { accept: true } : {}) } });
       if (error) throw error;
       const runId = (data as { run_id?: string } | null)?.run_id;
       // Show the fresh "running" row right away (headline flips to
@@ -826,6 +832,7 @@ function ProductsTab() {
       }
     }
   }
+  const shortList = latest?.status === "error" && !!latest.error?.startsWith("SHORT_LIST:");
   // Numbers from the freshest run that actually finished successfully.
   const lastDone = runs.find((r) => r.status === "done");
   const lastNumbers = lastDone ? syncNumbers(lastDone.summary) : "";
@@ -837,6 +844,13 @@ function ProductsTab() {
           <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.25rem", color: headColor, lineHeight: 1.4 }}>{headText}</div>
           {latest?.status === "error" && latest.error && (
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.82rem", color: "#C0143C", marginTop: "0.2rem", lineHeight: 1.5 }}>{inHebrew(latest.error, "רווחית לא ענתה. העדכון ינסה שוב לבד.")}</div>
+          )}
+          {/* Rivhit named only a part of what the site shows (supabase/functions/rivhit-sync/guard.ts). */}
+          {shortList && (
+            <div style={{ display: "grid", justifyItems: "start", gap: "0.5rem", marginTop: "0.5rem" }}>
+              <div style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: tokens.body, lineHeight: 1.5 }}>האתר ממשיך עם הרשימה הקודמת ובודק שוב לבד. אם נכנסתם לרווחית וראיתם שבאמת נשארו שם רק אלה, אפשר לעדכן בכל זאת.</div>
+              <button onClick={() => { if (window.confirm("בדקתם ברווחית שהרשימה שם מלאה? מה שחסר בה ירד מהאתר מיד.")) void runSync(true); }} disabled={syncing} style={ghostBtn}>בדקתי ברווחית, לעדכן בכל זאת</button>
+            </div>
           )}
           <div style={{ fontFamily: tokens.assistant, fontSize: "0.8rem", color: tokens.dim, marginTop: "0.3rem" }}>
             עדכון אוטומטי: מלאי ומחירים כל 15 דקות · קטלוג ולקוחות: פעם ביום, לפנות בוקר
@@ -850,7 +864,7 @@ function ProductsTab() {
             <div style={{ fontFamily: tokens.rubik, fontWeight: 800, fontSize: "1.1rem", color: tokens.text }}>{total === null ? "… מוצרים פעילים" : howMany(total, "מוצר פעיל אחד", "מוצרים פעילים")}</div>
             <div style={{ fontFamily: tokens.assistant, fontSize: "0.85rem", color: tokens.body }}>מסונכרן מרווחית (קריאה בלבד) — לא משנה דבר ברווחית.</div>
           </div>
-          <button onClick={runSync} disabled={syncing} style={solidBtnA(syncing)}>{syncing ? "מעדכן…" : "עדכון עכשיו"}</button>
+          <button onClick={() => void runSync()} disabled={syncing} style={solidBtnA(syncing)}>{syncing ? "מעדכן…" : "עדכון עכשיו"}</button>
         </div>
         {/* Sync HEALTH, which is a different question from "did the sync run".
             Every hour a watchdog compares all ~8,950 Rivhit items against the
