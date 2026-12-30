@@ -45,5 +45,7 @@ export function isPhoneLoginEmail(email: string | null | undefined): boolean {
 
 /** The other way round: what he types to sign in. His email, or the phone of a phone account. */
 export function signInName(email: string | null | undefined): string {
+  // An account of a personal link (supabase/functions/customer-link) has nothing that he could type.
+  if (email && isPhoneLoginEmail(email) && !/^t\d/i.test(email)) return "";
   return email && isPhoneLoginEmail(email) ? `0${email.slice(1, email.indexOf("@"))}` : (email ?? "");
 }

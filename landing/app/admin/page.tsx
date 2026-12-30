@@ -6,7 +6,7 @@ import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import SiteFooter from "../components/SiteFooter";
 import ProductImage from "../components/ProductImage";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, standing } from "../components/StatusBadge";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuth } from "../../lib/auth";
 import { tokens, ils, discountPct, num } from "../../lib/ui";
@@ -22,14 +22,14 @@ import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
 import BackupButton from "./components/BackupButton";
 import MirrorCard from "./components/MirrorCard";
-import OrderPush, { type PushFields } from "./components/OrderPush";
+import OrderPush, { isWaiting, OrderAnswer, type Chosen, type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
 import Tiles from "./components/Tiles";
 import PhoneBar from "../components/PhoneBar";
-import type { CustomerCard } from "../../lib/orderFor";
 import { twinOf } from "../../lib/twinOrder";
 import { toLogin } from "../../lib/wanted";
+import { askWaiting } from "../../lib/waiting";
 
 type OrderItem = { id: string; product_id?: string | null; product_name: string; product_sku: string; unit_price: number; quantity: number };
 type Order = {
@@ -209,6 +209,13 @@ const askOrders = async () => {
 /** On the first visit too, while the phone still asks who he is: the database gives everybody only what he may see. */
 const opening = askSoon((who) => (who.phase === "new" || who.profile?.role === "manager") && openedAt("/admin", /[?&]tab=/), askOrders);
 
+const ANSWER_WHY: Record<string, string> = {
+  ORDER_ANSWERED: "כבר ענו על ההזמנה הזאת.",
+  ORDER_CHANGED: "ההזמנה או הלקוח שלה השתנו בינתיים. בדקו אותה ואשרו שוב.",
+  ORDER_CANCELLED: "ההזמנה בוטלה, ולכן אי אפשר לאשר אותה.",
+  ORDER_NO_CARD: "לחשבון הזה אין כרטיס פעיל ברווחית. בחרו לאיזה לקוח ההזמנה, ואשרו שוב.",
+};
+
 function OrdersTab() {
   const [orders, setOrders] = useState<Order[]>(() => soon.list() ?? []);
   const [busy, setBusy] = useState(true);
@@ -217,6 +224,8 @@ function OrdersTab() {
   const [filter, setFilter] = useState<string>("all");
   const [err, setErr] = useState("");
   const answered = useRef(false);
+  const shownOrders = useRef(orders);
+  useEffect(() => { shownOrders.current = orders; });
 
   const load = useCallback(async (ask = askOrders) => {
     setBusy(true);
@@ -279,7 +288,7 @@ function OrdersTab() {
   const readBack = useCallback(async (id: string) => {
     const { data: row } = await supabase
       .from("orders")
-      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error,rivhit_customer_id,customer_name,push_state,push_note")
+      .select("rivhit_doc_id,rivhit_doc_link,rivhit_error,rivhit_customer_id,new_customer,customer_name,push_state,push_note")
       .eq("id", id)
       .maybeSingle();
     if (row) setOrders((os) => os.map((o) => (o.id === id ? { ...o, ...row, rivhit_doc_id: row.rivhit_doc_id ?? o.rivhit_doc_id } : o)));
@@ -327,15 +336,47 @@ function OrdersTab() {
     }
   }, [readBack]);
 
-  const setCustomer = useCallback((id: string, c: CustomerCard) => {
-    setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_customer_id: c.rivhit_id, customer_name: c.name } : o)));
+  const [answering, setAnswering] = useState<string | null>(null);
+  /** Answered since he came: they stay in their place, or the second tap of a quick finger would answer the next one. */
+  const [done, setDone] = useState<readonly string[]>([]);
+  /** He approves what he saw, the lines, the sum and for whom, and only then it goes to Rivhit. */
+  const answer = useCallback(async (id: string, yes: boolean) => {
+    const o = shownOrders.current.find((x) => x.id === id);
+    if (!o) return;
+    setAnswering(id);
+    setErr("");
+    const { data, error } = await supabase.rpc("order_approve", { p_order: id, p_yes: yes, p_lines: o.order_items.length, p_total: o.total,
+      p_for: { card: o.rivhit_customer_id ?? null, new: o.new_customer ?? null, name: o.customer_name ?? null } });
+    setAnswering(null);
+    if (error) {
+      const why = ANSWER_WHY[error.message];
+      setErr(why ?? "התשובה לא נשמרה. בדקו את החיבור ונסו שוב.");
+      // Somebody was faster, or it is another order by now: he has to see that.
+      if (why) void load().then(() => {
+        setErr(why);
+        // The card was closed after the order was made: its name is no choice any more.
+        if (error.message === "ORDER_NO_CARD") setOrders((os) => os.map((x) => (x.id === id ? { ...x, customer_name: null } : x)));
+      });
+      return;
+    }
+    void askWaiting();
+    setDone((ids) => [...ids, id]);
+    setOrders((os) => os.map((x) => (x.id === id ? { ...x, approval: data as string, ...(yes ? {} : { status: "cancelled" }) } : x)));
+    if (yes) void pushToRivhit(id);
+  }, [load, pushToRivhit]);
+
+  const setCustomer = useCallback((id: string, c: Chosen) => {
+    setOrders((os) => os.map((o) => (o.id === id ? { ...o, rivhit_customer_id: c.rivhit_id, new_customer: c.added ?? null, customer_name: c.name } : o)));
     void readBack(id);
   }, [readBack]);
 
-  const shown = useMemo(
-    () => (filter === "all" ? orders : orders.filter((o) => o.status === filter)),
-    [orders, filter]
-  );
+  // Those that wait for him come first.
+  const shown = useMemo(() => {
+    const some = filter === "all" ? orders : orders.filter((o) => o.status === filter);
+    const top = (o: Order) => isWaiting(o) || done.includes(o.id);
+    return some.some(top) ? [...some.filter(top), ...some.filter((o) => !top(o))] : some;
+  }, [orders, filter, done]);
+  const toAnswer = orders.filter((o) => isWaiting(o) && o.order_items?.length).length;
   const newCount = orders.filter((o) => o.status === "new").length;
   /** In words, so that a card whose twin did not change is not drawn again. */
   const twins = useMemo(() => new Map(orders.filter((o) => !o.rivhit_doc_id).flatMap((o) => {
@@ -358,7 +399,7 @@ function OrdersTab() {
     <>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.5rem", alignItems: "center" }}>
         <span role="status" style={{ fontFamily: tokens.assistant, color: tokens.body, fontSize: "0.9rem" }}>
-          {busy ? "טוען הזמנות…" : old || (err && !orders.length) ? "" : howMany(orders.length, "הזמנה אחת", "הזמנות") + (newCount ? ` · ${howMany(newCount, "אחת התקבלה", "התקבלו")}` : "")}
+          {busy ? "טוען הזמנות…" : old || (err && !orders.length) ? "" : howMany(orders.length, "הזמנה אחת", "הזמנות") + (newCount ? ` · ${howMany(newCount, "אחת התקבלה", "התקבלו")}` : "") + (toAnswer ? ` · ${howMany(toAnswer, "אחת מחכה", "מחכות")} לאישור שלכם` : "")}
         </span>
         <span style={{ flex: 1 }} />
         <select value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="סינון הזמנות לפי סטטוס" style={selStyle}>
@@ -380,7 +421,7 @@ function OrdersTab() {
         <fieldset disabled={locked} style={{ border: "none", margin: 0, padding: 0, minWidth: 0, opacity: locked ? 0.6 : 1 }}>
           <div style={{ display: "grid", gap: "1rem" }}>
             {(ffFast ? shown.slice(0, drawn) : shown).map((o) => (
-              <OrderCard key={o.id} o={o} twin={twins.get(o.id)} pushing={pushingId === o.id} onStatus={updateStatus} onPush={pushToRivhit} onCustomer={setCustomer} />
+              <OrderCard key={o.id} o={o} twin={twins.get(o.id)} pushing={pushingId === o.id} answering={answering === o.id} onAnswer={answer} onStatus={updateStatus} onPush={pushToRivhit} onCustomer={setCustomer} />
             ))}
           </div>
         </fieldset>
@@ -389,8 +430,8 @@ function OrdersTab() {
   );
 }
 
-const OrderCard = memo(function OrderCard({ o, twin, pushing, onStatus, onPush, onCustomer }: {
-  o: Order; twin?: string; pushing: boolean; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: CustomerCard) => void;
+const OrderCard = memo(function OrderCard({ o, twin, pushing, answering, onAnswer, onStatus, onPush, onCustomer }: {
+  o: Order; twin?: string; pushing: boolean; answering: boolean; onAnswer: (id: string, yes: boolean) => void; onStatus: (o: Order, status: string) => void; onPush: (id: string) => void; onCustomer: (id: string, c: Chosen) => void;
 }) {
   return (
     <div style={{ border: `1px solid ${tokens.border}`, borderRadius: 16, padding: "1.2rem", background: "#fff" }}>
@@ -417,7 +458,7 @@ const OrderCard = memo(function OrderCard({ o, twin, pushing, onStatus, onPush, 
           </div>
         </div>
         <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: "0.5rem", marginInlineStart: "auto" }}>
-          <StatusBadge status={o.status} />
+          <StatusBadge status={standing(o.status, o.approval)} />
           <select value={o.status} onChange={(e) => onStatus(o, e.target.value)} aria-label={`סטטוס הזמנה ${o.id.slice(0, 8)}`} style={selStyle}>
             {STATUSES.map((s) => (
               <option key={s} value={s}>{STATUS_HE[s]}</option>
@@ -439,7 +480,8 @@ const OrderCard = memo(function OrderCard({ o, twin, pushing, onStatus, onPush, 
         </div>
       </div>
 
-      {!o.rivhit_doc_id && !!o.order_items?.length && <OrderPush o={o} twin={twin} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
+      {!!o.order_items?.length && isWaiting(o) && <OrderAnswer o={o} twin={twin} busy={answering} onAnswer={onAnswer} onCustomer={onCustomer} />}
+      {!o.rivhit_doc_id && !!o.order_items?.length && o.approval !== "waiting" && <OrderPush o={o} twin={twin} pushing={pushing} onPush={onPush} onCustomer={onCustomer} />}
       {o.rivhit_doc_id && o.push_note && <p role="note" style={{ fontFamily: tokens.assistant, fontSize: "0.88rem", color: "#A10F33", marginBottom: "0.6rem" }}>⚠ {o.push_note}</p>}
 
       <div style={{ display: "grid", gap: "0.3rem", marginBottom: "0.6rem" }}>

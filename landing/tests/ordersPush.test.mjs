@@ -552,6 +552,9 @@ await test("the mail says that nothing has to be typed again", () => {
   assert.match(m.subject, /כפיר/);
   assert.match(m.text, /אין צורך להקליד אותה שוב/);
   assert.match(L.orderMail({ total: 10 }, items, { outcome: "sent", doc_id: 5 }, true).subject, /נכנסה לרווחית/);
+  const waits = L.orderMail({ customer_name: "כפיר", total: 10 }, items, { outcome: "approval" }, false).text;
+  assert.match(waits, /מחכה לאישור שלכם/);
+  assert.doesNotMatch(waits, /תיכנס לרווחית לבד/);
 });
 
 console.log(`ordersPush: ${n} tests passed`);

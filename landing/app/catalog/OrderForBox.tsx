@@ -90,8 +90,9 @@ export function CustomerSearch({ onPick, busy, coming = null }: { onPick: (c: Cu
   );
 }
 
-/** A customer nobody in Rivhit knows yet. It is stored with the order, so it works while Rivhit is down. */
-function NewCustomerForm({ was, onDone }: { was?: NewCustomer; onDone: (c: NewCustomer) => void }) {
+/** A customer nobody in Rivhit knows yet. It is stored with the order, so it works while Rivhit is down. Also on an order that waits for
+ *  a manager (app/admin). */
+export function NewCustomerForm({ was, onDone }: { was?: NewCustomer; onDone: (c: NewCustomer) => void }) {
   const id = useId();
   const [c, setC] = useState<NewCustomer>(was ?? { name: "", phone: "", city: "", vat_number: "" });
   const [err, setErr] = useState("");

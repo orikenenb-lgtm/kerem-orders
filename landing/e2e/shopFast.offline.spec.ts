@@ -251,7 +251,7 @@ for (const rocket of [true, false]) {
       await expect(card(x.page, special)).not.toContainText("%");
       await expect(card(x.page, forAll)).toContainText(money(3.08)); // 3.50 for everybody, less her 12%
       for (const p of [plain, special, forAll]) await expect.poll(() => film(x.page, p), p.name).toEqual([money(s.pays("dana", p))]);
-      if (rocket) expect(s.names()).toEqual(["app_bootstrap"]);
+      if (rocket) expect(s.names().filter((n) => n !== "my_usual")).toEqual(["app_bootstrap"]); // my_usual goes beside it, and nothing waits for it
       await x.done();
     });
 
@@ -431,7 +431,7 @@ test("search on the screen: the products and the order of the server's rules, wi
       await expect.poll(async () => (await names(x.page)).slice(0, 48), { message: `${label} ${sort}` }).toEqual(expected({ lo, hi, sort }).rows.slice(0, 48).map((r) => r.name));
     }
   }
-  expect(s.names()).toEqual(["app_bootstrap"]);
+  expect(s.names().filter((n) => n !== "my_usual")).toEqual(["app_bootstrap"]); // my_usual goes beside it, and nothing waits for it
   await x.done();
 });
 
@@ -1182,7 +1182,7 @@ test("the menu: price quotes for whoever has them, without a question of its own
     await x.page.getByRole("button", { name: "תפריט" }).tap();
     await expect(x.page.locator("header").getByRole("link", { name: "הצעות מחיר" })).toHaveCount(times);
     await expect(x.page.locator("header").getByRole("link", { name: "ניהול" })).toHaveCount(who === "avi" ? 1 : 0);
-    expect(s.names(from)).toEqual(["app_bootstrap"]);
+    expect(s.names(from).filter((n) => n !== "my_usual")).toEqual(["app_bootstrap"]); // my_usual goes beside it, and nothing waits for it
     await x.done();
   }
 });

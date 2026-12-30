@@ -6,13 +6,15 @@ import Link from "next/link";
 import SiteHeader from "../components/SiteHeader";
 import PhoneBar from "../components/PhoneBar";
 import SiteFooter from "../components/SiteFooter";
-import { StatusBadge } from "../components/StatusBadge";
+import { StatusBadge, standing } from "../components/StatusBadge";
 import { askSoon, lastSoon, openedAt } from "../admin/components/headStart";
 import { opensHere } from "../product/address";
 import { supabase } from "../../lib/supabaseClient";
 import { useAuth } from "../../lib/auth";
 import { day, ils, discountPct, num } from "../../lib/ui";
 import { updateCart, wantCart, type Cart } from "../../lib/cartStore";
+import { PHONE_DISPLAY, PHONE_TEL } from "../../lib/config";
+import { isLinkEmail } from "../../lib/customerLink";
 import { currentUid } from "../../lib/identity";
 import { readLast, saveLast } from "../../lib/lastAnswer";
 import { buildPriceMap, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
@@ -31,6 +33,8 @@ type Order = {
   total: number;
   note: string;
   created_at: string;
+  /** waiting, approved or declined; of a database from before, or for a manager: none. */
+  approval?: string | null;
   order_items: OrderItem[];
 };
 
@@ -70,8 +74,9 @@ export default function AccountPage() {
           <p className={s.sub}>
             {profile?.business_name ? `${profile.business_name} · ` : ""}היסטוריית ההזמנות שלכם.
           </p>
-          {/* The way to throw out a phone that was lost: "התנתקות" ends only the session of the device where it is pressed. */}
-          {session && (
+          {/* The way to throw out a phone that was lost: "התנתקות" ends only the session of the device where it is pressed.
+              Whoever came by a personal link has no password; there the manager ends the link. */}
+          {session && !isLinkEmail(session.user.email) && (
             <p className={s.password}>
               <Link href="/reset" prefetch={false} className={s.passwordLink}>החלפת סיסמה</Link> מנתקת את כל שאר המכשירים.
             </p>
@@ -287,8 +292,9 @@ function History({ orders, waiting, reorderingId, onReorder, answer }: { orders:
         <div className={s.meta}>
           <span dir="ltr" className={s.orderNo}>#{o.id.slice(0, 8)}</span> · {day(o.created_at)}
         </div>
-        <StatusBadge status={o.status} />
+        <StatusBadge status={standing(o.status, o.approval)} />
       </div>
+      {o.approval === "declined" && <p className={s.note}>לפרטים התקשרו אלינו: <a href={`tel:${PHONE_TEL}`} dir="ltr">{PHONE_DISPLAY}</a></p>}
       <div className={s.items}>
         {o.order_items?.map((it) => (
           <div key={it.id} className={s.item}>

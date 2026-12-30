@@ -7,6 +7,7 @@ import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProductImage from "../../components/ProductImage";
+import PersonalLink from "./PersonalLink";
 import { AsOf, MoneyPage, OpenDocs, RED, Three, Title, Waiting, button, card, h2, mainButton, small, useAsk } from "../components/collectParts";
 import { hasWords } from "../../../lib/adminLists";
 import { getCart } from "../../../lib/cartStore";
@@ -66,6 +67,7 @@ function Sheet({ id }: { id: number }) {
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.1rem" }}>
         <StartOrder id={id} name={d.card.name} active={d.card.active} />
         {phone && <a href={`tel:${phone}`} style={button}>📞 שיחה</a>}
+        {d.card.active && <PersonalLink id={id} name={d.card.name || `לקוח ${id}`} phone={d.card.phone} />}
       </div>
       <Waiting a={a.state === "ok" ? a : { ...a, data: d }} again={a.again} />
 
