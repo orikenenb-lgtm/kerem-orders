@@ -383,3 +383,17 @@ test("the customer sees where his order stands", async ({ browser, baseURL }) =>
   await b.done();
 });
 
+
+test("the first screen of a manager says how many wait for him; not known is not said, and not as 0", async ({ browser, baseURL }) => {
+  for (const [answer, says] of [[[200, 3], "3 מחכות לאישור"], [[200, 1], "אחת מחכה לאישור"], [[200, 0], "מה נכנס, והדפסה"], [[500, { message: "down" }], "מה נכנס, והדפסה"]] as [[number, unknown], string][]) {
+    const s = new Server();
+    s.answers = { orders_to_approve: () => answer };
+    const x = await open(browser, baseURL, s, "/", { role: "manager" });
+    const place = x.page.getByRole("link", { name: /הזמנות/ }).filter({ hasText: says });
+    await expect(place).toBeVisible();
+    await expect.poll(() => s.rpc.some((r) => r.name === "orders_to_approve")).toBe(true);
+    await expect(place).toBeVisible();
+    await picture(x.page, `home-${String(answer[1])}`);
+    await x.done();
+  }
+});

@@ -10,6 +10,7 @@
 .place { display: grid; justify-items: center; align-content: center; gap: 0.15rem; min-height: 118px; padding: 0.8rem 0.5rem; border-radius: 22px; border: 1px solid #E4D8F7; background: #fff; color: #27163F; text-align: center; text-decoration: none; box-shadow: 0 3px 12px rgba(39, 22, 63, 0.07); }
 .place b { font-family: var(--font-rubik), system-ui, sans-serif; font-weight: 700; font-size: 1.15rem; line-height: 1.2; }
 .place small { font-size: 0.9rem; line-height: 1.25; color: #5A4A72; }
+.place .waiting { padding: 0.1rem 0.6rem; border-radius: 999px; background: #FFE8B8; font-weight: 700; color: #5C3B00; }
 .icon { font-size: 2rem; line-height: 1.1; }
 .big:active, .place:active { transform: scale(0.98); }
 .big:focus-visible, .place:focus-visible { outline: 3px solid #FFC400; outline-offset: 3px; }

@@ -11,6 +11,7 @@ import { MONEY_PAGES } from "../../../lib/config";
 import { featureFlags as ff } from "../../../lib/featureFlags";
 import { startOrder } from "../../../lib/newOrder";
 import { countHe } from "../../../lib/ui";
+import { useWaiting } from "../../../lib/waiting";
 import { opensHere } from "../../product/address";
 import css from "./ManagerHome.module.css";
 
@@ -25,6 +26,7 @@ const PLACES = [
 
 export default function ManagerHome() {
   const { profile } = useAuth();
+  const waiting = useWaiting(); // orders that customers made themselves; null = not known
   const products = Object.keys(useCart()).length, name = (profile?.full_name ?? "").trim().split(/\s+/)[0];
   return (
     <>
@@ -39,7 +41,7 @@ export default function ManagerHome() {
       </Link>
       <ul className={css.grid}>
         {PLACES.map((x) => x.on && (
-          <li key={x.href}><Link href={x.href} className={css.place}><span aria-hidden="true" className={css.icon}>{x.icon}</span><b>{x.name}</b><small>{x.what}</small></Link></li>
+          <li key={x.href}><Link href={x.href} className={css.place}><span aria-hidden="true" className={css.icon}>{x.icon}</span><b>{x.name}</b>{x.href === "/admin" && waiting ? <small className={css.waiting}>{countHe(waiting, "אחת מחכה לאישור", "מחכות לאישור")}</small> : <small>{x.what}</small>}</Link></li>
         ))}
       </ul>
       <PhoneBar />

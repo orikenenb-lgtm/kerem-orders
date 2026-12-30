@@ -30,6 +30,7 @@ import { productInAddress } from "../product/address";
 import { priceOf } from "./price";
 import { useManagerKit } from "./managerKit";
 import ProductCard, { cx, type OpenCard } from "./ProductCard";
+import Usual from "./Usual";
 import css from "./catalog.module.css";
 
 // 2026-11 premium redesign: pastel tints rotated across category chips.
@@ -232,6 +233,7 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
       {isManager ? <div className={css.orderRow}>{kit && <><kit.WhoMark /><kit.OrderPercent top />{!searching && toolsButton(css.wideTools)}</>}</div> : <InfoRow discount={c.discount} />}
       {asking && kit && <kit.WhoFirst />}
 
+      <Usual />
       <div ref={bar} className={css.sticky}>
         <div className={css.searchLine}>
         <div className={css.searchWrap}>
