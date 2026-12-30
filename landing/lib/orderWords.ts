@@ -485,7 +485,7 @@ function pair(x: WordIndex, list: (Thing | Many)[], live: boolean): Item[] {
       if (isThing(e)) { items.push({ thing: e, many: held, unsure: !!held, heard: held?.heard ?? [] }); held = null; return; }
       const last = items[items.length - 1];
       if (!last.many) { last.many = e; return; }
-      last.unsure = true; last.heard = [...last.heard, ...last.many.heard, ...e.heard];
+      last.unsure = true; last.thing.to = Math.max(last.thing.to, e.to); last.heard = [...last.heard, ...last.many.heard, ...e.heard];
       if (isThing(list[k + 1]) && (list[k + 2] === undefined || isThing(list[k + 2]))) held = e;
     });
     const last = items[items.length - 1], many = list.filter((e) => !isThing(e)).length;

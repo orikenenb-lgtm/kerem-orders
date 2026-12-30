@@ -1,4 +1,6 @@
-// The second set: 40 utterances written AFTER the rules were done, and measured once. What came out that time is in docs/DECISIONS.md, D-050.
+// The second set: 40 utterances written AFTER the rules were done, and measured once: 71 of 90 lines right, 14 asked where nobody
+// could know, 5 asked though a person would have known, and once two things stood in one line that was asked. No wrong product. (Two
+// rules came out of it, so it is better today; the numbers of that first time are the honest ones. docs/DECISIONS.md, D-050.)
 // The same marks as in first.mjs.
 export const SECOND = [
   ["אחי תביא חמישים יויו מקצועי ועשרים ספינר מתכת", "יויו מקצועי=50; ספינר מתכת=20"],
