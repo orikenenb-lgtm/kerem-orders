@@ -39,7 +39,7 @@ create index if not exists orders_approval_idx on public.orders (created_at) whe
 create or replace function public._session_alive() returns boolean
 language sql stable security definer set search_path to 'public' as $$
   with s as (select nullif(nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'session_id', '') as id)
-  select s.id is null or exists (select 1 from auth.sessions a where a.id::text = s.id) from s
+  select s.id is null or exists (select 1 from auth.sessions a where a.id = s.id::uuid) from s
 $$;
 
 create or replace function public.sanitize_customer_order() returns trigger
