@@ -506,7 +506,7 @@ test("the end of the cart covers nothing that he is in, also with an alert and w
   }
 });
 
-test("a question over the cart: \"back\" closes only the question; and \"הבא\" empties a search that came back with the page", async ({ browser, baseURL }) => {
+test("a question over the cart: \"back\" closes only the question", async ({ browser, baseURL }) => {
   const { page, done } = await open(browser, baseURL, shop(), undefined, "catalog/", TABLET);
   await openCart(page);
   await drawer(page).getByRole("button", { name: "בחירת לקוח" }).last().tap();
@@ -522,6 +522,11 @@ test("a question over the cart: \"back\" closes only the question; and \"הבא\
   await page.goBack();
   await expect(times(page)).toHaveCount(0);
   await expect(page).toHaveURL(catalog);
+  await done();
+});
+
+test("\"הבא\" empties also a search that came back with the page", async ({ browser, baseURL }) => {
+  const { page, done } = await open(browser, baseURL, shop(), undefined, "catalog/", TABLET);
   await search(page).tap();
   await page.keyboard.type("לגו");
   await price(page, LEGO.id).getByRole("link", { name: /^פרטים/ }).tap();
