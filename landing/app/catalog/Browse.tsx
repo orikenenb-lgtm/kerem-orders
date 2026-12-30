@@ -12,7 +12,7 @@ import PaperNote from "../components/PaperNote";
 import { PAGE, useFromTheStart, useLinkToHere, usePages, useUrlCategory } from "../components/usePages";
 import { shownFor, type Query } from "../../lib/catalogQuery";
 import { clearCatalogReturn, saveCatalogReturn, type CatalogReturn } from "../../lib/catalogReturn";
-import { cartSum, useCart } from "../../lib/cartStore";
+import { cartSum, getCart, useCart } from "../../lib/cartStore";
 import { refreshCatalog, type Catalog, type CatalogRow } from "../../lib/catalogStore";
 import { useAuth } from "../../lib/auth";
 import { featureFlags } from "../../lib/featureFlags";
@@ -21,6 +21,7 @@ import { currentUid } from "../../lib/identity";
 import { useShopCatalog } from "../../lib/orderFor";
 import { useAsking } from "../../lib/newOrder";
 import { regularPrice } from "../../lib/pricing";
+import { SEARCH_ID } from "../../lib/pad";
 import { normalizeHe, sanitizeQuery } from "../../lib/searchRank";
 import { useShopSettings } from "../../lib/siteSettings";
 import { writeUrlCategory } from "../../lib/urlCategory";
@@ -103,6 +104,12 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
   // What he typed before the code was here: the field shows it, and nobody has looked for it yet.
   const field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => { if (field.current?.value) setInput(field.current.value); }, []);
+
+  // A manager who gave a product its quantity looks for the next one: the words that found it are done, and a press on the field
+  // (or "הבא" on the number pad) empties it.
+  const units = () => Object.values(getCart()).reduce((n, l) => n + l.qty, 0);
+  const wrote = useRef(-1);
+  const nextProduct = () => { if (isManager && input && wrote.current >= 0 && units() !== wrote.current) { setInput(""); wrote.current = units(); } };
 
   const bar = useRef<HTMLDivElement>(null);
   const results = useRef<HTMLDivElement>(null);
@@ -234,14 +241,15 @@ const Browse = memo(function Browse({ restored, onOpen }: { restored: CatalogRet
           <input
             ref={field}
             type="search"
-            id="kt-catalog-search"
+            id={SEARCH_ID}
             name="catalog-search"
             // A real programmatic name — placeholder alone is not a label
             // (it vanishes on input and many screen readers skip it).
             aria-label="חיפוש מוצר לפי שם, קוד פריט או ברקוד"
             placeholder={activeCat === "all" ? "חיפוש לפי שם, קוד פריט או ברקוד…" : `חיפוש ב״${activeCat}״…`}
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(e) => { setInput(e.target.value); wrote.current = units(); }}
+            onFocus={nextProduct}
             // Wave 5 (ff_mobile_polish): a real search keyboard, and Enter closes
             // it instead of doing nothing — the results already follow every letter.
             enterKeyHint={ffMobile ? "search" : undefined}

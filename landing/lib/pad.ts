@@ -18,6 +18,9 @@ export function usePad(decimal = false) {
   return { inputMode: pad ? "none" as const : decimal ? "decimal" as const : "numeric" as const, "data-pad": decimal ? "." : "00" };
 }
 
+/** The search of the catalogue: from the quantity of one product "הבא" on the pad leads there, to the next one. */
+export const SEARCH_ID = "kt-catalog-search";
+
 export type Box = { left: number; top: number; right: number; bottom: number };
 const GAP = 6, EDGE = 6;
 /**

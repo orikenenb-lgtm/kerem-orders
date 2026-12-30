@@ -6,7 +6,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { padIsHere, padPlace } from "../../lib/pad";
+import { padIsHere, padPlace, SEARCH_ID } from "../../lib/pad";
 import css from "./NumberPad.module.css";
 
 /** What the pad must not cover: the product in the list, and the row with "add" of an open one. */
@@ -56,12 +56,17 @@ export default function NumberPad() {
     return () => { cancelAnimationFrame(frame); seen.disconnect(); window.removeEventListener("scroll", later, { capture: true }); window.removeEventListener("resize", later); };
   }, [field]);
   if (!field) return null;
+  // Not from a price: its quantity is still to come. Not from the cart: there nobody looks for a product.
+  const search = field.dataset.pad === "00" && field.closest("[data-pid]") ? document.getElementById(SEARCH_ID) : null;
   const key = (k: string, label?: string) => <button key={k} type="button" tabIndex={-1} aria-label={label} onClick={() => write(field, k)} className={css.key} data-soft={label ? "" : undefined}>{k}</button>;
   return createPortal(
     // The cursor stays in the field: a press in here must not take it away.
     <div ref={pad} role="group" aria-label="לוח מספרים" dir="ltr" onMouseDown={(e) => e.preventDefault()} onClick={(e) => e.stopPropagation()} className={css.pad}>
       {["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((k) => key(k))}
       {field.dataset.pad === "." ? key(".") : key("00")}{key("0")}{key("⌫", "מחיקה")}
-      <button type="button" tabIndex={-1} onClick={() => field.blur()} className={css.ok}>אישור ✓</button>
+      <div className={css.end}>
+        {search && <button type="button" tabIndex={-1} aria-label="הבא, חיפוש מוצר נוסף" onClick={() => { field.blur(); search.focus({ preventScroll: true }); }} className={css.next}><span aria-hidden="true">🔍</span> הבא</button>}
+        <button type="button" tabIndex={-1} onClick={() => field.blur()} className={css.ok}>אישור ✓</button>
+      </div>
     </div>, document.body);
 }

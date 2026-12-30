@@ -6,7 +6,10 @@
 .key { height: 50px; padding: 0; border: 1px solid rgba(109, 40, 217, 0.14); border-radius: 15px; background: rgba(255, 255, 255, 0.92); color: #27163F; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1.4rem; font-weight: 700; line-height: 1; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .key[data-soft] { background: rgba(238, 229, 255, 0.92); color: #4C1D95; font-size: 1.15rem; }
 .key:active { background: #D9C8FA; }
-.ok { grid-column: 1 / -1; height: 48px; border: none; border-radius: 15px; background: #6D28D9; color: #fff; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1rem; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.end { grid-column: 1 / -1; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 6px; }
+.ok { height: 48px; padding: 0; border: none; border-radius: 15px; background: #6D28D9; color: #fff; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1rem; font-weight: 700; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ok:active { background: #4C1D95; }
+.next { height: 48px; padding: 0; border: 2px solid #6D28D9; border-radius: 15px; background: rgba(255, 255, 255, 0.95); color: #4C1D95; font-family: var(--font-rubik), system-ui, sans-serif; font-size: 1rem; font-weight: 700; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.next:active { background: #D9C8FA; }
 @media (max-width: 379px) { .pad { grid-template-columns: repeat(3, 46px); gap: 5px; } }
 @media print { .pad { display: none; } }

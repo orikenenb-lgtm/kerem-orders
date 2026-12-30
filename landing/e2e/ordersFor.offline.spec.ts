@@ -357,6 +357,42 @@ test("the number pad: small, beside the product, it writes like a keyboard, and 
   await done();
 });
 
+test("the next product is one press away: \"הבא\" stores the quantity, empties the search and has the cursor in it", async ({ browser, baseURL }) => {
+  for (const size of [undefined, { width: 800, height: 1280 }]) {
+    const { page, done } = await open(browser, baseURL, new Server(), {}, "catalog/", size);
+    const pad = page.getByRole("group", { name: "לוח מספרים" }), search = page.getByRole("searchbox", { name: /חיפוש מוצר/ }), next = pad.getByRole("button", { name: /^הבא/ });
+    await search.tap();
+    await page.keyboard.type("מרוצים");
+    await price(page, CAR.id).getByRole("button", { name: /^הוספה/ }).tap();
+    for (const k of ["1", "2"]) await pad.getByRole("button", { name: k, exact: true }).tap();
+    expect((await next.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await next.tap();
+    await expect(pad).toHaveCount(0);
+    await expect(search).toBeFocused();
+    await expect(search).toHaveValue("");
+    await expect(search).toBeInViewport({ ratio: 1 });
+    await page.keyboard.type("לגו");
+    await expect(price(page, LEGO.id)).toBeInViewport();
+    // He writes nothing for it: the words stay, whatever he presses.
+    await price(page, LEGO.id).getByRole("button", { name: /^הוספה/ }).tap();
+    await next.tap();
+    await expect(search).toHaveValue("לגו");
+    // With "אישור" the list stays as it is, and a press on the field empties it.
+    await price(page, LEGO.id).getByRole("button", { name: /^הוספה/ }).tap();
+    await pad.getByRole("button", { name: "8", exact: true }).tap();
+    await pad.getByRole("button", { name: /^אישור/ }).tap();
+    await expect(search).toHaveValue("לגו");
+    await search.tap();
+    await expect(search).toHaveValue("");
+    await expect(price(page, CAR.id).getByRole("textbox", { name: /^כמות/ })).toHaveValue("12");
+    // A price is not the end of a product.
+    await price(page, CAR.id).getByRole("button", { name: /^שינוי המחיר/ }).tap();
+    await expect(pad).toBeVisible();
+    await expect(next).toHaveCount(0);
+    await done();
+  }
+});
+
 test("a touch on the photo or the name of a product opens nothing: only the button in its corner does", async ({ browser, baseURL }) => {
   const { page, done } = await open(browser, baseURL, new Server(), {});
   const card = price(page, CAR.id);
