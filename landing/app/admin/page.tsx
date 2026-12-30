@@ -337,6 +337,8 @@ function OrdersTab() {
   }, [readBack]);
 
   const [answering, setAnswering] = useState<string | null>(null);
+  /** Answered since he came: they stay in their place, or the second tap of a quick finger would answer the next one. */
+  const [done, setDone] = useState<readonly string[]>([]);
   /** He approves what he saw, the lines and the sum, and only then it goes to Rivhit. */
   const answer = useCallback(async (id: string, yes: boolean) => {
     const o = shownOrders.current.find((x) => x.id === id);
@@ -363,8 +365,6 @@ function OrdersTab() {
     void readBack(id);
   }, [readBack]);
 
-  /** Answered since he came: they stay in their place, or the second tap of a quick finger would answer the next one. */
-  const [done, setDone] = useState<readonly string[]>([]);
   // Those that wait for him come first.
   const shown = useMemo(() => {
     const some = filter === "all" ? orders : orders.filter((o) => o.status === filter);
