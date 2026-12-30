@@ -783,8 +783,26 @@
    its price and its button. */
 @media (pointer: coarse) {
   [data-low] .frame {
-    height: 128px;
+    height: min(13vh, 160px);
     aspect-ratio: auto;
+  }
+}
+/* The tablet lies down: name, price and button still fit, with a photo as high as a stamp and the line of the search beside it. */
+@media (pointer: coarse) and (min-width: 900px) and (max-height: 820px) {
+  [data-low] .frame {
+    height: 56px;
+  }
+  .sticky:has(.within) {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .sticky:has(.within) .searchWrap {
+    flex: 1;
+  }
+  .sticky .within {
+    flex-wrap: nowrap;
+    margin-top: 0;
   }
 }
 .openBtn:active { background: #EEE5FF; }
