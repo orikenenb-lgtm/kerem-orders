@@ -1,5 +1,5 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { box, CAR, drawer, finish, LEGO, line, noSideways, open, openCart, percent, price, send, sendNew, Server, tile, times, unit, who } from "./managerShop";
+import { box, CAR, drawer, LEGO, line, noSideways, open, openCart, percent, price, send, sendNew, Server, tile, times, unit, who } from "./managerShop";
 import { PRODUCTS } from "./mockSupabase";
 
 // An order of a manager stays what he sees: the customer he chose last, the number he typed, the sum he read, and the button he
@@ -16,8 +16,9 @@ const catalog = /\/catalog\/(\?.*)?$/;
 /** Both customers are among the last ones, so they stand there without a search. A: 10%, and ₪30 for the car. */
 const shop = () => { const s = new Server(); for (const c of s.cards) c.last_order_at = "2026-12-20T10:00:00Z" as never; return s; };
 const A = /צעצועי הצפון/, B = /קיוסק עכו/;
-/** His special prices are on their way until `come`. */
-const slow = (s: Server) => { let come = () => {}; s.pricesAfter = new Promise<void>((r) => { come = r; }); return () => come(); };
+/** The special prices of the customer that he takes now are on their way until `come`. What is asked for after him is not. */
+const slow = (s: Server) => { let come = () => {}; const gate = new Promise<void>((r) => { come = r; }); s.pricesAfter = () => { s.pricesAfter = () => Promise.resolve(); return gate; }; return () => come(); };
+const toCart = (page: Page) => page.locator("button:visible").filter({ hasText: "סיום הזמנה" }).first().evaluate((e: HTMLElement) => e.click());
 const choose = async (page: Page, name: RegExp) => { await mark(page).tap(); await who(page).getByRole("button", { name }).last().tap(); await expect(who(page)).toHaveCount(0); };
 const middle = async (l: Locator) => { const b = (await l.boundingBox())!; return [b.x + b.width / 2, b.y + b.height / 2] as const; };
 /** What is really seen at the top, in the middle and at the bottom of it. */
@@ -68,6 +69,7 @@ test("the last decision about the customer counts: one whose prices come late do
 
 test("nothing is sent while a customer is on his way, and he does not begin the next order", async ({ browser, baseURL }) => {
   const s = shop();
+  s.realCart = true;
   const { page, done } = await open(browser, baseURL, s, undefined, "catalog/", TABLET);
   await choose(page, B);
   await openCart(page);
@@ -186,7 +188,9 @@ test("\"back\" closes the number pad, keeps the number and stays; without the pa
 });
 
 test("a number that is still in its field is kept when he leaves the page or the tablet closes it", async ({ browser, baseURL }) => {
-  const { page, done } = await open(browser, baseURL, shop(), {}, "catalog/", TABLET);
+  const s = shop();
+  s.realCart = true;
+  const { page, done } = await open(browser, baseURL, s, {}, "catalog/", TABLET);
   await add(page, CAR.id).tap();
   await pad(page).getByRole("button", { name: "6" }).tap();
   await page.reload();
@@ -225,19 +229,20 @@ test("after a correction of the server the next press is a new decision", async 
 
 test("a quantity that is rounded up moves nothing, and the press right after it counts", async ({ browser, baseURL }) => {
   const { page, done } = await open(browser, baseURL, shop(), {}, "catalog/", TABLET);
+  await expect(page.locator("[data-pid]")).toHaveCount(PRODUCTS.length);
   const cards = await page.locator("[data-pid]").evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.pid!));
   // The one right under it: in two columns two places on.
   const under = cards[cards.indexOf(LEGO.id) + 2] ?? cards[cards.indexOf(LEGO.id) - 2];
   await add(page, LEGO.id).tap();
   await pad(page).getByRole("button", { name: "5" }).tap();
-  const before = (await add(page, under).boundingBox())!;
+  /** Where the card stands on the page, however far it is scrolled. */
+  const place = () => price(page, under).evaluate((e) => Math.round(e.getBoundingClientRect().top + window.scrollY));
+  const before = await place();
   await page.touchscreen.tap(...await middle(add(page, under)));
   await expect(qty(page, under)).toBeFocused();
   expect(await inCart(page)).toEqual({ [LEGO.id]: 8 });
   await expect(price(page, LEGO.id).getByRole("status")).toContainText("עיגלנו ל־8 יחידות");
-  const after = (await price(page, under).boundingBox())!, field = (await qty(page, under).boundingBox())!;
-  expect(Math.abs(field.y + field.height / 2 - (before.y + before.height / 2))).toBeLessThan(8);
-  expect(after.y).toBeLessThan(before.y);
+  expect(await place()).toBe(before);
   // A field that closes without a number makes its card lower: that press counts too.
   await page.touchscreen.tap(...await middle(add(page, CAR.id)));
   await expect(qty(page, CAR.id)).toBeFocused();
@@ -246,7 +251,7 @@ test("a quantity that is rounded up moves nothing, and the press right after it 
 
 test("\"הבא\" after a number that was rounded up says it at the search, until he writes", async ({ browser, baseURL }) => {
   const { page, done } = await open(browser, baseURL, shop(), {}, "catalog/", TABLET);
-  const said = page.getByText(/עיגלנו ל־/);
+  const said = page.locator("p[role=status]").filter({ hasText: "עיגלנו ל־" }); // the card, which is somewhere in the list now, says it too
   await search(page).tap();
   await page.keyboard.type("לגו");
   await add(page, LEGO.id).tap();
@@ -389,7 +394,7 @@ test("a new customer: every field and \"שמירה\" are above the keyboard, and
     await page.keyboard.press("Escape");
     await expect(who(page)).toHaveCount(0);
     // In the cart: the same, and the tap beside it.
-    await openCart(page);
+    await toCart(page);
     await box(page).getByRole("button", { name: "לקוח חדש" }).tap();
     await whole();
     await form.getByLabel(/שם הלקוח/).fill("חנות חדשה");
@@ -453,19 +458,16 @@ test("the cart: what the button does, how many products, the note of the order, 
   await box(page).getByRole("button", { name: B }).tap();
   await expect(contact).toHaveValue("קיוסק עכו");
   // It fails: he is not told to phone himself.
-  s.shop.products = [];
-  s.offline = true;
-  await page.context().route(/\/rest\/v1\/products/, (route) => route.abort());
+  const fails = /\/rest\/v1\/orders/;
+  await page.context().route(fails, (route) => (route.request().method() === "POST" ? route.fulfill({ status: 500, contentType: "application/json", body: "{}" }) : route.fallback()));
   await send(page).tap();
-  await expect(d.getByRole("alert")).toContainText(/העגלה שמורה|אין חיבור/);
+  await expect(d.getByRole("alert")).toContainText("שליחת ההזמנה נכשלה, והעגלה שמורה.");
   await expect(d.getByRole("alert")).not.toContainText("התקשרו");
   await expect(d.getByRole("alert").getByRole("link")).toHaveCount(0);
-  await page.context().unroute(/\/rest\/v1\/products/);
-  s.offline = false;
-  s.shop.products = PRODUCTS;
+  await page.context().unroute(fails);
   await send(page).tap();
   await expect(page.locator("main")).toContainText("ההזמנה של קיוסק עכו שמורה.");
-  expect(s.orders).toMatchObject([{ rivhit_customer_id: 302, notes: "בבוקר, מהכניסה האחורית" }]);
+  expect(s.orders).toMatchObject([{ rivhit_customer_id: 302, note: "בבוקר, מהכניסה האחורית" }]);
   // The next order: all products, and nothing is left of this one.
   await page.getByRole("button", { name: "להזמנה נוספת" }).tap();
   await who(page).getByRole("button", { name: B }).tap();
@@ -487,7 +489,7 @@ test("the end of the cart covers nothing that he is in, also with an alert and w
     const { page, done } = await open(browser, baseURL, s, all, "catalog/", size);
     await choose(page, B);
     if (zoom === 2) await page.addStyleTag({ content: "html{font-size:200% !important}" });
-    await finish(page).evaluate((e: HTMLElement) => e.click());
+    await toCart(page);
     const d = drawer(page), alert = d.getByRole("alert"), note = d.getByLabel(/הערה להזמנה/), last = d.getByRole("textbox", { name: /^כמות/ }).last();
     const free = async () => { for (const f of [last, note, d.getByLabel("שם איש קשר")]) { await d.evaluate((e) => e.scrollTo(0, 0)); await f.focus(); await page.waitForTimeout(80); expect(await covered(f), tag).toBe(false); } };
     await page.waitForTimeout(350);
@@ -496,8 +498,8 @@ test("the end of the cart covers nothing that he is in, also with an alert and w
     await send(page).tap();
     await expect(alert).toBeVisible();
     await page.waitForTimeout(400);
-    // The alert is in sight, whole or from its beginning, and does not make the end of the cart higher.
-    expect(await alert.evaluate((e) => e.getBoundingClientRect().top >= 0 && e.getBoundingClientRect().top < window.innerHeight * 0.7), tag).toBe(true);
+    // The alert is in sight from its beginning.
+    expect(await alert.evaluate((e) => { const r = e.getBoundingClientRect(), t = document.elementFromPoint(r.left + r.width / 2, r.top + 14); return !!t && e.contains(t); }), tag).toBe(true);
     await expect(sendNew(page)).toBeInViewport({ ratio: 1 });
     await free();
     await done();
@@ -525,6 +527,7 @@ test("a question over the cart: \"back\" closes only the question; and \"הבא\
   await price(page, LEGO.id).getByRole("link", { name: /^פרטים/ }).tap();
   await expect(page).toHaveURL(/\/product\//);
   await page.reload();
+  await expect(unit(page)).toBeVisible();
   await page.goBack();
   await expect(search(page)).toHaveValue("לגו");
   await add(page, LEGO.id).tap();

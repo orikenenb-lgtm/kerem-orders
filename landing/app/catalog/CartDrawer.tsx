@@ -172,10 +172,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const cartOpenerRef = useRef<HTMLButtonElement | null>(null);
   /** The same button in the bar of a phone. One of the two is on the screen. */
   const barOpenerRef = useRef<HTMLButtonElement | null>(null);
-  // Above the button that he pressed; in a cart that is empty now, at its top.
+  // Above the button that he pressed; in a cart that is empty now, at its top. A manager's button is always in sight, so his begins
+  // under the head: with many products it is longer than the screen.
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (cartOpen && isManager) repriceOrder(); }, [cartOpen, isManager]);
-  useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
+  useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: isManager ? "start" : "center" }); }, [error, isManager]);
   useEffect(() => {
     if (!cartOpen) return;
     cartIsOpen();

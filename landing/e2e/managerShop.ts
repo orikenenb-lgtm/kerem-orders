@@ -18,8 +18,10 @@ export class Server {
   set: unknown[] = [];
   offline = false;
   /** His special prices, and the list of customers, come only after this. */
-  pricesAfter: Promise<unknown> = Promise.resolve();
+  pricesAfter = (): Promise<unknown> => Promise.resolve();
   listAfter: Promise<unknown> = Promise.resolve();
+  /** After a reload the cart is what the site stored, and not the one that the test began with. */
+  realCart = false;
   pricesFail = false;
   listFails = false;
   /** Of customer 301. null = the server has no answer. */
@@ -32,7 +34,7 @@ export async function open(browser: Browser, baseURL: string | undefined, s: Ser
   const context = await browser.newContext({ ...phone, ...(size ? { viewport: size, screen: size } : {}), baseURL, locale: "he-IL" });
   await mockSupabase(context, { rocket: true, shop: s.shop });
   const json = (route: Route, status: number, body: unknown) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
-  await context.route(/\/rest\/v1\/price_overrides/, async (route) => { await s.pricesAfter; return s.pricesFail ? json(route, 500, { code: "XX000", message: "x" }) : route.fallback(); });
+  await context.route(/\/rest\/v1\/price_overrides/, async (route) => { await s.pricesAfter(); return s.pricesFail ? json(route, 500, { code: "XX000", message: "x" }) : route.fallback(); });
   await context.route(/\/rpc\/(manager_customers|bought_before|bought_by|order_set_customer|rivhit_state|app_bootstrap|quotes_pending)$/, async (route) => {
     const name = route.request().url().split("/").pop(), body = route.request().postDataJSON() ?? {};
     if (s.offline) return route.abort();
@@ -69,7 +71,7 @@ export async function open(browser: Browser, baseURL: string | undefined, s: Ser
     return json(route, 200, one ? (cols && /^[\w,]+$/.test(cols) ? Object.fromEntries(cols.split(",").map((c) => [c, one[c] ?? null])) : one) : null);
   });
   await context.route(/functions\/v1\/rivhit-push/, (route) => json(route, ...s.push()));
-  await seedSession(context, cart);
+  await seedSession(context, cart, s.realCart);
   const page = await context.newPage();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(String(e)));
