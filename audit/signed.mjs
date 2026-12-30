@@ -197,7 +197,7 @@ await (async () => {
   const list = await (await found).json(); say("orders for: customers are found", list.length > 3, `${list.length} found, ${list.filter((c) => !c.user_id).length} without an account`);
   const pick = list.find((c) => Number(c.discount_percent) > 0) ?? list[0]; t = Date.now();
   const before = p.waitForResponse((r) => /rpc\/bought_before/.test(r.url()) && r.request().method() === "POST", { timeout: 15_000 }).catch(() => null);
-  await who.locator("li button").nth(list.indexOf(pick)).tap();
+  await who.locator(`[data-card="${pick.rivhit_id}"]`).tap();
   say("orders for: one is chosen, and the question is gone", await who.waitFor({ state: "hidden", timeout: 10_000 }).then(() => true, () => false), `${Date.now() - t} ms, discount ${Number(pick.discount_percent) > 0 ? "yes" : "no"}`);
   say("the catalogue says that he is chosen, without a name", await p.getByRole("button", { name: /הלקוח נבחר/ }).isVisible() && !(await p.locator("main").innerText()).includes(pick.name));
   // What this customer bought, asked with the manager's own sign-in.
