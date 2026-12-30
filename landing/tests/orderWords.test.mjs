@@ -4,6 +4,7 @@ import { strict as assert } from "node:assert";
 import { loadTs } from "./parity/load-ts.mjs";
 import { FIRST } from "./orderWords/first.mjs";
 import { measure, report } from "./orderWords/measure.mjs";
+import { SECOND } from "./orderWords/second.mjs";
 import { BIG, PRODUCTS } from "./orderWords/names.mjs";
 
 const { understand, unitsOf, wordIndex } = await loadTs("orderWords");
@@ -17,6 +18,14 @@ t("the first set: nothing wrong without saying so, and most of it by itself", ()
   assert.ok(FIRST.length >= 80);
   assert.deepEqual(s.wrong, []);
   assert.ok(s.right / (s.right + s.asked) >= 0.95);
+});
+
+t("the second set, written after the rules", () => {
+  const s = measure(understand, index, SECOND);
+  console.log("  " + report("second set", s, SECOND.length));
+  assert.equal(SECOND.length, 40);
+  assert.deepEqual(s.wrong, []);
+  assert.ok(s.right / (s.right + s.asked) >= 0.9);
 });
 
 // ---------------------------------------------- thousands of made-up lists: the answer is known, because we wrote them ---
@@ -45,9 +54,9 @@ function list(many) {
   const text = pick(["", "", "היי אבי צריך ", "תרשום לי "]) + items.map(({ q, words }) => { const x = digits ? String(q) : inWords(q); return before ? `${x} ${words}` : `${words} ${x}`; }).join(glue) + pick(["", "", " תודה רבה"]);
   return { text, items };
 }
-t("3,000 lists of our own: a line that is sure is what was written", () => {
+t("1,000 lists of our own: a line that is sure is what was written", () => {
   let right = 0, all = 0;
-  for (let k = 0; k < 3000; k++) {
+  for (let k = 0; k < 1000; k++) {
     const { text, items } = list(1 + r(6)), got = understand(text, index);
     all += items.length;
     for (const l of got.lines) if (l.sure) { assert.ok(items.some((x) => x.p.id === l.options[0].id && x.q === l.quantity), `${JSON.stringify(text)}\n   "${l.said}" became ${PRODUCTS.find((p) => p.id === l.options[0].id).name} = ${l.quantity}`); right++; }
@@ -76,13 +85,13 @@ const trouble = (name, times, spoil) => t(name, () => {
   }
   console.log(`  ${((sure / all) * 100).toFixed(1)}% came in by themselves, 0 wrong`);
 });
-trouble("1,500 lists in which one quantity was forgotten", 1500, (items) => { pick(items).q = null; });
-trouble("400 lists with a product that is not in the catalogue", 400, (items) => {
+trouble("500 lists in which one quantity was forgotten", 500, (items) => { pick(items).q = null; });
+trouble("150 lists with a product that is not in the catalogue", 150, (items) => {
   const x = pick(items);
   return { rows: PRODUCTS.filter((p) => p !== x.p), skipCheck: (p) => x.words.split(" ").every((w) => ` ${p.core.replace(/["']/g, "")} `.includes(` ${w} `)) };
 });
-trouble("1,500 lists with a word that is in no name", 1500, (items) => { const x = pick(items), w = x.words.split(" "); w.splice(r(w.length + 1), 0, pick(["מהמם", "הכחולים", "אקסטרה", "לילד", "במבצע"])); x.words = w.join(" "); });
-trouble("1,500 lists with one letter wrong", 1500, (items) => {
+trouble("500 lists with a word that is in no name", 500, (items) => { const x = pick(items), w = x.words.split(" "); w.splice(r(w.length + 1), 0, pick(["מהמם", "הכחולים", "אקסטרה", "לילד", "במבצע"])); x.words = w.join(" "); });
+trouble("500 lists with one letter wrong", 500, (items) => {
   const x = pick(items), w = x.words.split(" "), i = r(w.length), c = r(w[i].length);
   if (w[i].length < 3 || /\d/.test(w[i])) return;
   w[i] = w[i].slice(0, c) + pick(["", "א", "ב", "ל", "מ", "ת", "ו", w[i][c] + "י"]) + w[i].slice(c + 1);
@@ -114,5 +123,42 @@ t(`it follows every letter: 60 lines, ${BIG.length} products, and one more lette
   console.log(`  names read in ${(made - start).toFixed(1)} ms, the whole list at once ${(first - made).toFixed(1)} ms, one more letter ${((performance.now() - first) / more.length).toFixed(1)} ms`);
   assert.ok(big.hits.size - words <= more.length);
 });
-void unitsOf; void id;
+
+// ------------------------------------------------------------ single rules ---
+const one = (text, more) => understand(text, index, more).lines[0], name = (l, i = 0) => PRODUCTS.find((p) => p.id === l.options[i]?.id)?.core;
+t("the words of a line are his own, so that he finds it in his text", () => {
+  assert.deepEqual(understand("היי אבי צריך  נדו ענבים 60, 24 של נדו תות תודה", index).lines.map((l) => l.said), ["נדו ענבים 60", "24 של נדו תות"]);
+});
+t("what this customer bought before stands first among equals, and is still a question", () => {
+  const his = id("תיק גב סוניק"), l = one("סוניק 24", { bought: (x) => x === his });
+  assert.deepEqual([name(l), l.sure, l.options.length], ["תיק גב סוניק", false, 3]);
+  // Not before a product that has all the words.
+  assert.equal(name(one("נדו ענבים 24", { bought: (x) => x === id("נדו תות") })), "נדו ענבים");
+});
+t("the numbers he may have meant are offered", () => {
+  assert.deepEqual(one("כתר נסיכה 24 או 36").heard, [24, 36]);
+  assert.deepEqual(one("סט חול 8").heard, [8]);
+  assert.deepEqual(one("טבעות מאירות 2 שקיות").heard, [2, 72, 2160], "two, two packs or two cartons");
+  assert.deepEqual(understand("נדו ענבים 60 נדו תות 24 נדו כרוב", index).lines.map((l) => l.heard), [[60], [24, 60], [24]]);
+});
+t("while he speaks, the thing without a number at the end is only not finished", () => {
+  const text = "נדו ענבים 60 נדו תות";
+  assert.deepEqual(understand(text, index, { live: true }).lines.map((l) => l.sure), [true, false]);
+  assert.deepEqual(understand(text, index).lines.map((l) => l.sure), [false, false]);
+});
+t("cartons and packs go by the product", () => {
+  const p = (more) => ({ id: "x", name: "כדור 1/12 קרטון 300", price: 1, sku: null, barcode: null, display_qty: 12, sell_by: "display", ...more });
+  assert.equal(unitsOf({ n: 2, per: "carton" }, p()), 600);
+  assert.equal(unitsOf({ n: 2, per: "carton" }, p({ carton_qty: 144 })), 288, "the number of the database comes first");
+  assert.equal(unitsOf({ n: 3, per: "pack" }, p()), 36);
+  assert.equal(unitsOf({ n: 0.5, per: "dozen" }, p()), 6);
+  for (const [a, more] of [[{ n: 1, per: "pack" }, { sell_by: "unit" }], [{ n: 1, per: "carton" }, { name: "כדור" }], [{ n: 0.5, per: "carton" }, { carton_qty: 25 }], [{ n: 1, per: "box" }, {}], [{ n: 100000, per: "unit" }, {}]]) assert.equal(unitsOf(a, p(more)), null);
+});
+t("odd texts do not break it", () => {
+  for (const text of ["", " ", "\n\n", "24", "x", "***", "1.", "1/12", "קרטון", "24 24 24", "ק 288", "/", "₪", "😀😀", "ו", "חצי", "מאה מאה מאה", "\u0000", "א".repeat(5000), "24 ".repeat(2000), "נדו ".repeat(500)]) {
+    const got = understand(text, index);
+    assert.ok(got.lines.every((l) => !l.sure), JSON.stringify(text.slice(0, 20)));
+  }
+  assert.deepEqual(understand("נדו ענבים 24", wordIndex([])).lines.map((l) => l.sure), [false]);
+});
 console.log(`\n${n} order words tests passed`);

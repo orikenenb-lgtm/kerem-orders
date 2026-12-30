@@ -48,13 +48,15 @@ const canon = (w: string): string => CANON.get(w) ?? (w[0] === "ב" && CANON.has
 const set = (s: string) => new Set(s.split(/[ |]+/).map(plain));
 
 /** Said around an order and never a part of it. */
-const NOISE = set("היי הי שלום אהלן הלו בוקר ערב צהריים טוב טובה מה נשמע שלומך שלומכם קורה צריך צריכה צריכים אני אנחנו רוצה רוצים תביא תביאי תביאו תשלח תשלחי תשלחו תרשום תרשמי תרשמו תכתוב תכתבי תוסיף תוסיפי תוסיפו שים תשים תשימי תן תני תנו אפשר בבקשה להזמין הזמנה ההזמנה להוסיף לשלוח לרשום את של לי לנו לו לה גם עוד אז אוקיי אוקי נו אהה אה אמ אממ זה זאת כזה תודה תודות רבה המון ל ב מ ה ש ו x פלוס כפול יש_לי ברכה בברכה להתראות ביי מהחנות החנות לחנות מדבר מדברת אבא אמא אחי אח");
+const NOISE = set("היי הי שלום אהלן הלו בוקר ערב צהריים טוב טובה מה נשמע שלומך שלומכם קורה צריך צריכה צריכים אני אנחנו רוצה רוצים תביא תביאי תביאו תשלח תשלחי תשלחו תרשום תרשמי תרשמו תכתוב תכתבי תוסיף תוסיפי תוסיפו שים תשים תשימי תן תני תנו אפשר בבקשה להזמין הזמנה ההזמנה להוסיף לשלוח לרשום את של לי לנו לו לה גם עוד אז אוקיי אוקי נו אהה אה אמ אממ זה זאת כזה תודה תודות רבה המון ל ב מ ה ש ו x פלוס כפול יש_לי ברכה בברכה להתראות ביי מהחנות החנות לחנות מדבר מדברת אבא אמא אחי אח כן זהו וזהו נא להשלים מלאי");
 /** The same, unless a product has the word: "כוכב" may be a name, and a toy. */
 const MAYBE_NOISE = set("אבי יוסי משה דוד דוידי יעקב אברהם יצחק שלמה מאיר אורי רון דני דנה דוד מיכל רחל שרה לאה רונית איציק מוטי שמעון חיים אלי עמית נועם דחוף בהקדם מחר היום מחרתיים שבת שבוע יום מבורך נעים חג שמח בשביל עבור ללקוח לקוח סניף בסדר עם או_קיי");
 const GREETING = set("היי הי שלום אהלן הלו טוב");
 const ASKS_FOR = set("צריך צריכה צריכים רוצה רוצים תביא תביאי תביאו תשלח תשלחי תשלחו תרשום תרשמי תרשמו תכתוב תוסיף אפשר מדבר מדברת ל");
 /** With one of these the order may mean the opposite of what the words say. */
-const DOUBT = set("לא בלי ללא חוץ במקום או אולי בערך לערך סליחה טעות רגע בעצם תוריד תורידי תוציא תמחק תמחקי תבטל לבטל ביטול כמה האם יש אין מתי עולה עולים מחיר בשקל שקל שקלים שח ליד מכל סוג צבע הרבה");
+const DOUBT = set("לא בלי ללא חוץ במקום או אולי בערך לערך סליחה טעות רגע בעצם ביטול כמה האם יש אין מתי עולה עולים מחיר בשקל שקל שקלים שח ליד מכל סוג צבע הרבה");
+/** The same, and what it is about comes after it. */
+const TAKE_OUT = set("תוריד תורידי תורידו תוציא תוציאי תוציאו תמחק תמחקי תמחקו תבטל תבטלי תבטלו לבטל להוריד");
 const NEW_ITEM = set("ועוד וגם בנוסף ובנוסף");
 /** "גיל 3", "מספר 7": the number says which one. */
 const NAMES_NUMBER = set("גיל מידה גודל מספר מס דגם");
@@ -449,7 +451,9 @@ function elements(x: WordIndex, ts: Tok[], begin: number, end: number): (Thing |
       i = many({ n: v, per: spoken ? per! : "unit" }, bad ? (n?.doubt ?? []).filter((q) => q > 0) : [], bad, i, to, !!n?.and);
       continue;
     }
-    if (DOUBT.has(t.t) && !x.post.has(word)) { const q = list[list.length - 1]; if (q) q.doubt = true; if (!cur) carry = true; continue; }
+    const out = TAKE_OUT.has(t.t.replace(/^ו/, ""));
+    if (out) cur = null;
+    if ((out || DOUBT.has(t.t)) && !x.post.has(word)) { const q = list[list.length - 1]; if (q) q.doubt = true; if (!cur) carry = true; continue; }
     const hit = look(x, word);
     if (NOISE.has(t.t) || (MAYBE_NOISE.has(t.t) && !hit.good.size)) { greeted ||= GREETING.has(t.t); continue; }
     // "היי רונלדו צריך": whoever is greeted has a name.
@@ -530,8 +534,9 @@ function near(x: WordIndex, words: readonly Word[]): [number, number][] {
 }
 function rank(x: WordIndex, th: Thing, fit: ReadonlySet<number>, bought: (id: string) => boolean): SaidLine["options"] {
   const score: [number, number][] = fit.size ? [...fit].map((i) => [i, 1]) : near(x, th.words);
-  // What this customer bought before is first among equals, and then the name with the fewest words that he did not say.
-  const key = (i: number) => (bought(x.rows[i].id) ? 100 : 0) - x.entries[i].words.length;
+  // What this customer bought before is first among equals, then what begins with his word, then the name with the fewest words that he did not say.
+  const heads = fits(x, th.words).heads;
+  const key = (i: number) => (bought(x.rows[i].id) ? 1000 : 0) + (heads.has(i) ? 100 : 0) - x.entries[i].words.length;
   return [...score].sort((a, b) => b[1] - a[1] || key(b[0]) - key(a[0]) || a[0] - b[0]).slice(0, SHOWN).map(([i, s]) => ({ id: x.rows[i].id, score: s }));
 }
 
@@ -642,4 +647,14 @@ export function understand(text: string, x: WordIndex, { bought = () => false, l
     seen.add(id);
   }
   return { lines, skipped };
+}
+
+/** He speaks and pauses: is the line whole? "נדו ענבים שישים" is, "נדו" and "שישים נדו" are not: what comes next belongs to it. */
+export function finished(line: string): boolean {
+  const ts = cut(line, new Map()).filter((t) => t.k !== "word" || !NOISE.has(t.t));
+  const never = () => false, end = ts.length - (UNITS.has(ts[ts.length - 1]?.t ?? "") ? 1 : 0);
+  if (ts.length < 2 || numberAt(ts, 0, never)) return false;
+  if (end < ts.length && ["carton", "dozen"].includes(UNITS.get(ts[end].t)!)) return true;
+  for (let i = Math.max(1, end - 6); i < end; i++) { const n = numberAt(ts, i, never); if (n && i + n.used === end) return true; }
+  return false;
 }

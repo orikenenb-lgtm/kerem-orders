@@ -57,6 +57,9 @@ function beforeOf(product: string): Before {
 }
 export const useBefore = (product: string): Before => useSyncExternalStore(subscribe, () => beforeOf(product), () => "nobody");
 
+/** All that he bought before, for whoever looks at many products at once (SayOrder.tsx). null = nobody was chosen, or not known now. */
+export const useBought = (): Answer["products"] | null => useSyncExternalStore(subscribe, () => { const f = getOrderFor(); return f && !f.added && who === f.rivhit_id && typeof answer !== "string" ? answer.products : null; }, () => null);
+
 /** Everybody who bought this product. null = no answer. */
 export async function whoBought(product: string): Promise<Buyer[] | null> {
   const { data, error } = await supabase.rpc("bought_by", { p_product: product });
