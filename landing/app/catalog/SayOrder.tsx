@@ -50,7 +50,7 @@ export default function SayOrder() {
   const close = () => { setOpen(false); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
   return (
     <div className={css.place} data-autoupdate={text.trim() ? "wait" : undefined}>
-      <button ref={button} type="button" aria-haspopup="dialog" onClick={() => { setAdded(0); setOpen(true); }} className={css.open}><Mic /> דיבור או הדבקה</button>
+      <button ref={button} type="button" aria-haspopup="dialog" onClick={() => { setAdded(0); setOpen(true); }} className={css.open}><Mic /><span>דיבור או הדבקה</span></button>
       <span role="status" className={css.added}>{!open && added > 0 ? `✓ ${added === 1 ? "נוסף" : "נוספו"} ${countLabel(added)}` : ""}</span>
       {open && <Sheet text={text} setText={setText} fixes={fixes} setFixes={setFixes} onClose={close} onAdded={(n, all) => { setAdded((x) => x + n); if (all) { setText(""); setFixes({}); close(); } }} />}
     </div>
