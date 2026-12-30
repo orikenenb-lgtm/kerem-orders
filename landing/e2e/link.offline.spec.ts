@@ -285,7 +285,7 @@ test("an order of a customer waits for a manager: first in the list, two buttons
   await expect(page.getByTestId("push-00000002")).toContainText("תיכנס לרווחית לבד");
   // What he saw goes along: the lines and the sum.
   expect(s.rpc.filter((r) => r.name === "order_approve").map((r) => r.body)).toEqual([{ p_order: s.orders[1].id, p_yes: true, p_lines: 2, p_total: 2760 }]);
-  expect(s.pushed).toEqual([{ action: "push_order", order_id: s.orders[1].id }]);
+  await expect.poll(() => s.pushed).toEqual([{ action: "push_order", order_id: s.orders[1].id }]);
   // It stays where it was: a second tap does not meet the next order.
   await expect(page.locator("[data-testid^=answer-], [data-testid^=push-]").first()).toHaveAttribute("data-testid", "push-00000002");
   s.answers.order_approve = () => [200, "declined"];
