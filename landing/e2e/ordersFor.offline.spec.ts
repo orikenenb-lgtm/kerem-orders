@@ -58,7 +58,10 @@ async function open(browser: Browser, baseURL: string | undefined, s: Server, ca
     const id = new URL(r.url()).searchParams.get("id")?.slice(3);
     // What he changed is stored, or a list that is read again right after it would bring back the old one.
     if (r.method() === "PATCH") Object.assign(s.orders.find((o) => o.id === id) ?? {}, body);
-    return json(route, 200, id ? s.orders.find((o) => o.id === id) ?? null : s.orders);
+    if (!id) return json(route, 200, s.orders);
+    // As the real server: only the columns that were asked for. The status is not among those that are read back after sending.
+    const one = s.orders.find((o) => o.id === id), cols = new URL(r.url()).searchParams.get("select");
+    return json(route, 200, one ? (cols && /^[\w,]+$/.test(cols) ? Object.fromEntries(cols.split(",").map((c) => [c, one[c] ?? null])) : one) : null);
   });
   await context.route(/functions\/v1\/rivhit-push/, (route) => json(route, ...s.push()));
   await seedSession(context, cart);

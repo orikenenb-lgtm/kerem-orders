@@ -76,3 +76,9 @@ update public.collect_settings set checked_at = now();
 ## Calls
 
 One a second at most, one run at a time, 100 seconds of every 5 minutes: about 20 a minute while the lines are being read, later a handful an hour. Quotes, stock and orders keep the rest of the 200.
+
+## The whole copy (30.12.2026)
+
+`2026-12-mirror.sql` comes after `2026-12-collect-cards.sql`. The lines of the quotes are read by the same run, 30 of the newest before the invoices and the rest after them.
+Jobs on the server: `collect-5m` (set to every 2 minutes for the first copy: `select cron.alter_job(jobid, schedule => '*/5 * * * *') from cron.job where jobname = 'collect-5m';` puts it back), and
+`rivhit-customers-1h`, the command of `rivhit-daily-sync` with `'what','customers'`. What is missing: `select public.collect_quotes_wait(500);`, and what could not be read: `select * from public.collect_quote_tries;`.

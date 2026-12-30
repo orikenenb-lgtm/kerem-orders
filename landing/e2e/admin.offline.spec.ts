@@ -120,7 +120,7 @@ async function visit(browser: Browser, baseURL: string | undefined, db: Db, { wi
     return r.fulfill({ status, headers: { ...HEAD, ...(total !== undefined ? { "content-range": `0-49/${total}` } : {}) }, ...(status === 204 ? {} : { json: one ? answer[0] : answer }) });
   };
   await context.route(/\/rest\/v1\/(profiles|customers|orders|products|rivhit_sync_runs|rivhit_moves)(\?|$)/, mine);
-  await context.route(/\/rest\/v1\/rpc\/(set_|claim_|release_|team_list|latest_sync_audit|quotes_pending|quotes_access_list|catalog_groups)/, mine);
+  await context.route(/\/rest\/v1\/rpc\/(set_|claim_|release_|mirror_state|team_list|latest_sync_audit|quotes_pending|quotes_access_list|catalog_groups)/, mine);
   await context.route(/\/functions\/v1\/(?!rivhit-img)/, mine);
   const page = await context.newPage();
   const errors: string[] = [];
@@ -347,6 +347,29 @@ test("Rivhit named only a part of the shop: nothing changed, and only he can say
   x.dialogs.answer = true;
   await btn(x.page, "בדקתי ברווחית, לעדכן בכל זאת").click();
   await expect.poll(() => db.of("POST rivhit-sync")[1]).toEqual({ mode: "sync", what: "both", accept: true });
+  await x.done();
+});
+
+test("the copy of Rivhit: what is saved here and from when; half of it, or an old one, is never called whole", async ({ browser, baseURL }) => {
+  const db = new Db(), ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+  const parts = (quotes: number, at = ago(0.2)) => [{ key: "products", at, have: 7574, all: null }, { key: "customers", at: ago(0.9), have: 566, all: null }, { key: "quotes", at, have: quotes, all: 3643 }, { key: "invoices", at, have: 2781, all: 2781 }];
+  let answer: [number, unknown] = [500, { message: "boom" }];
+  db.odd.mirror_state = () => answer;
+  const x = await visit(browser, baseURL, db), box = x.page.getByRole("region", { name: "עותק של רווחית" });
+  await toTab(x.page, "קטלוג");
+  await expect(btn(x.page, "הורדת גיבוי לאקסל")).toBeVisible();
+  await expect(box).toHaveCount(0); // no answer: nothing is claimed
+  answer = [200, { parts: parts(540), waiting: 2 }];
+  await toTab(x.page, "קטלוג");
+  await expect(box).toContainText("עוד רצה לבד");
+  await expect(x.page.getByTestId("mirror-quotes")).toContainText("540 מתוך 3,643");
+  await expect(box).toContainText("2 הזמנות שמורות וייכנסו לרווחית לבד.");
+  answer = [200, { parts: parts(3643), waiting: 0 }];
+  await toTab(x.page, "קטלוג");
+  await expect(box).toContainText("גם אם רווחית נופלת, ממשיכים לעבוד");
+  answer = [200, { parts: parts(3643, ago(20)), waiting: 0 }];
+  await toTab(x.page, "קטלוג");
+  await expect(box).toContainText("לא התעדכן בשעות האחרונות");
   await x.done();
 });
 
