@@ -6,7 +6,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { padIsHere, padPlace, SEARCH_ID } from "../../lib/pad";
+import { closedAt, closedUnder, lastPress, padIsHere, padPlace, SEARCH_ID, TWICE_MS } from "../../lib/pad";
 import { MOVED } from "../product/address";
 import css from "./NumberPad.module.css";
 
@@ -40,7 +40,9 @@ function takeStep(): void {
   if (!stepNow() && !(window.history.state as { ktCart?: unknown } | null)?.ktCart) {
     // On the way back the browser would put the page where it stood at the first number.
     window.history.scrollRestoration = "manual";
-    window.history.pushState({ ...window.history.state, ktPad: Date.now() }, "");
+    // On the page of a product it is one more step to the catalogue (steps() in product/address.ts).
+    const now = window.history.state as { ktSteps?: number } | null;
+    window.history.pushState({ ...now, ...(now?.ktSteps ? { ktSteps: now.ktSteps + 1 } : {}), ktPad: Date.now() }, "");
     window.history.scrollRestoration = "auto";
   }
   look();
@@ -58,19 +60,19 @@ function onBack(): void {
 // A number counts when he leaves its field, and he leaves it by pressing something else. In that moment the page may move (a line
 // is gone, a price is a button again), and the browser gives the press to whatever stands under his finger now.
 
-/** The second tap of a double one, on "אישור" or "הבא": the pad is gone, and it would hit what was behind it. */
-const TWICE_MS = 350, SAME_SPOT = 48;
+/** The second tap of a double one, on "אישור", "הבא" or a customer: that is gone, and it would hit what was behind it. */
+const SAME_SPOT = 48;
 /** A finger that moved more than this did not press. */
 const STILL = 14;
-let closedAt = { t: -Infinity, x: 0, y: 0 };
 let press: { x: number; y: number; on: HTMLElement | null; drop: boolean } | null = null;
 const stop = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
 const far = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y);
 function onDown(e: PointerEvent): void {
   if (!e.isTrusted) return;
-  const drop = performance.now() - closedAt.t < TWICE_MS && far(closedAt, e) < SAME_SPOT;
+  const since = performance.now() - closedAt.t, drop = since >= 0 && since < TWICE_MS && far(closedAt, e) < SAME_SPOT;
   press = { x: e.clientX, y: e.clientY, on: !drop && inField() ? (e.target as Element).closest<HTMLElement>("button, a") : null, drop };
-  if (drop) stop(e);
+  if (drop) { stop(e); return; }
+  lastPress.x = e.clientX; lastPress.y = e.clientY;
 }
 /** Without it the cursor would go there. */
 const onMouse = (e: MouseEvent) => { if (press?.drop && e.isTrusted) stop(e); };
@@ -132,7 +134,7 @@ export default function NumberPad() {
   if (!field) return null;
   // Not from a price: its quantity is still to come. Not from the cart: there nobody looks for a product.
   const search = field.dataset.pad === "00" && field.closest("[data-pid]") ? document.getElementById(SEARCH_ID) : null;
-  const done = (e: ReactMouseEvent) => { closedAt = { t: performance.now(), x: e.clientX, y: e.clientY }; field.blur(); };
+  const done = (e: ReactMouseEvent) => { closedUnder({ x: e.clientX, y: e.clientY }); field.blur(); };
   const key = (k: string, label?: string) => <button key={k} type="button" tabIndex={-1} aria-label={label} onClick={() => write(field, k)} className={css.key} data-soft={label ? "" : undefined}>{k}</button>;
   return createPortal(
     // The cursor stays in the field: a press in here must not take it away.

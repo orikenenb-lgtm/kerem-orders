@@ -82,6 +82,9 @@ export const box = (page: Page) => page.getByRole("region", { name: "לקוח ה
 /** The first step of an order. */
 export const who = (page: Page) => page.getByRole("dialog", { name: "לאיזה לקוח ההזמנה?" });
 export const drawer = (page: Page) => page.getByRole("dialog", { name: "עגלת הקניות" });
+/** No person presses twice as fast as a test. A second tap on the same spot within 350 ms is dropped (lib/pad.ts), and a window that
+ *  was closed takes its step out of the history a moment later. */
+export const calm = async (page: Page) => { await page.waitForTimeout(400); await expect.poll(() => page.evaluate(() => (history.state as { ktStep?: number } | null)?.ktStep ?? 0)).toBe(0); };
 export const pick = async (page: Page, within: ReturnType<typeof box>, q: string, name: string) => {
   await within.getByRole("button", { name: /בחירת לקוח|החלפה/ }).tap();
   await within.getByRole("searchbox").fill(q);

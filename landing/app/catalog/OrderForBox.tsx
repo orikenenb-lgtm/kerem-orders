@@ -4,10 +4,11 @@
 // without him nobody knows what he bought before), and at its end, in the cart. Between the two only a mark says that he was chosen,
 // and not his name (D-035). Only managers see it, and it is loaded only for them (managerKit.ts).
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
 import { addCustomer, cancelChoice, chooseCustomer, clearCustomer, customerIsOld, findCustomers, keepCustomer, useComing, useOrderFor, useTerms, type CustomerCard, type NewCustomer, type OrderFor } from "../../lib/orderFor";
 import { askForWhom, asked } from "../../lib/newOrder";
+import { closedUnder } from "../../lib/pad";
 import { useBackCloses } from "../admin/components/backCloses";
 import win from "./boughtBefore.module.css";
 import css from "./orderFor.module.css";
@@ -16,27 +17,52 @@ const where = (c: { city: string | null; rivhit_id: number }) => [c.city?.trim()
 
 /** So long without an answer: he is told that it takes time. */
 const SLOW_MS = 3000;
+/** So long after another customer came to the place of a row it cannot be pressed: his finger was on its way to the one before. */
+const REST_MS = 350;
+const firstMoved = (was: CustomerCard[] | null | undefined, now: CustomerCard[] | null) => {
+  const i = (was ?? []).findIndex((c, i) => c.rivhit_id !== now?.[i]?.rivhit_id);
+  return i < 0 ? Infinity : i;
+};
 
 /** The search and what it found. Also on the order that has not gone to Rivhit yet (app/admin). `coming`: the one he pressed, whose
  *  prices are on their way. He can still press another one. */
 export function CustomerSearch({ onPick, busy, coming = null }: { onPick: (c: CustomerCard) => void; busy?: boolean; coming?: number | null }) {
   const id = useId();
   const [q, setQ] = useState("");
-  const [answer, setAnswer] = useState<{ q: string; rows: CustomerCard[] | null } | null>(null);
+  const [answer, setAnswer] = useState<{ q: string; rows: CustomerCard[] | null; restsFrom: number } | null>(null);
   const [slow, setSlow] = useState(false);
   const [again, setAgain] = useState(0);
   const field = useRef<HTMLInputElement>(null);
   const term = q.trim();
-  useEffect(() => { field.current?.focus({ preventScroll: true }); }, []);
+  /** On whom his finger went down ("" = on nobody). The answer may come while it is down, and the browser would give the press to
+   *  whoever stands there now: another customer, and the order goes to him. */
+  const down = useRef<string | null>(null);
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+    const on = (e: PointerEvent) => { down.current = (e.target as Element).closest?.("[data-card]")?.getAttribute("data-card") ?? ""; };
+    window.addEventListener("pointerdown", on, true);
+    return () => window.removeEventListener("pointerdown", on, true);
+  }, []);
+  useEffect(() => {
+    if (!answer || answer.restsFrom === Infinity) return;
+    const t = setTimeout(() => setAnswer({ ...answer, restsFrom: Infinity }), REST_MS);
+    return () => clearTimeout(t);
+  }, [answer]);
   useEffect(() => {
     let live = true;
-    const got = (rows: CustomerCard[] | null) => { if (!live) return; clearTimeout(late); setSlow(false); setAnswer({ q: term, rows }); };
+    const got = (rows: CustomerCard[] | null) => { if (!live) return; clearTimeout(late); setSlow(false); setAnswer((was) => ({ q: term, rows, restsFrom: Math.min(firstMoved(was?.rows, rows), was?.restsFrom ?? Infinity) })); };
     const t = setTimeout(() => { void findCustomers(term).then(got, () => got(null)); }, term ? 250 : 0), late = setTimeout(setSlow, SLOW_MS, true);
     return () => { live = false; clearTimeout(t); clearTimeout(late); setSlow(false); };
   }, [term, again]);
   /** What he sees is the answer to what he wrote. Until that is here the rows of before stay, so nothing jumps under his fingers. */
   const ready = answer?.q === term, rows = answer?.rows ?? null, failed = ready && rows === null;
   const chosen = rows?.find((c) => c.rivhit_id === coming);
+  const restsFrom = answer?.restsFrom ?? Infinity;
+  const press = (e: MouseEvent, c: CustomerCard, i: number) => {
+    // detail 0: with the keys, or a screen reader.
+    if (i >= restsFrom || c === chosen || (e.detail > 0 && down.current !== null && down.current !== String(c.rivhit_id))) return;
+    onPick(c);
+  };
   return (
     <div className={css.search}>
       <label htmlFor={id} className={css.label}>חיפוש לקוח</label>
@@ -49,9 +75,9 @@ export function CustomerSearch({ onPick, busy, coming = null }: { onPick: (c: Cu
       {failed && <p role="alert" className={css.say}>{term ? "החיפוש לא הצליח." : "רשימת הלקוחות לא נטענה."} <button type="button" onClick={() => { setAnswer(null); setAgain((n) => n + 1); }} className={css.link}>נסו שוב</button></p>}
       {!!rows?.length && (
         <ul className={css.rows} aria-busy={!ready}>
-          {rows.map((c) => (
+          {rows.map((c, i) => (
             <li key={c.rivhit_id}>
-              <button type="button" disabled={busy} onClick={() => { if (c !== chosen) onPick(c); }} aria-busy={c === chosen || undefined} className={css.row}>
+              <button type="button" data-card={c.rivhit_id} disabled={busy} aria-disabled={i >= restsFrom || undefined} onClick={(e) => press(e, c, i)} aria-busy={c === chosen || undefined} className={css.row}>
                 <span className={css.name}>{c.name}</span>
                 <span className={css.meta}>{where(c)}{c.phone ? <> · <bdi dir="ltr">{c.phone}</bdi></> : null}</span>
                 {c === chosen ? <span className={css.pill}>טוען…</span> : c.discount_percent > 0 && <span className={css.pill}>הנחה {c.discount_percent}%</span>}
@@ -114,7 +140,7 @@ export default function OrderForBox() {
   const button = useRef<HTMLButtonElement>(null);
   /** Also from one to the other: whoever is still on his way does not come any more. */
   const show = (what: "" | "find" | "new") => { cancelChoice(); setErr(""); setOpen(what); };
-  const close = () => { show(""); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
+  const close = () => { closedUnder(); show(""); setTimeout(() => button.current?.focus({ preventScroll: true }), 0); };
   const pick = async (c: CustomerCard) => {
     setErr("");
     const got = await chooseCustomer(c);
@@ -167,7 +193,7 @@ export function WhoFirst() {
     // With a finger the last customers are right here, and the keyboard would cover them.
     if (window.matchMedia("(pointer: fine)").matches) d.querySelector("input")?.focus();
   }, []);
-  const close = () => { cancelChoice(); box.current?.close(); };
+  const close = () => { closedUnder(); cancelChoice(); box.current?.close(); };
   useBackCloses(close);
   /** In whatever way it was closed. A customer of yesterday stays only with "להמשיך עם" (lib/newOrder.ts). */
   const closed = () => { cancelChoice(); if (customerIsOld()) clearCustomer(); asked(); };

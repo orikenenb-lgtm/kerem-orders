@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { box, CAR, drawer, finish, LEGO, line, noSideways, open, openCart, percent, pick, price, sameSum, send, sendNew, Server, sum, tile, times, unit, who } from "./managerShop";
+import { box, calm, CAR, drawer, finish, LEGO, line, noSideways, open, openCart, percent, pick, price, sameSum, send, sendNew, Server, sum, tile, times, unit, who } from "./managerShop";
 import { newShop, PRODUCTS, USER } from "./mockSupabase";
 
 // A manager orders for a customer, on a phone: first the products, and at the end, in the cart, for whom: any customer card of
@@ -147,6 +147,7 @@ test("a search inside a category, with the keyboard of the tablet open: where it
   await page.getByRole("button", { name: /^לאיזה לקוח/ }).tap();
   await who(page).getByRole("searchbox").fill("הצפון");
   await who(page).getByRole("button", { name: /צעצועי הצפון/ }).tap();
+  await calm(page);
   // A name of an ordinary length and in packs: the highest cards there are.
   await page.getByRole("button", { name: /^עוד \d+ קטגוריות/ }).tap();
   await page.getByRole("group", { name: "סינון לפי קטגוריה" }).getByRole("button", { name: /^לגו מותגים/ }).tap();
