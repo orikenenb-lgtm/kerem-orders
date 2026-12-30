@@ -18,6 +18,16 @@ export function usePad(decimal = false) {
   return { inputMode: pad ? "none" as const : decimal ? "decimal" as const : "numeric" as const, "data-pad": decimal ? "." : "00" };
 }
 
+/** The search of the catalogue: from the quantity of one product "הבא" on the pad leads there, to the next one. */
+export const SEARCH_ID = "kt-catalog-search";
+
+/** Two taps closer than this are one that was made twice. */
+export const TWICE_MS = 350;
+/** Where he pressed last, and where and when something closed under his finger: a customer in a list, the pad itself. The second tap
+ *  of a double one would hit what stood behind it, so NumberPad.tsx drops it. */
+export const lastPress = { x: 0, y: 0 }, closedAt = { t: -Infinity, x: 0, y: 0 };
+export function closedUnder(at: { x: number; y: number } = lastPress): void { closedAt.t = performance.now(); closedAt.x = at.x; closedAt.y = at.y; }
+
 export type Box = { left: number; top: number; right: number; bottom: number };
 const GAP = 6, EDGE = 6;
 /**

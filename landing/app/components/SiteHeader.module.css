@@ -438,9 +438,9 @@
     white-space: nowrap;
   }
 }
-/* A manager in the catalogue: his menu needs the place (ManagerMenu.tsx). */
-@media screen and (max-width: 639.98px) {
-  .notOnPhone,
+/* The strip speaks to customers. A manager outside the management has his menu in its place (ManagerMenu.tsx). */
+@media screen {
+  .hidden,
   :global(html[data-manager]) .notForManager {
     display: none;
   }

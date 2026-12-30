@@ -31,6 +31,14 @@ let read = "";
 const listeners = new Set<() => void>();
 const ring = () => { for (const f of [...listeners]) f(); };
 
+/** The last decision about the customer counts, whatever it is: another one, a new one, none, or the question closed. The prices
+ *  of a customer who was chosen before it may still be on their way, and must not bring him back (they did, and the order went to
+ *  the wrong one). */
+let turn = 0;
+/** Whose prices are on their way now (rivhit_id). */
+let coming: number | null = null;
+const decide = (who: number | null = null): number => { coming = who; return ++turn; };
+
 const lately = (at: unknown) => { const age = Date.now() - Number(at); return age > -60_000 && age < KEEP_MS; };
 function stored(uid: string): Order {
   const get = (key: string): Record<string, unknown> | null => { try { return JSON.parse(window.localStorage.getItem(key + uid) ?? "null"); } catch { return null; } };
@@ -60,7 +68,12 @@ function set(change: Partial<Order>): void {
 const subscribe = (f: () => void) => {
   listeners.add(f);
   const off = onIdentity(f);
-  const other = (e: StorageEvent) => { if (e.key === null || e.key.startsWith(KEY) || e.key.startsWith(TERMS)) { read = "\u0000"; f(); } };
+  const other = (e: StorageEvent) => {
+    if (e.key !== null && !e.key.startsWith(KEY) && !e.key.startsWith(TERMS)) return;
+    // Another tab chose after this one, or sent the order.
+    if (!e.key?.startsWith(TERMS)) decide();
+    read = "\u0000"; f();
+  };
   window.addEventListener("storage", other);
   return () => { listeners.delete(f); off(); window.removeEventListener("storage", other); };
 };
@@ -68,6 +81,11 @@ const subscribe = (f: () => void) => {
 export const onOrder = subscribe;
 export const getOrderFor = (): OrderFor | null => order().f;
 export const useOrderFor = (): OrderFor | null => useSyncExternalStore(subscribe, getOrderFor, () => null);
+/** The customer who was chosen and is not here yet, or null. Until then nothing can be sent. */
+export const getComing = (): number | null => coming;
+export const useComing = (): number | null => useSyncExternalStore(subscribe, getComing, () => null);
+/** He closed the question while a customer was on his way: that one does not come. */
+export function cancelChoice(): void { if (coming === null) return; decide(); ring(); }
 export const getTerms = (): Terms => order().terms;
 export const useTerms = (): Terms => useSyncExternalStore(subscribe, getTerms, () => NO_TERMS);
 
@@ -114,13 +132,19 @@ export function setPrice(id: string, price: number | null): void {
   set({ terms: cleanTerms({ ...getTerms(), prices }) });
   reprice();
 }
+/** A new order: what was set for the one before does not go to the next customer. */
+export function dropTerms(): void { if (getTerms() !== NO_TERMS) { set({ terms: NO_TERMS }); reprice(); } }
 /** The order is in, and its lines are out of the cart. What he added while it was on its way is still there, with the prices
  *  he gave it. Every other price goes, also of a product that he took out again: the next customer must not get it. */
 export function endOrder(): void {
   const cart = getCart(), prices = Object.fromEntries(Object.entries(getTerms().prices).filter(([id]) => id in cart));
+  decide();
   set({ f: null, terms: cleanTerms({ pct: 0, prices }) });
   reprice();
 }
+
+/** The order is in, and somebody else is signed in here by now. When he comes back nobody is chosen. */
+export function forgetOrder(uid: string): void { try { for (const k of [KEY, TERMS]) window.localStorage.removeItem(k + uid); } catch { /* this page forgets by itself */ } }
 
 /** null = the server did not answer. */
 export async function findCustomers(q: string): Promise<CustomerCard[] | null> {
@@ -133,27 +157,37 @@ async function specialPrices(user_id: string | null): Promise<PriceOverrideRow[]
   return error ? null : ((data ?? []) as PriceOverrideRow[]).filter((r) => r.user_id === user_id);
 }
 
-/** false = his prices did not come, so nothing was chosen. */
-export async function chooseCustomer(c: CustomerCard): Promise<boolean> {
-  const uid = currentUid();
-  const overrides = await specialPrices(c.user_id);
-  if (!overrides || currentUid() !== uid) return false;
-  const { rivhit_id, name, city, phone, discount_percent, user_id } = c;
-  const f: OrderFor = { rivhit_id, name, city, phone, discount_percent, user_id, overrides, at: Date.now() };
-  set({ f });
+/** New customers all have the number 0. One whose name was corrected still has his telephone. */
+const isSame = (a: OrderFor, b: OrderFor) => a.rivhit_id === b.rivhit_id && (a.rivhit_id > 0 || a.name === b.name || (!!a.phone && a.phone === b.phone));
+/** Every way to a customer, or to none. The prices that were set for one go with him as long as nothing is in the cart. In the
+ *  middle of an order they stay. */
+function put(f: OrderFor | null): void {
+  decide();
+  const was = getOrderFor(), other = !!was && !(f && isSame(was, f)) && !Object.keys(getCart()).length;
+  set(other ? { f, terms: NO_TERMS } : { f });
   reprice();
-  return true;
+}
+/** "failed": his prices did not come, so nothing was chosen. "late": something else was decided meanwhile. */
+export async function chooseCustomer(c: CustomerCard): Promise<"chosen" | "failed" | "late"> {
+  const uid = currentUid(), mine = decide(c.rivhit_id);
+  ring();
+  const overrides = await specialPrices(c.user_id).catch(() => null);
+  if (turn !== mine) return "late";
+  if (!overrides || currentUid() !== uid) { cancelChoice(); return overrides ? "late" : "failed"; }
+  const { rivhit_id, name, city, phone, discount_percent, user_id } = c;
+  put({ rivhit_id, name, city, phone, discount_percent, user_id, overrides, at: Date.now() });
+  return "chosen";
 }
 /** Somebody who has no card yet. He pays the general prices. Nothing is asked here, so it works whoever is down. */
-export function addCustomer(added: NewCustomer): void {
-  set({ f: { rivhit_id: 0, name: added.name, city: added.city || null, phone: added.phone || null, discount_percent: 0, user_id: null, added, overrides: [], at: Date.now() } });
-  reprice();
-}
-export function clearCustomer(): void {
-  if (!getOrderFor()) return;
-  set({ f: null });
-  reprice();
-}
+export const addCustomer = (added: NewCustomer): void =>
+  put({ rivhit_id: 0, name: added.name, city: added.city || null, phone: added.phone || null, discount_percent: 0, user_id: null, added, overrides: [], at: Date.now() });
+export function clearCustomer(): void { if (getOrderFor()) put(null); else cancelChoice(); }
+/** The same customer, with what freshCustomer() found. */
+export const updateCustomer = (f: OrderFor): void => put({ ...f, at: Date.now() });
+/** He was chosen so long ago that it is another day. A page that stays open does not read the choice again, so it asks here. */
+export function customerIsOld(): boolean { const f = getOrderFor(); return !!f && !lately(f.at); }
+/** "Go on with him": from now on he counts as chosen today. */
+export function keepCustomer(): void { const f = getOrderFor(); if (f) updateCustomer(f); }
 /** As the database has him now. "gone": his card is not active any more. null = no answer. */
 export async function freshCustomer(f: OrderFor): Promise<OrderFor | "gone" | null> {
   if (f.added) return f; // nobody has a card of him yet

@@ -6,12 +6,15 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { chooseCustomer, setPrice, useOrderFor, type CustomerCard } from "../../lib/orderFor";
+import { cancelChoice, chooseCustomer, setPrice, useComing, useOrderFor, type CustomerCard } from "../../lib/orderFor";
 import { bookDay } from "../../lib/collect";
+import { closedUnder } from "../../lib/pad";
 import { askAgain, many, shortDay, useBefore, verb, whoBought, type Before, type Buyer } from "../../lib/lastBought";
 import { ils } from "../../lib/ui";
+import { useBackCloses } from "../admin/components/backCloses";
 import { CustomerSearch } from "./OrderForBox";
 import css from "./boughtBefore.module.css";
+import ask from "./orderFor.module.css";
 
 const WORDS: Record<Exclude<Before, unknown[]>, [string, string]> = {
   nobody: ["מה קנה קודם?", "בחירת לקוח"], wait: ["קנייה קודמת", "טוען…"], failed: ["הקניות לא נטענו", "ניסיון נוסף"],
@@ -37,22 +40,23 @@ export default function BoughtBefore({ id, name, price, inLine }: { id: string; 
 }
 
 function Times({ id, name, price: now, before, onClose }: { id: string; name: string; price: number | null; before: Before; onClose: () => void }) {
-  const f = useOrderFor();
+  const f = useOrderFor(), coming = useComing();
   const box = useRef<HTMLDialogElement>(null);
-  const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState(false);
   useEffect(() => {
     const d = box.current;
     if (d && !d.open) d.showModal();
   }, []);
+  useBackCloses(() => box.current?.close());
   const pick = async (c: CustomerCard) => {
-    setBusy(true); setBad(false);
-    const ok = await chooseCustomer(c).catch(() => false);
-    setBusy(false); setBad(!ok);
+    setBad(false);
+    const got = await chooseCustomer(c);
+    if (got === "chosen") closedUnder(); // the list is gone, and his purchases stand there
+    setBad(got === "failed");
   };
   return createPortal(
     // The cart listens to the keys of the whole page; what is pressed in here is not for it.
-    <dialog ref={box} aria-label={`קניות קודמות — ${name}`} onClose={onClose} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === box.current) box.current.close(); }} className={css.dialog}>
+    <dialog ref={box} aria-label={`קניות קודמות — ${name}`} onClose={() => { cancelChoice(); onClose(); }} onKeyDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (e.target === box.current) box.current.close(); }} className={f ? css.dialog : `${css.dialog} ${ask.high}`}>
       <div className={css.inside}>
         <div className={css.head}>
           <h2 className={css.title}>{name}</h2>
@@ -61,7 +65,7 @@ function Times({ id, name, price: now, before, onClose }: { id: string; name: st
         {!f ? (
           <>
             <p className={css.say}>בחרו את הלקוח של ההזמנה, ועל כל מוצר יופיע מתי קנה אותו, כמה ובאיזה מחיר. גם המחירים יהיו שלו.</p>
-            <CustomerSearch onPick={(c) => void pick(c)} busy={busy} />
+            <CustomerSearch onPick={(c) => void pick(c)} coming={coming} />
             {bad && <p role="alert" className={css.bad}>המחירים של הלקוח לא נטענו, ולכן הוא לא נבחר. נסו שוב.</p>}
           </>
         ) : (
@@ -91,13 +95,13 @@ function Times({ id, name, price: now, before, onClose }: { id: string; name: st
 /** Everybody who bought it, one line for each. Asked for only when he wants to see it. */
 function Others({ id }: { id: string }) {
   const [rows, setRows] = useState<Buyer[] | "wait" | "failed" | null>(null);
-  const ask = () => { setRows("wait"); void whoBought(id).then((x) => setRows(x ?? "failed"), () => setRows("failed")); };
-  if (rows === null) return <button type="button" onClick={ask} className={css.all}>כל הלקוחות שקנו את המוצר</button>;
+  const load = () => { setRows("wait"); void whoBought(id).then((x) => setRows(x ?? "failed"), () => setRows("failed")); };
+  if (rows === null) return <button type="button" onClick={load} className={css.all}>כל הלקוחות שקנו את המוצר</button>;
   return (
     <section aria-label="כל הלקוחות שקנו את המוצר">
       <h3 className={css.who}>כל הלקוחות שקנו</h3>
       {rows === "wait" ? <p role="status" className={css.say}>טוען…</p>
-        : rows === "failed" ? <p role="alert" className={css.bad}>הרשימה לא נטענה. <button type="button" onClick={ask} className={css.again}>נסו שוב</button></p>
+        : rows === "failed" ? <p role="alert" className={css.bad}>הרשימה לא נטענה. <button type="button" onClick={load} className={css.again}>נסו שוב</button></p>
         : rows.length === 0 ? <p role="status" className={css.say}>עוד אין אצלנו קניות של המוצר הזה.</p> : (
           <ul className={css.rows}>
             {rows.map((r) => (

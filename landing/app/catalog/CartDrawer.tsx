@@ -16,7 +16,9 @@ import { PHONE_DISPLAY, PHONE_TEL, VAT_RATE } from "../../lib/config";
 import { featureFlags } from "../../lib/featureFlags";
 import { currentUid } from "../../lib/identity";
 import { saveLast } from "../../lib/lastAnswer";
-import { chooseCustomer, endOrder, freshCustomer, getOrderFor, getTerms, repriceOrder, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { customerIsOld, endOrder, forgetOrder, freshCustomer, getComing, getOrderFor, getTerms, repriceOrder, updateCustomer, useComing, useOrderFor, useShopCatalog } from "../../lib/orderFor";
+import { askForWhom } from "../../lib/newOrder";
+import { setNote, useNote } from "../../lib/orderNote";
 import { NO_TERMS, withTerms } from "../../lib/orderTerms";
 import { isPhoneLoginEmail } from "../../lib/phoneLogin";
 import { buildPriceMap, regularPrice, resolvePrice, type PriceOverrideRow } from "../../lib/pricing";
@@ -54,6 +56,12 @@ function lineQtyProduct(l: CartLine) {
 /** After a line went out, the next one stands under his finger: so long a second tap on it means the first one. */
 const DOUBLE_TAP_MS = 500;
 
+/** After an answer that changed the sum. A second tap of a double one does not send it: he has to read it first. */
+const REST_MS = 1200;
+
+/** The button of a manager then. */
+const NEW_SUM = "שליחה בסכום המעודכן";
+
 const OFFLINE = "אין חיבור לאינטרנט, וההזמנה לא נשלחה. העגלה שמורה: נסו שוב כשהחיבור יחזור.";
 
 /** A manager gets from a line to its product: the page of the product takes the place of the open cart in the history. */
@@ -65,11 +73,22 @@ function Thing({ at, label, children }: { at: (() => void) | null; label?: strin
  *  catalogue. The step says whose cart it is: whoever signs in next in this page does not find it open. */
 const cartStep = () => (window.history.state as { ktCart?: string } | null)?.ktCart;
 
+/** What gets the cursor stops between the head and the end of the cart, which are higher with big letters (catalog.module.css). */
+const tellFoot = (foot: HTMLElement | null) => {
+  const cart = foot?.closest<HTMLElement>("[role=dialog]"), head = cart?.querySelector<HTMLElement>(`.${css.drawerHead}`);
+  if (!foot || !cart || !head || typeof ResizeObserver === "undefined") return;
+  const seen = new ResizeObserver(() => { cart.style.setProperty("--foot", `${foot.offsetHeight}px`); cart.style.setProperty("--head", `${head.offsetHeight}px`); });
+  seen.observe(foot);
+  seen.observe(head);
+  return () => seen.disconnect();
+};
+
 /** What he typed into a quantity counts when he leaves the field, and a field that disappears is never left. */
 const leaveField = () => { (document.activeElement as HTMLElement | null)?.blur(); };
 
-/** What the check before sending changed in the cart. All of it, by name: whoever orders 60 products cannot look for it. */
-function whatChanged(gone: string[], repriced: string[], rounded: string[], left: number, tooSmall: boolean): string {
+/** What the check before sending changed in the cart. All of it, by name: whoever orders 60 products cannot look for it.
+ *  `press`: what he does then, with the name that the button has. */
+function whatChanged(gone: string[], repriced: string[], rounded: string[], left: number, tooSmall: boolean, press: string): string {
   if (!left) return `${gone.length === 1 ? "המוצר שהיה בעגלה כבר לא זמין" : "כל המוצרים שהיו בעגלה כבר לא זמינים"}, והעגלה ריקה עכשיו. בחרו מוצרים אחרים בקטלוג.`;
   const some = (names: string[]) => names.slice(0, 5).join(", ") + (names.length > 5 ? ` ועוד ${num(names.length - 5)}` : "");
   return [
@@ -77,7 +96,7 @@ function whatChanged(gone: string[], repriced: string[], rounded: string[], left
     repriced.length > 0 && `המחיר התעדכן מאז שהוספתם לעגלה: ${some(repriced)}.`,
     rounded.length > 0 && `הכמות עודכנה למארזים שלמים: ${some(rounded)}.`,
     // Not how much is missing: the line above says it, and it goes along while he adds something.
-    tooSmall ? "הסכום ירד מתחת למינימום. השלימו את העגלה ולחצו שוב על ״שליחת הזמנה למנהל״." : "בדקו את הסכום ולחצו שוב על ״שליחת הזמנה למנהל״.",
+    tooSmall ? `הסכום ירד מתחת למינימום. השלימו את העגלה ${press}.` : `בדקו את הסכום ${press}.`,
   ].filter(Boolean).join(" ");
 }
 
@@ -89,7 +108,7 @@ export type Placed = { id: string; /** The customer a manager ordered for. */ fo
 export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlaced: (p: Placed) => void }) {
   const { session, profile, loading, isManager, refreshProfile } = useAuth();
   const router = useRouter();
-  const chosen = useOrderFor();
+  const chosen = useOrderFor(), coming = useComing();
   /** The customer a manager orders for. A customer orders for himself, whatever is stored on his phone. */
   const forWhom = isManager ? chosen : null;
   const uid = session?.user.id;
@@ -110,14 +129,24 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const tookOutAt = useRef(-DOUBLE_TAP_MS);
   /** The line whose number was rounded up to whole packs just now. */
   const [rounded, setRounded] = useState("");
-  const [note, setNote] = useState("");
+  const note = useNote();
   // What he typed; until then what his profile says.
   const [typedName, setContactName] = useState<string | null>(null);
   const [typedPhone, setContactPhone] = useState<string | null>(null);
   const contactName = typedName ?? (isManager ? forWhom?.name : profile?.full_name) ?? "";
   const contactPhone = typedPhone ?? (isManager ? forWhom?.phone : profile?.phone) ?? "";
+  // The name he typed is of somebody at that customer.
+  const card = forWhom ? forWhom.rivhit_id || forWhom.name : "";
+  const [wasCard, setWasCard] = useState(card);
+  if (wasCard !== card) { setWasCard(card); if (wasCard) setContactName(null); }
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<ReactNode>("");
+  /** The order is another one than he pressed "send" for. The next press is a new decision: the button rests a moment, and says so. */
+  const [other, setOther] = useState<"" | "rests" | "ready">("");
+  // What was said of one order is not for the next: of another customer, or in a cart that was empty.
+  const about = `${card}|${Object.keys(cart).length > 0}`;
+  const [wasAbout, setWasAbout] = useState(about);
+  if (wasAbout !== about) { setWasAbout(about); if (isManager && Object.keys(cart).length && !submitting) { setError(""); setOther(""); } }
   // Also when the page was loaded again while the cart was open: a phone does that by itself to a page in the background.
   // (Not a drawing over the HTML of the build: there nobody is signed in yet, and with his name it starts anew, see its key.)
   const [cartOpen, setCartOpen] = useState(() => cartWanted() || (uid !== undefined && cartStep() === uid));
@@ -125,6 +154,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const openCart = () => { setUndoLine(null); setRounded(""); setCartOpen(true); };
   /** Why the order did not go out. He may have closed the cart while it was on its way ("back" does): then it opens again. */
   const say = (why: ReactNode) => { setError(why); setCartOpen(true); };
+  const isOther = (why: ReactNode) => { say(why); setOther("rests"); setTimeout(() => setOther((x) => x && "ready"), REST_MS); };
   // "To the cart" on the product that was open in this page.
   const [was, setWas] = useState(away);
   if (was !== away) { setWas(away); if (!away && cartWanted()) openCart(); }
@@ -147,16 +177,19 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const cartOpenerRef = useRef<HTMLButtonElement | null>(null);
   /** The same button in the bar of a phone. One of the two is on the screen. */
   const barOpenerRef = useRef<HTMLButtonElement | null>(null);
-  // Above the button that he pressed; in a cart that is empty now, at its top.
+  // Above the button that he pressed; in a cart that is empty now, at its top. A manager's button is always in sight, so his begins
+  // under the head: with many products it is longer than the screen.
   const alertRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => { if (cartOpen && isManager) repriceOrder(); }, [cartOpen, isManager]);
-  useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: "center" }); }, [error]);
+  useEffect(() => { if (error) alertRef.current?.scrollIntoView({ block: isManager ? "start" : "center" }); }, [error, isManager]);
   useEffect(() => {
     if (!cartOpen) return;
     cartIsOpen();
     const close = () => { leaveField(); setCartOpen(false); };
     if (cartStep() !== uid) window.history.pushState({ ...window.history.state, ktCart: uid }, "");
-    window.addEventListener("popstate", close);
+    // A question that stood over the cart has a step of its own: then only that one is gone.
+    const onPop = () => { if (cartStep() !== uid) close(); };
+    window.addEventListener("popstate", onPop);
     cartCloseRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
@@ -190,7 +223,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     if (bar > 0) body.style[page.getBoundingClientRect().left > 0 ? "paddingLeft" : "paddingRight"] = `${bar}px`;
     body.style.overflow = "hidden";
     return () => {
-      window.removeEventListener("popstate", close);
+      window.removeEventListener("popstate", onPop);
       // Closed in another way: that step goes too. Not when his sign-in ended: then the sign-in page takes its place.
       if (cartStep() === uid && currentUid() === uid) window.history.back();
       document.removeEventListener("keydown", onKey);
@@ -221,10 +254,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       .catch((): Pushed => ({ doc: null }));
     // Somebody else may have signed in here meanwhile: it is not his order.
     if (currentUid() === uid) setPlaced(isManager ? { id, forWhom, pushed } : { id });
-    takeOutOfCart(uid, sent);
+    takeOutOfCart(uid, sent, isManager);
     // The next order is for somebody else, at the prices of everybody.
-    if (isManager && currentUid() === uid) { endOrder(); setContactName(null); setContactPhone(null); }
-    setNote("");
+    if (isManager && currentUid() === uid) { endOrder(); setContactName(null); setContactPhone(null); } else if (isManager) forgetOrder(uid);
+    setNote("", false, uid);
     setCartOpen(false);
   };
 
@@ -247,6 +280,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
     if (!forNow && phone.replace(/\D/g, "").length < 9) { setError("מספר הטלפון חסר או לא מלא. כתבו מספר מלא, למשל 050-1234567, ושלחו שוב."); return; }
     setSubmitting(true);
     setError("");
+    setOther("");
     try {
       type FreshRow = {
         id: string; name: string; price: number; is_active: boolean;
@@ -275,7 +309,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
         if (customer === "gone") { say(`הכרטיס של ${forNow.name} כבר לא פעיל ברווחית. בחרו לקוח אחר, למעלה בעגלה.`); return; }
         // He chose another one while this was on its way.
         const still = getOrderFor();
-        if (still?.rivhit_id !== forNow.rivhit_id || still.name !== forNow.name) { say("הלקוח הוחלף בינתיים. בדקו את העגלה ושלחו שוב."); return; }
+        if (still?.rivhit_id !== forNow.rivhit_id || still.name !== forNow.name) { isOther("הלקוח הוחלף בינתיים. בדקו את העגלה ושלחו שוב."); return; }
       }
       const his = customer && customer !== "gone" ? customer : null;
       const d = his ? his.discount_percent : me.data ? discountPct((me.data as { discount_percent?: number | null }).discount_percent) : discount;
@@ -288,7 +322,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       // On top of them what he set for this order. So a price that was set by hand is never "a price that changed".
       const freshMap = special.error ? priceMap : withTerms(buildPriceMap([...((special.data as PriceOverrideRow[] | null) ?? []), ...(his?.overrides ?? [])], his ? his.user_id : session.user.id), terms);
       // The screen follows, or the cart would be put back to the old prices at the next change.
-      if (his && (d !== forNow!.discount_percent || JSON.stringify(his.overrides) !== JSON.stringify(forNow!.overrides))) await chooseCustomer({ ...his, last_order_at: null });
+      if (his && (d !== forNow!.discount_percent || JSON.stringify(his.overrides) !== JSON.stringify(forNow!.overrides))) updateCustomer(his);
       void refreshCatalog("member", true);
       // Reconcile the cart against the DB (the single source of truth) before
       // ordering: drop sold-out items and refresh changed prices IN THE CART.
@@ -340,7 +374,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
           }
           return next;
         });
-        say(whatChanged(gone, repriced, packs, validLines.length, freshTotal < minOrder));
+        isOther(whatChanged(gone, repriced, packs, validLines.length, freshTotal < minOrder, isManager ? `ולחצו על ״${NEW_SUM}״` : "ולחצו שוב על ״שליחת הזמנה למנהל״"));
         return;
       }
       if (minOrder > 0 && freshTotal < minOrder) {
@@ -402,7 +436,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       }
       done(session.user.id, order.id, reconciled, his?.name);
     } catch {
-      say(<>שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב. אם זה חוזר, התקשרו אלינו: <a href={`tel:${PHONE_TEL}`} dir="ltr">{PHONE_DISPLAY}</a></>);
+      say(<>שליחת ההזמנה נכשלה, והעגלה שמורה. בדקו את החיבור ונסו שוב.{!isManager && <> אם זה חוזר, התקשרו אלינו: <a href={`tel:${PHONE_TEL}`} dir="ltr">{PHONE_DISPLAY}</a></>}</>);
     } finally {
       setSubmitting(false);
     }
@@ -412,6 +446,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
   const send = () => {
     // A screen reader presses the button without taking the cursor out of the field.
     if (document.activeElement instanceof HTMLInputElement) leaveField();
+    // The prices of the customer he has just chosen are on their way.
+    if (getComing() !== null) return;
+    // Asked right here, and not at the other end of a cart of 38 lines.
+    if (kit && (!getOrderFor() || customerIsOld())) { askForWhom(); return; }
     const forgetList = () => saveLast("orders", undefined);
     forgetList();
     void placeOrder().then(forgetList);
@@ -419,6 +457,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
 
   // Whoever chooses products for a customer often does it in front of him: how many products, and the sum only in the cart.
   const finish = finishName(lines.length);
+  const total = <div className={css.totalRow}><span>סה״כ</span><span>{ils(cartTotal)}</span></div>;
   return (
     <>
       {/* For whoever does not see it: "הוספה" on a card says nothing by itself. An open product says it in its own words. */}
@@ -437,10 +476,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
       )}
 
       {cartOpen && (
-        <div onClick={() => setCartOpen(false)} className={css.overlay}>
+        // A tap beside it does not throw away a customer who is half written.
+        <div onClick={() => { if (!drawerRef.current?.querySelector("form")) setCartOpen(false); }} className={css.overlay}>
           <div ref={drawerRef} role="dialog" aria-modal="true" aria-label="עגלת הקניות" onClick={(e) => e.stopPropagation()} className={css.drawer}>
             <div className={css.drawerHead}>
-              <h2 className={css.drawerTitle}><span aria-hidden="true" className={css.drawerTitleIcon}>🛒</span>העגלה ({num(itemCount)}{"\u00a0"}יח׳)</h2>
+              <h2 className={css.drawerTitle}><span aria-hidden="true" className={css.drawerTitleIcon}>🛒</span>{isManager ? `העגלה${lines.length ? ` (${countLabel(lines.length)})` : ""}` : <>העגלה ({num(itemCount)}{"\u00a0"}יח׳)</>}</h2>
               <button ref={cartCloseRef} onClick={() => setCartOpen(false)} aria-label="סגירת העגלה" className={css.closeBtn}>×</button>
             </div>
             <div className={css.drawerBody}>
@@ -478,6 +518,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
               <>
                 {/* What is on its way does not change any more. */}
                 <fieldset disabled={submitting} className={css.contents}>
+                {isManager && (kit ? <kit.CustomerBox /> : <div aria-hidden="true" style={{ minHeight: 130 }} />)}
                 <div className={css.lines}>
                   {lines.map((l, at) => {
                     // Wave 3: the drawer is a path into the cart too — when the
@@ -545,11 +586,9 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     );
                   })}
                 </div>
-                {isManager && (kit ? <><kit.CustomerBox /><kit.OrderPercent /></> : <div aria-hidden="true" style={{ minHeight: 190 }} />)}
+                {kit && <kit.OrderPercent />}
                 <div className={css.totals}>
-                <div className={css.totalRow}>
-                  <span>סה״כ</span><span>{ils(cartTotal)}</span>
-                </div>
+                {!isManager && total}
                 {vatLabel && (ffMinVat ? (() => {
                   // Wave 5: the plain "המחירים כוללים מע״מ" note becomes a
                   // breakdown. Prices already include VAT, so the pre-VAT part
@@ -581,7 +620,7 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                   <input aria-label="שם איש קשר" data-autoupdate={error && typedName === null ? "ignore" : undefined} autoComplete="name" placeholder="שם איש קשר" value={contactName} onChange={(e) => setContactName(e.target.value)} className={css.field} />
                   {/* A manager types no number: the one of the customer goes along by itself. */}
                   {!isManager && <input aria-label="טלפון" data-autoupdate={error && typedPhone === null ? "ignore" : undefined} autoComplete="tel" placeholder="טלפון" value={contactPhone} onChange={(e) => setContactPhone(e.target.value)} className={css.field} inputMode="tel" dir="ltr" style={{ textAlign: "right" }} />}
-                  <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value)} rows={2} className={css.field} style={{ resize: "vertical" }} />
+                  <textarea aria-label="הערה להזמנה (לא חובה)" placeholder="הערה להזמנה (לא חובה)" value={note} onChange={(e) => setNote(e.target.value, isManager)} rows={2} className={css.field} style={{ resize: "vertical" }} />
                 </div>
                 </fieldset>
                 {/* Wave 5 (ff_min_order_vat_ui): minimum-order progress. The
@@ -598,7 +637,10 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                     </div>
                   </div>
                 )}
+                {/* An order of a manager has 38 lines: the sum and the button stay in sight, and the number pad ends above them. */}
                 {error && <div ref={alertRef} role="alert" className={css.alert}>{error}</div>}
+                <div ref={isManager ? tellFoot : undefined} className={isManager ? css.foot : undefined} data-bottom-bar={isManager ? "" : undefined}>
+                {isManager && total}
                 {minOrder > 0 && cartTotal < minOrder ? (
                   <>
                     {ffMinVat ? (
@@ -618,10 +660,11 @@ export default function CartDrawer({ away, setPlaced }: { away: boolean; setPlac
                   </>
                 ) : (
                   // Not before we know who he is: his name and his business go on the order.
-                  <button onClick={send} disabled={submitting || loading} data-autoupdate={submitting ? "wait" : undefined} className={cx(css.btnPrimary, css.sendBtn)}>
-                    {submitting ? "שולח…" : loading ? "טוען…" : isManager ? (forWhom ? "שליחת ההזמנה" : "בחרו לקוח ושלחו") : "שליחת הזמנה למנהל"}
+                  <button onClick={send} disabled={submitting || loading || other === "rests" || (isManager && coming !== null)} data-autoupdate={submitting ? "wait" : undefined} className={cx(css.btnPrimary, css.sendBtn)}>
+                    {submitting ? "שולח…" : loading ? "טוען…" : !isManager ? "שליחת הזמנה למנהל" : coming !== null ? "טוען את הלקוח…" : !forWhom ? "בחירת לקוח" : other ? NEW_SUM : "שליחת ההזמנה"}
                   </button>
                 )}
+                </div>
               </>
             )}
             </div>

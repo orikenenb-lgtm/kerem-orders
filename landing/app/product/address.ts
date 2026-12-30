@@ -10,7 +10,7 @@ import { usePathname } from "next/navigation";
 
 const PATH = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/product/`;
 /** The address changed without the back button. */
-const MOVED = "kt-nav";
+export const MOVED = "kt-nav";
 
 export const productHref = (id: string) => `${PATH}?id=${encodeURIComponent(id)}`;
 
