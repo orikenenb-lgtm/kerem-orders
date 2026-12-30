@@ -66,7 +66,8 @@ type Head = { business_name?: string | null; customer_name?: string | null; cont
 /** `late`: he has heard of this order already. */
 export function orderMail(o: Head, items: readonly { name: string | null; quantity: number; price: number | string }[], r: { outcome: string; doc_id?: number; error?: string }, late: boolean): { subject: string; text: string } {
   const who = o.customer_name || o.business_name || o.contact_name || 'לקוח'
-  const state = r.doc_id ? `✅ נקלטה ברווחית, הצעת מחיר ${r.doc_id}`
+  const state = r.outcome === 'approval' ? '🕓 מחכה לאישור שלכם. היא תיכנס לרווחית רק אחרי שתאשרו אותה בדף הניהול.'
+    : r.doc_id ? `✅ נקלטה ברווחית, הצעת מחיר ${r.doc_id}`
     : r.outcome === 'refused' || r.outcome === 'stuck' ? `⚠️ צריך לבדוק: ${r.error ?? 'רווחית לא קיבלה את ההזמנה'}`
     : '⏳ ההזמנה שמורה באתר ותיכנס לרווחית לבד. אין צורך להקליד אותה שוב.'
   if (late) return { subject: `${r.doc_id ? '✅ נכנסה לרווחית' : '⚠️ הזמנה שצריך לבדוק'} — ${who} — ${money(o.total)}`, text: state }

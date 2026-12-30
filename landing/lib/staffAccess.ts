@@ -112,6 +112,7 @@ export function staffErrorText(message: string | null | undefined): string {
   if (m.includes("INV_BAD_INPUT")) return "רמת ההרשאה לא תקינה.";
   if (m.includes("INV_NOT_FOUND")) return "המשתמש לא נמצא.";
   if (/fetch|network|Failed/i.test(m)) return "אין חיבור לשרת. נסו שוב.";
+  if (/^[א-ת]/.test(m)) return m; // a rule of the database, in its own words
   return "השמירה נכשלה. נסו שוב.";
 }
 

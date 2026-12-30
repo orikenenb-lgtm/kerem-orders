@@ -6,7 +6,9 @@
 //             database. It opens run_due and rivhit_alert and nothing else.
 //
 // How an order is sent without ever being doubled: engine.ts. A customer card: card.ts.
-// Needs supabase/2026-12-order-prices-and-new-customers.sql.
+// An order that a customer made himself waits for a manager first (orders.approval). The database does not give it out before
+// (orders_push_claim); here the owner only hears of it, from the page that made it or from the job when that page was closed.
+// Needs supabase/2026-12-order-prices-and-new-customers.sql and supabase/2026-12-customer-link.sql.
 // Writes to Rivhit, create only: Customer.New, Document.New (type 6), Document.Send.
 // Logs: one JSON line per request, without names, texts, tokens or addresses.
 
@@ -32,6 +34,9 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const START_UNTIL_MS = 45_000
 /** An order of 70 lines takes Rivhit a while, and a call that is cut off says nothing about what it made. */
 const CALL_MS = 30_000
+/** Until a mail about an order that waits for him is tried again. When nobody knows whether one left: so many of them, each time a
+ *  quarter of an hour later than the time before, which is nearly 4 hours. */
+const TELL_AGAIN_MS = 15 * 60_000, TELL_TRIES = 6
 
 /** Same time for every wrong guess of the same length. */
 function sameSecret(a: string, b: string): boolean {
@@ -131,11 +136,15 @@ Deno.serve(async (req) => {
     }
   }
 
+  /** A function of the database that answers with ids: as strings, or as rows with one field. */
+  const ids = async (fn: string): Promise<string[]> =>
+    ((await rpc<unknown[]>(fn)) ?? []).map((x) => (typeof x === 'string' ? x : String((x as Record<string, unknown> | null)?.[fn] ?? ''))).filter(Boolean)
+
   function deps(token: string): Deps {
     return {
       rivhit: liveRivhit({ token, timeoutMs: CALL_MS }) as unknown as Deps['rivhit'],
       db: {
-        due: async () => ((await rpc<unknown[]>('orders_push_due')) ?? []).map((x) => (typeof x === 'string' ? x : String((x as { orders_push_due?: unknown })?.orders_push_due ?? ''))).filter(Boolean),
+        due: () => ids('orders_push_due'),
         claim: (id, t, person) => rpc('orders_push_claim', { p_id: id, p_token: t, p_person: person, p_new: true }),
         save: (id, t, patch, release) => rpc('orders_push_save', { p_id: id, p_token: t, p_patch: patch, p_release: release }),
         taken: async (numbers, but) => ((await rpc<unknown[]>('orders_docs_taken', { p_numbers: numbers, p_but: but })) ?? []).map(Number),
@@ -157,6 +166,35 @@ Deno.serve(async (req) => {
     if (await mail(subject, text) === 'sent') await admin.from('orders').update({ push_told_at: new Date().toISOString() }).eq('id', r.id)
   }
 
+  /** An order that waits for his approval: once, also when the page asks twice. `tried` = push_attempts as it was read: whoever comes
+   *  second does not find that any more. He is told only when the mail left; until then the order comes back to the job by itself, also
+   *  when this function is stopped in the middle. */
+  async function tellWaiting(id: string, tried: number): Promise<void> {
+    const later = (ms: number) => new Date(Date.now() + ms).toISOString()
+    const { data: o } = await admin.from('orders').update({ push_attempts: tried + 1, push_next_at: later(TELL_AGAIN_MS * (tried + 1)) })
+      .eq('id', id).eq('approval', 'waiting').is('push_told_at', null).eq('push_attempts', tried)
+      .select('business_name,contact_name,contact_phone,contact_email,customer_name,note,total,order_items(name:product_name,quantity,price:unit_price)').maybeSingle()
+    const items = (o?.order_items ?? []) as unknown as { name: string | null; quantity: number; price: number }[]
+    if (!o) return
+    const { subject, text } = orderMail(o, items, { outcome: 'approval' }, false)
+    // Without lines it is not an order yet, and a mail that certainly did not leave was none: neither counts.
+    const how = items.length ? await mail(subject, text) : 'no'
+    if (how === 'no') await admin.from('orders').update({ push_attempts: tried, push_next_at: later(items.length ? TELL_AGAIN_MS : 60_000) }).eq('id', id).eq('approval', 'waiting')
+    else if (how === 'sent' || tried + 1 >= TELL_TRIES) await admin.from('orders').update({ push_told_at: later(0) }).eq('id', id)
+  }
+
+  /** For the job: those that nobody told him of. Never holds up the orders that go to Rivhit. */
+  async function tellAllWaiting(): Promise<number> {
+    try {
+      const list = await ids('orders_to_tell')
+      if (!list.length) return 0
+      // Asked together with push_next_at: another run of the job may have taken one in between.
+      const { data } = await admin.from('orders').select('id,push_attempts').in('id', list).lte('push_next_at', new Date().toISOString())
+      await Promise.all((data ?? []).map((o) => tellWaiting(o.id, o.push_attempts).catch(() => log({ action: 'tell_waiting', id: o.id, failed: true }))))
+      return list.length
+    } catch (e) { log({ action: 'tell_waiting', failed: String((e as Error)?.message ?? '').slice(0, 40) }); return 0 }
+  }
+
   /** Rivhit went away or came back: one mail. Taken from the database before it leaves, so a second call finds nothing. */
   async function alert(): Promise<string> {
     const a = await rpc<Alert | null>('rivhit_alert_take')
@@ -176,12 +214,15 @@ Deno.serve(async (req) => {
         log({ action, result })
         return json({ result })
       }
-      const token = await fetchRivhitToken(admin)
-      if (!token) return json({ error: 'no Rivhit token' }, 500)
-      const done = await runDue(deps(token), started + START_UNTIL_MS)
-      await Promise.all(done.map(tell))
-      log({ action, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
-      return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
+      const told = tellAllWaiting() // needs no Rivhit
+      try {
+        const token = await fetchRivhitToken(admin)
+        if (!token) return json({ error: 'no Rivhit token' }, 500)
+        const done = await runDue(deps(token), started + START_UNTIL_MS)
+        await Promise.all(done.map(tell))
+        log({ action, told: await told, results: done.map((r) => ({ id: r.id, outcome: r.outcome, doc_id: r.doc_id })) })
+        return json({ results: done.map(({ id, outcome, doc_id }) => ({ id, outcome, doc_id })) })
+      } finally { await told } // whatever became of the rest: after the answer nothing here goes on for sure
     }
 
     const jwt = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '')
@@ -194,12 +235,22 @@ Deno.serve(async (req) => {
     if (action === 'push_order') {
       const id = body.order_id
       if (typeof id !== 'string' || !UUID.test(id)) return json({ error: 'missing order_id' }, 400)
-      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state').eq('id', id).maybeSingle()
+      const { data: o } = await admin.from('orders').select('user_id,rivhit_doc_id,push_state,push_attempts,approval,push_told_at').eq('id', id).maybeSingle()
       if (!o) return json({ error: 'order not found' }, 404)
       if (o.user_id !== uid && !isManager) return json({ error: 'forbidden' }, 403)
       if (o.rivhit_doc_id) return json({ ok: true, already: true, doc_id: o.rivhit_doc_id })
+      if (o.approval === 'waiting' || o.approval === 'declined') {
+        if (o.approval === 'waiting' && !o.push_told_at && !o.push_attempts) await tellWaiting(id, 0) // tried already: the job goes on
+        log({ action, id, outcome: o.approval })
+        return json({ ok: true, waiting: true, state: 'approval' })
+      }
+      // Only a manager who asks may send one that was cancelled or refused, or that has to wait. The order that somebody (an agent) made
+      // just now is due at once: the minute before the job takes it is for a page that was closed. The database decides, in one step.
+      if (!isManager && o.push_state === 'waiting' && !o.push_attempts) {
+        await admin.from('orders').update({ push_next_at: new Date(Date.now() - 60_000).toISOString() }).eq('id', id).eq('push_state', 'waiting').eq('push_attempts', 0)
+      }
       // The page may be closed right after the tap. Let it finish anyway.
-      const run = (async () => { const r = await pushOrder(deps(token), id, isManager || o.push_state === 'waiting'); await tell(r); return r })()
+      const run = (async () => { const r = await pushOrder(deps(token), id, isManager); await tell(r); return r })()
       const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
       edge?.waitUntil?.(run.catch(() => {}))
       const r = await run

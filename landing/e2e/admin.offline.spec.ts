@@ -772,6 +772,12 @@ test("customer card: an emptied discount can not be saved, one count for one thi
   await cap.fill("20");
   await btn(card, "שמירת התקרה").click();
   await expect(card.getByRole("alert")).toHaveText("השמירה נכשלה. נסו שוב.");
+  // It has a reason, and says it: he would try again for ever.
+  const rule = "נכנסו לחשבון הזה עם קישור אישי של לקוח, ולכן אי אפשר לתת לו הרשאות. פתחו לעובד חשבון חדש.";
+  db.odd.profiles = (m) => (m === "PATCH" ? [400, { code: "P0001", message: rule, details: null, hint: null }] : undefined);
+  await cap.fill("30");
+  await btn(card, "שמירת התקרה").click();
+  await expect(card.getByRole("alert")).toHaveText(rule);
   await x.done();
 });
 
