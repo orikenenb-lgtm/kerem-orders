@@ -155,10 +155,12 @@ export default function Catalog() {
             </p>
             {placed.pushed && <InRivhit pushed={placed.pushed} />}
             <div className={css.placedActions}>
-              <button onClick={() => { setPlaced(null); if (placed.forWhom) startOrder(); }} className={css.btnGhost}>להזמנה נוספת</button>
+              {/* A manager goes on to the next customer; a customer looks at what he sent. */}
+              <button onClick={() => { setPlaced(null); if (placed.forWhom) startOrder(); }} className={placed.forWhom ? css.btnPrimary : css.btnGhost}>להזמנה נוספת</button>
               {/* Only a manager's order has a customer: the page of the print is his. */}
               {placed.forWhom && <button onClick={() => router.push(`/admin/print/?order=${placed.id}`)} className={css.btnGhost}>🖨 הדפסה</button>}
-              <button onClick={() => router.push("/account")} className={css.btnPrimary}>ההזמנות שלי</button>
+              {placed.forWhom ? <button onClick={() => router.push("/admin")} className={css.btnGhost}>כל ההזמנות</button>
+                : <button onClick={() => router.push("/account")} className={css.btnPrimary}>ההזמנות שלי</button>}
             </div>
           </div>
         </main>
