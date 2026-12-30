@@ -7,7 +7,7 @@
 // server says otherwise, prices as plain numbers and a handler that never changes,
 // and it reads only its own quantity from the cart.
 
-import { memo, useState, type MouseEvent } from "react";
+import { memo, useEffect, useState, type MouseEvent } from "react";
 import { flushSync } from "react-dom";
 import ProductImage from "../components/ProductImage";
 import { putInCart, useCartQty } from "../../lib/cartStore";
@@ -42,6 +42,13 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 /** Tapping a card. The card knows which product; what happens then is the page's. */
 export type OpenCard = (e: MouseEvent<HTMLElement>, id: string) => void;
 
+/** The last quantity that was rounded up to whole packs, until the next quantity. After "הבא" on the number pad its card is gone
+ *  from the screen, and the search says it (Browse.tsx). */
+let rounded: { name: string; units: number } | null = null;
+export const lastRounded = () => rounded;
+/** So long a manager's note covers the photo. */
+const NOTE_MS = 7000;
+
 const ProductCard = memo(function ProductCard({ row, place, pays, list, special, byHand, discount, onOpen, typing, kit, regular = null }: Price & {
   row: CatalogRow;
   /** Its number in the grid, from 0. */
@@ -59,6 +66,11 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
   const [opened, setOpened] = useState(false);
   // Transient "we rounded your quantity" note.
   const [note, setNote] = useState("");
+  useEffect(() => {
+    if (!note || !typing) return;
+    const t = setTimeout(setNote, NOTE_MS, "");
+    return () => clearTimeout(t);
+  }, [note, typing]);
   const p = { ...row, price: row.price ?? 0 };
   const step = ffQty ? stepOf(p) : 1;
   const dq = Math.floor(Number(p.display_qty) || 0);
@@ -69,7 +81,8 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
   const setQty = (want: number) => {
     setOpened(false);
     const { units, wasAdjusted } = putInCart(row, pays, () => want);
-    setNote(wasAdjusted && units > 0 && dq > 1 ? roundedNote(p, units) : "");
+    rounded = wasAdjusted && units > 0 && dq > 1 ? { name: p.name, units } : null;
+    setNote(rounded ? roundedNote(p, units) : "");
   };
 
   // The DB carton_qty wins; the name-parse stays as fallback.
@@ -117,7 +130,11 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           background takes the tint instead of reading as a box). */}
       {/* A manager holds the tablet and touches the photos all the time: only the button in the corner opens the product (D-044). */}
       {typing ? (
-        <div className={tint}>{photo}<a {...link} aria-label={`פרטים על ${p.name}`} className={css.openBtn}>פרטים <span aria-hidden="true">›</span></a></div>
+        <div className={tint}>
+          {photo}<a {...link} aria-label={`פרטים על ${p.name}`} className={css.openBtn}>פרטים <span aria-hidden="true">›</span></a>
+          {/* Over the photo: as a line of its own it pushed the next button away from under his finger. */}
+          {note && <div role="status" className={cx(css.qtyNote, css.noteOver)}>{note}</div>}
+        </div>
       ) : (
         <a {...link} aria-label={`פרטים על ${p.name}`} className={tint}>{photo}</a>
       )}
@@ -212,7 +229,7 @@ const ProductCard = memo(function ProductCard({ row, place, pays, list, special,
           )}
           {before}
           {/* Last: above the carton button it pushed it away from the finger that came straight from the field, and the press was lost. */}
-          {ffQty && note && (
+          {ffQty && note && !typing && (
             <div role="status" className={css.qtyNote}>
               {note}
             </div>

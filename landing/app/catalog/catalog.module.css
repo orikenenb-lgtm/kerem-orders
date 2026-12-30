@@ -454,6 +454,16 @@
   color: var(--kp-ink, #27163F);
 }
 .withinText { min-width: 0; overflow-wrap: anywhere; }
+.said {
+  margin: 0.45rem 0 0;
+  padding: 0.35rem 0.8rem;
+  border-radius: 12px;
+  background: var(--kp-mint, #D8F5EB);
+  font-family: var(--font-assistant), system-ui, sans-serif;
+  font-size: 0.95rem;
+  color: var(--kp-ink, #27163F);
+  overflow-wrap: anywhere;
+}
 .withinBtn {
   min-height: 44px;
   padding: 0 1rem;
@@ -777,6 +787,32 @@
   font-size: 0.82rem;
   text-decoration: none;
 }
+/* A manager searches, and the keyboard of the tablet takes the lower half: with a lower photo the first row stands above it, with
+   its price and its button. */
+@media (pointer: coarse) {
+  [data-low] .frame {
+    height: min(13vh, 160px);
+    aspect-ratio: auto;
+  }
+}
+/* The tablet lies down: name, price and button still fit, with a photo as high as a stamp and the line of the search beside it. */
+@media (pointer: coarse) and (min-width: 900px) and (max-height: 820px) {
+  [data-low] .frame {
+    height: 56px;
+  }
+  .sticky:has(.within) {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+  }
+  .sticky:has(.within) .searchWrap {
+    flex: 1;
+  }
+  .sticky .within {
+    flex-wrap: nowrap;
+    margin-top: 0;
+  }
+}
 .openBtn:active { background: #EEE5FF; }
 .openBtn:focus-visible { outline: 3px solid var(--kp-ink, #27163F); outline-offset: 2px; }
 .nameLink {
@@ -902,6 +938,16 @@
   background: var(--kp-mint, #D8F5EB);
   border-radius: 12px;
   padding: 0.45rem 0.65rem;
+}
+/* It takes no place: nothing moves under a finger that is on its way to the next button. */
+.noteOver {
+  position: absolute;
+  inset-inline: 6px;
+  top: 6px;
+  z-index: 3;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(39, 22, 63, 0.18);
+  pointer-events: none;
 }
 .beforeWait {
   min-height: 48px;
@@ -1713,16 +1759,12 @@
 .foot .totalRow {
   margin-bottom: 0.45rem;
 }
-.foot .alert {
-  max-height: 34vh;
-  overflow-y: auto;
-}
-/* What gets the cursor stops above it; its own button is always in sight. */
+/* What gets the cursor stops above it, and under the head. Its own button is always in sight. (--foot: tellFoot in CartDrawer.tsx.) */
 .drawer:has(.foot) {
-  scroll-padding-bottom: 130px;
+  scroll-padding: calc(var(--head, 76px) + 8px) 0 calc(var(--foot, 130px) + 8px);
 }
 .foot button {
-  scroll-margin-bottom: -130px;
+  scroll-margin-bottom: calc(-8px - var(--foot, 130px));
 }
 .totals > .vatBox:first-child {
   margin-top: 0;
@@ -1730,6 +1772,9 @@
   border-top: none;
 }
 @media (max-height: 520px) {
+  .drawer:has(.foot) {
+    scroll-padding-bottom: 8px;
+  }
   .foot {
     position: static;
   }

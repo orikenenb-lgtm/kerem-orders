@@ -228,17 +228,18 @@ export async function mockSupabase(context: BrowserContext, { rocket = false, sh
 }
 
 /** Seed a signed-in session and a known cart before the app boots. */
-export async function seedSession(context: BrowserContext, cart: unknown = SEEDED_CART): Promise<void> {
+/** `once`: only the first page finds this cart. After a reload it is what the site stored. */
+export async function seedSession(context: BrowserContext, cart: unknown = SEEDED_CART, once = false): Promise<void> {
   const refs = Array.from(new Set([projectRef(), ...KNOWN_REFS]));
   await context.addInitScript(
-    ([allRefs, session, c]) => {
+    ([allRefs, session, c, first]) => {
       try {
         for (const ref of allRefs as string[]) {
           localStorage.setItem(`sb-${ref}-auth-token`, JSON.stringify(session));
         }
-        localStorage.setItem("kt_cart_v2", JSON.stringify(c));
+        if (!first || localStorage.getItem("kt_cart_v2") === null) localStorage.setItem("kt_cart_v2", JSON.stringify(c));
       } catch { /* private mode — the specs that need storage will say so */ }
     },
-    [refs, SESSION, cart] as const,
+    [refs, SESSION, cart, once] as const,
   );
 }
