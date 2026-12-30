@@ -39,7 +39,7 @@ export default function GoPage() {
   }, [router]);
   useEffect(() => {
     router.prefetch("/catalog");
-    void go();
+    void Promise.resolve().then(() => go());
     // Next writes the address that it was started with once more when it wakes up, right after this.
     const awake = setTimeout(cleanAddress);
     // Another link, opened in the same tab: the page is not loaded again.

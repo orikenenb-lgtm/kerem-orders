@@ -27,7 +27,6 @@ import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
 import Tiles from "./components/Tiles";
 import PhoneBar from "../components/PhoneBar";
-import type { CustomerCard } from "../../lib/orderFor";
 import { twinOf } from "../../lib/twinOrder";
 import { toLogin } from "../../lib/wanted";
 import { askWaiting } from "../../lib/waiting";

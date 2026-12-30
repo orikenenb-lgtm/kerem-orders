@@ -5,9 +5,7 @@ import { bootstrapAnswer, KNOWN_REFS, mockSupabase, newShop, ORDER, PROFILE, see
 // a manager. Who gets which account, and that nothing goes out before the approval, is decided on the server:
 // landing/tests/customerLink.test.mjs, orderApproval.test.mjs, supabase/tests/customer-link.test.sql.
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { defaultBrowserType: _, ...pixel } = devices["Pixel 7"];
-const PHONE = { ...pixel, viewport: { width: 393, height: 852 } };
+const PHONE = { ...devices["Pixel 7"], viewport: { width: 393, height: 852 } };
 const SECRET = "Ab3-".repeat(8), SHOP = "bbbbbbbb-0000-4000-8000-000000000009", TOYS = 'צעצועי הבדיקה בע"מ';
 const theShop = { ...SESSION, access_token: "of-the-shop", refresh_token: "of-the-shop", user: { ...USER, id: SHOP, email: "link-1234@phone.kerem-toys.invalid" } };
 

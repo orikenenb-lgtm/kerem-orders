@@ -4,13 +4,11 @@ import { mockSupabase, newShop, PRODUCTS, PROFILE, seedSession, USER } from "./m
 // "מה שאתם קונים בדרך כלל" at the top of a customer's catalogue (app/catalog/Usual.tsx). Needs <Usual /> in app/catalog/Browse.tsx.
 // Whose purchases, in what order and in whole packs: supabase/tests/customer-link.test.sql.
 
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-const { defaultBrowserType: _, ...pixel } = devices["Pixel 7"];
 const row = (i: number, last: number) => ({ id: PRODUCTS[i].id, times: 3, usual: last, last_day: "2026-12-01", last });
 /** ₪12 in packs of 12 · ₪22 · one that is not on the site */
 const USUAL = [row(0, 24), row(2, 5), { ...row(1, 15), id: "gone" }];
 async function open(browser: Browser, baseURL: string | undefined, answer: () => [number, unknown], { role = "customer", width = 360, cart = {} as unknown } = {}) {
-  const context = await browser.newContext({ ...pixel, viewport: { width, height: 852 }, baseURL, locale: "he-IL" });
+  const context = await browser.newContext({ ...devices["Pixel 7"], viewport: { width, height: 852 }, baseURL, locale: "he-IL" });
   await mockSupabase(context, { rocket: true, shop: newShop({ profile: { ...PROFILE, role, discount_percent: 10 }, overrides: [{ product_id: PRODUCTS[2].id, user_id: USER.id, price: 20 }] }) });
   const asked: string[] = [];
   await context.route(/\/rpc\/my_usual$/, (route) => { asked.push("my_usual"); const [status, body] = answer(); return route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) }); });
