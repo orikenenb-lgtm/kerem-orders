@@ -361,8 +361,16 @@
   padding: 0.8rem var(--side) 0.55rem;
   margin: 0.5rem calc(-1 * var(--side)) 0;
 }
+/* The search, and for a manager "דיבור או הדבקה" beside it. */
+.searchLine {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
 .searchWrap {
   position: relative;
+  flex: 1;
+  min-width: 0;
 }
 .searchIcon {
   position: absolute;
