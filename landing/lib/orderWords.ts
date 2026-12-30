@@ -60,7 +60,7 @@ const NEW_ITEM = set("ועוד וגם בנוסף ובנוסף");
 const NAMES_NUMBER = set("גיל מידה גודל מספר מס דגם");
 const MEASURE = set('סמ ממ חלקים מל גרם ליטר מטר חלק');
 /** The thing itself is the word after it. */
-const HOLDER = set("סט ערכת ערכה מארז שקית זוג משחק");
+const HOLDER = set("בובת סט ערכת ערכה מארז שקית זוג משחק");
 
 const UNITS = new Map<string, Per>([
   ...[..."יחידות יחידה יח יחי יחידת חתיכות חתיכה פריטים".split(" ")].map((w): [string, Per] => [plain(w), "unit"]),
@@ -223,9 +223,10 @@ function numberAt(ts: Tok[], i: number, known: (v: number, next: Tok | undefined
 type Num = { v: number; before: string; after: string };
 type Entry = { words: string[]; nums: Num[]; pack: number; carton: number; each: number[]; /** The name begins with its head. */ first: boolean };
 type Hit = { good: ReadonlySet<number>; heads: ReadonlySet<number>; guess: ReadonlySet<number>; /** By its sound or a vowel letter only. */ soft: boolean };
+type Fit = { all: ReadonlySet<number>; heads: ReadonlySet<number> };
 export type WordIndex = {
   rows: readonly Said[]; byId: ReadonlyMap<string, Said>; entries: Entry[]; post: Map<string, Set<number>>; /** By the first word. */ heads: Map<string, Set<number>>; /** "ציפורניים" of "סט ציפורניים". */ held: Map<string, Set<number>>; joined: Map<string, Set<number>>; joinedHead: Map<string, Set<number>>;
-  stems: Map<string, string[]>; bare: Map<string, string[]>; pairs: Set<string>; /** What names count: "4 צבעים", "3 גלגלים". */ counted: Set<string>; nums: Map<number, number[]>; codes: Map<string, number[]>; hits: Map<string, Hit>;
+  stems: Map<string, string[]>; bare: Map<string, string[]>; pairs: Set<string>; /** What names count: "4 צבעים", "3 גלגלים". */ counted: Set<string>; nums: Map<number, number[]>; codes: Map<string, number[]>; hits: Map<string, Hit>; fits: Map<string, Fit>; near: Map<string, [number, number][]>;
 };
 const NONE: ReadonlySet<number> = new Set();
 const put = <K>(m: Map<K, Set<number>>, k: K, i: number) => { const s = m.get(k); if (s) s.add(i); else m.set(k, new Set([i])); };
@@ -233,7 +234,7 @@ const push = <K, V>(m: Map<K, V[]>, k: K, v: V) => { const s = m.get(k); if (s) 
 
 /** Reads the names once. About 5 ms for 750 products; what a word means in them is remembered as he goes on. */
 export function wordIndex(rows: readonly Said[]): WordIndex {
-  const x: WordIndex = { rows, byId: new Map(rows.map((r) => [r.id, r])), entries: [], post: new Map(), heads: new Map(), held: new Map(), joined: new Map(), joinedHead: new Map(), stems: new Map(), bare: new Map(), pairs: new Set(), counted: new Set(), nums: new Map(), codes: new Map(), hits: new Map() };
+  const x: WordIndex = { rows, byId: new Map(rows.map((r) => [r.id, r])), entries: [], post: new Map(), heads: new Map(), held: new Map(), joined: new Map(), joinedHead: new Map(), stems: new Map(), bare: new Map(), pairs: new Set(), counted: new Set(), nums: new Map(), codes: new Map(), hits: new Map(), fits: new Map(), near: new Map() };
   rows.forEach((r, i) => {
     for (const c of new Set([r.sku, r.barcode])) if (c && c.trim().length > 2) push(x.codes, c.trim().toLowerCase(), i);
     const ts = threeInOne(cut(r.name.replace(/[-–*]/g, " "), new Map())).filter((t) => t.k !== "break" && t.k !== "skip");
@@ -326,7 +327,10 @@ type Item = { thing: Thing; many: Many | null; unsure: boolean; heard: number[] 
 const meet = (a: ReadonlySet<number> | null, b: ReadonlySet<number>): Set<number> => { const out = new Set<number>(); for (const i of a ?? b) if (b.has(i)) out.add(i); return out; };
 /** The products that have every word. Two words that are written as one ("סופר מן") count as that one. `heads`: he began with the
  *  thing itself. That and a word that is written as in the name are needed to be sure. */
-function fits(x: WordIndex, words: readonly Word[]): { all: Set<number>; heads: ReadonlySet<number> } {
+function fits(x: WordIndex, words: readonly Word[]): Fit {
+  // He types on: all the other lines are the same as a letter ago.
+  const key = words.map((w) => w.t).join(" "), had = x.fits.get(key);
+  if (had) return had;
   let all: Set<number> | null = null, heads: ReadonlySet<number> | null = null, soft = true;
   const said = new Set<string>();
   for (let i = 0; i < words.length; i++) {
@@ -345,7 +349,10 @@ function fits(x: WordIndex, words: readonly Word[]): { all: Set<number>; heads: 
     heads ??= h.heads;
     soft &&= h.soft;
   }
-  return { all: all ?? new Set(), heads: soft || !heads ? NONE : heads };
+  const fit: Fit = { all: all ?? NONE, heads: soft || !heads ? NONE : heads };
+  if (x.fits.size > 4000) x.fits.clear();
+  x.fits.set(key, fit);
+  return fit;
 }
 
 const isThing = (e: Thing | Many | undefined): e is Thing => !!e && "words" in e;
@@ -503,19 +510,26 @@ export function unitsOf(a: Amount, p: Said): number | null {
 }
 
 const SHOWN = 8;
-function rank(x: WordIndex, th: Thing, fit: ReadonlySet<number>, bought: (id: string) => boolean): SaidLine["options"] {
+/** What has a part of the words, or words that look like them: 0..1, the rare words count more. */
+function near(x: WordIndex, words: readonly Word[]): [number, number][] {
+  const key = words.map((w) => w.t).join(" "), had = x.near.get(key);
+  if (had) return had;
   const total = x.entries.length, score = new Map<number, number>();
-  if (fit.size) for (const i of fit) score.set(i, 1);
-  else {
-    let sum = 0;
-    for (const w of th.words) {
-      const h = w.num === undefined ? look(x, w.t) : { good: new Set(x.nums.get(w.num) ?? []), guess: NONE as ReadonlySet<number> };
-      const weight = Math.log(1 + total / Math.max(1, h.good.size || h.guess.size));
-      sum += weight;
-      for (const i of new Set([...h.good, ...h.guess])) score.set(i, (score.get(i) ?? 0) + weight * (h.good.has(i) ? 1 : 0.7));
-    }
-    for (const [i, s] of score) if (s / sum < 0.34) score.delete(i); else score.set(i, Math.round((s / sum) * 100) / 100);
+  let sum = 0;
+  for (const w of words) {
+    const h = w.num === undefined ? look(x, w.t) : { good: new Set(x.nums.get(w.num) ?? []), guess: NONE as ReadonlySet<number> };
+    const weight = Math.log(1 + total / Math.max(1, h.good.size || h.guess.size));
+    sum += weight;
+    h.good.forEach((i) => score.set(i, (score.get(i) ?? 0) + weight));
+    h.guess.forEach((i) => { if (!h.good.has(i)) score.set(i, (score.get(i) ?? 0) + weight * 0.7); });
   }
+  const got = [...score].map(([i, s]): [number, number] => [i, Math.round((s / sum) * 100) / 100]).filter(([, s]) => s >= 0.34);
+  if (x.near.size > 4000) x.near.clear();
+  x.near.set(key, got);
+  return got;
+}
+function rank(x: WordIndex, th: Thing, fit: ReadonlySet<number>, bought: (id: string) => boolean): SaidLine["options"] {
+  const score: [number, number][] = fit.size ? [...fit].map((i) => [i, 1]) : near(x, th.words);
   // What this customer bought before is first among equals, and then the name with the fewest words that he did not say.
   const key = (i: number) => (bought(x.rows[i].id) ? 100 : 0) - x.entries[i].words.length;
   return [...score].sort((a, b) => b[1] - a[1] || key(b[0]) - key(a[0]) || a[0] - b[0]).slice(0, SHOWN).map(([i, s]) => ({ id: x.rows[i].id, score: s }));
@@ -540,10 +554,10 @@ function apartFromEachOther(x: WordIndex, words: Word[]): Word[][] | null {
 
 function lineOf(x: WordIndex, text: string, item: Item, bought: (id: string) => boolean, split: boolean): SaidLine {
   const th = item.thing, m = item.many;
-  let fit: Set<number>, heads: ReadonlySet<number>;
+  let fit: ReadonlySet<number>, heads: ReadonlySet<number>;
   const f = fits(x, th.words);
   if (th.codes.length) {
-    fit = th.codes.map((c) => new Set(x.codes.get(c) ?? [])).reduce((a, b) => meet(a, b));
+    fit = th.codes.map((c): ReadonlySet<number> => new Set(x.codes.get(c) ?? [])).reduce((a, b) => meet(a, b));
     if (th.words.length) fit = meet(fit, f.all);
     heads = fit;
   } else {
