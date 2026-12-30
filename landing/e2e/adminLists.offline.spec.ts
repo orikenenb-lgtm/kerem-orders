@@ -739,6 +739,8 @@ test.describe("search", () => {
       for (const [typed, name] of [[GUN.name.replace(/ +/g, " "), GUN.name], ["ברצלונה כדור", BALL.name], ["גל׳י", GUN.name]]) {
         db.calls = [];
         await field.fill(typed);
+        // Not the first list, that may still be on its way and has the product as well.
+        await expect.poll(() => db.asked().some((c) => c.q.has("or") || c.q.has("name")), { message: typed }).toBe(true);
         await expect(shown.getByText("צעצוע 001"), typed).toHaveCount(0); // the list of before is gone
         await expect(shown.getByText(name, { exact: true }), typed).toBeVisible(); // exact: "nothing was found for …" has the name in it as well
         const q = db.asked().at(-1)!.q; // one condition for every word: they are joined by AND
