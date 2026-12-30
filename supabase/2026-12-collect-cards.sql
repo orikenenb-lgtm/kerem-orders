@@ -102,7 +102,7 @@ begin
       select customer_id, sum(least(balance, upto - credit)) as late, min(issue_date) as late_since from inv where issue_date < v_today - public._collect_old_days() and upto > credit group by customer_id),
     owes as (
       select s.customer_id, coalesce(nullif(btrim(k.name), ''), 'לקוח ' || s.customer_id) as name, coalesce(k.city, '') as city, coalesce(k.phone, '') as phone, s.debt,
-        (select count(*) from rest o where o.customer_id = s.customer_id and o.balance > 0) as docs, coalesce(h.late, 0) as late, h.late_since, s.debt as card_balance, s.bought, s.paid, s.before
+        (select count(*) from rest o where o.customer_id = s.customer_id and o.balance > 0) as docs, least(coalesce(h.late, 0), s.debt) as late, h.late_since, s.debt as card_balance, s.bought, s.paid, s.before
       from sums s left join behind h on h.customer_id = s.customer_id left join public.customers k on k.rivhit_id = s.customer_id where s.debt > 0 and not s.old)
     select jsonb_build_object('state', st.j, 'today', v_today,
       'total', case when known.yes then coalesce((select sum(debt) from owes), 0) end,
