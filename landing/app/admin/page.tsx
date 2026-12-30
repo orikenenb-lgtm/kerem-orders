@@ -21,6 +21,7 @@ import { askSoon, lastSoon, openedAt } from "./components/headStart";
 import { keptPlace } from "./components/keptPlace";
 import { cardsFor, finder, howMany, inHebrew, percentOf, sureOfDiscount } from "./components/people";
 import BackupButton from "./components/BackupButton";
+import MirrorCard from "./components/MirrorCard";
 import OrderPush, { type PushFields } from "./components/OrderPush";
 import RivhitDown from "./components/RivhitDown";
 import StickyAnswer from "./components/StickyAnswer";
@@ -1028,6 +1029,7 @@ function ProductsTab() {
           </div>
           <BackupButton style={ghostBtn} />
         </div>
+        <MirrorCard />
         {featureFlags.ff_agent_customers && (
           <div style={{ borderTop: `1px solid ${tokens.border}`, paddingTop: "0.8rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
             <div>
