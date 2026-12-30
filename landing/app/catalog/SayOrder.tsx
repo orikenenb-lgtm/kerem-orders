@@ -4,10 +4,10 @@
 // was understood, and one button. A line that is not certain waits for him and does not go in (lib/orderWords.ts, D-050).
 // Loaded only for managers (managerKit.ts).
 
-import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import ProductImage from "../components/ProductImage";
-import { putInCart, useCart } from "../../lib/cartStore";
+import { putInCart, useCartQty } from "../../lib/cartStore";
 import { runQuery, whenIdle } from "../../lib/catalogQuery";
 import type { Catalog, CatalogRow } from "../../lib/catalogStore";
 import { useBought } from "../../lib/lastBought";
@@ -139,7 +139,7 @@ function Sheet({ text, setText, fixes, setFixes, onClose, onAdded }: {
     }).filter((r) => !fixes[r.key]?.gone);
   }, [got, fixes, c.byId]);
   const ready = rows.filter((r) => r.row && r.units > 0), wait = rows.length - ready.length;
-  const fix = (key: string, f: Fix) => setFixes((was) => ({ ...was, [key]: { ...was[key], ...f } }));
+  const fix = useCallback((key: string, f: Fix) => setFixes((was) => ({ ...was, [key]: { ...was[key], ...f } })), [setFixes]);
 
   const add = () => {
     // What is on the screen is what goes in.
@@ -168,7 +168,7 @@ function Sheet({ text, setText, fixes, setFixes, onClose, onAdded }: {
           {late.trim() && !c.rows.length ? <p role="status" className={css.say}>המוצרים עוד נטענים…</p> : null}
           {rows.length > 0 && (
             <ul aria-label="מה הבנו" className={css.lines}>
-              {rows.map((r) => <Line key={r.key} r={r} c={c} fix={(f) => fix(r.key, f)} />)}
+              {rows.map((r) => <Line key={r.key} r={r} c={c} onFix={fix} />)}
             </ul>
           )}
           {got && got.skipped.length > 0 && <p className={css.say}>לא מצאנו מוצר במילים: {got.skipped.map((s) => `״${s}״`).join(", ")}</p>}
@@ -183,9 +183,12 @@ function Sheet({ text, setText, fixes, setFixes, onClose, onAdded }: {
     </div>, document.body);
 }
 
-function Line({ r: { line, row, units }, c, fix }: { r: Row; c: Catalog; fix: (f: Fix) => void }) {
+/** He writes the sixtieth line: the other fifty-nine are not drawn again. */
+const same = (a: { r: Row; c: Catalog }, b: { r: Row; c: Catalog }): boolean => a.c === b.c && a.r.key === b.r.key && a.r.row === b.r.row && a.r.units === b.r.units && (a.r.line === b.r.line || JSON.stringify(a.r.line) === JSON.stringify(b.r.line));
+const Line = memo(function Line({ r: { key, line, row, units }, c, onFix }: { r: Row; c: Catalog; onFix: (key: string, f: Fix) => void }) {
   const [other, setOther] = useState(false);
-  const have = useCart()[row?.id ?? ""]?.qty ?? 0;
+  const fix = (f: Fix) => onFix(key, f);
+  const have = useCartQty(row?.id ?? "");
   const p = row && { ...row, price: row.price ?? 0 };
   const whole = p && units ? resolveQuantity(p, units) : null, pays = row ? priceOf(row, c).pays : null;
   const name = row?.name ?? line.said;
@@ -216,7 +219,7 @@ function Line({ r: { line, row, units }, c, fix }: { r: Row; c: Catalog; fix: (f
       {(!row || other) && <Choice line={line} c={c} not={row?.id} onPick={pick} />}
     </li>
   );
-}
+}, same);
 
 /** So many answers are shown at once: more of them push the next line off a phone. */
 const FIRST = 4;

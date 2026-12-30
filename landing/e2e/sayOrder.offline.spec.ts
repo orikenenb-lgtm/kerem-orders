@@ -6,7 +6,7 @@ import { bootstrapAnswer, mockSupabase, newShop, PRODUCTS, PROFILE, seedSession 
 // that hears nobody: a false one takes its place and does what Chrome on Android does.
 
 const CARD = { rivhit_id: 301, name: "צעצועי הצפון", city: "חיפה", phone: "", discount_percent: 10, user_id: null, overrides: [] };
-const [FROZEN, CARDS, , CAR, , SPINNER, LEGO, , BALL, , SLIME] = PRODUCTS;
+const [FROZEN, CARDS, , CAR, , SPINNER, LEGO, , , , SLIME] = PRODUCTS;
 const TWO = [...PRODUCTS, { ...PRODUCTS[8], id: "p13", name: "כדור גומי ספיידרמן 1/12 קרטון 300", sku: "6943484452031" }];
 
 type Mic = { round: number; says: (...parts: string[]) => void; end: () => void; fail: (error: string) => void; log: string[] };
@@ -22,7 +22,7 @@ function falseMic() {
   };
   class Recognition {
     lang = ""; onresult = () => {}; onerror = () => {}; onend = () => {};
-    start() { now = this; mic.round++; mic.log.push(`start ${this.lang}`); }
+    start() { now = Object.assign(this); mic.round++; mic.log.push(`start ${this.lang}`); }
     stop() { mic.log.push("stop"); }
     abort() { mic.log.push("abort"); if (now === (this as unknown)) now = null; }
   }
