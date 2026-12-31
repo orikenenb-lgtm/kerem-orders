@@ -49,7 +49,9 @@ export function classify<T>(httpStatus: number, text: string, clean: (s: string)
   if (code === null) return { kind: 'unsure', why: 'bad_json', message: 'unreadable answer' }
   if (code === 0) return { kind: 'ok', data: (body!.data ?? null) as T }
   if (/RATE.?LIMIT|TOO.?MANY.?REQUESTS/i.test(debug)) return { kind: 'unsure', why: 'rate_limited', message: 'rate limit' }
-  return { kind: 'refused', code, message: message || `קוד ${code}` }
+  // A reason has a number of its own (-24 : ITEM_NOT_EXISTS), also inside a 500. Without one it says only that something is wrong there.
+  const sick = code >= 400 && code < 600 && !/^\s*-\d+\s*:/.test(debug)
+  return { kind: 'refused', code, message: message || `קוד ${code}`, ...(sick ? { sick } : {}) }
 }
 
 export function liveRivhit(opts: LiveOpts): LiveRivhit {

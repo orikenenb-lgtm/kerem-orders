@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Title, button, card, mainButton, small } from "../components/collectParts";
 import { qty } from "../../../lib/collect";
-import { CREDIT, INVOICE, TYPE_NAME, closeByHand, isMoving, issue, issuedOf, lookAgain, openDocument, outcomeText, paperOf, type Issued, type OpenDoc } from "../../../lib/documents";
+import { CREDIT, INVOICE, TYPE_NAME, closeByHand, isMoving, issue, issuedOf, lookAgain, openDocument, ourPaper, outcomeText, paperOf, type Issued, type OpenDoc } from "../../../lib/documents";
 import { lineTotal, newUuid } from "../../../lib/quotes";
 import { ils, tokens } from "../../../lib/ui";
 import { Problem, field } from "./parts";
@@ -28,7 +28,8 @@ function Papers({ link, name }: { link: string; name: string }) {
 
 export function Sheet({ type, number }: { type: number; number: number }) {
   const [d, setD] = useState<OpenDoc | null>(null);
-  const [link, setLink] = useState<string | null>(null);
+  /** null = Rivhit did not hand one out: then our own paper. */
+  const [link, setLink] = useState<string | null | undefined>(undefined);
   const [bad, setBad] = useState("");
   const [tryNo, setTryNo] = useState(0);
   const [cancelling, setCancelling] = useState(false);
@@ -36,7 +37,7 @@ export function Sheet({ type, number }: { type: number; number: number }) {
     let live = true;
     void openDocument(type, number).then((r) => { if (!live) return; if (r.ok) setD(r.data); else setBad(r.fault.text); });
     // Asked for now: a window that opens only after an answer came is stopped by the phone.
-    void paperOf(type, number).then((r) => { if (live && r.ok) setLink(r.data.link); });
+    void paperOf(type, number).then((r) => { if (live) setLink(r.ok ? r.data.link : null); });
     return () => { live = false; };
   }, [type, number, tryNo]);
   const name = `${TYPE_NAME[type]} ${number}`;
@@ -46,10 +47,11 @@ export function Sheet({ type, number }: { type: number; number: number }) {
     <>
       <Title>{name}</Title>
       <p style={{ ...small, margin: "0 0 0.6rem", fontSize: "1rem" }}><strong style={{ color: tokens.text }}>{d.customer_name}</strong> · {d.date} · <strong style={{ color: tokens.text }}>{ils(d.total)}</strong>{d.allocation ? ` · מספר הקצאה ${d.allocation}` : ""}</p>
+      {d.stale && <Problem tone="warn">רווחית לא עונה עכשיו. זה העותק ששמור אצלנו, ואפשר לעבוד איתו כרגיל: מה שתוציאו יישמר וייצא לבד כשהיא תחזור.</Problem>}
       {d.cancelled && <Problem tone="warn">החשבונית הזאת בוטלה.</Problem>}
       {live && d.closed && <Problem tone="warn">החשבונית סגורה ברווחית, כי שולמה. לכן לא מתקנים אותה, אבל אפשר להוציא לה זיכוי.</Problem>}
       {open && d.fixable && !d.fixable.ok && <Problem tone="warn">אי אפשר לתקן אותה מכאן: {d.fixable.reason}</Problem>}
-      <div style={rowStyle}>{link ? <Papers link={link} name={name} /> : <span role="status" style={{ ...small, minHeight: 44, display: "inline-flex", alignItems: "center" }}>מכין להדפסה…</span>}</div>
+      <div style={rowStyle}>{link ? <Papers link={link} name={name} /> : link === null ? <Link href={ourPaper(type, number)} prefetch={false} data-testid="doc-paper" style={mainButton}>🖨 הדפסת העתק</Link> : <span role="status" style={{ ...small, minHeight: 44, display: "inline-flex", alignItems: "center" }}>מכין להדפסה…</span>}</div>
       {live && (
         <div style={rowStyle}>
           {open && d.fixable?.ok && <Link href={`/admin/documents/?fix=${number}`} prefetch={false} style={mainButton}>✏️ תיקון החשבונית</Link>}
@@ -126,6 +128,7 @@ export function Result({ id, first = null, onBack }: { id: string; first?: Issue
       {bad && <Problem tone="bad">{bad}</Problem>}
       <div style={rowStyle}>
         {x.status === "done" && x.new_number && x.link && <Papers link={x.link} name={`${TYPE_NAME[type]} ${x.new_number}`} />}
+        {moving && x.kind !== "cancel" && <Link href={`/admin/print/?document=${id}`} prefetch={false} data-testid="doc-paper" style={mainButton}>🖨 להדפיס בינתיים</Link>}
         {x.new_number && <Link href={`/admin/documents/?doc=${type}-${x.new_number}`} prefetch={false} style={button}>{TYPE_NAME[type]} {x.new_number}</Link>}
         {x.cancel_number && <Link href={`/admin/documents/?doc=${CREDIT}-${x.cancel_number}`} prefetch={false} style={button}>זיכוי {x.cancel_number}</Link>}
         {x.status === "needs_attention" && <button type="button" disabled={busy} onClick={() => void act(() => lookAgain(id))} style={mainButton}>{busy ? "בודק…" : "לבדוק שוב"}</button>}

@@ -21,7 +21,7 @@ export type Item = {
 export type MovedItem = Item & { moved_at: string | null; from_category: string; hidden: boolean; by: string | null };
 export type RequestStatus = "pending" | "in_progress" | "done" | "failed" | "unknown" | "cancelled";
 /** A move that is not over. `back` = out of "ניגמרים". */
-export type OpenItem = Item & { request: string; status: RequestStatus; last_error: string | null; back: boolean };
+export type OpenItem = Item & { request: string; status: RequestStatus; last_error: string | null; back: boolean; /** Rivhit did not answer: it goes on by itself, and the site shows it already. */ waits?: boolean };
 export type Lists = { likely: Item[]; moved: MovedItem[]; open: OpenItem[] };
 
 type Raw = Record<string, unknown>;
@@ -55,7 +55,7 @@ export function parseLists(raw: unknown): Lists | null {
     open: all(open, (r) => {
       const item = toItem(r.product), request = text(r.id), status = text(r.status);
       return item && request && STATUSES.includes(status)
-        ? { ...item, request, status: status as RequestStatus, last_error: text(r.last_error) || null, back: r.back === true }
+        ? { ...item, request, status: status as RequestStatus, last_error: text(r.last_error) || null, back: r.back === true, waits: r.waits === true }
         : null;
     }),
   };
@@ -63,13 +63,13 @@ export function parseLists(raw: unknown): Lists | null {
 
 /** A row of product_edit_requests, as the page reads it. */
 export type RequestRow = {
-  id: string; status: RequestStatus; last_error: string | null;
+  id: string; status: RequestStatus; last_error: string | null; waits?: boolean;
   old_group_id: number | null; new_group_id: number | null; old_category: string | null; new_category: string | null;
 };
 export function toRequest(v: unknown): RequestRow | null {
   if (!isRaw(v) || !text(v.id) || !STATUSES.includes(text(v.status))) return null;
   return {
-    id: text(v.id), status: v.status as RequestStatus, last_error: text(v.last_error) || null,
+    id: text(v.id), status: v.status as RequestStatus, last_error: text(v.last_error) || null, waits: !!text(v.retry_at),
     old_group_id: numOr(v.old_group_id), new_group_id: numOr(v.new_group_id), old_category: text(v.old_category).trim() || null, new_category: text(v.new_category).trim() || null,
   };
 }
@@ -172,7 +172,8 @@ export function refusedSay(e: RpcError, back: boolean): Say {
 export const isThere = (e: RpcError): boolean => e.kind === "other" && /INV_(ALREADY|NOT)_FINISHED\b/.test(e.message);
 
 /** A request that is not done, by its status. `first` = it was found like that (a page that was loaded again), not tried just now. */
-export function statusSay(status: RequestStatus, lastError: string | null, back: boolean, first = false): Say {
+export function statusSay(status: RequestStatus, lastError: string | null, back: boolean, first = false, waits = false): Say {
+  if (waits && (status === "pending" || status === "unknown")) return { tone: "ok", text: `${back ? "✓ חזר לאתר" : "✓ ירד מהאתר"}. רווחית לא עונה עכשיו, וזה ייכנס אליה לבד כשהיא תחזור.`, help: "go", label: "לבדוק עכשיו" };
   switch (status) {
     case "pending":
       return first ? { tone: "warn", text: `${deed(back)} נרשמה ועוד לא נעשתה.`, help: "go", label: "להמשיך" }

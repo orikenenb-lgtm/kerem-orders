@@ -13,7 +13,7 @@
 import {
   type CorrectionRow, type Deps, type ExpectedDoc, type ExpectedLine, type NewDocBody, type NewDocItem, type Paper, type RivhitDetails, type SendResult,
   BuildError, CANCEL_SETTLE_MS, MAX_ATTEMPTS, MAX_COMMENTS, REVERSAL_PREFIX,
-  cancelPending, hundredths, israelDate, lineTotalAgorot, maySend, normName, normText, ownContact, readDoc, refuse, sendCorrection, sourceProblem, splitName,
+  cancelPending, hundredths, isSilent, israelDate, lineTotalAgorot, maySend, normName, normText, ownContact, readDoc, refuse, sendCorrection, sourceProblem, splitName,
 } from '../quotes/engine.ts'
 
 export const INVOICE = 1
@@ -137,7 +137,8 @@ export async function cancelInvoice(deps: Deps, id: string): Promise<SendResult>
   const stop = async (status: 'approved' | 'created' | 'failed' | 'needs_attention', error: string, extra: { attempts?: number } = {}): Promise<SendResult> =>
     (await db.engineUpdate(id, token, { status, last_error: error, ...extra, claim_token: null }, 'cancel_stopped', { code: error })) ? { id, status, error, new_number: null } : lost()
   const waiting = c.cancel_started_at ? 'created' : 'approved'
-  const miss = (error: string, sent = !!c.cancel_started_at) => {
+  const miss = async (error: string, sent = !!c.cancel_started_at): Promise<SendResult> => {
+    if (await isSilent(deps)) return { ...(await stop(sent ? 'created' : 'approved', error)), down: true }
     const attempts = (Number(c.attempts) || 0) + 1
     return stop(attempts >= MAX_ATTEMPTS ? (sent ? 'needs_attention' : 'failed') : sent ? 'created' : 'approved', error, { attempts })
   }

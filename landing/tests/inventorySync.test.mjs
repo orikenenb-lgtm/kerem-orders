@@ -116,6 +116,7 @@ function makeDb({ count, lines, settings = {}, products = {}, edits = [] }) {
       st.productWrites.push(["stock", pid, qty]);
       st.products.get(pid).stock_quantity = qty;
     },
+    async editsDue() { await tick(); return [...st.edits.values()].filter((e) => e.retry_at && ["pending", "unknown"].includes(e.status)).map((e) => e.id); },
     async getEdit(id) { await tick(); return clone(st.edits.get(id) ?? null); },
     async claimEdit(id, from, patch, left) {
       await tick();
@@ -217,6 +218,8 @@ function makeRivhit({ qty = {}, items = [] } = {}) {
     },
     async storageList() {
       st.calls.push(["storageList"]);
+      const b = take("storageList");
+      if (b) return b;
       return { kind: "ok", data: st.storages ?? [{ storage_id: 1, storage_name: "ראשי" }] };
     },
   };
@@ -1067,13 +1070,13 @@ t("a move whose answer was lost: looked up first, and never written twice", asyn
   let f = editFixture(MOVE);
   f.rv.queue("itemUpdate", { kind: "timeout", message: "t", effect: true });
   assert.equal((await live(f)).status, "unknown");
-  assert.equal(f.db.st.productWrites.length, 0, "the site waits until it is certain"); assert.equal(row(f).finished_at, null);
-  assert.equal((await live(f)).status, "done");
-  assert.equal(calls(f), "itemGet itemUpdate itemGet"); assert.deepEqual(f.db.st.productWrites, [GONE]);
+  assert.deepEqual(f.db.st.productWrites, [GONE], "the site shows it at once"); assert.equal(row(f).finished_at, null); assert.ok(row(f).retry_at && row(f).local_at, "and it goes on by itself");
+  assert.equal((await live(f)).status, "done"); assert.equal(row(f).retry_at, null);
+  assert.equal(calls(f), "itemGet itemUpdate itemGet"); assert.deepEqual(f.db.st.productWrites, [GONE, GONE]);
   // it took it, and only the reading back was lost
   f = editFixture(MOVE);
   f.rv.queue("itemGet", null, { kind: "timeout", message: "t" });
-  assert.equal((await live(f)).status, "unknown"); assert.equal(f.db.st.productWrites.length, 0);
+  assert.equal((await live(f)).status, "unknown"); assert.deepEqual(f.db.st.productWrites, [GONE]);
   assert.equal((await live(f)).status, "done"); assert.equal(f.rv.st.updates.length, 1);
   // it took it, and has a bad day when it is asked: that is no "nothing changed"
   f = editFixture(MOVE);
@@ -1090,13 +1093,15 @@ t("a move whose answer was lost: looked up first, and never written twice", asyn
   assert.equal(r.status, "failed"); assert.equal(f.rv.st.updates.length, 0);
 });
 
-t("a move whose answer was lost and that is not there: it is not sent again, whoever looks and however soon", async () => {
+t("a move whose answer was lost and that is not there: it goes on when the site shows it already, and is not sent again when it does not", async () => {
   const NOT_AGAIN = "הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב";
-  const second = async (effect, change = {}) => { // what the second look finds, a moment later
+  const second = async (effect, change = {}, shown = false) => { // what the second look finds, a moment later
     const f = editFixture(MOVE);
     f.rv.queue("itemUpdate", { kind: "timeout", message: "t", effect });
     assert.equal((await live(f)).status, "unknown");
     Object.assign(f.rv.st.items.get(101), change);
+    if (!shown) row(f).local_at = null; // one of before, or the site could not be written
+    f.db.st.productWrites.length = 0;
     return [f, await live(f)];
   };
   // It arrived, and somebody took it back in Rivhit since, or moved it on. Or it never arrived. Nobody can tell which.
@@ -1105,6 +1110,11 @@ t("a move whose answer was lost and that is not there: it is not sent again, who
     assert.equal(r.status, "failed"); assert.equal(r.message, NOT_AGAIN);
     assert.equal(f.rv.st.updates.length, 1); assert.equal(f.db.st.productWrites.length, 0); assert.ok(row(f).finished_at, "it is over, and he can ask again");
   }
+  // He was told that it goes in by itself: it does, once.
+  const [on, went] = await second(false, {}, true);
+  assert.equal(went.status, "done"); assert.equal(on.rv.st.updates.length, 2); assert.equal(on.rv.st.items.get(101).item_group_id, 999); assert.deepEqual(on.db.st.productWrites, [GONE]);
+  const [other, stopped] = await second(false, { sale_nis: 6 }, true);
+  assert.equal(stopped.status, "unknown"); assert.equal(other.rv.st.updates.length, 1, "something else changed there: nobody writes over it");
   // It arrived, and somebody changed something else since: still not known, and nothing is sent.
   const [f, r] = await second(true, { sale_nis: 6 });
   assert.equal(r.status, "unknown"); assert.deepEqual(r.mismatched, ["sale_nis"]); assert.ok(/\(sale_nis\) — לא נשלח עדכון$/.test(r.message), r.message);
@@ -1132,7 +1142,7 @@ t("a move that reads back differently: not known, the field is named, the site i
   assert.equal(r.status, "unknown"); assert.deepEqual(r.mismatched, ["sale_nis"]); assert.equal(g.db.st.productWrites.length, 0);
 });
 
-t("a move that Rivhit refuses, or does not answer: over, or waiting; the site is not touched", async () => {
+t("a move that Rivhit refuses is over; one that it does not answer waits, and the site shows it", async () => {
   let f = editFixture(MOVE);
   f.rv.queue("itemUpdate", { kind: "rivhit_error", code: -24, message: "קבוצת הפריט אינה קיימת" });
   let r = await live(f);
@@ -1142,9 +1152,9 @@ t("a move that Rivhit refuses, or does not answer: over, or waiting; the site is
     f.rv.queue(m, b);
     r = await live(f);
     assert.equal(r.status, "pending"); assert.equal(row(f).finished_at, null);
-    assert.equal(f.db.st.productWrites.length, 0);
+    assert.deepEqual(f.db.st.productWrites, [GONE], "the site shows it at once");
     assert.equal((await live(f)).status, "done", "and the same request goes on");
-    assert.deepEqual(f.db.st.productWrites, [GONE]);
+    assert.deepEqual(f.db.st.productWrites, [GONE, GONE]);
   }
   f = editFixture(MOVE);
   f.db.st.failProductUpdates = 1; // Rivhit has it, the site could not be written: the next sync brings it
@@ -1188,8 +1198,10 @@ t("a move whose run died in the middle is taken up again after 10 minutes, by on
   f = left({});
   f.rv.queue("itemGet", { kind: "network", message: "x" });
   assert.equal((await live(f)).status, "unknown", "nobody knows yet what the dead one did: not back to in_progress, and not to pending");
-  for (const edit of [{ started_at: ago(9) }, { started_at: null }, { new_group_id: null, old_group_id: null, new_name: "שם אחר" }]) {
-    f = left(edit); // it may still be alive; and an edit of a name is not a move
+  f = left({ new_group_id: null, old_group_id: null, new_category: null, new_name: "שם אחר" }); // an edit of a name may be left like that too
+  assert.equal((await live(f)).status, "done"); assert.equal(f.rv.st.updates.length, 1);
+  for (const edit of [{ started_at: ago(9) }, { started_at: null }]) {
+    f = left(edit); // it may still be alive
     assert.equal((await live(f)).error, "INV_BAD_STATUS:in_progress"); assert.equal(calls(f), "");
   }
 });
@@ -1213,7 +1225,7 @@ t("an edit that is not a move sends byte for byte what it sent before there were
     assert.equal(r.status, "done");
     assert.deepEqual(sent, [LIST, UPDATE, LIST]);
     assert.deepEqual(f.db.st.productWrites, [["fields", "prod-1", { name: "כוס חד פעמית 200 מל", barcode: "", sku: "7290000000017" }]]);
-    assert.equal("started_at" in row(f) ? row(f).started_at : null, null, "and nothing new is written into its row");
+    assert.ok(row(f).started_at, "so that a run that dies in the middle does not hold it for ever"); assert.equal(row(f).retry_at, null);
   }
   // A group that changed in Rivhit: kept, and in a second look still a field like the others, by its own name.
   let f = editFixture({ new_name: "שם חדש" }, { items: [{ ...ITEM, item_group_id: 8 }] });
@@ -1231,6 +1243,72 @@ t("an edit that is not a move sends byte for byte what it sent before there were
   f.rv.queue("itemGet", { kind: "rivhit_error", code: 500, message: "שגיאה כללית" });
   r = await live(f);
   assert.equal(r.status, "failed"); assert.equal(r.message, "שגיאה כללית");
+});
+
+// ---- a day without Rivhit ----
+const DOWN = { kind: "network", message: "HTTP 504" }, SICK = { kind: "network", message: "שגיאת התחברות", sick: true };
+const auto = (f) => E.runEdits(f.deps, { mode: "live", deadline: Date.now() + 60_000 });
+
+t("Rivhit is down: the site shows the change at once, nothing is lost, and it goes in once by itself when Rivhit is back", async () => {
+  for (const no of [DOWN, SICK, { kind: "timeout", message: "t" }]) {
+    const f = editFixture({ new_name: "שם חדש", old_price: 4.9, new_price: 6 });
+    f.rv.queue("itemGet", no);
+    const r = await live(f);
+    assert.deepEqual([r.status, r.waiting, row(f).attempts, row(f).finished_at], ["pending", true, 1, null]);
+    assert.deepEqual(f.db.st.productWrites, [["fields", "prod-1", { name: "שם חדש", price: 6 }]], "only what he asked for");
+    f.rv.queue("storageList", no, no); // two more rounds of silence: one question each, and the request is not touched
+    for (let i = 0; i < 2; i++) assert.deepEqual(await auto(f), { results: [], left: 1, down: true });
+    assert.deepEqual([row(f).attempts, f.rv.st.updates.length], [1, 0]);
+    const done = await auto(f);
+    assert.deepEqual([done.left, done.results.map((x) => x.status)], [0, ["done"]]);
+    assert.equal(f.rv.st.updates.length, 1); assert.equal(f.rv.st.items.get(101).item_name, "שם חדש"); assert.equal(f.rv.st.items.get(101).sale_nis, 6);
+    assert.deepEqual((await auto(f)).results, [], "and that was all");
+    assert.equal(f.rv.st.updates.length, 1);
+  }
+});
+t("Rivhit is back and does not take it: the site goes back to what is true there", async () => {
+  const f = editFixture({ new_name: "שם חדש" });
+  f.rv.queue("itemGet", DOWN);
+  await live(f);
+  f.rv.queue("itemUpdate", { kind: "rivhit_error", code: -79, message: "שם הפריט אינו תקין" });
+  assert.deepEqual((await auto(f)).results.map((x) => [x.status, x.message]), [["failed", "שם הפריט אינו תקין"]]);
+  assert.deepEqual(f.db.st.productWrites.map((x) => x[2].name), ["שם חדש", ITEM.item_name]);
+  const g = editFixture({ ...MOVE, old_price: "4.90", new_price: "4.90" }); // a move likewise: it is sold again
+  g.rv.queue("itemGet", DOWN);
+  await live(g);
+  g.rv.queue("itemUpdate", { kind: "rivhit_error", code: -24, message: "קבוצת הפריט אינה קיימת" });
+  await auto(g);
+  assert.deepEqual([g.db.st.productWrites[0], g.db.st.productWrites[1][2].group_id, g.db.st.productWrites[1][2].is_active], [GONE, 3, true]);
+});
+t("Rivhit answers everything but this one: it is not asked for ever, and the reason is said", async () => {
+  const f = editFixture({ new_name: "שם חדש" });
+  let rounds = 0;
+  while (row(f).status !== "failed" && rounds < 40) { f.rv.queue("itemUpdate", SICK); await (rounds++ ? auto(f) : live(f)); }
+  assert.deepEqual([row(f).status, row(f).last_error, rounds], ["failed", "שגיאת התחברות", 8]);
+  assert.equal(row(f).retry_at, null);
+});
+t("the round stops where Rivhit falls silent again, and in simulation there is none", async () => {
+  const f = editFixture({ new_name: "א" });
+  f.db.st.edits.set("edit-2", { ...row(f), id: "edit-2", retry_at: "x", new_name: "ב" });
+  row(f).retry_at = "x";
+  f.rv.queue("itemGet", DOWN);
+  const r = await auto(f);
+  assert.deepEqual([r.results.length, r.left, r.down, f.db.st.edits.get("edit-2").attempts], [1, 2, true, 0]);
+  assert.deepEqual(await E.runEdits(f.deps, { mode: "simulation", deadline: Date.now() + 1000 }), { results: [], left: 0 });
+});
+t("a line of a count whose answer was lost is looked at again by the server, not at once and not for ever", async () => {
+  const at = (min) => new Date(Date.now() - min * 60_000).toISOString();
+  for (const [line, opts, sent] of [
+    [{ attempts: 1, synced_at: at(6) }, { recheck: true }, 1], // it never arrived: it goes, with the same reference
+    [{ attempts: 1, synced_at: at(2) }, { recheck: true }, 0], [{ attempts: 5, synced_at: at(60) }, { recheck: true }, 0], [{ attempts: 1, synced_at: at(60) }, {}, 0],
+  ]) {
+    const db = makeDb({ count: { id: COUNT, status: "needs_attention", mode: "live" }, products: { "p-1": { stock_quantity: 10 } },
+      lines: [{ id: "l-1", product_id: "p-1", rivhit_id: 101, counted_qty: 8, baseline_qty: 10, rivhit_baseline_qty: 10, sync_status: "unknown", sync_ref: "ref-1", rivhit_before_qty: 10, delta: -2, rivhit_doc_type: 10, ...line }] });
+    const rv = makeRivhit({ qty: { 101: 10 } });
+    await syncCount({ db, rivhit: rv }, COUNT, { mode: "live", ...opts });
+    assert.equal(rv.st.docs.length, sent, JSON.stringify(opts));
+    if (sent) { assert.equal(rv.st.docs[0].request_reference, "ref-1"); assert.equal(db.st.lines.get("l-1").sync_status, "done"); }
+  }
 });
 
 t("what counts as finished: the same number and the same names in the sync, in the database and here", () => {
@@ -1257,7 +1335,7 @@ t("db.ts: the columns that are read, and the ones that a move writes", async () 
   const db = D.supabaseDb(admin, null);
   await db.getEdit("e");
   assert.equal(log.at(-1).select, "id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,old_price,new_price,old_description,new_description," +
-    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,started_at");
+    "old_group_id,new_group_id,old_category,new_category,status,attempts,last_error,rivhit_before,started_at,local_at");
   await db.updateProductFields("p", GONE[2]);
   assert.deepEqual([log.at(-1).table, log.at(-1).update, log.at(-1).eq], ["products", GONE[2], [["id", "p"]]]);
   await db.updateProductFields("p", { name: "ש", barcode: "", sku: "S", price: 5 });
@@ -1287,6 +1365,11 @@ t("classifyRivhitResponse covers ok / -107 / 429 / debug code / non-JSON", () =>
   assert.equal(classifyRivhitResponse(502, "<html>bad gateway</html>").kind, "network");
   assert.equal(classifyRivhitResponse(200, "garbage").kind, "network");
   assert.equal(classifyRivhitResponse(400, "<html>Request Error</html>").kind, "rivhit_error");
+  // What it really answered on the days when it was down, 26-30.12: an answer, and no word about what was asked.
+  for (const [code, message] of [[500, "שגיאת התחברות"], [401, "שגיאת הרשאות"], [500, "שגיאה כללית במסד הנתונים"]]) {
+    const r = classifyRivhitResponse(200, JSON.stringify({ error_code: code, client_message: message, debug_message: message, data: null }));
+    assert.deepEqual([r.kind, r.sick, r.message], ["network", true, message]);
+  }
 });
 
 t("buildDocPayload: positive integer quantity only, 64 KB bound, rollup rules", () => {

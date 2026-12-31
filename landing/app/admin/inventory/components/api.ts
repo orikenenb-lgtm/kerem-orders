@@ -98,6 +98,8 @@ export type EventRow = {
 
 export type EditRequest = {
   id: string; status: string; last_error: string | null; finished_at: string | null;
+  /** Rivhit did not answer: it goes on by itself (retry_at), and the site shows it already (local_at). */
+  retry_at?: string | null; local_at?: string | null;
   /** A move to "ניגמרים" or back (finished_request) is such a request too. In every other one these are empty. */
   old_group_id?: number | null; new_group_id?: number | null; new_category?: string | null;
 };
@@ -269,12 +271,12 @@ export async function withMove(r: EditRequest | null | undefined): Promise<EditR
 }
 
 export async function fetchEditRequest(id: string): Promise<EditRequest | null> {
-  const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at").eq("id", id).maybeSingle();
+  const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at,retry_at,local_at").eq("id", id).maybeSingle();
   return (data as EditRequest | null) ?? null;
 }
 
 export async function fetchOpenEditRequest(productId: string): Promise<EditRequest | null> {
-  const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at")
+  const { data } = await supabase.from("product_edit_requests").select("id,status,last_error,finished_at,retry_at,local_at")
     .eq("product_id", productId).in("status", ["pending", "in_progress", "unknown"]).limit(1);
   return withMove(((data ?? []) as EditRequest[])[0]);
 }

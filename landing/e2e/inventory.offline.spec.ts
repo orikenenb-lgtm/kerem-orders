@@ -339,6 +339,24 @@ test.describe("manager on an iPhone 13", () => {
     await context.close();
   });
 
+  test("Rivhit is down: the change of an item is on the site, waits by itself, and another one can be made", async ({ browser, baseURL }) => {
+    const s = newInvState();
+    seedEditRequest(s, "6928810168960", "pending");
+    Object.assign(s.edits[0], { retry_at: "2026-12-31T08:00:00Z", local_at: "2026-12-31T08:00:00Z", last_error: "HTTP 504" });
+    const { context, page, errors } = await open(browser, baseURL, s);
+    await startCount(page);
+    await wedge(page, "6928810168960");
+    await page.getByRole("button", { name: "עריכת פריט" }).click();
+    const panel = page.getByRole("region", { name: "עריכת פריט" });
+    await expect(panel).toContainText("נשמר באתר. רווחית לא עונה עכשיו, והשינוי ייכנס אליה לבד כשתחזור.");
+    await expect(panel.getByRole("button", { name: "לבדוק עכשיו מול רווחית" })).toBeEnabled();
+    await panel.getByRole("button", { name: "שינוי נוסף" }).click();
+    await expect(panel.getByRole("button", { name: "שליחת השינוי לרווחית" })).toBeVisible();
+    expect(callsOf(s, "sync:apply_item_edit")).toHaveLength(0);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
   test("a stuck item-edit request can be closed with a note", async ({ browser, baseURL }) => {
     const s = newInvState();
     const reqId = seedEditRequest(s, "6928810168960", "unknown");

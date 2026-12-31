@@ -411,6 +411,16 @@ await test("details: live, stored, then served from the cache for 15 seconds", a
   assert.equal(w.rivhit.length, 4);
 });
 
+await test("details: Rivhit is silent, and the copy is used and says so", async () => {
+  const first = await call({ action: "details", number: 7741 }, worker);
+  assert.equal("stale" in first.body, false);
+  w.db.quotes[0].details_at = iso(60_000);
+  w.down = "rivhit";
+  const r = await call({ action: "details", number: 7741 }, worker);
+  assert.deepEqual([r.status, r.body.stale, r.body.correctable, w.rivhit.length], [200, true, { ok: true, reason: null }, 2]);
+  assert.equal(called("quotes_store_details").length, 1, "a copy is not stored as something new");
+});
+
 await test("details: refusals", async () => {
   for (const number of [undefined, null, 0, -1, 1.5, "7741", 2 ** 31, NaN, [7741], true]) refused(await call({ action: "details", number }, worker), 400, "QUOTE_BAD_INPUT:number");
   assert.equal(w.rest.length + w.rivhit.length, 0);

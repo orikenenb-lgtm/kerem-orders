@@ -78,7 +78,8 @@ export async function findCard(deps: CardDeps, o: Pick<OrderRow, 'user_id' | 'ne
     // A number that cannot be one is not lost: the office sees it on the card.
     comments: 'נוצר אוטומטית מאתר כרם טויס' + (typed && !vat ? `. מספר עוסק שהוקלד: ${typed}` : ''),
   })
-  if (r.kind === 'refused') return { kind: 'refused', why: `רווחית לא פתחה כרטיס לקוח: ${r.message.slice(0, 120)}`, nothingMade: true }
+  // A general error of its own, and then it does not answer either: that says nothing about this customer. His order waits.
+  if (r.kind === 'refused' && !(r.sick && (await deps.live()).kind !== 'ok')) return { kind: 'refused', why: `רווחית לא פתחה כרטיס לקוח: ${r.message.slice(0, 120)}`, nothingMade: true }
   const id = r.kind === 'ok' ? Number(r.data?.customer_id) : 0
   if (!Number.isInteger(id) || id <= 0) return { kind: 'wait', why: UNCLEAR, down: r.kind !== 'ok' }
   const card: CardRow = { rivhit_id: id, name: fresh ? last : biz || full, phone, email: email.toLowerCase(), vat_number: vat, city: fresh?.city ?? '', agent_id: null }

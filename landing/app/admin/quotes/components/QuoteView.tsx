@@ -99,8 +99,9 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
     const r = await store.refreshLive();
     if (!alive.current) return;
     if (!r.ok) { setLive("failed"); setLiveErr(r.err); return; }
-    setLive("ok");
-    setLiveErr(null);
+    // Rivhit is silent and this is our copy: all goes on with it, and the screen says that it is a copy.
+    setLive(r.data.stale ? "failed" : "ok");
+    setLiveErr(r.data.stale ? { code: "QUOTE_RIVHIT_ERROR", value: null, message: "", retryable: true } : null);
     setErr(null);
     setCorrectable(r.data.correctable ?? null);
   }, [store]);

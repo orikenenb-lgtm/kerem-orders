@@ -727,7 +727,7 @@ export type PickStoreDeps = {
   clearTimer?: (t: unknown) => void;
 };
 
-export type LiveQuote = { quote: QuoteGet; correctable: { ok: boolean; reason: string | null }; dropped_marks: Mark[] };
+export type LiveQuote = { quote: QuoteGet; correctable: { ok: boolean; reason: string | null }; dropped_marks: Mark[]; /** Rivhit did not answer: this is our copy. */ stale?: boolean };
 
 /** From the finger on the list to the quote on the screen. */
 const LOOK_AGAIN_MS = 3_000;

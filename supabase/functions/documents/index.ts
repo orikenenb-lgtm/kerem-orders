@@ -10,7 +10,7 @@
 // Errors: {error: '<CODE>', message: '<Hebrew>'}. Logs: action, outcome, numbers of documents, timing. Never a token, a name, a sum or a text.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { type Deps, type RivhitDetails, type SendResult, BuildError, hashDetails, hundredths, isReversal, normText, parseDocNumber, preflight } from '../quotes/engine.ts'
+import { type Deps, type RivhitDetails, type SendResult, BuildError, hashDetails, hundredths, isReversal, isSilent, normText, parseDocNumber, preflight } from '../quotes/engine.ts'
 import { fetchRivhitToken, liveRivhit } from '../quotes/rivhit.ts'
 import { DbError } from '../quotes/db.ts'
 import { granted } from '../quotes/access.ts'
@@ -28,6 +28,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const QUOTE = 6
 /** Stop starting new work after this; Supabase ends the request at 150 s. */
 const BUDGET_MS = 100_000
+/** So long somebody waits for the end of what he pressed. It goes on without him, and the screen asks how it is. */
+const PATIENCE_MS = 15_000
 
 const MESSAGES: Record<string, [number, string]> = {
   AUTH: [401, 'לא מחוברים למערכת'],
@@ -79,7 +81,7 @@ async function forScreen(d: RivhitDetails, type: number, number: number) {
   return {
     other, type, number, customer_id: Number(d.customer_id), customer_name: normText(d.customer_name), date: x.document_date ?? null, comments: normText(d.comments), total: Math.abs(Number(d.document_total) || 0),
     cancelled: on(d.is_cancelled), closed: on(d.is_closed), reversal: type === QUOTE && isReversal(d), hash: await hashDetails(d),
-    allocation: normText(x.confirmation_number).replace(/^0$/, '') || null, discount: Number(x.discount_amount) || 0,
+    allocation: normText(x.confirmation_number).replace(/^0$/, '') || null, discount: Number(x.discount_amount) || 0, before_vat: Math.abs(Number(x.total_without_vat)) || null,
     fixable: pf ? { ok: pf.ok, reason: pf.reason ? inWords(pf.reason) : null } : null,
     lines: d.items.map((i) => ({
       item_id: Number(i.item_id), catalog_number: normText(i.catalog_number), description: normText(i.description), quantity: Number(i.quantity),
@@ -115,13 +117,29 @@ Deno.serve(async (req) => {
     const db = documentsDb(admin, uid)
     const token = await fetchRivhitToken(admin)
     if (!token) throw new Refusal('DOCUMENT_RIVHIT_ERROR', { message: 'חסר מפתח של רווחית בשרת' })
-    const rivhitOf = (type: number) => liveRivhit({ token, docType: type })
+    const rivhitOf = (type: number, timeoutMs?: number) => liveRivhit({ token, docType: type, timeoutMs })
 
-    /** null = Rivhit did not answer. */
-    async function read(type: number, number: number): Promise<RivhitDetails | null> {
-      const r = await rivhitOf(type).documentDetails(number)
-      if (r.kind === 'refused') throw new Refusal('DOCUMENT_NOT_FOUND')
-      return r.kind === 'ok' && r.data && Array.isArray(r.data.items) && parseDocNumber(r.data.document_number) === number ? r.data : null
+    /** Our own copy: of an invoice or a credit note (rivhit_copies), of a quote (quotes). */
+    async function copyOf(type: number, number: number): Promise<{ details: RivhitDetails; at: string } | null> {
+      const { data, error } = type === QUOTE ? await admin.from('quotes').select('details,at:details_at').eq('number', number).maybeSingle()
+        : await admin.from('rivhit_copies').select('details,at').eq('doc_type', type).eq('doc_number', number).maybeSingle()
+      if (error) throw new DbError('copyOf', error)
+      const d = data?.details as RivhitDetails | null | undefined
+      return d && data!.at && Array.isArray(d.items) && parseDocNumber(d.document_number) === number ? { details: d, at: String(data!.at) } : null
+    }
+    /**
+     * As Rivhit has it now; when it does not answer, our copy (`stale`: of when). null = neither. What is made from a copy goes out only
+     * after Rivhit was asked again: the engine compares the two before it writes anything.
+     */
+    async function read(type: number, number: number): Promise<{ d: RivhitDetails; stale: string | null } | null> {
+      const copy = await copyOf(type, number)
+      const r = await rivhitOf(type, copy ? 8_000 : undefined).documentDetails(number)
+      if (r.kind === 'refused' && !r.sick) throw new Refusal('DOCUMENT_NOT_FOUND')
+      if (r.kind === 'ok' && r.data && Array.isArray(r.data.items) && parseDocNumber(r.data.document_number) === number) {
+        if (type !== QUOTE) { const { error } = await admin.rpc('rivhit_copy_keep', { p_type: type, p_number: number, p_details: r.data }); if (error) log({ outcome: 'no copy', code: error.code }) }
+        return { d: r.data, stale: null }
+      }
+      return copy && { d: copy.details, stale: copy.at }
     }
 
     async function send(id: string, kind: Kind): Promise<SendResult> {
@@ -159,10 +177,13 @@ Deno.serve(async (req) => {
       const run = send(id, kind)
       const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
       edge?.waitUntil?.(run.catch(() => {}))
-      const r = await run
+      // While Rivhit is silent nobody waits for it: the row says where it is, and pg_cron goes on.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const r = await Promise.race([run, new Promise<null>((ok) => { timer = setTimeout(() => ok(null), PATIENCE_MS) })])
+      clearTimeout(timer)
       const { data, error } = await admin.from('documents').select('id,kind,status,last_error,new_number,cancel_number,link,total_nis,source_number,customer_id,customer_name').eq('id', id).maybeSingle()
       if (error || !data) throw new DbError('after', error)
-      log({ outcome: r.stopped ?? data.status, kind, code: bare(data.last_error), new_number: data.new_number, cancel_number: data.cancel_number })
+      log({ outcome: r ? r.stopped ?? data.status : 'goes on', kind, code: bare(data.last_error), new_number: data.new_number, cancel_number: data.cancel_number })
       const { total_nis, ...rest } = data
       return json({ ...rest, total: Math.abs(Number(total_nis)), last_error: data.last_error ? inWords(data.last_error) : null })
     }
@@ -171,10 +192,10 @@ Deno.serve(async (req) => {
       case 'open': {
         const { type, number } = body
         if (![INVOICE, CREDIT, QUOTE].includes(type as number) || !whole(number)) throw new Refusal('DOCUMENT_BAD_INPUT:number')
-        const d = await read(type as number, number)
-        if (!d) throw new Refusal('DOCUMENT_RIVHIT_ERROR')
-        log({ outcome: 'ok', type, number })
-        return json(await forScreen(d, type as number, number))
+        const got = await read(type as number, number)
+        if (!got) throw new Refusal('DOCUMENT_RIVHIT_ERROR')
+        log({ outcome: got.stale ? 'copy' : 'ok', type, number })
+        return json({ ...(await forScreen(got.d, type as number, number)), stale: got.stale })
       }
 
       case 'copy': {
@@ -182,7 +203,7 @@ Deno.serve(async (req) => {
         if (![INVOICE, CREDIT, QUOTE].includes(type as number) || !whole(number)) throw new Refusal('DOCUMENT_BAD_INPUT:number')
         const r = await rivhitOf(type as number).documentCopy(number)
         const link = r.kind === 'ok' ? rivhitLink(r.data?.document_link) : null
-        if (!link) throw new Refusal(r.kind === 'refused' ? 'DOCUMENT_NOT_FOUND' : 'DOCUMENT_RIVHIT_ERROR')
+        if (!link) throw new Refusal(r.kind === 'refused' && !r.sick ? 'DOCUMENT_NOT_FOUND' : 'DOCUMENT_RIVHIT_ERROR')
         log({ outcome: 'ok', type, number })
         return json({ link })
       }
@@ -205,7 +226,7 @@ Deno.serve(async (req) => {
         let snapshot: RivhitDetails | null = null
         if (k === 'fix' || k === 'cancel') {
           if (!whole(source)) throw new Refusal('DOCUMENT_BAD_INPUT:source_number')
-          snapshot = await read(INVOICE, source)
+          snapshot = (await read(INVOICE, source))?.d ?? null
           if (!snapshot) throw new Refusal('DOCUMENT_RIVHIT_ERROR')
           if (on(snapshot.is_cancelled)) throw new Refusal('DOCUMENT_CANCELLED')
           if (on(snapshot.is_closed)) throw new Refusal('DOCUMENT_CLOSED')
@@ -239,10 +260,16 @@ Deno.serve(async (req) => {
       case 'run_due': {
         const all = await db.dueNow()
         const done: unknown[] = []
+        // Rivhit is silent: then nothing is touched, and nothing loses a turn.
+        if (all.length > 0 && !switchedOff() && (await isSilent({ rivhit: rivhitOf(INVOICE), now: () => new Date() }).catch(() => false))) {
+          log({ outcome: 'down', left: all.length })
+          return json({ done: 0, left: all.length })
+        }
         for (const x of all) {
           if (Date.now() - started > BUDGET_MS) break
           const r = await send(x.id, x.kind)
           done.push({ status: r.stopped ?? r.status, code: bare(r.error), new_number: r.new_number })
+          if (r.down) break
         }
         log({ outcome: 'ok', left: all.length - done.length, results: done })
         return json({ done: done.length, left: all.length - done.length })
