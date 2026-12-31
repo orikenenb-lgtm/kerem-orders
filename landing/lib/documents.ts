@@ -13,6 +13,7 @@ export type DocLine = { item_id: number; catalog_number: string; description: st
 /** A document as Rivhit has it now. The sums of a credit note stand here without a minus. */
 export type OpenDoc = {
   type: number; number: number; customer_id: number; customer_name: string; date: string | null; comments: string; total: number; cancelled: boolean; closed: boolean; reversal: boolean; hash: string;
+  /** Rivhit did not answer: this is our copy, of that time. */ stale?: string | null; discount?: number; before_vat?: number | null;
   allocation: string | null; fixable: { ok: boolean; reason: string | null } | null; /** Why nothing can be started from it. */ other: string | null; lines: DocLine[];
 };
 export type Status = "approved" | "sending" | "unknown" | "created" | "needs_attention" | "failed" | "done";
@@ -112,7 +113,7 @@ export function readRows(rows: readonly Row[], kind: Kind): { ok: true; lines: D
 
 export const KIND_NAME: Record<Kind, string> = { invoice: "חשבונית מס", credit: "זיכוי", fix: "תיקון חשבונית", cancel: "ביטול חשבונית" };
 const ERRORS: Record<string, string> = {
-  SENDING_OFF: "ההוצאה מהאתר כבויה כרגע.", RIVHIT_UNREACHABLE: "רווחית לא עונה כרגע. ננסה שוב לבד.", SOURCE_CHANGED: "החשבונית השתנתה ברווחית בינתיים. פתחו אותה שוב.",
+  SENDING_OFF: "ההוצאה מהאתר כבויה כרגע.", RIVHIT_UNREACHABLE: "רווחית לא עונה כרגע. זה שמור אצלנו, וייצא לבד כשהיא תחזור. אין צורך להקליד שוב.", SOURCE_CHANGED: "החשבונית השתנתה ברווחית בינתיים. פתחו אותה שוב.",
   SOURCE_CANCELLED: "החשבונית כבר בוטלה ברווחית.", SOURCE_CLOSED: "החשבונית סגורה ברווחית, כי שולמה.", CANCEL_WAIT: "מחכים לתשובה של רווחית על הביטול.", CANCEL_FAILED: "הביטול של החשבונית הישנה עוד לא אושר ברווחית.",
   COMPARE_DIFF: "המסמך יצא, אבל משהו בו שונה ממה שביקשתם.", NEW_CHANGED: "המסמך החדש השתנה ברווחית בינתיים.", NEW_TIMEOUT: "לא קיבלנו תשובה מרווחית, ולא ברור אם המסמך יצא.", DUPLICATE_REF: "רווחית אומרת שהמסמך כבר יצא, אבל עוד לא מצאנו אותו.",
   SEVERAL_FOUND: "נמצאו ברווחית כמה מסמכים כאלה.", CUSTOMER_MISMATCH: "הלקוח שונה מהלקוח בחשבונית המקורית.", SOURCE_UNFINISHED: "התיקון הקודם של החשבונית הזאת עוד לא הסתיים.",
@@ -131,6 +132,10 @@ export function outcomeText(x: Issued): { tone: "ok" | "wait" | "bad"; text: str
     : x.kind === "fix" ? `חשבונית מתוקנת ${x.new_number} יצאה, וחשבונית ${x.source_number} בוטלה${x.cancel_number ? ` בזיכוי ${x.cancel_number}` : ""}.` : `חשבונית ${x.source_number} בוטלה${x.cancel_number ? ` בזיכוי ${x.cancel_number}` : ""}.` };
   if (x.status === "failed") return { tone: "bad", text: `לא יצא שום מסמך. ${why}`.trim() };
   if (x.status === "needs_attention") return { tone: "bad", text: `צריך לבדוק ברווחית${x.new_number ? ` את חשבונית ${x.new_number}` : ""}. ${why}`.trim() };
-  return { tone: "wait", text: `${x.new_number ? `${KIND_NAME[x.kind]} ${x.new_number} כבר יצאה, והסיום עוד בדרך.` : "בדרך לרווחית."} ${why}`.trim() };
+  return { tone: "wait", text: `${x.new_number ? `${KIND_NAME[x.kind]} ${x.new_number} כבר יצאה, והסיום עוד בדרך.` : x.last_error ? "שמור אצלנו, וייצא לבד כשרווחית תענה. אין צורך להקליד שוב." : "בדרך לרווחית."} ${why}`.trim() };
 }
+/** What stands on one that was made here, also before Rivhit has it. */
+export const paperOfOurs = (id: string) => rpc<Issued & { lines: DocLine[]; comments: string | null }>("document_paper", { p_id: id });
+/** Our own paper of a document: when Rivhit does not hand out its own. */
+export const ourPaper = (type: number, number: number) => `/admin/print/?doc=${type}-${number}`;
 export const isMoving = (s: Status) => s === "approved" || s === "sending" || s === "unknown" || s === "created";

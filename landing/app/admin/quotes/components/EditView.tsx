@@ -34,6 +34,7 @@ import DiffTable, { CommentsDiff, ReviewWarnings, UnmatchedList } from "./DiffTa
 import { useNoteScan } from "./noteScan";
 import ProductPicker, { useProductScan, type Said } from "./ProductPicker";
 import { CorrectionPill, DroppedMarks, feedback, notAllowedText, Notice, Pill } from "./StatusBits";
+import Link from "next/link";
 import { bigBtn, card, choiceBtn, field, h2, labelStyle, muted, row, smallBtn, stack, TONE, toneBox } from "./styles";
 import { useTapGuard } from "./tapGuard";
 
@@ -162,6 +163,8 @@ export type Ready = {
   changed: boolean;
   /** Rivhit was not asked: this is the saved copy. */
   offline: boolean;
+  /** Rivhit was asked and did not answer. The server has a copy, and everything works with it. */
+  silent: boolean;
   dropped: Mark[]; correction: Correction | null;
 };
 
@@ -230,7 +233,7 @@ async function openCorrection(p: { number: number; cid: string | null; store: Pi
     };
   }
   const id = p.cid ?? open?.id ?? (local && (local.version > 0 || local.sent.length) ? local.id : null);
-  const ready = (r: Partial<Ready> & { draft: Draft }): Ready => ({ kind: "ready", theirs: null, quote, offline, changed: false, dropped: d.ok ? d.data.dropped_marks ?? [] : [], correction: null, ...r });
+  const ready = (r: Partial<Ready> & { draft: Draft }): Ready => ({ kind: "ready", theirs: null, quote, offline, silent: d.ok && d.data.stale === true, changed: false, dropped: d.ok ? d.data.dropped_marks ?? [] : [], correction: null, ...r });
   const live = d.ok ? quote?.quote.details_hash ?? null : null;
   if (id) {
     const e = d.ok && open?.id === id ? await early : null;
@@ -262,7 +265,7 @@ const access = (p: { userId: string; access: QuoteAccess }, c: Correction) => p.
 /** The same for a new quote: no source, no lock. */
 export async function openNew(p: { cid: string | null; userId: string; access: QuoteAccess; key: string }): Promise<Ready | Stop> {
   const local = readDraft(p.key);
-  const ready = (draft: Draft, r: Partial<Ready> = {}): Ready => ({ kind: "ready", draft, theirs: null, quote: null, changed: false, offline: false, dropped: [], correction: null, ...r });
+  const ready = (draft: Draft, r: Partial<Ready> = {}): Ready => ({ kind: "ready", draft, theirs: null, quote: null, changed: false, offline: false, silent: false, dropped: [], correction: null, ...r });
   const id = p.cid ?? (local && (local.version > 0 || local.sent.length) ? local.id : null);
   if (!id) return ready(local ?? blank("new"));
   const g = await fetchCorrection(id);
@@ -738,6 +741,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
       <>
         {lostTo && <Notice tone="bad" alert testId="q-lock-lost">ההצעה בעריכה עכשיו אצל {lostTo}. השינויים שלכם שמורים במכשיר, ואפשר יהיה לשמור אחרי שיסיימו.</Notice>}
         {offline && <Notice tone="warn" testId="q-offline">אין חיבור. אפשר לערוך את העותק השמור, והשינויים נשמרים במכשיר. לפני השליחה נבדוק מול רווחית.</Notice>}
+        {opened.silent && !offline && <Notice tone="warn" testId="q-silent">רווחית לא עונה עכשיו. עובדים כרגיל על העותק ששמור אצלנו, והתיקון ייצא לבד כשהיא תחזור.</Notice>}
         {unsaved && <Notice tone="bad" alert>הדפדפן לא שומר טיוטות במכשיר. אל תסגרו את הדף לפני ששמרתם.</Notice>}
         {resetPrices && <Notice tone="warn" testId="q-price-reset">מנהל קבע כאן מחיר מיוחד. שמירה שלכם תחזיר את המחיר הרגיל.</Notice>}
         {opened.correction?.reject_reason && <Notice tone="warn">הוחזר לתיקון. הסיבה: {opened.correction.reject_reason}</Notice>}
@@ -797,6 +801,7 @@ function Done({ kind, id, number, status, allowed, missing, canApprove, off, nav
         <div style={row}>
           {done && a.new_number && <button type="button" onClick={() => navigate({ q: a.new_number })} style={smallBtn}>להצעה {a.new_number}</button>}
           {!done && <button type="button" onClick={() => navigate({ view: "approvals", c: id })} style={smallBtn}>למעקב</button>}
+          {sent && !done && !bad && <Link href={`/admin/print/?correction=${id}`} prefetch={false} data-testid="q-print-now" style={{ ...smallBtn, textDecoration: "none" }}>🖨 להדפיס בינתיים</Link>}
           {isNew && <button type="button" onClick={() => { navigate({ view: "new" }); onReload(); }} style={smallBtn}>הצעה חדשה נוספת</button>}
           <button type="button" onClick={() => navigate({})} style={smallBtn}>לרשימת ההצעות</button>
         </div>

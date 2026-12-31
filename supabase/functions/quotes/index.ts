@@ -43,6 +43,8 @@ const DETAILS_FRESH_MS = 15_000
 const LIST_FRESH_MS = 30_000
 /** Stop starting new work after this; Supabase ends the request at 150 s. */
 const BUDGET_MS = 110_000
+/** So long somebody waits for the end of what he sent. The run goes on without him. */
+const PATIENCE_MS = 15_000
 /**
  * The nightly list sync, the sender and the stock count use the same 200 calls
  * a minute, so the audit takes about 130 of them.
@@ -148,10 +150,10 @@ Deno.serve(async (req) => {
     const envOff = sendingSwitchedOff()
     const db = supabaseDb(admin, { triggeredBy: uid, envOff })
     /** Asked for only when Rivhit is really needed. Without a token nothing is started. */
-    async function deps(minIntervalMs?: number): Promise<Deps> {
+    async function deps(minIntervalMs?: number, timeoutMs?: number): Promise<Deps> {
       const token = await fetchRivhitToken(admin)
       if (!token) throw new Refusal('QUOTE_RIVHIT_ERROR', { message: 'חסר מפתח של רווחית בשרת' })
-      const rivhit: Rivhit = liveRivhit({ token, minIntervalMs })
+      const rivhit: Rivhit = liveRivhit({ token, minIntervalMs, timeoutMs })
       return { db, rivhit, envOff }
     }
 
@@ -170,12 +172,15 @@ Deno.serve(async (req) => {
         const fresh = cached !== null && age(cached.at) < DETAILS_FRESH_MS
         let details = cached?.details ?? null
         let dropped: unknown[] = []
+        let stale = false
         if (!fresh) {
           if (!(await takeLiveSlot(admin, uid!))) throw new Refusal('QUOTE_TOO_MANY_CALLS')
-          const r = await fetchDetails(await deps(), number)
-          if (!r.ok) throw new Refusal(r.error)
-          details = r.details
-          dropped = r.dropped_marks
+          // With a copy at hand nobody waits long for a Rivhit that does not answer.
+          const r = await fetchDetails(await deps(undefined, cached ? 8_000 : undefined), number)
+          if (r.ok) { details = r.details; dropped = r.dropped_marks }
+          // Our copy is good enough to read, to print and to begin a correction: before anything is sent, it is compared with Rivhit.
+          else if (r.error === 'QUOTE_RIVHIT_ERROR' && cached) stale = true
+          else throw new Refusal(r.error)
         }
         // quote_get checks auth.uid() itself, so it is asked as the user.
         const asUser = createClient(url, Deno.env.get('SUPABASE_ANON_KEY')!, { auth, global: { headers: { Authorization: `Bearer ${jwt}` } } })
@@ -184,8 +189,8 @@ Deno.serve(async (req) => {
           const code = String(error?.message ?? '').match(/^QUOTE_(FORBIDDEN|NOT_FOUND)$/)?.[0]
           throw code ? new Refusal(code) : new DbError('quote_get', error)
         }
-        log({ outcome: 'ok', quote: number, live: !fresh, dropped: dropped.length })
-        return json({ quote, correctable: preflight(details), dropped_marks: dropped })
+        log({ outcome: 'ok', quote: number, live: !fresh && !stale, stale, dropped: dropped.length })
+        return json({ quote, correctable: preflight(details), dropped_marks: dropped, ...(stale ? { stale } : {}) })
       }
 
       case 'refresh_list': {
@@ -208,8 +213,12 @@ Deno.serve(async (req) => {
         // The phone may close the page right after the tap. Let the run finish anyway.
         const edge = (globalThis as { EdgeRuntime?: { waitUntil?: (p: Promise<unknown>) => void } }).EdgeRuntime
         edge?.waitUntil?.(run.catch(() => {}))
-        let r = await run
-        if (r.stopped === 'not_claimed') {
+        // While Rivhit is silent nobody waits for it: it goes on without him, and the screen says so.
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const first = await Promise.race([run, new Promise<null>((ok) => { timer = setTimeout(() => ok(null), PATIENCE_MS) })])
+        clearTimeout(timer)
+        let r = first ?? { id, status: 'sending', error: null, new_number: null } as Awaited<typeof run>
+        if (!first || r.stopped === 'not_claimed') {
           // Nothing was ours to send: say what the row looks like now.
           const c = await db.getCorrection(id)
           if (!c) throw new Refusal('QUOTE_NOT_FOUND')

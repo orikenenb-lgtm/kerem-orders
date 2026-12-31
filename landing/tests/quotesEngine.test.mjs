@@ -225,6 +225,7 @@ function makeRivhit(clock) {
     if (f === "late") { inFlight.push({ at: sentAt + srv.lateMs, run: () => perform(method, b) }); clock.advance(20_000); throw timeout(); }
     if (f === "network_before") throw new TypeError(`fetch failed ${init.body}`);
     if (f === "http429") return { status: 429, text: async () => "slow down" };
+    if (f === "sick") return answer(500, null, "שגיאת התחברות");
     if (f === "refuse") return answer(-50, null, `נדחה ${b.api_token}`);
     if (f === "crash_before") throw (srv.crashed = new Crash("before"));
     const res = perform(method, b);
@@ -797,7 +798,7 @@ await test("source changed, closed or cancelled before sending", async () => {
 // ===========================================================================
 // Faults at every call
 // ===========================================================================
-const SOFT = ["timeout_before", "timeout_after", "late", "network_before", "network_after", "http429", "http500_after", "bad_json_after"];
+const SOFT = ["sick", "timeout_before", "timeout_after", "late", "network_before", "network_after", "http429", "http500_after", "bad_json_after"];
 
 await test("one fault at every call, every kind: the cron finishes the job", async () => {
   let crashes = 0;
@@ -869,9 +870,13 @@ await test("a call that keeps failing ends where a person sees it", async () => 
   w = await world(); // New lands, and the list is down for good
   w.srv.fault = (m) => (m === "New" ? "timeout_after" : m === "List" ? "network_before" : undefined);
   await w.send(); await w.cron();
-  assert.equal(w.c.status, "needs_attention");
+  assert.deepEqual([w.c.status, w.c.attempts], ["unknown", 0], "it cannot be looked for: it waits, and that costs nothing");
   assert.equal(w.srv.newBodies.length, 1, "never resent while the search does not work");
   checkInvariants(w, "list down");
+  w.srv.fault = null;
+  await w.cron();
+  assert.deepEqual([w.c.status, w.srv.newBodies.length], ["done", 1]);
+  checkInvariants(w, "list back");
 
   w = await world(); // the new document cannot be read back
   w.srv.fault = always("Details", "http429", 1);
@@ -879,6 +884,49 @@ await test("a call that keeps failing ends where a person sees it", async () => 
   assert.deepEqual([w.c.status, w.c.new_number], ["needs_attention", 7742]);
   assert.ok(!w.srv.calls.includes("Cancel"));
   checkInvariants(w, "read back down");
+});
+
+await test("Rivhit is away for three days, from any moment on: everything waits, and then goes out once", async () => {
+  // The three ways it was away in 12.2026: no answer at all, a page of the gateway, and "error 500" to every question.
+  for (const how of ["timeout_before", "http500_after", "sick"]) {
+    for (const kind of ["correction", "new"]) {
+      for (let from = 0; from <= (kind === "new" ? 3 : 8); from++) {
+        const w = await world({ kind });
+        const say = `${how} ${kind} from call ${from}`;
+        // http500_after: what was asked first still arrives there, although the answer does not come back.
+        w.srv.fault = (m, nth) => (nth < from ? undefined : how === "http500_after" && nth > from ? "network_before" : how);
+        await w.send();
+        const events = w.db.events.length, sent = w.srv.newBodies.length;
+        const tried = w.c.attempts;
+        for (let i = 0; i < 3 * 24 * 30; i++) { w.clock.advance(2 * MIN); if ((await E.runDue(w.deps(), { deadline: w.clock.now() + 110_000 })).results.length) assert.equal(w.c.status, "done", say); }
+        if (w.c.status !== "done") {
+          assert.ok(["approved", "unknown", "created"].includes(w.c.status), `${say}: ${w.c.status}`);
+          assert.deepEqual([w.db.events.length, w.srv.newBodies.length, w.c.attempts], [events, sent, tried], `${say}: nothing is written or sent meanwhile`);
+        }
+        w.srv.fault = null;
+        await w.cron();
+        assert.equal(w.c.status, "done", `${say}: ${w.c.status} ${w.c.last_error}`);
+        checkInvariants(w, say);
+      }
+    }
+  }
+});
+
+await test("a general error 500 about this document only: asked five times, and then it is a no", async () => {
+  const w = await world();
+  w.srv.fault = (m) => (m === "Check" ? "sick" : undefined);
+  assert.deepEqual([(await w.send()).status, w.c.attempts], ["approved", 1]);
+  await w.cron();
+  assert.deepEqual([w.c.status, w.c.last_error, w.c.attempts], ["failed", "RIVHIT_REFUSED:שגיאת התחברות", 5]);
+  checkInvariants(w, "sick check");
+});
+
+await test("one that Rivhit does not answer about stops the round, and the next ones are not touched", async () => {
+  const w = await world();
+  let asked = 0;
+  w.srv.fault = (m) => (m === "List" ? (asked++ === 0 ? undefined : "timeout_before") : "timeout_before");
+  const r = await E.runDue({ ...w.deps(), db: { ...w.db, due: async () => [w.id, "b", "c"] } }, { deadline: w.clock.now() + 110_000 });
+  assert.deepEqual([r.down, r.left, r.results.length, w.c.status, w.c.attempts], [true, 3, 1, "approved", 0]);
 });
 
 await test("a definite refusal of New: failed, no document; on a resend: a person decides", async () => {

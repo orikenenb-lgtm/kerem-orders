@@ -15,7 +15,7 @@ export function quoteCopier(read: Reader, storeDetails: (number: number, details
     const rivhit = {
       documentDetails: async (n: number) => {
         const r = await read('Document.Details', { document_type: QUOTE, document_number: n })
-        if (r.kind !== 'ok') said = r.kind === 'unsure' ? 'down' : r.kind === 'refused' ? `REFUSED:${r.code}` : 'REFUSED'
+        if (r.kind !== 'ok') said = r.kind === 'unsure' || (r.kind === 'refused' && r.sick) ? 'down' : r.kind === 'refused' ? `REFUSED:${r.code}` : 'REFUSED'
         return r
       },
       // "Is it gone?" costs another question, and the answer changes nothing here: it is tried again tomorrow.

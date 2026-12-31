@@ -65,6 +65,8 @@ Deno.serve(async (req) => {
     lines: (type, number, rows, error) => rpc('collect_store_lines', { p_type: type, p_number: number, p_rows: rows, p_error: error }),
     pnl: (year, rows) => rpc('collect_store_pnl', { p_year: year, p_rows: rows }),
     quotesWaiting: async (limit) => (await rpc<number[] | null>('collect_quotes_wait', { p_limit: limit })) ?? [],
+    copiesWaiting: async (limit) => (await rpc<{ doc_type: number; doc_number: number }[] | null>('rivhit_copies_wait', { p_limit: limit })) ?? [],
+    keep: (type, number, details, error) => rpc('rivhit_copy_keep', { p_type: type, p_number: number, p_details: details, p_error: error }),
     quoteFailed: (number, code) => rpc('collect_quote_failed', { p_number: number, p_error: code }),
     probe: (method, outcome, fields) => rpc('collect_save_probe', { p_method: method, p_outcome: outcome, p_fields: fields }),
   }
@@ -98,7 +100,7 @@ Deno.serve(async (req) => {
     }
     const person = mode !== 'run'
     const r = await sync(deps, { deadline: started + (person ? PERSON_MS : BUDGET_MS), person, accept: mode === 'accept' })
-    log({ outcome: r.outcome, done: r.done.length, lines: r.lines, quotes: r.quotes, failed: r.failed })
+    log({ outcome: r.outcome, done: r.done.length, lines: r.lines, quotes: r.quotes, copies: r.copies, failed: r.failed })
     return json(r)
   } catch (e) {
     log({ outcome: 'exception', what: String((e as Error)?.message ?? '').slice(0, 80) })

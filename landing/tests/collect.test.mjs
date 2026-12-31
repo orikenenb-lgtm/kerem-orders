@@ -23,8 +23,8 @@ const E = await load("collect-sync/engine");
 const R = await load("collect-sync/reader");
 
 // What the SQL file really offers to the function.
-const sql = ["2026-12-collect.sql", "2026-12-mirror.sql"].map((f) => readFileSync(join(functions, "..", f), "utf8")).join("\n").replace(/--.*$/gm, "");
-const signature = new Map([...sql.matchAll(/create or replace function public\.(collect_\w+)\(([^)]*)\)/g)].map(([, name, args]) => [name, args.split(",").map((a) => a.trim().split(/\s+/)[0]).filter(Boolean)]));
+const sql = ["2026-12-collect.sql", "2026-12-mirror.sql", "2026-12-rivhit-down.sql"].map((f) => readFileSync(join(functions, "..", f), "utf8")).join("\n").replace(/--.*$/gm, "");
+const signature = new Map([...sql.matchAll(/create or replace function public\.((?:collect|rivhit_cop)\w+)\(([^)]*)\)/g)].map(([, name, args]) => [name, args.split(",").map((a) => a.trim().split(/\s+/)[0]).filter(Boolean)]));
 const granted = new Set([...sql.slice(sql.indexOf("grant execute")).matchAll(/grant execute on function([^;]*?)to service_role;/g)].flatMap((m) => [...m[1].matchAll(/public\.(\w+)\(/g)].slice(0).map((x) => x[1])));
 assert.ok(signature.size > 15 && granted.size > 10, "the SQL file could not be read");
 
@@ -70,6 +70,8 @@ const db = {
   collect_quotes_wait: ({ p_limit }) => (w.quotes ?? []).filter((n) => !w.copied?.has(n) && !w.badQuotes?.has(n)).slice(0, p_limit),
   collect_quote_failed: ({ p_number, p_error }) => { (w.badQuotes ??= new Map()).set(p_number, p_error); return null; },
   quotes_store_details: ({ p_number, p_details, p_hash }) => { assert.ok(p_hash); (w.copied ??= new Map()).set(p_number, p_details); return { dropped_marks: [] }; },
+  rivhit_copies_wait: ({ p_limit }) => (w.old ?? []).filter((n) => !w.copies?.has(n)).slice(0, p_limit).map((n) => ({ doc_type: 1, doc_number: n })),
+  rivhit_copy_keep: ({ p_number, p_details, p_error }) => { (w.copies ??= new Map()).set(p_number, p_error ?? p_details); return null; },
   collect_save_probe: (p) => { w.probes.push(p); return null; },
 };
 globalThis.fetch = async (input, init = {}) => {
@@ -88,7 +90,7 @@ globalThis.fetch = async (input, init = {}) => {
   assert.equal(headers.get("apikey"), SERVICE);
   if (path === "/rest/v1/profiles") { const role = Object.values(people).find((p) => `eq.${p[0]}` === url.searchParams.get("id"))?.[1]; return answer(200, role ? { role } : null); }
   const fn = path.replace("/rest/v1/rpc/", "");
-  if (fn.startsWith("collect_")) {
+  if (/^(collect|rivhit_cop)/.test(fn)) {
     assert.ok(granted.has(fn), `${fn} is not granted to the server`);
     for (const k of Object.keys(body)) assert.ok(signature.get(fn).includes(k), `${fn} has no ${k}`);
   }
@@ -205,6 +207,15 @@ await test("it breaks among the lines, and the next run goes on there", { fault:
   w.due = { debts: false, balances: false, pnl: false, docs: [], receipts: [] };
   assert.equal((await call("run")).body.lines, 2);
   assert.deepEqual(w.calls, ["Document.Details", "Document.Details"]);
+});
+await test("a copy of every document, for the day when Rivhit does not answer: the new ones with their lines, the old ones after them", { old: [3, 4], due: { debts: false, balances: false, pnl: false } }, async () => {
+  assert.equal((await call("run")).body.outcome, "ok");
+  assert.deepEqual([...w.copies.keys()].sort((a, b) => a - b), [3, 4, 9, 11, 12]);
+  assert.deepEqual(w.copies.get(11).items, items, "as Rivhit gives it");
+  // It falls silent among them: what is there stays, and the rest comes in the next run.
+  world({ old: [3, 4], known: [{ type: 1, role: "sale" }], due: { debts: false, balances: false, pnl: false, docs: [], receipts: [] }, fault: (m, b) => (b.document_number === 4 ? down() : null) });
+  await call("run");
+  assert.deepEqual([...w.copies.keys()], [3]);
 });
 await test("lines that are not this invoice's", { fault: (m, b) => (m !== "Document.Details" ? null : b.document_number === 11 ? answer(200, { error_code: 0, data: { items, document_total: 500 } }) : b.document_number === 12 ? answer(200, { error_code: 0, data: { items: [items[1]], document_total: 118 } }) : null) }, async () => {
   await call("run");
