@@ -113,7 +113,8 @@ $f$, v_url, v_key);
   returning r.id into v_id;
   if v_id is not null then
     -- The site shows it at once, as it did the first one (inventory-sync).
-    update public.products p set name = v_name, barcode = v_barcode, sku = nullif(v_sku, ''), price = v_price, description = nullif(v_desc, '') where p.id = p_product_id;
+    update public.products p set name = v_name, barcode = v_barcode, sku = nullif(v_sku, ''), price = v_price,
+      description = case when coalesce(p.description, '') = v_desc then p.description else v_desc end where p.id = p_product_id;
     perform public.inv_log(null, p_product_id, 'item_edit_requested', jsonb_build_object('request_id', v_id, 'again', true,
       'new', jsonb_build_object('name', v_name, 'barcode', v_barcode, 'sku', v_sku, 'price', v_price, 'description', v_desc)));
     return v_id;
@@ -128,7 +129,8 @@ $x$ || a;
   if position('v_req.local_at' in f) = 0 then
     a := $x$  update public.product_edit_requests r set status = 'cancelled', finished_at = now()$x$;
     b := $x$  if v_req.local_at is not null and v_req.status = 'pending' then
-    update public.products p set name = v_req.old_name, barcode = v_req.old_barcode, sku = v_req.old_sku, price = coalesce(v_req.old_price, p.price), description = nullif(v_req.old_description, '')
+    update public.products p set name = v_req.old_name, barcode = v_req.old_barcode, sku = v_req.old_sku, price = coalesce(v_req.old_price, p.price),
+      description = case when coalesce(p.description, '') = coalesce(v_req.old_description, '') then p.description else nullif(v_req.old_description, '') end
     where p.id = v_req.product_id;
     if v_req.new_group_id is distinct from v_req.old_group_id then
       update public.products p set group_id = v_req.old_group_id, category = v_req.old_category, is_active = not public.is_finished_group(v_req.old_group_id, v_req.old_category) and p.price > 0
