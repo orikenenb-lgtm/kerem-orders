@@ -11,7 +11,7 @@ type Tile = { href: string; icon: string; name: string; what: string; on?: boole
 const MAIN: Tile[] = [
   { href: "/catalog", icon: "🛒", name: "הזמנה ללקוח", what: "לכל לקוח, בכל סכום" },
   { href: "/admin/quotes", icon: "📋", name: "הצעות מחיר", what: "ליקוט ותיקון", on: ff.ff_quotes },
-  { href: "/admin/print", icon: "🧾", name: "חשבוניות", what: "מה יצא מהאתר" },
+  { href: "/admin/documents", icon: "🧾", name: "חשבוניות וזיכויים", what: "להוציא, לתקן ולבטל" },
   { href: "/admin/inventory", icon: "🔢", name: "ספירת מלאי", what: "ספירה ועדכון ברווחית", on: ff.ff_inventory_count },
   { href: "/admin/finished", icon: "🚫", name: "מוצרים שנגמרו", what: "להוריד או להחזיר" },
   { href: "/admin/customers", icon: "👥", name: "לקוחות", what: "חיפוש והנחות" },

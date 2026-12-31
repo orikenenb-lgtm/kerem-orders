@@ -75,8 +75,9 @@ function rivhitLink(v: unknown): string | null {
 async function forScreen(d: RivhitDetails, type: number, number: number) {
   const pf = type === INVOICE ? preflight(d) : null
   const x = d as unknown as Record<string, unknown>
+  const other = !on(d.price_include_vat) ? 'המחירים במסמך הזה הם לפני מע״מ, ולכן אי אפשר להתחיל ממנו מכאן.' : Number(d.currency_id ?? 1) !== 1 ? 'המסמך הזה לא בשקלים, ולכן אי אפשר להתחיל ממנו מכאן.' : null
   return {
-    type, number, customer_id: Number(d.customer_id), customer_name: normText(d.customer_name), date: x.document_date ?? null, comments: normText(d.comments), total: Math.abs(Number(d.document_total) || 0),
+    other, type, number, customer_id: Number(d.customer_id), customer_name: normText(d.customer_name), date: x.document_date ?? null, comments: normText(d.comments), total: Math.abs(Number(d.document_total) || 0),
     cancelled: on(d.is_cancelled), closed: on(d.is_closed), reversal: type === QUOTE && isReversal(d), hash: await hashDetails(d),
     allocation: normText(x.confirmation_number).replace(/^0$/, '') || null, discount: Number(x.discount_amount) || 0,
     fixable: pf ? { ok: pf.ok, reason: pf.reason ? inWords(pf.reason) : null } : null,

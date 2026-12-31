@@ -509,6 +509,9 @@ const OrderCard = memo(function OrderCard({ o, twin, pushing, answering, onAnswe
       {!!o.order_items?.length && (
         <Link href={`/admin/print/?order=${o.id}`} prefetch={false} aria-label={`הדפסת הזמנה ${o.id.slice(0, 8)}`} style={{ ...ghostBtn, display: "inline-flex", alignItems: "center", minHeight: 44, marginTop: "0.7rem", textDecoration: "none" }}>🖨 הדפסה</Link>
       )}
+      {!!o.rivhit_doc_id && (
+        <Link href={`/admin/documents/?new=invoice&from=6-${o.rivhit_doc_id}`} prefetch={false} aria-label={`חשבונית מההזמנה ${o.id.slice(0, 8)}`} style={{ ...ghostBtn, display: "inline-flex", alignItems: "center", minHeight: 44, marginTop: "0.7rem", marginInlineStart: "0.5rem", textDecoration: "none" }}>🧾 חשבונית</Link>
+      )}
     </div>
   );
 });

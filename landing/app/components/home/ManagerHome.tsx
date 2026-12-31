@@ -18,7 +18,7 @@ import css from "./ManagerHome.module.css";
 const PLACES = [
   { href: "/admin", icon: "📦", name: "הזמנות", what: "מה נכנס, והדפסה", on: true },
   { href: "/admin/quotes", icon: "📋", name: "הצעות מחיר", what: "ליקוט, תיקון והדפסה", on: ff.ff_quotes },
-  { href: "/admin/print", icon: "🧾", name: "חשבוניות", what: "מה יצא מהאתר", on: true },
+  { href: "/admin/documents", icon: "🧾", name: "חשבוניות וזיכויים", what: "להוציא, לתקן ולבטל", on: true },
   { href: "/admin/customers", icon: "👥", name: "לקוחות", what: "חיפוש והנחות", on: true },
   { href: "/admin/collect", icon: "💰", name: "גבייה", what: "מי חייב וכמה", on: MONEY_PAGES },
   { href: "/admin/inventory", icon: "🔢", name: "מלאי", what: "ספירה ועדכון", on: ff.ff_inventory_count },
