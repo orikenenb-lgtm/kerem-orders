@@ -128,6 +128,9 @@ t("every status has the button that helps, and only a request that is over is as
   assert.equal(statusSay("pending", null, false, true).label, "להמשיך", "found after a reload: nobody has tried it");
   assert.equal(statusSay("unknown", null, false).label, "בדיקה חוזרת");
   assert.equal(statusSay("unknown", "ערך לא צפוי ברווחית (category) — לא נשלח עדכון", false).help, "anew");
+  const waits = [false, true].map((back) => statusSay("pending", "HTTP 504", back, false, true));
+  assert.deepEqual(waits.map((s) => [s.tone, s.help, s.label, s.text.split(".")[0]]), [["ok", "go", "לבדוק עכשיו", "✓ ירד מהאתר"], ["ok", "go", "לבדוק עכשיו", "✓ חזר לאתר"]], "Rivhit is down: it is done here, and goes on by itself");
+  assert.equal(statusSay("failed", null, false, false, true).help, "again", "one that is over does not wait");
   assert.equal(lostSay(false).help, "go", "never a second request while the first may be on its way");
 });
 t("refused by Rivhit: its reason in Hebrew, and nothing of a program", () => {

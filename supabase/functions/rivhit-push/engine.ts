@@ -176,12 +176,13 @@ export async function pushOrder(deps: Deps, id: string, person: boolean): Promis
   // It answered, so it can be asked: is the document there after all?
   const found = await look(deps, { ...o, legacy: false }, now())
   if (found?.length) return sent(found[0], customerId)
-  if (r.kind === 'refused' && found) return end({ state: 'refused', first_at: null, last_at: null, ref_no: o.ref_no + 1, error: r.message }, { outcome: 'refused', error: r.message })
+  // A general error of Rivhit's own says nothing about this order: it goes again a few times before a person is called.
+  if (r.kind === 'refused' && found && !(r.sick && attempts < MAX_LOST)) return end({ state: 'refused', first_at: null, last_at: null, ref_no: o.ref_no + 1, error: r.message }, { outcome: 'refused', error: r.message })
   if (r.kind === 'duplicate' && found && attempts >= MAX_LOST) {
     const why = 'רווחית אומרת שההזמנה כבר נקלטה, אבל היא לא נמצאת שם. בדקו ברווחית לפני ששולחים שוב'
     return end({ state: 'stuck', error: why }, { outcome: 'stuck', error: why })
   }
-  return wait('unsure', UNCLEAR)
+  return wait('unsure', UNCLEAR, pause, !found)
 }
 
 /** Everything that waits. Stops at the first sign that Rivhit is down: the others wait anyway. */

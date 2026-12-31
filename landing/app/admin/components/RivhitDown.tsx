@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { supabase } from "../../../lib/supabaseClient";
 import { num, tokens } from "../../../lib/ui";
 
-type State = { down: boolean; down_since: string | null; waiting: number };
+type State = { down: boolean; down_since: string | null; waiting: number; /** Everything: orders, quotes, invoices, changes of items. */ things?: number };
 const when = (iso: string | null) => {
   const d = new Date(iso ?? "");
   if (Number.isNaN(d.getTime())) return "";
@@ -28,10 +28,11 @@ export default function RivhitDown() {
     return () => { live = false; clearTimeout(first); clearInterval(t); window.removeEventListener("focus", ask); };
   }, []);
   if (!s?.down) return null;
+  const all = s.things ?? s.waiting, orders = all === s.waiting;
   return (
     <div role="status" data-testid="rivhit-down" style={{ fontFamily: tokens.assistant, lineHeight: 1.5, padding: "0.7rem 0.9rem", marginBottom: "1.2rem", borderRadius: 12, border: "1px solid #F0D9A8", background: "#FFF9EC", color: "#7A4200" }}>
       <strong>רווחית לא עונה{when(s.down_since)}.</strong> האתר ממשיך לעבוד עם הנתונים האחרונים.
-      {s.waiting > 0 ? ` ${s.waiting === 1 ? "הזמנה אחת שמורה ותיכנס" : `${num(s.waiting)} הזמנות שמורות וייכנסו`} לשם לבד. אין צורך להקליד שוב.` : " הזמנות חדשות נשמרות ונכנסות לשם לבד כשהיא חוזרת."}
+      {all > 0 ? ` ${all === 1 ? (orders ? "הזמנה אחת שמורה ותיכנס" : "דבר אחד שמור וייכנס") : `${num(all)} ${orders ? "הזמנות שמורות" : "דברים שמורים"} וייכנסו`} לשם לבד. אין צורך להקליד שוב.` : " הזמנות, הצעות מחיר, חשבוניות ושינויי מוצרים נשמרים, ונכנסים לשם לבד כשהיא חוזרת."}
     </div>
   );
 }

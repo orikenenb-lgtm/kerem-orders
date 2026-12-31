@@ -35,10 +35,13 @@ export interface Db {
   /** Numbers of quotes whose lines are missing, newest first. */
   quotesWaiting(limit: number): Promise<number[]>
   quoteFailed(number: number, code: string): Promise<void>
+  /** Whole copies of the documents (rivhit_copies). `details` null = it could not be read, with the reason. */
+  copiesWaiting?(limit: number): Promise<{ doc_type: number; doc_number: number }[]>
+  keep?(type: number, number: number, details: unknown, error: string | null): Promise<void>
   probe(method: string, outcome: string, fields: Row): Promise<void>
 }
 export interface Deps { read: Reader; db: Db; now?: () => number; /** quotes.ts: "ok", "down", or what was wrong. */ copyQuote?: (number: number) => Promise<string> }
-export interface Report { outcome: 'ok' | 'off' | 'busy' | 'down' | 'later'; done: string[]; failed: Record<string, string>; lines: number; quotes: number }
+export interface Report { outcome: 'ok' | 'off' | 'busy' | 'down' | 'later'; done: string[]; failed: Record<string, string>; lines: number; quotes: number; copies?: number }
 
 /** An answer in a shape that we do not know. `at` is the name of a field, never what stood in it. */
 export class Shape extends Error {
@@ -192,6 +195,9 @@ const codeOf = (r: Exclude<RivhitResult<unknown>, { kind: 'ok' }>): string =>
   r.kind === 'refused' ? `REFUSED:${r.code}` : r.kind === 'duplicate' ? 'REFUSED:-107' : r.why === 'http' ? r.message.replace(' ', ':') : r.why.toUpperCase()
 
 const DETAILS_AT_ONCE = 50
+/** Rivhit is not there: no answer, or a general error of its own. Nothing that was asked about is to blame. */
+const quiet = (r: { kind: string; sick?: boolean }) => r.kind === 'unsure' || (r.kind === 'refused' && r.sick === true)
+
 /** The newest quotes are what people work on today: so many come before the old invoices. */
 const QUOTES_FIRST = 30
 
@@ -211,7 +217,7 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
     const r = await d.read(method, body)
     if (r.kind === 'ok') { silent = 0; return { data: r.data } }
     if (r.kind === 'refused' && r.code === NO_DATA) { silent = 0; return { data: empty } }
-    silent = r.kind === 'unsure' ? silent + 1 : 0
+    silent = quiet(r) ? silent + 1 : 0
     await failed(part, codeOf(r))
     return null
   }
@@ -278,17 +284,31 @@ export async function sync(d: Deps, o: { deadline: number; person?: boolean; acc
         for (const w of wait) {
           if (stop()) break
           const r = await d.read('Document.Details', { document_type: w.doc_type, document_number: w.doc_number })
-          silent = r.kind === 'unsure' ? silent + 1 : 0
+          silent = quiet(r) ? silent + 1 : 0
           let error: string | null = null, rows: Row[] = []
           if (r.kind !== 'ok') error = codeOf(r)
           else try { rows = parseLines(r.data, Number(w.amount)) } catch (e) { if (!(e instanceof Shape)) throw e; error = e.message }
           // Rivhit is down: that is no fault of this invoice, and it does not lose its turn.
-          if (r.kind === 'unsure') { await failed('lines', error!); continue }
+          if (quiet(r)) { await failed('lines', error!); continue }
           await d.db.lines(w.doc_type, w.doc_number, rows, error)
+          if (r.kind === 'ok') await d.db.keep?.(w.doc_type, w.doc_number, r.data, null)
           if (error) rep.failed.lines = error; else rep.lines++
         }
       }
       await quotes(Infinity)
+      // Last of all: whole copies of the documents, so that every one of them opens, prints and is corrected here on a day without Rivhit.
+      while (!stop() && !o.person && d.db.copiesWaiting && d.db.keep) {
+        const wait = await d.db.copiesWaiting(DETAILS_AT_ONCE)
+        if (wait.length === 0) break
+        for (const w of wait) {
+          if (stop()) break
+          const r = await d.read('Document.Details', { document_type: w.doc_type, document_number: w.doc_number })
+          silent = quiet(r) ? silent + 1 : 0
+          if (quiet(r)) continue
+          await d.db.keep(w.doc_type, w.doc_number, r.kind === 'ok' ? r.data : null, r.kind === 'ok' ? null : codeOf(r))
+          if (r.kind === 'ok') rep.copies = (rep.copies ?? 0) + 1
+        }
+      }
     }
   } finally { await d.db.end() }
   return { ...rep, outcome: silent >= 2 ? 'down' : now() > o.deadline ? 'later' : 'ok' }

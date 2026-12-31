@@ -48,7 +48,8 @@ const NIS_CURRENCY = ['1', 'NIS', 'ILS']
  */
 export type RivhitResult<T> =
   | { kind: 'ok'; data: T }
-  | { kind: 'refused'; code: number; message: string }
+  /** `sick`: a general error of Rivhit's own (500, 401…) without a reason. In the outage of 27.12.2026 it answered like that for three days. */
+  | { kind: 'refused'; code: number; message: string; sick?: boolean }
   | { kind: 'duplicate'; message: string }
   | { kind: 'unsure'; why: 'timeout' | 'network' | 'rate_limited' | 'http' | 'bad_json' | 'not_sent'; message: string }
 
@@ -780,6 +781,16 @@ async function tellWhatWasLost(deps: Deps, c: CorrectionRow, src: Doc, doc: Doc)
 // sendCorrection
 // ---------------------------------------------------------------------------
 
+/**
+ * Is Rivhit there at all? Asked only after a question that got no answer, with a small one that it can always answer. When it answers
+ * nobody, that is no fault of the document that waits.
+ */
+export async function isSilent(deps: Pick<Deps, 'rivhit' | 'now'>): Promise<boolean> {
+  const today = israelDate(deps.now ? deps.now() : new Date())
+  const r = await deps.rivhit.documentList({ fromDate: today, toDate: today })
+  return r.kind === 'unsure' || (r.kind === 'refused' && r.sick === true)
+}
+
 export interface SendResult {
   id: string
   /** The status this run left behind; null when it did not own the row at the end. */
@@ -787,6 +798,8 @@ export interface SendResult {
   error: string | null
   new_number: number | null
   stopped?: 'not_claimed' | 'claim_lost'
+  /** Rivhit answers nobody: the others need not be tried now. */
+  down?: boolean
 }
 
 export async function sendCorrection(deps: Deps, id: string): Promise<SendResult> {
@@ -808,8 +821,12 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
   let settingsAt = 0
   const allowed = (customerId: unknown): Promise<boolean> => { settingsAt = nowOf(deps).getTime(); return maySend(deps, customerId, c) }
   const tooLate = () => nowOf(deps).getTime() - settingsAt > WRITE_LEAVE_MS
-  /** A miss that may heal by itself: counted, and after 5 a person (or `failed`) takes over. */
-  function miss(status: CorrectionStatus, atLimit: CorrectionStatus, error: string, detail: Record<string, unknown> = {}) {
+  /**
+   * A miss that may heal by itself: counted, and after 5 a person (or `failed`) takes over. While Rivhit answers nobody nothing is
+   * counted: an outage of three days leaves everything where it was, and it goes out when Rivhit is back.
+   */
+  async function miss(status: CorrectionStatus, atLimit: CorrectionStatus, error: string, detail: Record<string, unknown> = {}): Promise<SendResult> {
+    if (await isSilent(deps)) return { ...(await stop(status, error, 'rivhit_down', detail)), down: true }
     const n = attempts + 1
     return stop(n >= MAX_ATTEMPTS ? atLimit : status, error, 'send_retry', { attempt: n, ...detail }, { attempts: n })
   }
@@ -844,7 +861,12 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
 
   // Step 4: ask Rivhit whether it would accept the document.
   const check = await rivhit.documentCheck(built.payload)
-  if (check.kind === 'refused') return await stop('failed', `RIVHIT_REFUSED:${check.message}`, 'send_failed', { rivhit_code: check.code })
+  if (check.kind === 'refused') {
+    const said = `RIVHIT_REFUSED:${check.message}`
+    // A general error gives no reason and often passes: it is asked again before it counts as a no.
+    if (check.sick) return await miss('approved', 'failed', said, { step: 'check', rivhit_code: check.code })
+    return await stop('failed', said, 'send_failed', { rivhit_code: check.code })
+  }
   if (check.kind !== 'ok') return await miss('approved', 'failed', 'RIVHIT_UNREACHABLE', { step: 'check' })
 
   // Step 5: the source must still be what the user corrected.
@@ -889,7 +911,7 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
     const found = await findByMarker(deps, c, c.order_marker!, r.kind === 'duplicate')
     if (found && found.length > 1) return await several(found)
     if (found && found.length === 1) return (await saveNumber(found[0].number, 'new_found')) ? await verifyAndReplace() : lost()
-    if (found && r.kind === 'refused') {
+    if (found && r.kind === 'refused' && !r.sick) {
       // On a resend an earlier try may still land, so only a person may close it.
       if (resend) return await stop('needs_attention', error, 'needs_attention', { rivhit_code: r.code })
       return await stop('failed', error, 'send_failed', { rivhit_code: r.code }, { new_started_at: null })
@@ -1018,17 +1040,21 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
   }
 }
 
-/** The cron runner. One correction at a time; an error in one does not stop the others. */
-export async function runDue(deps: Deps, opts: { deadline: number; reserveMs?: number }): Promise<{ results: SendResult[]; left: number }> {
+/** The cron runner. One correction at a time; an error in one does not stop the others. A silent Rivhit does: they wait anyway. */
+export async function runDue(deps: Deps, opts: { deadline: number; reserveMs?: number }): Promise<{ results: SendResult[]; left: number; down?: boolean }> {
   const ids = await deps.db.due()
   const results: SendResult[] = []
+  // Before anything is claimed: in a long outage nothing is written, every two minutes, for days.
+  if (ids.length > 0 && !deps.envOff && (await isSilent(deps).catch(() => false))) return { results, left: ids.length, down: true }
   // Do not start one that may be cut in the middle. Resuming is safe, only slow (10 minutes).
   const reserve = opts.reserveMs ?? 40_000
   let i = 0
   for (; i < ids.length; i++) {
     if (nowOf(deps).getTime() + reserve > opts.deadline) break
     try {
-      results.push(await sendCorrection(deps, ids[i]))
+      const r = await sendCorrection(deps, ids[i])
+      results.push(r)
+      if (r.down) return { results, left: ids.length - i, down: true }
     } catch {
       results.push({ id: ids[i], status: null, error: 'INTERNAL', new_number: null })
     }

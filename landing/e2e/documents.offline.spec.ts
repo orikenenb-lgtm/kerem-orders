@@ -23,7 +23,7 @@ const CUSTOMER = { rivhit_id: 301, name: "צעצועי הצפון בע\"מ", cit
 const BALL = { id: "p9", rivhit_id: 501, name: "כדור גומי", sku: "6943484452030", barcode: "", price: 6, stock_quantity: 100, picture_link: null, rotation_override: null, is_active: true };
 
 type Body = Record<string, unknown> & { action: string };
-type World = { role: string; docs: Record<string, OpenDoc>; made: Map<string, Issued>; calls: Body[]; on: boolean; issue: (b: Body, w: World) => "lost" | { status: number; body: unknown } | null };
+type World = { role: string; docs: Record<string, OpenDoc>; made: Map<string, Issued>; calls: Body[]; on: boolean; down?: boolean; issue: (b: Body, w: World) => "lost" | { status: number; body: unknown } | null };
 const world = (more: Partial<World> = {}): World => ({ role: "manager", docs: { "1-4581": doc() }, made: new Map(), calls: [], on: true, issue: () => null, ...more });
 
 async function open(browser: Browser, baseURL: string | undefined, w: World, path: string) {
@@ -31,7 +31,7 @@ async function open(browser: Browser, baseURL: string | undefined, w: World, pat
   const shop = newShop({ profile: { ...PROFILE, role: w.role } });
   await mockSupabase(context, { rocket: true, shop });
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify(body) });
-  await context.route(/\/rpc\/(documents_list|document_get|quotes_customers|quotes_products|bought_before|app_bootstrap|rivhit_state|quotes_pending)$/, (route) => {
+  await context.route(/\/rpc\/(documents_list|document_get|document_paper|paper_head|quotes_customers|quotes_products|bought_before|app_bootstrap|rivhit_state|quotes_pending)$/, (route) => {
     const name = route.request().url().split("/").pop()!, b = (route.request().postDataJSON() ?? {}) as Record<string, unknown>;
     if (name === "app_bootstrap") return json(route, bootstrapAnswer(shop, b.p_have as never));
     if (name === "rivhit_state") return json(route, { down: false, down_since: null, waiting: 0 });
@@ -39,6 +39,8 @@ async function open(browser: Browser, baseURL: string | undefined, w: World, pat
     if (name === "quotes_customers") return json(route, [CUSTOMER]);
     if (name === "quotes_products") return json(route, [BALL]);
     if (name === "bought_before") return json(route, { as_of: null, complete: true, products: { p9: [["invoice", "2026-11-12", 24, 5.6]] } });
+    if (name === "paper_head") return json(route, { email: "mail@example.invalid", motto: "", card: { address: "הגפן 3", city: "חיפה", vat: "511111111" }, invoices: { open: false } });
+    if (name === "document_paper") { const m = w.made.get(String(b.p_id)); return json(route, m ? { ...m, comments: "תודה", lines: issued(w)[0].lines } : null); }
     if (name === "document_get") return json(route, w.made.get(String(b.p_id)) ?? null);
     return json(route, { ...LIST, on: w.on, rows: LIST.rows.filter((r) => b.p_type === null || r.type === b.p_type) });
   });
@@ -47,6 +49,7 @@ async function open(browser: Browser, baseURL: string | undefined, w: World, pat
     const b = route.request().postDataJSON() as Body;
     w.calls.push(b);
     if (b.action === "open") { const d = w.docs[`${b.type}-${b.number}`]; return d ? json(route, d) : json(route, { error: "DOCUMENT_NOT_FOUND", message: "המסמך לא נמצא ברווחית" }, 404); }
+    if (b.action === "copy" && w.down) return json(route, { error: "DOCUMENT_RIVHIT_ERROR", message: "רווחית לא ענתה." }, 502);
     if (b.action === "copy") return json(route, { link: `https://api.rivhit.co.il/pdf/${b.type}-${b.number}` });
     const said = w.issue(b, w);
     if (said && said !== "lost") return json(route, said.body, said.status);
@@ -190,6 +193,47 @@ test("the answer is lost: it is found, and not made again. Also after the page w
   w.made.set(id, { ...[...w.made.values()][0], id, new_number: 1504 });
   await page.reload();
   await expect(page.getByTestId("doc-result")).toContainText("זיכוי 1504 יצא.");
+  expect(issued(w)).toHaveLength(1);
+  await done();
+});
+
+test("a day without Rivhit: an invoice is opened from our copy and printed, a new one is kept, and until it is out the paper does not say tax invoice", async ({ browser, baseURL }) => {
+  const w = world({ down: true, docs: { "1-4581": doc({ stale: "2026-12-31T08:00:00Z", before_vat: 296.61 }) }, issue: (b, x) => {
+    const row: Issued = { id: String(b.id), kind: "invoice", status: "approved", new_number: null, cancel_number: null, link: null, last_error: "רווחית לא ענתה", total: Number(b.total), source_number: null, customer_id: 301, customer_name: CUSTOMER.name };
+    x.made.set(row.id, row);
+    return { status: 200, body: row };
+  } });
+  const { page, done } = await open(browser, baseURL, w, "admin/documents/?doc=1-4581");
+  await expect(main(page)).toContainText("רווחית לא עונה עכשיו. זה העותק ששמור אצלנו");
+  await expect(page.getByRole("link", { name: /תיקון החשבונית/ })).toBeVisible();
+  await fits(page); await picture(page, "down-1-open");
+  await page.getByTestId("doc-paper").tap();
+  const sheet = page.locator("article");
+  await expect(sheet.getByRole("heading").first()).toHaveText("חשבונית מס");
+  for (const text of ["01/004581", "העתק", CUSTOMER.name, "כדור גומי", "הובלה", "350.00", "296.61", "53.39"]) await expect(sheet).toContainText(text);
+  await expect(page.getByRole("button", { name: "לפני מע״מ" })).toHaveCount(0);
+  await picture(page, "down-2-copy");
+
+  await page.goto("admin/documents/?new=invoice&customer=301");
+  await page.getByTestId("q-product-search").fill("כדור");
+  await page.getByTestId("q-product-501").tap();
+  await field(page, "כמות: כדור גומי").fill("10");
+  await field(page, "מחיר: כדור גומי").fill("5");
+  await page.getByTestId("doc-next").tap();
+  await page.getByTestId("doc-issue").tap();
+  await expect(page.getByTestId("doc-result")).toContainText("לבד");
+  await fits(page); await picture(page, "down-3-waits");
+  await page.getByTestId("doc-paper").tap();
+  await expect(sheet.getByRole("heading").first()).toHaveText("חשבון עסקה");
+  for (const text of ["לא חשבונית מס", "חשבונית מס תישלח בהמשך", "תודה", "כדור גומי", "50.00"]) await expect(sheet).toContainText(text);
+  await picture(page, "down-4-paper");
+  // Rivhit is back, and it went out by itself: the same address now shows the invoice.
+  const row = [...w.made.values()][0];
+  Object.assign(row, { status: "done", new_number: 4582, last_error: null });
+  await page.reload();
+  await expect(sheet.getByRole("heading").first()).toHaveText("חשבונית מס");
+  await expect(sheet).toContainText("01/004582");
+  await expect(sheet).not.toContainText("תישלח בהמשך");
   expect(issued(w)).toHaveLength(1);
   await done();
 });

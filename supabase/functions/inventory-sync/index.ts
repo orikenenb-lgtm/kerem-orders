@@ -31,7 +31,7 @@
 // Never the token, never the JWT, never a product name or a request body.
 
 import { createClient } from 'jsr:@supabase/supabase-js@2'
-import { type Mode, type Rivhit, applyItemEdit, captureBaseline, checkCount, syncCount } from './engine.ts'
+import { type Mode, type Rivhit, applyItemEdit, captureBaseline, checkCount, runEdits, syncCount } from './engine.ts'
 import { fetchRivhitToken, liveRivhit, simulatedRivhit } from './rivhit.ts'
 import { loadSimItem, loadSimSeedForCount, supabaseDb } from './db.ts'
 import { allowed } from './access.ts'
@@ -88,7 +88,7 @@ Deno.serve(async (req) => {
   if (cronHeader) {
     const { data: secret } = await admin.rpc('_get_inventory_cron_secret')
     const ok = typeof secret === 'string' && secret.length >= 32 && secret === cronHeader
-    if (!ok || action !== 'sync_count' || body.include_unknown || body.retry_failed || body.check_only || body.max_lines != null) {
+    if (!ok || !['sync_count', 'run_edits'].includes(action) || body.include_unknown || body.retry_failed || body.check_only || body.max_lines != null) {
       return json({ ok: false, error: 'FORBIDDEN', message: 'forbidden' }, 403)
     }
   } else {
@@ -161,6 +161,7 @@ Deno.serve(async (req) => {
       const r = await syncCount(deps, countId, {
         mode,
         includeUnknown: body.include_unknown === true,
+        recheck: !!cronHeader,
         retryFailed: body.retry_failed === true,
         maxLines: maxLinesRaw,
         deadline: started + budget,
@@ -171,6 +172,14 @@ Deno.serve(async (req) => {
       })
       if (!r.ok) return errorResponse(r.error!)
       return json(r)
+    }
+
+    // ---------------- run_edits: what Rivhit did not answer about (the cron only)
+    if (action === 'run_edits') {
+      if (!cronHeader) return errorResponse('INV_BAD_REQUEST')
+      const r = mode === 'live' ? await runEdits({ db, rivhit: live() }, { mode, deadline: started + 90_000 }) : { results: [], left: 0 }
+      log({ action, mode, outcome: 'down' in r && r.down ? 'down' : 'ok', results: r.results.map((x) => x.status ?? x.error), left: r.left, ms: Date.now() - started })
+      return json({ ok: true, done: r.results.length, left: r.left })
     }
 
     // ---------------- apply_item_edit

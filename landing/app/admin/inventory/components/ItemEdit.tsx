@@ -16,6 +16,8 @@ import { card, ERR, field, h2, labelStyle, note, pill, secondaryBtn, bigBtn, WAR
 
 // Rivhit's own screens call the item name "תיאור פריט" and show the part number (item_part_num) as the "ברקוד".
 const FIELD_HE = { name: "תיאור פריט", barcode: "ברקוד נוסף", sku: "ברקוד / מק״ט", price: "מחיר", description: "תיאור מורחב" } as const;
+const waits = (r: EditRequest | null): boolean => !!r?.retry_at && (r.status === "pending" || r.status === "unknown");
+const WAITS = "נשמר באתר. רווחית לא עונה עכשיו, והשינוי ייכנס אליה לבד כשתחזור.";
 const fmtPrice = (n: number | null | undefined) => (n == null ? "" : Number(n).toFixed(2).replace(/\.00$/, ""));
 
 export default function ItemEdit({ product, simulation, onClose, onSaved, initialBarcode, initialSku }: {
@@ -78,7 +80,8 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
     if (row) setReq(row);
     if (!r.ok) { setMsg({ ok: false, text: rpcErrorText(r.err) }); return; }
     setClosing(null);
-    setMsg({ ok: true, text: "הבקשה נסגרה. שום דבר לא שונה ברווחית או באתר בעקבות הסגירה." });
+    if (req.local_at) onSaved?.();
+    setMsg({ ok: true, text: req.local_at ? "הבקשה נסגרה, והאתר חזר למה שהיה לפני השינוי." : "הבקשה נסגרה. שום דבר לא שונה ברווחית או באתר בעקבות הסגירה." });
   };
 
   const built = details
@@ -110,6 +113,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
       return;
     }
     const st = row?.status ?? r.data?.status;
+    if (waits(row)) { if (row?.local_at) onSaved?.(); setMsg({ ok: true, text: WAITS }); return; }
     if (st === "done") { onSaved?.(); setMsg({ ok: true, text: simulation ? "הושלם (סימולציה — שום דבר לא השתנה ברווחית או באתר)." : "הושלם: הפריט עודכן ברווחית ואחר כך באתר." }); }
     else if (st === "unknown") setMsg({ ok: false, text: "לא ידוע אם רווחית קלטה את השינוי. לחצו ״בדיקה חוזרת״ — זה בטוח, השינוי לא ייכתב פעמיים." });
     else if (st === "failed") setMsg({ ok: false, text: `רווחית דחתה את השינוי${row?.last_error ? `: ${editErrorHe(row.last_error)}` : ""}. שום דבר לא השתנה.` });
@@ -149,7 +153,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
     await apply(req.id);
   };
 
-  const label = req ? editStatusLabel(req.status) : null;
+  const label = req ? editStatusLabel(waits(req) ? "pending" : req.status) : null;
   // Somebody pressed "נגמר" for this product. The buttons of this form would finish that, and call it an edit.
   const moving = isMove(req);
   const open = req && !moving && (req.status === "pending" || req.status === "unknown");
@@ -161,7 +165,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
     <section ref={box} aria-label="עריכת פריט" data-unsent={unsent ? "" : undefined} style={{ ...card, display: "grid", gap: "0.8rem" }}>
       <h2 style={h2}>עריכת פריט</h2>
       <p style={note}>
-        השינוי נעשה קודם ברווחית — ורק אחרי שרווחית מאשרת, הוא מופיע באתר. עד אז שום דבר לא משתנה.
+        השינוי נעשה קודם ברווחית, ואחרי שהיא מאשרת הוא מופיע באתר. כשרווחית לא עונה הוא מופיע באתר מיד, ונכנס אליה לבד כשהיא חוזרת.
         {simulation ? " כרגע מצב סימולציה: שום דבר לא נכתב ברווחית." : ""}
       </p>
       <label style={labelStyle}>תיאור פריט (שם הפריט ברווחית)
@@ -212,7 +216,7 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
           מצב הבקשה: <span style={pill(label)}>{label}</span>
         </div>
       )}
-      {msg && !moving && <Said m={msg} />}
+      {msg && !moving ? <Said m={msg} /> : waits(req) && !moving && <Said m={{ ok: true, text: WAITS }} />}
 
       {moving ? null : !req ? (
         <button type="button" onClick={() => void submit()} disabled={!built.ok || busy} style={bigBtn(!built.ok || busy)}>
@@ -220,11 +224,13 @@ export default function ItemEdit({ product, simulation, onClose, onSaved, initia
         </button>
       ) : open ? (
         <button type="button" onClick={() => void retry()} disabled={busy} style={bigBtn(busy)}>
-          {busy ? "בודק…" : req.status === "unknown" ? "בדיקה חוזרת" : "נסו שוב"}
+          {busy ? "בודק…" : waits(req) ? "לבדוק עכשיו מול רווחית" : req.status === "unknown" ? "בדיקה חוזרת" : "נסו שוב"}
         </button>
       ) : req.status === "cancelled" || req.status === "failed" ? (
         <button type="button" onClick={() => { setReq(null); setMsg(null); }} disabled={busy} style={secondaryBtn}>בקשה חדשה</button>
       ) : null}
+      {/* Nothing of it was sent yet: another change goes with it. */}
+      {open && req.status === "pending" && req.local_at && <button type="button" onClick={() => { setReq(null); setMsg(null); }} disabled={busy} style={secondaryBtn}>שינוי נוסף</button>}
       {/* A refused one is over already. */}
       {req && !moving && req.status !== "failed" && canCloseEdit(req.status) && closing === null && (
         <button type="button" onClick={() => { setClosing(""); setMsg(null); }} disabled={busy} style={{ ...secondaryBtn, color: ERR }}>סגירת הבקשה</button>

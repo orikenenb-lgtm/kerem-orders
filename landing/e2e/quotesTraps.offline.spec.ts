@@ -774,3 +774,34 @@ test("the note of a worker still goes out on a quote that waits for its new line
   await expect.poll(() => s.quotes.get(7741)!.note).toBe("להתקשר לנהג");
   await x.done();
 });
+
+test("a day without Rivhit: a quote is corrected from the copy, printed at once, and goes out once by itself when Rivhit is back", async ({ browser, baseURL }) => {
+  const s = new QuotesState();
+  s.settings.writes_enabled = true;
+  await s.callEdge("approver", { action: "details", number: 7741 }); // somebody looked at it before
+  s.advance(3_600_000);
+  s.rivhit.down = true;
+  const x = await open(browser, baseURL, s, "approver");
+  await openEditor(x.page);
+  await expect(t(x.page, "q-silent")).toContainText("רווחית לא עונה עכשיו");
+  await qty(x.page, 1).fill("20");
+  await submit(x.page);
+  await expect(t(x.page, "q-done-sent")).toContainText("לבד");
+  await layout(x, "done without Rivhit");
+  await shot(x, "80-done-without-rivhit");
+  expect(s.last()).toMatchObject({ status: "approved", new_number: null });
+  await t(x.page, "q-print-now").click();
+  const sheet = x.page.locator("article");
+  await expect(sheet.getByRole("heading").first()).toHaveText("הצעת מחיר");
+  await expect(sheet).toContainText("06/007741 מתוקנת");
+  await expect(sheet.locator("[data-row]")).toHaveCount(s.last().lines.length);
+  await shot(x, "81-paper-without-rivhit");
+  for (let i = 0; i < 3; i++) await s.cron();
+  expect(newDocs(s)).toEqual([]);
+  s.rivhit.down = false;
+  await s.cron();
+  expect(newDocs(s)).toEqual([7750]);
+  await x.page.reload();
+  await expect(sheet).toContainText("06/007750");
+  await x.done();
+});

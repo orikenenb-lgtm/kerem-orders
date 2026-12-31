@@ -110,8 +110,10 @@ export interface EditRow {
   last_error: string | null
   /** The COMPLETE Item.List record read before the first Item.Update (R6). */
   rivhit_before: RivhitItem | null
-  /** When a run took it last. Written for moves only. */
+  /** When a run took it last. */
   started_at?: string | null
+  /** The site shows it already, because Rivhit did not answer when it was asked for. */
+  local_at?: string | null
 }
 
 export interface EventIn {
@@ -122,7 +124,8 @@ export interface EventIn {
 }
 
 export type LinePatch = Partial<Omit<LineRow, 'id' | 'count_id' | 'product_id'>>
-export type EditPatch = Partial<Pick<EditRow, 'status' | 'attempts' | 'last_error' | 'rivhit_before' | 'started_at'>> & { finished_at?: string | null }
+/** `retry_at`: nobody has to press again, runEdits takes it up. null = it is over, or a person has to look. */
+export type EditPatch = Partial<Pick<EditRow, 'status' | 'attempts' | 'last_error' | 'rivhit_before' | 'started_at' | 'local_at'>> & { finished_at?: string | null; retry_at?: string | null }
 
 /** Everything the engine needs from the database. All writes that change a
  *  status are CONDITIONAL: they return false / null when the row was not in
@@ -162,6 +165,8 @@ export interface Db {
    *  take its request over at the same moment, one gets it. */
   claimEdit(requestId: string, from: EditStatus, patch: EditPatch, left?: string): Promise<EditRow | null>
   setEdit(requestId: string, expected: EditStatus, patch: EditPatch): Promise<boolean>
+  /** The requests that go on by themselves (inv_edits_due), the oldest first. */
+  editsDue(): Promise<string[]>
   updateProductFields(productId: string, fields: LocalItemFields): Promise<void>
 }
 
@@ -185,7 +190,8 @@ export type RivhitResult<T> =
   | { kind: 'already_processed'; code: -107; message: string; data?: unknown }
   | { kind: 'rate_limited'; message: string }
   | { kind: 'timeout'; message: string }
-  | { kind: 'network'; message: string }
+  /** `sick`: it answered, with a general error of its own (500, 401…) and no reason. In the outage of 27.12.2026 every answer was like that. */
+  | { kind: 'network'; message: string; sick?: true }
 
 export interface DocItem { item_id: number; quantity: number; storage_id?: number }
 export interface DocPayload {
@@ -243,6 +249,8 @@ export interface SyncOpts {
   mode: Mode
   /** Also claim `unknown` lines and resend with the SAME sync_ref. */
   includeUnknown?: boolean
+  /** Nobody pressed: also look again at `unknown` lines, a few times and not at once. As with includeUnknown, Rivhit is read first. */
+  recheck?: boolean
   /** Also claim `failed` lines (no document exists for them; fresh ref). */
   retryFailed?: boolean
   /** Process at most this many lines (the first live test uses 1). */
@@ -298,6 +306,8 @@ export function classifyRivhitResponse<T = unknown>(httpStatus: number, text: st
   }
   if (ec === '0' && httpStatus < 400) return { kind: 'ok', data: (body.data ?? null) as T }
   if (ec === '' && httpStatus >= 500) return { kind: 'network', message: `HTTP ${httpStatus}` }
+  // A reason has a negative number of its own. Without one it says only that something is wrong there, and not with what was asked.
+  if (Number(ec) >= 400 && Number(ec) < 600 && !(code !== null && code < 0)) return { kind: 'network', sick: true, message: String(body.client_message || dbg || `HTTP ${httpStatus}`).slice(0, 300) }
   return {
     kind: 'rivhit_error',
     code: code ?? httpStatus,
@@ -471,7 +481,9 @@ export async function syncCount(deps: EngineDeps, countId: string, opts: SyncOpt
   }
   if (recovered) lines = await db.listLines(countId)
 
-  const claimable = (s: SyncStatus): boolean =>
+  const quietFor = (l: { synced_at: string | null }) => now().getTime() - new Date(l.synced_at ?? 0).getTime()
+  const claimable = ({ sync_status: s, ...l }: LineRow): boolean =>
+    (s === 'unknown' && !!opts.recheck && (l.attempts || 0) < 5 && quietFor(l) > 5 * 60_000) ||
     s === 'pending' || s === 'sent' || (s === 'unknown' && !!opts.includeUnknown) || (s === 'failed' && !!opts.retryFailed)
 
   let processed = 0
@@ -479,7 +491,7 @@ export async function syncCount(deps: EngineDeps, countId: string, opts: SyncOpt
   let stopped: StopReason = null
 
   for (const pre of lines) {
-    if (!claimable(pre.sync_status)) continue
+    if (!claimable(pre)) continue
     if (opts.maxLines != null && processed >= opts.maxLines) { stopped = 'max_lines'; break }
     if (opts.deadline != null && now().getTime() >= opts.deadline) { stopped = 'time_budget'; break }
 
@@ -510,7 +522,7 @@ export async function syncCount(deps: EngineDeps, countId: string, opts: SyncOpt
   const final = await rollup(db, countId, now)
   const byStatus: Record<string, number> = {}
   for (const l of final.lines) byStatus[l.sync_status] = (byStatus[l.sync_status] || 0) + 1
-  const remaining = final.lines.filter((l) => claimable(l.sync_status) || l.sync_status === 'in_progress').length
+  const remaining = final.lines.filter((l) => claimable(l) || l.sync_status === 'in_progress').length
   await log({ kind: stopped && stopped !== 'max_lines' ? 'sync_stopped' : 'sync_finished', detail: { stopped, processed, by_status: byStatus, count_status: final.status } })
   return {
     ok: true, count_id: countId, mode, count_status: final.status, stopped, processed,
@@ -982,20 +994,25 @@ export function diffAgainstSnapshot(snap: RivhitItem, targets: Intended, back: R
   return bad
 }
 
-export interface EditSummary { ok: boolean; error?: string; request_id: string; status?: EditStatus; message?: string; mismatched?: string[] }
+/** So many updates without an answer, although Rivhit is there: then a person looks. */
+export const MAX_EDIT_TRIES = 8
 
-export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: { mode: Mode }): Promise<EditSummary> {
+/** `waiting`: Rivhit did not answer. It goes on by itself, and the site shows it already. */
+export interface EditSummary { waiting?: true; ok: boolean; error?: string; request_id: string; status?: EditStatus; message?: string; mismatched?: string[] }
+
+/** `auto`: nobody pressed, it is taken up again after a missing answer (runEdits). */
+export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: { mode: Mode; auto?: boolean }): Promise<EditSummary> {
   const { db, rivhit } = deps
   const now = deps.now ?? (() => new Date())
   const mode = opts.mode
   const req = await db.getEdit(requestId)
   if (!req) return { ok: false, error: 'INV_NOT_FOUND', request_id: requestId }
   const ch = requestedChanges(req)
-  // A move that is still `in_progress` after 10 minutes was left behind by a
+  // One that is still `in_progress` after 10 minutes was left behind by a
   // run that died, and it would lock its product for good. It is taken up like
   // an `unknown` one: the stored record says what happened, nothing is sent
   // blindly.
-  const died = ch.item_group_id && req.status === 'in_progress' && !!req.started_at &&
+  const died = req.status === 'in_progress' && !!req.started_at &&
     now().getTime() - Date.parse(req.started_at) >= DEFAULT_STALE_MINUTES * 60_000
   if (req.status !== 'pending' && req.status !== 'unknown' && !died) {
     return { ok: false, error: `INV_BAD_STATUS:${req.status}`, request_id: requestId, status: req.status }
@@ -1004,26 +1021,47 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   const log = async (kind: string, detail: Record<string, unknown> = {}) => {
     try { await db.logEvent({ kind, product_id: req.product_id, detail: { mode, request_id: requestId, ...detail } }) } catch { /* */ }
   }
+  const attempts = (req.attempts || 0) + 1
   const claimed = await db.claimEdit(requestId, req.status, {
-    status: 'in_progress', attempts: (req.attempts || 0) + 1,
-    ...(ch.item_group_id ? { started_at: now().toISOString() } : {}),
+    status: 'in_progress', attempts, started_at: now().toISOString(),
   }, died ? req.started_at! : undefined)
   if (!claimed) return { ok: false, error: 'INV_CONFLICT', request_id: requestId }
-  const finish = async (status: EditStatus, last_error: string | null, extra: Partial<EditSummary> = {}): Promise<EditSummary> => {
+  const finish = async (status: EditStatus, last_error: string | null, extra: Partial<EditSummary> = {}, more: EditPatch = {}): Promise<EditSummary> => {
     await db.setEdit(requestId, 'in_progress', {
-      status, last_error, finished_at: status === 'done' || status === 'failed' ? now().toISOString() : null,
+      status, last_error, finished_at: status === 'done' || status === 'failed' ? now().toISOString() : null, retry_at: null, ...more,
     })
+    // The site showed it before Rivhit had it, and Rivhit does not take it: back to what is true there.
+    if (status === 'failed' && req.local_at && mode === 'live') {
+      const was: EditRow = { ...req, new_name: req.old_name, new_barcode: req.old_barcode, new_sku: req.old_sku, new_price: req.old_price, new_description: req.old_description, new_group_id: req.old_group_id, new_category: req.old_category }
+      try { await db.updateProductFields(req.product_id, askedFields(was, ch)) } catch { /* the sync brings it */ }
+    }
     await log(`item_edit_${status}`, { last_error, ...(extra.mismatched ? { mismatched: extra.mismatched } : {}) })
     return { ok: true, request_id: requestId, status, message: last_error ?? undefined, ...extra }
   }
   const transient = (k: string) => k === 'rate_limited' || k === 'timeout' || k === 'network'
+  /**
+   * Rivhit did not answer. The request stays and goes on by itself, and the site shows what he asked for at once: a day without
+   * Rivhit is an ordinary day. Should Rivhit refuse it later, the sync brings back within 15 minutes what is true there.
+   */
+  const later = async (status: EditStatus, why: string): Promise<EditSummary> => {
+    const at = now().toISOString()
+    let shown: EditPatch = {}
+    if (mode === 'live' && !req.local_at) {
+      try { await db.updateProductFields(req.product_id, askedFields(req, ch)); shown = { local_at: at } } catch { /* it comes with the answer of Rivhit */ }
+    }
+    return finish(status, why, { waiting: true }, { retry_at: at, ...shown })
+  }
   // A move names its field as the site does, like the refusals below.
   const named = (keys: readonly string[]) => keys.map((k) => (ch.item_group_id && k === 'item_group_id' ? 'category' : k)).join(', ')
-  if (!Object.values(ch).some(Boolean)) return finish('failed', 'הבקשה אינה משנה אף שדה')
+  // He took it back himself before Rivhit heard of it.
+  if (!Object.values(ch).some(Boolean)) return req.local_at ? finish('done', null) : finish('failed', 'הבקשה אינה משנה אף שדה')
 
   // (2) the full current record
   const g = await rivhit.itemGet(req.rivhit_id)
-  if (transient(g.kind)) return finish(was, errText(g as any)) // nothing written; back where it was
+  if (transient(g.kind)) {
+    // Nothing written; back where it was. For ever it does not go on: Rivhit answers others, and this one never.
+    return opts.auto && attempts > MAX_EDIT_TRIES * 4 ? finish(was, errText(g as any)) : later(was, errText(g as any))
+  }
   // An `unknown` move may have arrived: a question that is refused does not say that it did not.
   if (g.kind !== 'ok') return finish(ch.item_group_id && was === 'unknown' ? 'unknown' : 'failed', errText(g as any))
   const cur = g.data
@@ -1035,7 +1073,10 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   // somebody took it back in Rivhit since. Nobody can tell the two apart, and
   // the second is not ours to undo: a second look never sends. Whoever still
   // wants the move asks again. (Without a snapshot nothing was sent yet.)
-  if (ch.item_group_id && was === 'unknown' && snap && !sameValue(cur.item_group_id, req.new_group_id)) {
+  // When the site shows it already it goes on all the same: he asked for it,
+  // Rivhit was away, and he was told that it goes in by itself. Whatever else
+  // changed there still stops it below.
+  if (ch.item_group_id && was === 'unknown' && snap && !sameValue(cur.item_group_id, req.new_group_id) && !((opts.auto || req.local_at) && attempts <= MAX_EDIT_TRIES)) {
     return finish('failed', 'הפריט לא נמצא בקטגוריה המבוקשת. לא נשלח שוב')
   }
   if (!snap) {
@@ -1116,18 +1157,58 @@ export async function applyItemEdit(deps: EngineDeps, requestId: string, opts: {
   // (3) Item.Update with the full snapshot record
   const payload = buildItemUpdatePayload(snap, targets, requestId)
   const u = await rivhit.itemUpdate(payload)
-  if (u.kind === 'rate_limited') return finish(was, errText(u))
-  if (u.kind === 'timeout' || u.kind === 'network') return finish('unknown', errText(u))
+  if (u.kind === 'rate_limited') return later(was, errText(u))
+  if (u.kind === 'timeout' || u.kind === 'network') {
+    if (attempts < MAX_EDIT_TRIES) return later('unknown', errText(u))
+    // It answers, and only this it does not take. An error is an answer, so the item says whether anything was written.
+    const still = u.kind === 'network' && u.sick ? await rivhit.itemGet(req.rivhit_id) : null
+    if (still?.kind === 'ok' && still.data && keys.every((k) => sameValue(still.data![k], cur[k]))) return finish('failed', u.message)
+    return finish('unknown', errText(u))
+  }
   if (u.kind !== 'ok') return finish('failed', errText(u as any))
 
   // (4) read back and compare EVERY snapshot field
   const b = await rivhit.itemGet(req.rivhit_id)
-  if (b.kind !== 'ok' || !b.data) return finish('unknown', 'העדכון נשלח אך לא ניתן היה לקרוא את הפריט בחזרה')
+  if (b.kind !== 'ok' || !b.data) {
+    const why = 'העדכון נשלח אך לא ניתן היה לקרוא את הפריט בחזרה'
+    return transient(b.kind) ? later('unknown', why) : finish('unknown', why)
+  }
   const mismatched = diffAgainstSnapshot(snap, targets, b.data)
   if (mismatched.length) {
     return finish('unknown', `הקריאה החוזרת מרווחית אינה תואמת (${named(mismatched)})`, { mismatched })
   }
   return finish('done', await applyLocal())
+}
+
+/** What the site shows of a request before Rivhit has it. */
+function askedFields(req: EditRow, ch: ReturnType<typeof requestedChanges>): LocalItemFields {
+  if (ch.item_group_id) {
+    const gone = isFinishedGroup(req.new_group_id, req.new_category)
+    return { group_id: req.new_group_id!, category: req.new_category ?? '', is_active: !gone && !!normStr(req.new_name) && Number(req.new_price) > 0 }
+  }
+  return {
+    ...(ch.item_name ? { name: normStr(req.new_name) } : {}),
+    ...(ch.barcode ? { barcode: normStr(req.new_barcode) } : {}),
+    ...(ch.item_part_num ? { sku: normStr(req.new_sku) || null } : {}),
+    ...(ch.sale_nis ? { price: Number(req.new_price) } : {}),
+    ...(ch.item_extended_description ? { description: normStr(req.new_description) } : {}),
+  }
+}
+
+/** Everything that waits because Rivhit did not answer, every two minutes. While it is silent nothing is touched. */
+export async function runEdits(deps: EngineDeps, opts: { mode: Mode; deadline: number }): Promise<{ results: EditSummary[]; left: number; down?: true }> {
+  const ids = opts.mode === 'live' ? await deps.db.editsDue() : []
+  const results: EditSummary[] = []
+  if (!ids.length) return { results, left: 0 }
+  const there = await deps.rivhit.storageList()
+  if (there.kind === 'timeout' || there.kind === 'network' || there.kind === 'rate_limited') return { results, left: ids.length, down: true }
+  for (const id of ids) {
+    if ((deps.now ? deps.now().getTime() : Date.now()) > opts.deadline) break
+    const r = await applyItemEdit(deps, id, { mode: opts.mode, auto: true })
+    results.push(r)
+    if (r.waiting) return { results, left: ids.length - results.length + 1, down: true }
+  }
+  return { results, left: ids.length - results.length }
 }
 
 // ---------------------------------------------------------------------------

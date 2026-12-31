@@ -111,7 +111,7 @@ function ask(j: Job): Promise<Result<string>> {
 }
 /** null = it could not be read. */
 function read(id: string): Promise<RequestRow | null> {
-  const q = supabase.from("product_edit_requests").select("id,status,last_error,old_group_id,new_group_id,old_category,new_category").eq("id", id).maybeSingle();
+  const q = supabase.from("product_edit_requests").select("id,status,last_error,retry_at,old_group_id,new_group_id,old_category,new_category").eq("id", id).maybeSingle();
   return within(15_000, q.then(({ data }) => toRequest(data), () => null), null);
 }
 /** What the site itself has now. null = it could not be read. */
@@ -159,7 +159,7 @@ async function settle(j: Job, id: string, first: RequestRow | null, simulated?: 
     row = (await read(id)) ?? row;
   }
   if (!row) return lost(j, id);
-  if (row.status !== "done") return over(j, { at: "stop", say: statusSay(row.status, row.last_error, j.back), request: row.status === "cancelled" ? undefined : { id, status: row.status } });
+  if (row.status !== "done") return over(j, { at: "stop", say: statusSay(row.status, row.last_error, j.back, false, row.waits), request: row.status === "cancelled" ? undefined : { id, status: row.status }, moved: row.waits });
   const category = j.back ? row.new_category : row.old_category;
   const site = simulated || row.last_error ? null : await onSite(j.id);
   // In a simulation the request is done as well, and nothing was moved. When the answer that says so got lost, the site shows it.
@@ -242,7 +242,7 @@ export function adopt(open: readonly OpenItem[], askedAt: number): void {
     const s = steps.get(o.id), j = job(o, o.back);
     if (s && (s.at === "busy" || s.since > askedAt || s.request?.id === o.request)) continue;
     const request = { id: o.request, status: o.status };
-    if (o.status !== "in_progress") put(j, { at: "stop", say: statusSay(o.status, o.last_error, o.back, true), request });
+    if (o.status !== "in_progress") put(j, { at: "stop", say: statusSay(o.status, o.last_error, o.back, true, o.waits), request });
     else { going(j, request); void read(o.request).then((row) => settle(j, o.request, row)); }
   }
   ring();

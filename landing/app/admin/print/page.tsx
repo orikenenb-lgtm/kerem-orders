@@ -2,6 +2,8 @@
 
 // An order or a price quote on paper, one to one as Rivhit prints it (Paper.tsx). An order also as a price quote, or for whoever
 // packs it (without prices). ?order=<id> · ?quote=<number>
+// On a day without Rivhit also: ?doc=<type>-<number>, our copy of an invoice or a credit note; and what waits for Rivhit and has no number
+// yet: ?document=<id>, ?correction=<id>. An invoice that waits is printed as what it is until then, and never as a tax invoice.
 //
 // Everything comes from this site's own database, so it prints also while Rivhit does not answer. Only the lines of a quote that
 // nobody has opened here yet are fetched from there. A tax invoice is something else: it is issued once,
@@ -13,7 +15,8 @@ import { useRouter } from "next/navigation";
 import AdminFrame from "../components/AdminFrame";
 import { useAuth } from "../../../lib/auth";
 import { BUSINESS_LEGAL_NAME, VAT_RATE } from "../../../lib/config";
-import { formatQuoteDate, quoteErrorText, type QuoteGet } from "../../../lib/quotes";
+import { CREDIT, INVOICE, openDocument, paperOfOurs, type DocLine } from "../../../lib/documents";
+import { formatQuoteDate, lineTotal, quoteErrorText, type CorrectionGet, type QuoteGet } from "../../../lib/quotes";
 import { supabase } from "../../../lib/supabaseClient";
 import { num } from "../../../lib/ui";
 import { toLogin } from "../../../lib/wanted";
@@ -28,13 +31,13 @@ type Order = { id: string; created_at: string; note: string | null; business_nam
 
 type SheetLine = { key: string; name: string; code: string; quantity: number; price: number; /** before the discount of the line */ full: number; total: number; category: string; packs: string };
 type Sheet = {
-  kind: "order" | "quote"; id: string; number: string; day: string; name: string; contact: string; phone: string; place: string; note: string; cancelled: boolean;
+  kind: "order" | "quote" | "paper"; /** of a "paper" */ title?: string; id: string; number: string; day: string; name: string; contact: string; phone: string; place: string; note: string; cancelled: boolean;
   /** What only Rivhit's paper has. */
   docNo: string; stamp: string; time: string; payDay: string; agent: string; ref: string; customer: number | null; discountPercent: number; discount: number;
   lines: SheetLine[]; /** agorot */ sum: number; beforeVat: number; vat: number; vatPercent: number;
 };
-type Kind = "order" | "quote" | "pick" | "invoice";
-const TITLE: Record<Kind, string> = { order: "הזמנה", quote: "הצעת מחיר", pick: "דף ליקוט", invoice: "חשבונית מס" };
+type Kind = "order" | "quote" | "pick" | "invoice" | "paper";
+const TITLE: Record<Kind, string> = { paper: "", order: "הזמנה", quote: "הצעת מחיר", pick: "דף ליקוט", invoice: "חשבונית מס" };
 
 const text = (s: unknown) => (typeof s === "string" ? s : "").trim();
 const byName = (a: string, b: string) => a.localeCompare(b, "he", { numeric: true });
@@ -42,7 +45,7 @@ const cents = (n: unknown) => Math.round(Number(n) * 100) || 0;
 
 const slashes = (d: Date) => d.toLocaleDateString("en-GB", { day: "2-digit", month: "2-digit", year: "numeric" });
 /** Kind 06 = price quote, as Rivhit writes it. */
-const docNo = (n: number) => `06/${String(n).padStart(6, "0")}`;
+const docNo = (n: number, type = 6) => `0${type}/${String(n).padStart(6, "0")}`;
 
 function fromOrder(o: Order): Sheet {
   const lines = o.order_items.map((l): SheetLine => {
@@ -83,6 +86,21 @@ function fromQuote(q: QuoteGet): Sheet | null {
   };
 }
 
+/** A document with a title of its own: a copy of one that Rivhit made, or one that is still on its way there. */
+function plain(x: { title: string; number: string; stamp: string; day: string; time?: string; customer: number; name: string | null; note?: string | null; total: number; beforeVat?: number | null; discount?: number; cancelled?: boolean; lines: Pick<DocLine, "catalog_number" | "description" | "quantity" | "price_nis" | "bruto_price_nis">[] }): Sheet {
+  const lines = x.lines.map((l, i): SheetLine => ({
+    key: String(i), name: l.description, code: text(l.catalog_number) || "—", quantity: Number(l.quantity), price: Number(l.price_nis), full: Number(l.bruto_price_nis) || Number(l.price_nis), total: cents(lineTotal(Number(l.quantity), Number(l.price_nis))), category: "", packs: "",
+  }));
+  const sum = cents(x.total) || lines.reduce((s, l) => s + l.total, 0), beforeVat = cents(x.beforeVat) || Math.round(sum / (1 + VAT_RATE));
+  return {
+    kind: "paper", title: x.title, id: "", number: x.number, docNo: x.number, stamp: x.stamp, day: x.day, time: x.time ?? "", payDay: x.day, agent: "", ref: "", customer: x.customer, discountPercent: 0, discount: cents(x.discount),
+    name: text(x.name) || "לקוח", contact: "", phone: "", place: "", note: text(x.note), cancelled: !!x.cancelled, lines, sum, beforeVat, vat: sum - beforeVat, vatPercent: Math.round(VAT_RATE * 100),
+  };
+}
+/** Until it has a number. Digits only: letters between them turn around in a Hebrew line. */
+const forNow = (id: string) => `זמני ${parseInt(id.slice(0, 6), 16) % 100_000}`;
+const clock = (iso: string) => new Date(iso).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+
 type Card = { address?: string | null; city?: string | null; phone?: string | null; vat?: string | null; agent?: string | null };
 type HeadCard = { head: Head; card: Card; invoices: { open: boolean; next: number | null; prefix: string } | null };
 /** Of the business and of the customer, for the head of the paper. Without them it prints too: a line is just missing. */
@@ -120,6 +138,40 @@ async function readQuote(number: number): Promise<Got> {
   return (live.ok && fromQuote(live.data.quote)) || { none: "המוצרים של ההצעה הזאת נמצאים רק ברווחית, והיא לא עונה כרגע. הצעה שפתחתם פעם באתר אפשר להדפיס גם בלי רווחית.", again: true };
 }
 
+const NO_LINE = "המסמך לא נטען. בדקו את החיבור ונסו שוב.";
+async function readDoc(type: number, number: number): Promise<Got> {
+  const r = await openDocument(type, number);
+  if (!r.ok) return { none: r.fault.code === "DOCUMENT_RIVHIT_ERROR" ? "רווחית לא עונה עכשיו, והמסמך הזה עוד לא הועתק לאתר. נסו שוב בעוד כמה דקות." : r.fault.text, again: true };
+  const d = r.data;
+  return plain({
+    title: type === INVOICE ? "חשבונית מס" : type === CREDIT ? "חשבונית מס זיכוי" : TITLE.quote, number: docNo(number, type), stamp: "העתק", day: d.date ?? "", customer: d.customer_id, name: d.customer_name,
+    note: [d.comments, d.allocation ? `מספר הקצאה: ${d.allocation}` : ""].filter(Boolean).join(" · "), total: d.total, beforeVat: d.before_vat, discount: d.discount, cancelled: d.cancelled, lines: d.lines,
+  });
+}
+/** Made here, and maybe not in Rivhit yet. The law wants a tax invoice to have a number of its series, so until then it is another paper. */
+async function readOurs(id: string): Promise<Got> {
+  const r = await paperOfOurs(id);
+  if (!r.ok) return { none: NO_LINE, again: true };
+  const d = r.data;
+  if (!d?.lines?.length) return { none: "אין מה להדפיס במסמך הזה.", again: false };
+  const credit = d.kind === "credit", at = d.created_at ?? new Date().toISOString();
+  const out = d.new_number ? { title: credit ? "חשבונית מס זיכוי" : "חשבונית מס", number: docNo(d.new_number, credit ? CREDIT : INVOICE), stamp: "העתק", note: d.comments }
+    : { title: credit ? "אישור על זיכוי" : "חשבון עסקה", number: forNow(id), stamp: "לא חשבונית מס", note: [d.comments, credit ? "חשבונית זיכוי תישלח בהמשך." : "חשבונית מס תישלח בהמשך."].filter(Boolean).join(" · ") };
+  return plain({ ...out, day: slashes(new Date(at)), time: clock(at), customer: d.customer_id, name: d.customer_name, total: d.total, lines: d.lines });
+}
+async function readCorrection(id: string): Promise<Got> {
+  const { data, error } = await supabase.rpc("quote_correction_get", { p_id: id });
+  if (error) return { none: /QUOTE_(FORBIDDEN|NOT_FOUND)/.test(error.message) ? "ההצעה לא נמצאה." : NO_LINE, again: true };
+  const g = data as CorrectionGet, c = g.correction, at = c.approved_at ?? c.created_at, byItem = new Map(Object.values(g.products ?? {}).map((p) => [p.rivhit_id, p]));
+  if (!c.lines?.length) return { none: "אין מה להדפיס בהצעה הזאת.", again: false };
+  return plain({
+    title: TITLE.quote, number: c.new_number ? docNo(c.new_number) : c.source_number ? `${docNo(c.source_number)} מתוקנת` : forNow(id), stamp: "מקור", day: slashes(new Date(at)), time: clock(at),
+    customer: c.customer_id, name: c.customer_name, note: c.comments, total: Number(c.total_nis) || 0,
+    lines: c.lines.map((l) => ({ catalog_number: byItem.get(l.item_id)?.sku ?? "", description: l.description, quantity: l.quantity, price_nis: Number(l.price_nis) || 0, bruto_price_nis: Number(l.price_nis) || 0 })),
+  });
+}
+const ID = /^[0-9a-f-]{36}$/i;
+
 export default function PrintPage() {
   const router = useRouter();
   const { session, profile, isManager, loading, confirmed } = useAuth();
@@ -137,21 +189,21 @@ export default function PrintPage() {
   useEffect(() => {
     if (loading) return;
     if (!uid) { toLogin(router); return; }
-    const p = new URLSearchParams(window.location.search), q = p.get("quote") ?? "";
+    const p = new URLSearchParams(window.location.search), q = p.get("quote") ?? "", fix = p.get("correction") ?? "", ours = p.get("document") ?? "", doc = /^([136])-(\d{1,8})$/.exec(p.get("doc") ?? "");
     // Quotes are for workers too: the database knows for whom. Orders are for managers.
-    if (!q && !isManager) { if (confirmed) router.replace("/catalog"); return; }
-    if (!q && !p.get("order")) { void Promise.resolve().then(() => setList(true)); return; }
+    if (!q && !fix && !isManager) { if (confirmed) router.replace("/catalog"); return; }
+    if (!q && !fix && !ours && !doc && !p.get("order")) { void Promise.resolve().then(() => setList(true)); return; }
     let live = true;
-    const here = (x: Got) => { if (!live) return; setGot(x); if (p.get("as") === "invoice") setKind("invoice"); setBack(q ? `/admin/quotes/?q=${q}` : "/admin"); };
+    const here = (x: Got) => { if (!live) return; setGot(x); if (p.get("as") === "invoice") setKind("invoice"); setBack(q ? `/admin/quotes/?q=${q}` : fix ? `/admin/quotes/?view=approvals&c=${fix}` : ours ? `/admin/documents/?id=${ours}` : doc ? `/admin/documents/?doc=${doc[0]}` : "/admin"); };
     const number = /^\d{1,9}$/.test(q) ? Number(q) : 0;
-    void (q ? (number ? readQuote(number) : Promise.resolve<Got>({ none: "ההצעה לא נמצאה.", again: false })) : readOrder(p.get("order") ?? ""))
+    void (fix || ours ? (!ID.test(fix || ours) ? Promise.resolve<Got>({ none: "המסמך לא נמצא.", again: false }) : fix ? readCorrection(fix) : readOurs(ours)) : doc ? readDoc(Number(doc[1]), Number(doc[2])) : q ? (number ? readQuote(number) : Promise.resolve<Got>({ none: "ההצעה לא נמצאה.", again: false })) : readOrder(p.get("order") ?? ""))
       .then(here, () => here({ none: "הדף לא נטען. בדקו את החיבור ונסו שוב.", again: true }));
     return () => { live = false; };
   }, [loading, uid, isManager, confirmed, router, tryNo]);
 
   const o = got && "lines" in got ? got : null;
   const as: Kind = kind ?? o?.kind ?? "order", pick = as === "pick";
-  useEffect(() => { if (o) document.title = `${pick ? "ליקוט" : TITLE[as]} ${as === "invoice" && invoice ? invoice.number : o.number} ${o.name}`; }, [o, pick, as, invoice]);
+  useEffect(() => { if (o) document.title = `${pick ? "ליקוט" : o.title ?? TITLE[as]} ${as === "invoice" && invoice ? invoice.number : o.number} ${o.name}`; }, [o, pick, as, invoice]);
 
   const quote = o?.kind === "quote" ? Number(o.number) : null, customer = o?.customer ?? null;
   useEffect(() => {
@@ -163,13 +215,13 @@ export default function PrintPage() {
   // The invoice of this order, if there is one: only managers may ask.
   const order = o?.kind === "order" ? o.id : null;
   useEffect(() => {
-    if (!o || !isManager) return;
+    if (!o || !isManager || o.kind === "paper") return;
     let live = true;
     void invoiceOf(order, quote).then((a) => { if (live && a.ok) setInvoice(a.data); }, () => { /* no tab for it then */ });
     return () => { live = false; };
   }, [o, isManager, order, quote]);
   const maker = profile?.full_name ?? "";
-  const paper = useMemo(() => (!o || pick ? null : as !== "invoice" ? onPaper(o, TITLE[as], head.card, maker) : invoice ? invoicePaper(invoice) : null), [o, pick, as, head.card, maker, invoice]);
+  const paper = useMemo(() => (!o || pick ? null : as !== "invoice" ? onPaper(o, o.title ?? TITLE[as], head.card, maker) : invoice ? invoicePaper(invoice) : null), [o, pick, as, head.card, maker, invoice]);
 
   // Whoever packs walks along the shelves: by category. The customer reads by name, and a quote as it was written.
   const lines = useMemo(() => (o ? (pick ? [...o.lines].sort((a, b) => byName(a.category, b.category)) : o.lines) : []), [o, pick]);
@@ -203,9 +255,9 @@ export default function PrintPage() {
     <main id="main-content" tabIndex={-1} className={css.page}>
       <div className={css.tools}>
         {(!tax || invoice) && <button type="button" onClick={print} className={css.main}>🖨 הדפסה או שמירה כ־PDF</button>}
-        <div role="group" aria-label="מה להדפיס" className={css.kinds}>
+        {o.kind !== "paper" && <div role="group" aria-label="מה להדפיס" className={css.kinds}>
           {kinds.map(([k, label]) => <button key={k} type="button" aria-pressed={as === k} onClick={() => setKind(k)}>{label}</button>)}
-        </div>
+        </div>}
         <Link href={back} className={css.back}>חזרה</Link>
       </div>
 

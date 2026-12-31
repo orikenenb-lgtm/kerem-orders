@@ -395,6 +395,7 @@ function Item({ id, navigate, sending, refreshSending, onPending }: ViewProps & 
 
       {c.two_open && !isNew && <Notice tone="bad" alert testId="q-two-open"><strong>שתי הצעות פתוחות: {c.source_number} ו-{c.new_number}.</strong> אל תספקו את שתיהן.</Notice>}
       {!hasDoc && src?.err && c.status === "submitted" && <Notice tone="warn">לא הצלחנו לבדוק את ההצעה מול רווחית עכשיו. {quoteErrorText(src.err)} לפני השליחה המערכת תבדוק שוב.</Notice>}
+      {!hasDoc && src?.live?.stale && c.status === "submitted" && <Notice tone="warn">רווחית לא עונה עכשיו. אפשר לאשר כרגיל: לפני השליחה המערכת תבדוק שוב, וזה ייצא לבד כשהיא תחזור.</Notice>}
       {dead && (
         <Notice tone="bad" alert testId="q-source-dead">
           <strong>{dead.text}</strong> {src?.live?.quote.quote.made_by ? "אי אפשר לאשר את התיקון הזה לפני שההוא מסתיים." : "אין מה לשלוח, ולכן צריך לבטל את התיקון."}

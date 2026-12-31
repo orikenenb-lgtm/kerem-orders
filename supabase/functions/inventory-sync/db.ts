@@ -33,7 +33,7 @@ const LINE_COLS =
 const EDIT_COLS =
   'id,product_id,rivhit_id,old_name,new_name,old_barcode,new_barcode,old_sku,new_sku,' +
   'old_price,new_price,old_description,new_description,old_group_id,new_group_id,old_category,new_category,' +
-  'status,attempts,last_error,rivhit_before,started_at'
+  'status,attempts,last_error,rivhit_before,started_at,local_at'
 
 const DEFAULT_SETTINGS: Settings = {
   rivhit_writes_enabled: false,
@@ -175,6 +175,12 @@ export function supabaseDb(admin: Sb, triggeredBy: string | null): Db {
         .update(patch).eq('id', requestId).eq('status', expected).select('id')
       if (error) fail('setEdit', error)
       return Array.isArray(data) && data.length > 0
+    },
+
+    async editsDue() {
+      const { data, error } = await admin.rpc('inv_edits_due')
+      if (error) fail('editsDue', error)
+      return (Array.isArray(data) ? data : []).filter((x): x is string => typeof x === 'string')
     },
 
     async updateProductFields(productId: string, fields: LocalItemFields) {
