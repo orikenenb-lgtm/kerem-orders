@@ -1212,9 +1212,7 @@ test.describe("editing: the lock and the draft", () => {
     await btn(m.page, "עדכון התיקון לפי ההצעה המעודכנת").click();
     await t(m.page, "q-rebase-accept").click();
     await submit(m.page);
-    await btn(m.page, "לאישור עכשיו").click();
-    await t(m.page, "q-approve").click();
-    await expect(t(m.page, "q-item-msg")).toContainText("הושלם");
+    await expect(t(m.page, "q-done-sent")).toContainText("המספר החדש ברווחית: 7750");
     expect(s.rivhit.docs.get(7750)!.comments).toBe("הלקוח ביקש דחוף");
     await x.done();
     await m.done();
@@ -1328,6 +1326,37 @@ test.describe("odd data, small screens and impatient fingers", () => {
 });
 
 test.describe("sending", () => {
+  test("whoever approves changes a quote that went out with one press, his own and one that a worker sent him", async ({ browser, baseURL }) => {
+    const s = new QuotesState();
+    s.settings.writes_enabled = true;
+    const x = await open(browser, baseURL, s, "approver"), { page } = x;
+    await openEditor(page);
+    await qty(page, 1).fill("20");
+    await toReview(page);
+    await expect(t(page, "q-submit")).toHaveText("שליחה לרווחית");
+    await t(page, "q-submit").dblclick();
+    await expect(t(page, "q-done-sent")).toContainText("ההצעה שונתה. המספר החדש ברווחית: 7750. הצעה 7741 הישנה בוטלה.");
+    expect(newDocs(s)).toEqual([7750]);
+    expect(s.last()).toMatchObject({ status: "done", approved_by: PEOPLE.approver.id });
+    await btn(page, "להצעה 7750").click();
+    await expect(page).toHaveURL(/q=7750/);
+
+    // The approval has no answer: nothing is lost, it waits for him in the approvals.
+    await openEditor(page, EDIT.replace("7741", "7740"));
+    await qty(page, 1).fill("7");
+    await toReview(page);
+    x.net.fail.quote_approve = { status: 503 };
+    await t(page, "q-submit").click();
+    await expect(t(page, "q-done")).toContainText("נשלח לאישור");
+    expect(s.last().status).toBe("submitted");
+    x.net.fail = {};
+    await btn(page, "לאישור עכשיו").click();
+    await t(page, "q-approve").click();
+    await expect(t(page, "q-item-msg")).toContainText("הושלם");
+    expect(newDocs(s)).toHaveLength(2);
+    await x.done();
+  });
+
   test("sending is off: approved and waiting, withdrawn, approved again, then the server sends by itself", async ({ browser, baseURL }) => {
     const s = new QuotesState();
     const id = await prepared(s);
@@ -1409,10 +1438,13 @@ test.describe("sending", () => {
     await t(page, "q-reopen-failed").click();
     await expect(t(page, "q-editor")).toBeVisible();
     await qty(page, 1).fill("21");
+    // Refused again, now with the same press that approved it: he reads it, and finds it in the approvals.
     await submit(page);
+    await expect(t(page, "q-done-sent")).toContainText("זה לא עבר לרווחית כמו שצריך");
+    expect(newDocs(s)).toEqual([]);
     s.rivhit.faults = {};
-    await btn(page, "לאישור עכשיו").click();
-    await t(page, "q-approve").click();
+    await btn(page, "למעקב").click();
+    await t(page, "q-retry").click();
     await expect(t(page, "q-item-msg")).toContainText("הושלם");
     expect(s.rivhit.docs.get(7750)!.items[0].quantity).toBe(21);
     await x.done();

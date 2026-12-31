@@ -578,9 +578,7 @@ test.describe("what the worker and the manager have to know", () => {
     await t(m.page, "q-set-price").click();
     await t(m.page, "q-e-price").fill("45");
     await submit(m.page);
-    await btn(m.page, "לאישור עכשיו").click();
-    await t(m.page, "q-approve").click();
-    await expect(t(m.page, "q-item-msg")).toContainText("ההצעה נוצרה ברווחית. המספר: 7750");
+    await expect(t(m.page, "q-done-sent")).toContainText("הצעה 7750 יצאה ברווחית");
     expect(s.rivhit.docs.get(7750)).toMatchObject({ document_total: 45, customer_id: 400 });
     await w.done();
     await m.done();

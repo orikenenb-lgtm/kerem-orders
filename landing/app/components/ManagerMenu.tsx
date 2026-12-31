@@ -22,7 +22,7 @@ const GROUPS: { icon: string; name: string; items: Item[] }[] = [
     { href: "/admin/quotes", icon: "📋", name: "הצעות מחיר", what: "ליקוט, תיקון והדפסה", on: ff.ff_quotes },
   ] },
   { icon: "💰", name: "כספים", items: [
-    { href: "/admin/print", icon: "🧾", name: "חשבוניות", what: "מה יצא מהאתר" },
+    { href: "/admin/documents", icon: "🧾", name: "חשבוניות וזיכויים", what: "להוציא, לתקן ולבטל" },
     { href: "/admin/collect", icon: "💵", name: "גבייה", what: "מי חייב וכמה", on: MONEY_PAGES },
     { href: "/admin/reports", icon: "📊", name: "דוחות", what: "מכירות ולקוחות", on: MONEY_PAGES },
   ] },

@@ -118,7 +118,7 @@ export interface NewDocItem {
 
 /** The document itself, before it has a request reference. */
 export interface NewDocBody {
-  document_type: 6
+  document_type: number
   customer_id: number
   /** Both or neither (splitName). Without them Rivhit takes the name from the customer card. */
   last_name?: string
@@ -136,8 +136,11 @@ export interface NewDocBody {
   send_mail: false
   create_customer: false
   create_items: false
-  no_update_inventory: true
+  /** true for a quote. An invoice takes from the stock and a credit note gives back, as when they are made in Rivhit. */
+  no_update_inventory: boolean
   prevent_duplicates: true
+  /** Not for a quote. DD/MM/YYYY. */
+  due_date?: string
 }
 
 /** What is stored in quote_corrections.new_payload and sent. */
@@ -301,6 +304,17 @@ export interface Db {
   raiseAlert(correctionId: string, quoteNumber: number, kind: AlertKind, message: string, detail: Record<string, unknown>): Promise<void>
 }
 
+/**
+ * Another document than a price quote (functions/documents: a tax invoice, a credit note), sent by the very same steps.
+ * Without it everything here is about quotes. The adapter in `rivhit` reads and cancels documents of the same type.
+ */
+export interface Paper {
+  type: number
+  build(c: CorrectionRow, snapshot: RivhitDetails | null, marker: string, agentId: number): { payload: NewDocBody; expected: ExpectedDoc }
+  /** Rivhit writes it on the document that takes the old one away. */
+  cancelNote(newNumber: number): string
+}
+
 export interface Deps {
   db: Db
   rivhit: Rivhit
@@ -309,6 +323,7 @@ export interface Deps {
   now?: () => Date
   uuid?: () => string
   marker?: () => string
+  paper?: Paper
 }
 
 const nowOf = (d: Deps) => (d.now ? d.now() : new Date())
@@ -499,7 +514,7 @@ export class BuildError extends Error {
     this.reason = reason
   }
 }
-const refuse = (reason: string): never => { throw new BuildError('PREFLIGHT', reason) }
+export const refuse = (reason: string): never => { throw new BuildError('PREFLIGHT', reason) }
 
 /** Rivhit's `order` field will hold our marker, so a customer order number moves to the comments. */
 function withOrderNote(comments: string, sourceOrder: unknown): string {
@@ -605,7 +620,7 @@ export function buildNewDoc(
 }
 
 /** Checked live: Document.New keeps these three on the document and leaves the customer card alone. */
-function ownContact(d: RivhitDetails): Pick<NewDocBody, 'address' | 'city' | 'phone'> {
+export function ownContact(d: RivhitDetails): Pick<NewDocBody, 'address' | 'city' | 'phone'> {
   const all = { address: normText(d.customer_address), city: normText(d.customer_city), phone: normText(d.customer_phone) }
   return Object.fromEntries(Object.entries(all).filter(([, v]) => v !== ''))
 }
@@ -671,7 +686,7 @@ export function sendingAllowed(envOff: boolean, s: Settings | null, customerId: 
 }
 
 /** Reads the settings now. An error is a no. */
-async function maySend(deps: Deps, customerId: unknown, c: CorrectionRow): Promise<boolean> {
+export async function maySend(deps: Deps, customerId: unknown, c: CorrectionRow): Promise<boolean> {
   if (Number(customerId) !== Number(c.customer_id)) return false
   let s: Settings | null = null
   try { s = await deps.db.getSettings() } catch { return false }
@@ -682,10 +697,10 @@ async function maySend(deps: Deps, customerId: unknown, c: CorrectionRow): Promi
 // Reading Rivhit
 // ---------------------------------------------------------------------------
 
-type Doc = { details: RivhitDetails; hash: string; cancelled: boolean; closed: boolean }
+export type Doc = { details: RivhitDetails; hash: string; cancelled: boolean; closed: boolean }
 
 /** null = could not be read, or the answer is not surely this document. */
-async function readDoc(deps: Deps, number: number): Promise<Doc | null> {
+export async function readDoc(deps: Deps, number: number): Promise<Doc | null> {
   const r = await deps.rivhit.documentDetails(number)
   return r.kind === 'ok' ? toDoc(r.data, number) : null
 }
@@ -699,7 +714,7 @@ async function toDoc(d: RivhitDetails, number: number): Promise<Doc | null> {
 }
 
 /** S3. null = unchanged. */
-function sourceProblem(c: CorrectionRow, src: Doc): 'SOURCE_CANCELLED' | 'SOURCE_CLOSED' | 'SOURCE_CHANGED' | null {
+export function sourceProblem(c: CorrectionRow, src: Doc): 'SOURCE_CANCELLED' | 'SOURCE_CLOSED' | 'SOURCE_CHANGED' | null {
   if (src.cancelled) return 'SOURCE_CANCELLED'
   if (src.closed) return 'SOURCE_CLOSED'
   return src.hash === c.base_hash ? null : 'SOURCE_CHANGED'
@@ -711,7 +726,7 @@ async function cacheDoc(deps: Deps, number: number, doc: Doc): Promise<void> {
 }
 
 /** A Cancel was sent and may still land. `lookedAt` = the moment before the source was read. */
-function cancelPending(c: CorrectionRow, lookedAt: number): boolean {
+export function cancelPending(c: CorrectionRow, lookedAt: number): boolean {
   return !!c.cancel_started_at && !(lookedAt - Date.parse(c.cancel_started_at) >= CANCEL_SETTLE_MS)
 }
 
@@ -734,7 +749,7 @@ async function findByMarker(deps: Deps, c: CorrectionRow, marker: string, anyCus
     if (r.kind !== 'ok' || !Array.isArray(r.data)) return null
     for (const row of r.data) {
       const n = parseDocNumber(row.document_number)
-      if (n && Number(row.document_type) === QUOTE_DOC_TYPE && normText(row.order) === marker && !isReversal(row)) found.set(n, flag(row.is_cancelled) === true)
+      if (n && Number(row.document_type) === (deps.paper?.type ?? QUOTE_DOC_TYPE) && normText(row.order) === marker && !isReversal(row)) found.set(n, flag(row.is_cancelled) === true)
     }
     if (found.size > 0) break
   }
@@ -815,7 +830,7 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
       if (!pf.ok) throw new BuildError('PREFLIGHT', pf.reason ?? '')
     }
     const agentId = c.kind === 'new' ? await db.customerAgentId(c.customer_id) : 0
-    built = buildNewDoc(c, c.kind === 'correction' ? c.base_snapshot : null, marker, agentId)
+    built = (deps.paper?.build ?? buildNewDoc)(c, c.kind === 'correction' ? c.base_snapshot : null, marker, agentId)
   } catch (e) {
     if (e instanceof BuildError) return await stop('failed', `${e.code}:${e.reason}`, 'send_failed')
     throw e
@@ -974,7 +989,7 @@ export async function sendCorrection(deps: Deps, id: string): Promise<SendResult
     const cancelAt = nowOf(deps)
     if (!(await db.engineUpdate(id, token, { cancel_ref: cancelRef, cancel_started_at: cancelAt.toISOString() }, 'cancel_started', { source_number: sourceNumber }))) return lost()
     if (tooLate()) return await miss('created', 'needs_attention', 'CANCEL_FAILED', { step: 'cancel', answer: 'not_sent' })
-    const r = await rivhit.documentCancel(sourceNumber, `הוחלפה בהצעה ${number}`, cancelRef)
+    const r = await rivhit.documentCancel(sourceNumber, deps.paper?.cancelNote(number) ?? `הוחלפה בהצעה ${number}`, cancelRef)
     // Whatever Cancel answered, only the document itself says whether it worked.
     const after = await readDoc(deps, sourceNumber)
     if (after?.cancelled) return await finishReplaced(after)

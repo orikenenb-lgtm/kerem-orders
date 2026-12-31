@@ -243,11 +243,11 @@ test("the menu of a manager: four groups on every screen, nothing to slide, and 
   for (const width of [320, 393]) {
     const { page, close } = await open(browser, baseURL, "catalog/", { role: "manager", width });
     const groups = menu(page).getByRole("button"), links = menu(page).getByRole("link");
-    for (const [path, group, name] of [["catalog/", "הזמנות", "הזמנה חדשה"], ["admin/", "הזמנות", "כל ההזמנות"], ["admin/quotes/", "הזמנות", "הצעות מחיר"], ["admin/print/", "כספים", "חשבוניות"], ["admin/collect/", "כספים", "גבייה"], ["admin/reports/", "כספים", "דוחות"],
+    for (const [path, group, name] of [["catalog/", "הזמנות", "הזמנה חדשה"], ["admin/", "הזמנות", "כל ההזמנות"], ["admin/quotes/", "הזמנות", "הצעות מחיר"], ["admin/documents/", "כספים", "חשבוניות וזיכויים"], ["admin/collect/", "כספים", "גבייה"], ["admin/reports/", "כספים", "דוחות"],
       ["admin/customers/", "לקוחות", "חיפוש והנחות"], ["admin/customer/", "לקוחות", "כרטיס לקוח"], ["admin/prices/", "מוצרים", "מחירים"], ["admin/inventory/", "מוצרים", "מלאי"], ["admin/finished/", "מוצרים", "מוצרים שנגמרו"], ["admin/hidden/", "מוצרים", "הסתרה מהאתר"],
       ["admin/collections/", "", ""], ["admin/team/", "", ""], ["", "", ""], ["account/", "", ""], [`product/?id=${PRODUCTS[0].id}`, "הזמנות", "הזמנה חדשה"]].slice(0, width === 320 ? 4 : 99)) {
       await page.goto(path);
-      if (name === "חשבוניות") await expect(page.getByRole("heading", { name: "חשבוניות מהאתר" })).toBeVisible();
+      if (name === "חשבוניות וזיכויים") await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
       await expect(groups, path).toHaveText([/הזמנות/, /כספים/, /לקוחות/, /מוצרים/]);
       expect((await box(menu(page))).height, path).toBe(44);
       for (const x of await groups.all()) { await expect(x).toBeInViewport({ ratio: 0.98 }); expect(await x.evaluate((e) => e.scrollWidth - e.clientWidth), path).toBeLessThanOrEqual(0); }

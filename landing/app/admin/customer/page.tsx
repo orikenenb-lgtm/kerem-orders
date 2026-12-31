@@ -66,6 +66,8 @@ function Sheet({ id }: { id: number }) {
       <p style={{ ...small, margin: "0 0 0.8rem" }}>{[d.card.city, `מספר ${id} ברווחית`].filter(Boolean).join(" · ")}</p>
       <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", marginBottom: "1.1rem" }}>
         <StartOrder id={id} name={d.card.name} active={d.card.active} />
+        {d.card.active && <Link href={`/admin/documents/?new=invoice&customer=${id}`} prefetch={false} style={button}>+ חשבונית</Link>}
+        {d.card.active && <Link href={`/admin/documents/?new=credit&customer=${id}`} prefetch={false} style={button}>+ זיכוי</Link>}
         {phone && <a href={`tel:${phone}`} style={button}>📞 שיחה</a>}
         {d.card.active && <PersonalLink id={id} name={d.card.name || `לקוח ${id}`} phone={d.card.phone} />}
       </div>
@@ -185,6 +187,7 @@ function Bill({ p, big = false }: { p: Purchase; big?: boolean }) {
         <strong style={{ fontFamily: tokens.rubik, fontSize: big ? "1.4rem" : "1rem", color: tokens.text, whiteSpace: "nowrap", textDecoration: p.cancelled ? "line-through" : undefined }}>{ils(p.amount)} <span aria-hidden="true" style={{ color: tokens.dim, fontSize: "0.75rem" }}>{open ? "▲" : "▼"}</span></strong>
       </button>
       {open && <Lines p={p} />}
+      {open && (p.type === 1 || p.type === 3) && <p style={{ margin: 0, padding: "0 1rem 0.8rem" }}><Link href={`/admin/documents/?doc=${p.type}-${p.number}`} prefetch={false} style={button}>{p.type === 1 && !p.cancelled ? "הדפסה, תיקון או זיכוי" : "פתיחה והדפסה"}</Link></p>}
     </div>
   );
 }

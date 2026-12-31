@@ -26,7 +26,7 @@ import {
 import { DRAFT_PREFIX } from "../../../../lib/quotesDevice";
 import { SCAN_MISSED, useQtyBurstGuard } from "../../inventory/components/WedgeInput";
 import {
-  browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchQuote, getPickStore, lockQuote, rebaseCorrection, reopenCorrection, saveCorrection, submitCorrection, unlockQuote,
+  approveCorrection, browserStorage, cancelCorrection, fetchCorrection, fetchDetails, fetchQuote, getPickStore, lockQuote, rebaseCorrection, reopenCorrection, saveCorrection, sendCorrection, submitCorrection, unlockQuote,
   type EditViewProps, type NavTarget, type ViewProps,
 } from "./api";
 import CustomerPicker, { CustomerTermsPills } from "./CustomerPicker";
@@ -629,6 +629,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     if (!mayGoOn() || !(await checkSource())) return;
     if (await pushAll()) await showReview();
   });
+  const byHimself = (missing: boolean, allowed: boolean) => can.approve && !missing && allowed && !!sending?.writes_enabled && !sending.env_off;
   const submit = () => run("submit", async () => {
     const r = await submitCorrection(now.current.id, now.current.version);
     if (!alive.current) return;
@@ -636,8 +637,11 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
       closed.current = true;
       writeDraft(storageKey, null);
       onFinished();
-      const c = step.s === "review" ? step.g.correction : null;
-      goStep({ s: "done", status: r.data.status, allowed: c?.customer_allowed !== false, missing: !!c?.lines.some((l) => l.price_source === "missing") });
+      const c = step.s === "review" ? step.g.correction : null, allowed = c?.customer_allowed !== false, missing = !!c?.lines.some((l) => l.price_source === "missing");
+      // Whoever approves has just looked at all of it: his own is approved with the same press. Without an answer it waits for him as before.
+      const own = byHimself(missing, allowed) && r.data.status === "submitted" ? await approveCorrection(now.current.id, r.data.version) : null;
+      if (!alive.current) return;
+      goStep({ s: "done", status: own?.ok ? own.data.status : r.data.status, allowed, missing });
       return;
     }
     if (r.err.code === "QUOTE_PRICES_CHANGED") {
@@ -710,7 +714,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
     const missing = c.lines.some((l) => l.price_source === "missing");
     // Whoever may set a price sets it now. A worker hands it to a manager, who cannot approve without a price.
     const blocked = missing && can.prices;
-    const direct = sending?.approval_required === false && !missing;
+    const direct = (sending?.approval_required === false && !missing) || byHimself(missing, c.customer_allowed !== false);
     return (
       <div style={stack("0.75rem")} data-testid="q-review" onClickCapture={answered.onClickCapture}>
         <h2 style={h2}>{isNew ? `בדיקה לפני שליחה: ${c.customer_name ?? ""}` : "בדיקה לפני שליחה"}</h2>
@@ -722,7 +726,7 @@ export function Editor({ opened, storageKey, store, lostTo, access: can, user, n
         {store && !isNew && <TakenOrBack store={store} canPick={can.pick} draft={draft} lines={c.lines} onOpen={setUnanswered} />}
         {alert}
         <button type="button" data-testid="q-submit" disabled={!!busy || blocked || !!lostTo || unanswered} onClick={() => void submit()} style={bigBtn(!!busy || blocked || !!lostTo || unanswered)}>
-          {busy === "submit" ? "שולח…" : c.status === "submitted" ? "שמירה והשארה לאישור" : missing && !can.prices ? "שליחה למנהל, שיקבע מחיר" : direct ? "שליחה לרווחית" : "שליחה לאישור"}
+          {busy === "submit" ? "שולח…" : c.status === "submitted" && !direct ? "שמירה והשארה לאישור" : missing && !can.prices ? "שליחה למנהל, שיקבע מחיר" : direct ? "שליחה לרווחית" : "שליחה לאישור"}
         </button>
         <button type="button" data-testid="q-back-to-edit" disabled={!!busy} onClick={() => goStep({ s: "edit" })} style={{ ...smallBtn, minHeight: 50 }}>חזרה לעריכה</button>
       </div>
@@ -777,6 +781,28 @@ function Done({ kind, id, number, status, allowed, missing, canApprove, off, nav
 }) {
   const isNew = kind === "new";
   const goes = isNew ? "היא תעבור" : "השינוי יעבור";
+  // His own, approved with the same press: it goes to Rivhit while he looks, and he sees the new number.
+  const goesNow = canApprove && status === "approved" && off === false && allowed;
+  const [sent, setSent] = useState<Awaited<ReturnType<typeof sendCorrection>> | null>(null);
+  const asked = useRef(false);
+  useEffect(() => { if (!goesNow || asked.current) return; asked.current = true; void sendCorrection(id).then(setSent); }, [goesNow, id]);
+  if (goesNow) {
+    const a = sent?.ok ? sent.data : null, done = a?.status === "done", bad = a?.status === "failed" || a?.status === "needs_attention";
+    return (
+      <div style={stack("0.75rem")} data-testid="q-done">
+        <Notice tone={done ? "ok" : bad ? "bad" : sent ? "warn" : "info"} testId="q-done-sent">
+          <strong>{!sent ? "שולח לרווחית…" : done ? (isNew ? `✓ הצעה ${a.new_number} יצאה ברווחית.` : `✓ ההצעה שונתה. המספר החדש ברווחית: ${a.new_number}.`) : bad ? "זה לא עבר לרווחית כמו שצריך." : "השמירה הצליחה, והשליחה לרווחית עוד בדרך."}</strong>{" "}
+          {!sent ? "זה לוקח כמה שניות." : done ? (isNew ? "" : `הצעה ${number} הישנה בוטלה.`) : bad ? "פתחו את המעקב כדי לראות מה קרה." : "היא ממשיכה לבד, גם אם יוצאים מהמסך."}
+        </Notice>
+        <div style={row}>
+          {done && a.new_number && <button type="button" onClick={() => navigate({ q: a.new_number })} style={smallBtn}>להצעה {a.new_number}</button>}
+          {!done && <button type="button" onClick={() => navigate({ view: "approvals", c: id })} style={smallBtn}>למעקב</button>}
+          {isNew && <button type="button" onClick={() => { navigate({ view: "new" }); onReload(); }} style={smallBtn}>הצעה חדשה נוספת</button>}
+          <button type="button" onClick={() => navigate({})} style={smallBtn}>לרשימת ההצעות</button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div style={stack("0.75rem")} data-testid="q-done">
       <Notice tone="ok">

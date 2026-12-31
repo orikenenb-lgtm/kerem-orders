@@ -421,6 +421,7 @@ export default function QuoteView({ number, from, old, access, user, navigate }:
         <div style={{ ...row, justifyContent: "space-between" }}>
           {quote.phone && <a href={`tel:${quote.phone}`} style={{ color: tokens.accent, fontFamily: tokens.assistant, minHeight: 44, display: "inline-flex", alignItems: "center", width: "fit-content" }}><bdi dir="ltr">{quote.phone}</bdi></a>}
           {!!lines?.length && !quote.is_reversal && <Link href={`/admin/print/?quote=${quote.number}`} prefetch={false} data-testid="q-print" style={{ ...smallBtn, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>🖨 הדפסה</Link>}
+          {isManager && !!lines?.length && !quote.is_reversal && !quote.is_cancelled && <Link href={`/admin/documents/?new=invoice&from=6-${quote.number}`} prefetch={false} data-testid="q-invoice" style={{ ...smallBtn, display: "inline-flex", alignItems: "center", textDecoration: "none" }}>🧾 חשבונית</Link>}
         </div>
         {quote.comments && <p style={{ ...muted, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{quote.comments}</p>}
         <div style={{ ...row, gap: "0.35rem" }}>
