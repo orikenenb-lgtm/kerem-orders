@@ -22,6 +22,7 @@ const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch:
 async function open(options) {
   const { context, page } = kit ? await kit.open({ as: "guest", device: options.isMobile ? "phone" : "computer" }) : await (async () => { const context = await browser.newContext(options); return { context, page: await context.newPage() }; })();
   page.setDefaultTimeout(kit ? 30_000 : 25_000);
+  page.on("request", (r) => { apikey ||= r.headers().apikey ?? ""; });
   page.on("pageerror", (e) => report.errors.push(clean(e).slice(0, 200)));
   page.on("response", (r) => { const u = new URL(r.url()); if (r.status() >= 400 && /supabase\.co|github\.io/.test(u.host)) report.bad.push(`${r.status()} ${u.pathname.slice(0, 80)}`); });
   return { context, page };
@@ -40,6 +41,12 @@ async function signIn(page, [email, pass]) {
   }
   throw new Error("nobody could sign in");
 }
+let apikey = "";
+/** Asks the database as the person of this page; only the status is kept. */
+const ask = (page, path, body) => page.evaluate(async ([path, body, apikey]) => {
+  const key = Object.keys(localStorage).find((k) => /^sb-.*-auth-token$/.test(k)), token = JSON.parse(localStorage.getItem(key)).access_token;
+  return (await fetch(`https://${/^sb-(.*)-auth-token$/.exec(key)[1]}.supabase.co/rest/v1/${path}`, { method: body ? "POST" : "GET", headers: { "Content-Type": "application/json", apikey, Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined })).status;
+}, [path, body, apikey]);
 const price = (s) => Number((s ?? "").replace(/[^\d.]/g, ""));
 
 // ------------------------------------------------- invoices and credit notes, up to the last press. Nothing is issued: a press that got
@@ -82,6 +89,20 @@ try {
   await p.getByRole("textbox", { name: "מחיר: חזרות", exact: true }).fill("1");
   await p.getByTestId("doc-next").tap();
   say("credit: the check", await seen(p.getByTestId("doc-check-total")) && price(await p.getByTestId("doc-check-total").textContent()) === 1);
+  // A day without Rivhit: what that day needs has to be here on an ordinary day.
+  const one = fix ?? (await (async () => { await p.goto(`${SITE}admin/documents/`); await row.first().waitFor(); return row.first().evaluate((e) => e.getAttribute("data-testid").slice(4)); })());
+  await p.goto(`${SITE}admin/print/?doc=${one}`);
+  const inked = await seen(p.locator("article [data-row]").first(), 40_000), text = inked ? (await p.locator("article").innerText()).replace(/\s+/g, " ") : "";
+  say("our own paper of an invoice", inked && /העתק/.test(text) && text.includes(one.slice(2)), `${await p.locator("article [data-row]").count()} lines`);
+  await p.goto(`${SITE}admin/quotes/`);
+  const quotes = p.locator('[data-testid^="q-card-"][href]');
+  say("quotes: the list opens", await seen(quotes.first(), 40_000), `${await quotes.count()} quotes`);
+  await quotes.first().tap();
+  say("quotes: one opens, and not as a copy", await seen(p.locator('[data-testid^="q-line-"]').first(), 40_000) && await p.getByTestId("q-silent").count() === 0);
+  await p.goto(`${SITE}admin/finished/`); say("finished: the list opens", await seen(p.getByRole("heading", { name: /נגמר/ }).first(), 40_000));
+  await p.goto(`${SITE}admin/`); await sleep(6000); say("no notice that Rivhit is down", await p.getByTestId("rivhit-down").count() === 0);
+  const mine = await ask(p, "product_edit_requests?select=id,retry_at,local_at&limit=1"); say("the managers can read which changes wait", mine === 200, String(mine));
+  const kept = await ask(p, "rivhit_copies?select=doc_number&limit=1"); say("the copies are read only through the server", kept >= 400, String(kept));
   say("no sideways", await p.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth) <= 0);
   await p.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith("kt-doc:")) localStorage.removeItem(k); });
   say("nothing was issued", pressed === 0);
@@ -97,6 +118,7 @@ try {
     const f = await fetch(`${host}/functions/v1/documents`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ action: "open", type: 1, number: 4581 }) });
     return f.status;
   });
+  const sheet = await ask(him.page, "rpc/document_paper", { p_id: "00000000-0000-4000-8000-000000000000" }); say("a customer cannot read the paper of a document", sheet === 403, String(sheet));
   say("a customer cannot open a document at the server either", said === 403, String(said));
 } catch (e) { say("the customer's part broke", false, String(e).slice(0, 200)); }
 report.badCount = report.bad.length;
