@@ -54,7 +54,10 @@ export const issue = (p: Press) => edge<Issued>({ action: "issue", ...p }, 150_0
 export const lookAgain = (id: string) => edge<Issued>({ action: "again", id }, 150_000);
 export const closeByHand = (id: string) => edge<{ status: Status }>({ action: "close", id });
 export const issuedOf = (id: string) => rpc<Issued>("document_get", { p_id: id });
-export const listDocuments = (q: string, type: number | null) => rpc<DocList>("documents_list", { p_q: q.trim() || null, p_type: type, p_limit: 60 });
+export const listDocuments = async (q: string, type: number | null): Promise<Answer<DocList | null>> => {
+  const r = await rpc<DocList>("documents_list", { p_q: q.trim() || null, p_type: type, p_limit: 60 });
+  return r.ok && !Array.isArray(r.data?.rows) ? { ok: false, fault: NO_ANSWER } : r;
+};
 
 // ------------------------------------------------------------ the editor ---
 
