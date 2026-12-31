@@ -2,15 +2,15 @@
 --   * whole copies of the invoices and credit notes, so that each of them opens, prints and is corrected while Rivhit is silent
 --   * changes of an item, and "ran out", that go on by themselves (inventory-sync, action run_edits) and show on the site at once
 --   * rivhit_state() counts everything that waits, not only orders; and a paper for a document that is not in Rivhit yet
--- After 2026-12-documents.sql, 2026-12-customer-link.sql, 2026-12-finished-products.sql and 2026-11-inventory-item-details.sql: those four
--- take parts of this file away when they are run again, so this one comes after them. Additive, can be run again, holds no address.
+-- After 2026-12-documents.sql, 2026-12-customer-link.sql, 2026-12-finished-products.sql, 2026-12-mirror.sql, 2026-12-inventory-server-sync.sql
+-- and 2026-11-inventory-item-details.sql: those take parts of this file away when they are run again, so this one comes after them. Additive, can be run again, holds no address.
 --
 -- By hand, once, on the server that is live, after the function inventory-sync that knows run_edits:
 --   select cron.schedule('inventory-edits', '*/2 * * * *', 'select public.inv_cron_edits()');
 --
 -- ROLLBACK: select cron.unschedule('inventory-edits'); then drop function public.inv_cron_edits(), public.inv_edits_due(), public.document_paper(uuid),
 --   public.rivhit_copies_wait(integer), public.rivhit_copy_keep(integer, integer, jsonb, text); drop table public.rivhit_copies; and run
---   inv_request_item_edit_v2, inv_close_item_edit, finished_products, inv_cron_sync and rivhit_state again from their own files. The two columns may stay.
+--   inv_request_item_edit_v2, inv_close_item_edit, finished_products, inv_cron_sync, collect_cron_tick and rivhit_state again from their own files. The two columns may stay.
 
 -- ------------------------------------------------------------- the copies --
 -- Holds what Rivhit prints on a document, and with it a customer's address and number: for the functions of the server only.
@@ -149,6 +149,14 @@ $x$ || a;
     a := $x$l.sync_status in ('pending', 'sent', 'in_progress'))$x$;
     if (length(f) - length(replace(f, a, ''))) / length(a) <> 1 then raise exception 'inv_cron_sync is another one'; end if;
     execute replace(f, a, $x$(l.sync_status in ('pending', 'sent', 'in_progress') or (l.sync_status = 'unknown' and l.attempts < 5 and l.synced_at < now() - interval '5 minutes')))$x$);
+  end if;
+
+  -- The collecting job begins also when only copies are missing.
+  f := pg_get_functiondef('public.collect_cron_tick(text)'::regprocedure);
+  if position('rivhit_copies_wait' in f) = 0 then
+    a := $x$(w->>'quotes')::int > 0)$x$;
+    if (length(f) - length(replace(f, a, ''))) / length(a) <> 1 then raise exception 'collect_cron_tick is another one'; end if;
+    execute replace(f, a, $x$(w->>'quotes')::int > 0 or exists (select 1 from public.rivhit_copies_wait(1)))$x$);
   end if;
 
   f := pg_get_functiondef('public.finished_products()'::regprocedure);

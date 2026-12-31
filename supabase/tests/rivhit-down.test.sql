@@ -69,6 +69,7 @@ begin
   begin perform public.document_paper(d); raise exception 'FAIL: a customer reads'; exception when insufficient_privilege then n := n + 1; end;
 
   -- the counts: a line without an answer is looked at again
-  if pg_get_functiondef('public.inv_cron_sync()'::regprocedure) not like '%l.attempts < 5%' or pg_get_functiondef('public.inv_cron_edits()'::regprocedure) not like '%run_edits%' then raise exception 'FAIL: the jobs'; end if; n := n + 1;
+  if pg_get_functiondef('public.inv_cron_sync()'::regprocedure) not like '%l.attempts < 5%' or pg_get_functiondef('public.inv_cron_edits()'::regprocedure) not like '%run_edits%'
+    or pg_get_functiondef('public.collect_cron_tick(text)'::regprocedure) not like '%rivhit_copies_wait(1)%' then raise exception 'FAIL: the jobs'; end if; n := n + 1;
   raise exception 'ALL RIVHIT-DOWN TESTS PASSED (taken back): %', n;
 end $test$;
