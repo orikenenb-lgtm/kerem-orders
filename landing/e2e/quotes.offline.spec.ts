@@ -1212,9 +1212,7 @@ test.describe("editing: the lock and the draft", () => {
     await btn(m.page, "עדכון התיקון לפי ההצעה המעודכנת").click();
     await t(m.page, "q-rebase-accept").click();
     await submit(m.page);
-    await btn(m.page, "לאישור עכשיו").click();
-    await t(m.page, "q-approve").click();
-    await expect(t(m.page, "q-item-msg")).toContainText("הושלם");
+    await expect(t(m.page, "q-done-sent")).toContainText("המספר החדש ברווחית: 7750");
     expect(s.rivhit.docs.get(7750)!.comments).toBe("הלקוח ביקש דחוף");
     await x.done();
     await m.done();
@@ -1440,10 +1438,13 @@ test.describe("sending", () => {
     await t(page, "q-reopen-failed").click();
     await expect(t(page, "q-editor")).toBeVisible();
     await qty(page, 1).fill("21");
+    // Refused again, now with the same press that approved it: he reads it, and finds it in the approvals.
     await submit(page);
+    await expect(t(page, "q-done-sent")).toContainText("זה לא עבר לרווחית כמו שצריך");
+    expect(newDocs(s)).toEqual([]);
     s.rivhit.faults = {};
-    await btn(page, "לאישור עכשיו").click();
-    await t(page, "q-approve").click();
+    await btn(page, "למעקב").click();
+    await t(page, "q-retry").click();
     await expect(t(page, "q-item-msg")).toContainText("הושלם");
     expect(s.rivhit.docs.get(7750)!.items[0].quantity).toBe(21);
     await x.done();
