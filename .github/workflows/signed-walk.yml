@@ -28,7 +28,7 @@ jobs:
           git checkout -q -f "$GITHUB_SHA"
       - run: npm ci
         working-directory: landing
-      - run: node audit/link.mjs
+      - run: node audit/docs.mjs
       - if: always()
         run: |
           git checkout -q --orphan signed-only
