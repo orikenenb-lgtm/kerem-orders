@@ -1,0 +1,131 @@
+{
+ "at": "2026-12-31T14:06:30.602Z",
+ "build": "55e039438e9c51aa95f6489e6f8d9aaa2dc3d9d6",
+ "db": "https://vpfyrbkczmdkbzezwwpb.supabase.co",
+ "checks": [
+  {
+   "what": "documents: the list opens",
+   "ok": true,
+   "more": "1670 ms, 60 rows"
+  },
+  {
+   "what": "documents: issuing is on",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "documents: only credit notes",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "one invoice: opens from Rivhit",
+   "ok": true,
+   "more": "2380 ms"
+  },
+  {
+   "what": "one invoice: the paper is Rivhit's own",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "one invoice may be corrected",
+   "ok": true,
+   "more": "looked at 1"
+  },
+  {
+   "what": "correction: its lines are there",
+   "ok": true,
+   "more": "87 lines"
+  },
+  {
+   "what": "correction: the check shows the same sum",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "correction: the last button is ready",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "credit: the customer is filled in",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "credit: the check",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "our own paper of an invoice",
+   "ok": true,
+   "more": "87 lines"
+  },
+  {
+   "what": "quotes: the list opens",
+   "ok": true,
+   "more": "50 quotes"
+  },
+  {
+   "what": "quotes: one opens, and not as a copy",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "finished: the list opens",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "no notice that Rivhit is down",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "the managers can read which changes wait",
+   "ok": true,
+   "more": "200"
+  },
+  {
+   "what": "the copies are read only through the server",
+   "ok": true,
+   "more": "403"
+  },
+  {
+   "what": "no sideways",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "nothing was issued",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a customer is sent away",
+   "ok": true,
+   "more": ""
+  },
+  {
+   "what": "a customer cannot read the paper of a document",
+   "ok": true,
+   "more": "403"
+  },
+  {
+   "what": "a customer cannot open a document at the server either",
+   "ok": true,
+   "more": "403"
+  }
+ ],
+ "times": {},
+ "bad": [
+  "500 /auth/v1/token",
+  "403 /rest/v1/rivhit_copies",
+  "403 /functions/v1/documents",
+  "403 /rest/v1/rpc/document_paper"
+ ],
+ "errors": [],
+ "badCount": 4
+}
