@@ -23,7 +23,11 @@ export interface LiveOpts {
   minIntervalMs?: number
   sleep?: (ms: number) => Promise<void>
   nowMs?: () => number
+  /** The type of the documents this adapter reads, lists and cancels. A price quote unless said otherwise. */
+  docType?: number
 }
+/** documentCopy: Rivhit's own paper of a document that exists, a link to a PDF that says "copy". It makes no document. */
+export type LiveRivhit = Rivhit & { documentCopy(number: number): Promise<RivhitResult<{ document_link?: string } | null>> }
 
 /**
  * `refused` is a promise that nothing was made, and the engine lets people send
@@ -48,7 +52,8 @@ export function classify<T>(httpStatus: number, text: string, clean: (s: string)
   return { kind: 'refused', code, message: message || `קוד ${code}` }
 }
 
-export function liveRivhit(opts: LiveOpts): Rivhit {
+export function liveRivhit(opts: LiveOpts): LiveRivhit {
+  const type = opts.docType ?? QUOTE_DOC_TYPE
   const doFetch = opts.fetchImpl ?? fetch
   const timeoutMs = opts.timeoutMs ?? 20_000
   const minInterval = opts.minIntervalMs ?? 320
@@ -99,14 +104,17 @@ export function liveRivhit(opts: LiveOpts): Rivhit {
       return call('Document.New', payload)
     },
     documentCancel(number, comments, requestRef) {
-      return call('Document.Cancel', { document_type: QUOTE_DOC_TYPE, document_number: number, comments, request_reference: requestRef })
+      return call('Document.Cancel', { document_type: type, document_number: number, comments, request_reference: requestRef })
     },
     documentDetails(number) {
-      return call<RivhitDetails>('Document.Details', { document_type: QUOTE_DOC_TYPE, document_number: number })
+      return call<RivhitDetails>('Document.Details', { document_type: type, document_number: number })
+    },
+    documentCopy(number) {
+      return call('Document.Copy', { document_type: type, document_number: number })
     },
     async documentList(q: ListQuery) {
       const body: Record<string, unknown> = {
-        from_document_type: QUOTE_DOC_TYPE, to_document_type: QUOTE_DOC_TYPE, from_date: q.fromDate, to_date: q.toDate,
+        from_document_type: type, to_document_type: type, from_date: q.fromDate, to_date: q.toDate,
       }
       if (q.customerId !== undefined) { body.from_customer_id = q.customerId; body.to_customer_id = q.customerId }
       if (q.number !== undefined) { body.from_document_number = q.number; body.to_document_number = q.number }
