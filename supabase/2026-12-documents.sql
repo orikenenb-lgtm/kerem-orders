@@ -118,7 +118,7 @@ begin
   end if;
   if v_kind in ('invoice', 'credit') and p_sure is not true then
     select x.no into v_like from (
-      select o.doc_number no from public.collect_docs o where o.doc_type = v_type and o.customer_id = c.rivhit_id and not o.is_cancelled and o.amount = v_total and o.doc_date > current_date - 30
+      select o.doc_number as no from public.collect_docs o where o.doc_type = v_type and o.customer_id = c.rivhit_id and not o.is_cancelled and o.amount = v_total and o.doc_date > current_date - 30
         and not exists (select 1 from public.documents y where y.source_number = o.doc_number and v_type = 1 and y.kind in ('fix', 'cancel') and y.status = 'done')
       union all
       select coalesce(x.new_number, 0) from public.documents x where x.customer_id = c.rivhit_id and x.kind = any (case when v_type = 1 then array['invoice', 'fix'] else array['credit'] end)
@@ -254,15 +254,15 @@ language plpgsql stable security definer set search_path to 'public' as $$
 declare v_q text := nullif(trim(coalesce(p_q, '')), ''); v_no integer := case when trim(coalesce(p_q, '')) ~ '^[0-9]{1,8}$' then trim(p_q)::int end; v_rows jsonb;
 begin
   if public.documents_can(auth.uid()) is not true then raise exception 'DOCUMENT_FORBIDDEN' using errcode = '42501'; end if;
-  with gone as (select d.source_number no, d.new_number by_no from public.documents d where d.kind in ('fix', 'cancel') and d.status = 'done'),
+  with gone as (select d.source_number as no, d.new_number as by_no from public.documents d where d.kind in ('fix', 'cancel') and d.status = 'done'),
   mine as (
-    select case when d.kind = 'credit' then 3 else 1 end t, d.new_number no, (d.finished_at at time zone 'Asia/Jerusalem')::date day, d.customer_id, d.customer_name, abs(d.total_nis) amount, false cancelled
+    select case when d.kind = 'credit' then 3 else 1 end as t, d.new_number as no, (d.finished_at at time zone 'Asia/Jerusalem')::date as day, d.customer_id, d.customer_name, abs(d.total_nis) amount, false cancelled
     from public.documents d where d.status = 'done' and d.new_number is not null
     union all
     select 3, d.cancel_number, (d.finished_at at time zone 'Asia/Jerusalem')::date, d.customer_id, d.customer_name, abs((d.base_snapshot->>'document_total')::numeric), false
     from public.documents d where d.status = 'done' and d.cancel_number is not null),
   a as (
-    select o.doc_type t, o.doc_number no, o.doc_date day, o.customer_id, o.customer_name, abs(o.amount) amount, o.is_cancelled cancelled from public.collect_docs o where o.doc_type in (1, 3)
+    select o.doc_type as t, o.doc_number as no, o.doc_date as day, o.customer_id, o.customer_name, abs(o.amount) amount, o.is_cancelled cancelled from public.collect_docs o where o.doc_type in (1, 3)
     union all
     select m.* from mine m where not exists (select 1 from public.collect_docs o where o.doc_type = m.t and o.doc_number = m.no)),
   f as (
